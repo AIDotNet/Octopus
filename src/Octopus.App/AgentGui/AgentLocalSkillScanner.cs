@@ -25,7 +25,7 @@ public static class AgentLocalSkillScanner
             if (string.IsNullOrWhiteSpace(baseRoot)) continue;
             foreach (var relativeRoot in profile.LocalSkillRoots)
             {
-                ScanRoot(Path.Combine(baseRoot, relativeRoot), skills, seen, ref visited);
+                ScanRoot(baseRoot, relativeRoot, skills, seen, ref visited);
                 if (skills.Count >= MaxSkills || visited >= MaxVisitedEntries) return Sort(skills);
             }
         }
@@ -35,21 +35,35 @@ public static class AgentLocalSkillScanner
     private static List<AgentLocalSkill> Sort(List<AgentLocalSkill> skills) =>
         [.. skills.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Path, StringComparer.Ordinal)];
 
-    private static void ScanRoot(string root, List<AgentLocalSkill> skills, HashSet<string> seen, ref int visited)
+    private static void ScanRoot(string baseRoot, string relativeRoot, List<AgentLocalSkill> skills, HashSet<string> seen, ref int visited)
     {
         try
         {
-            if (!Directory.Exists(root)) return;
-            if (++visited > MaxVisitedEntries) return;
-            ReadSkillFile(Path.Combine(root, "SKILL.md"), skills, seen);
-            foreach (var directory in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
+            if (!IsSkillDirectory(baseRoot)) return;
+            var root = baseRoot;
+            foreach (var part in relativeRoot.Split('/', '\\'))
             {
-                if (++visited > MaxVisitedEntries || skills.Count >= MaxSkills) return;
-                ReadSkillFile(Path.Combine(directory, "SKILL.md"), skills, seen);
+                root = Path.Combine(root, part);
+                if (!IsSkillDirectory(root)) return;
+            }
+            visited++;
+            ReadSkillFile(Path.Combine(root, "SKILL.md"), skills, seen);
+            var remaining = MaxVisitedEntries - visited;
+            foreach (var directory in Directory.EnumerateDirectories(root).Take(remaining).Order(StringComparer.Ordinal))
+            {
+                if (skills.Count >= MaxSkills) return;
+                visited++;
+                if (IsSkillDirectory(directory)) ReadSkillFile(Path.Combine(directory, "SKILL.md"), skills, seen);
             }
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
+    }
+
+    private static bool IsSkillDirectory(string path)
+    {
+        var info = new DirectoryInfo(path);
+        return info.Exists && info.LinkTarget is null && (info.Attributes & FileAttributes.ReparsePoint) == 0;
     }
 
     private static void ReadSkillFile(string path, List<AgentLocalSkill> skills, HashSet<string> seen)

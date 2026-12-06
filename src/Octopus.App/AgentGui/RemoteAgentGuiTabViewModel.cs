@@ -337,6 +337,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial string InputText { get; set; } = "";
     [ObservableProperty] public partial int ComposerCaretIndex { get; set; }
     [ObservableProperty] public partial IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public IReadOnlyList<MentionSpan> MentionSpans => _mentionSpans;
     [ObservableProperty] public partial bool IsMentionPopupOpen { get; set; }
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     [ObservableProperty] public partial bool IsCommandPopupOpen { get; set; }
@@ -562,7 +563,12 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 return;
             }
         }
-        _caretForPickers = Math.Clamp(newValue, 0, InputText.Length);
+        var caret = Math.Clamp(newValue, 0, InputText.Length);
+        if (_caretForPickers != caret)
+        {
+            _caretForPickers = caret;
+            RefreshMentions(InputText);
+        }
         UpdateInlinePickers();
     }
 
@@ -679,8 +685,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _applyingHistory = true;
         InputText = "";
         _draftMentions.Clear();
-        _mentionSpans = [];
-        MentionTokens = [];
+        RefreshMentions(InputText);
         IsMentionPopupOpen = false;
         IsCommandPopupOpen = false;
         _applyingHistory = false;
@@ -943,8 +948,24 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     [RelayCommand]
     private void ToggleCommandPopup()
     {
-        IsCommandPopupOpen = !IsCommandPopupOpen;
-        if (IsCommandPopupOpen) FilterCommands("", isLeading: true, force: true);
+        if (IsCommandPopupOpen)
+        {
+            DismissInlinePickers();
+            return;
+        }
+
+        _dismissedSlashTriggerKey = null;
+        var text = InputText;
+        var caret = Math.Clamp(_caretForPickers, 0, text.Length);
+        if (SlashCommandText.FindQuery(text, caret, _mentionSpans, Composer.SkillSigil) is null)
+        {
+            var lead = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " " : "";
+            var trail = caret < text.Length && !char.IsWhiteSpace(text[caret]) ? " " : "";
+            InputText = string.Concat(text.AsSpan(0, caret), lead + "/" + trail, text.AsSpan(caret));
+            ComposerCaretIndex = caret + lead.Length + 1;
+        }
+        UpdateInlinePickers();
+        FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
 
     [RelayCommand]
@@ -953,10 +974,6 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         if (command is null || !Composer.AllCommands.Any(c => ReferenceEquals(c, command))) return;
         var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
         if (SlashCommandText.FindQuery(InputText, caret, _mentionSpans, Composer.SkillSigil) is not { } query) return;
-        if (command.IsSkill && !_draftMentions.Any(t => t.Kind == MentionText.SkillKind && t.TargetId == command.Name))
-        {
-            _draftMentions.Add(new MentionToken(MentionText.SkillKind, command.Name, command.InsertToken));
-        }
         var inserted = SlashCommandText.ApplyInsertion(InputText, caret, query, command.InsertToken, [command.Name]);
         _applyingHistory = true;
         InputText = inserted.Text;
@@ -977,7 +994,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             if (SlashCommandText.FindQuery(InputText, caret, _mentionSpans, Composer.SkillSigil) is { } query)
             {
                 _dismissedSlashTriggerKey = query.TriggerKey;
-                _dismissedSlashTriggerText = InputText[query.Start..query.End];
+                _dismissedSlashTriggerText = InputText;
             }
         }
         IsCommandPopupOpen = false;
@@ -991,21 +1008,20 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         var mentionQuery = MentionText.FindQuery(InputText, caret, _mentionSpans);
         if (slash is { } slashQuery && (mentionQuery is not { } mention || slashQuery.Start >= mention.Start))
         {
+            _mentionCts?.Cancel();
             IsMentionPopupOpen = false;
-            var key = slashQuery.TriggerKey;
-            var dismissed = _dismissedSlashTriggerKey == key
-                && string.Equals(_dismissedSlashTriggerText, InputText[slashQuery.Start..slashQuery.End], StringComparison.Ordinal);
-            if (!dismissed) FilterCommands(slashQuery.Query, slashQuery.IsLeading);
+            if (_dismissedSlashTriggerKey != slashQuery.TriggerKey) FilterCommands(slashQuery.Query, slashQuery.IsLeading);
             else IsCommandPopupOpen = false;
             return;
         }
+        if (slash is null && InputText != _dismissedSlashTriggerText) _dismissedSlashTriggerKey = null;
         IsCommandPopupOpen = false;
         UpdateMentionPopup();
     }
 
-    private void FilterCommands(string query, bool isLeading, bool force = false)
+    private void FilterCommands(string query, bool isLeading)
     {
-        if (!force && _lastCommandFilterQuery == query && _lastCommandFilterIsLeading == isLeading) return;
+        if (IsCommandPopupOpen && _lastCommandFilterQuery == query && _lastCommandFilterIsLeading == isLeading) return;
         _lastCommandFilterQuery = query;
         _lastCommandFilterIsLeading = isLeading;
         var q = query.StartsWith("skill:", StringComparison.Ordinal) ? query[6..] : query;
@@ -1086,7 +1102,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
-            if (!ct.IsCancellationRequested) Ui(() => IsMentionPopupOpen = false);
+            Ui(() =>
+            {
+                if (!ct.IsCancellationRequested && !_disposed) IsMentionPopupOpen = false;
+            });
         }
     }
 
@@ -1094,13 +1113,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         var knownSkills = Composer.AllCommands.Where(static c => c.IsSkill)
             .Select(static c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
-        var synced = MentionText.SyncSkillTokens(text, _draftMentions, knownSkills);
+        var (synced, spans) = MentionText.SyncSkillTokens(text, _draftMentions, knownSkills, _caretForPickers, _mentionSpans);
         if (!_draftMentions.SequenceEqual(synced))
         {
             _draftMentions.Clear();
             foreach (var token in synced) _draftMentions.Add(token);
         }
-        _mentionSpans = MentionText.Scan(text, _draftMentions);
+        if (!_mentionSpans.SequenceEqual(spans)) SetProperty(ref _mentionSpans, spans, nameof(MentionSpans));
         var active = MentionText.DistinctInOrder(_mentionSpans);
         MentionTokens = active;
     }

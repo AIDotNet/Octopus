@@ -49,6 +49,17 @@ public sealed class AgentGuiInlineSkillTests
             Assert.Contains(vm.FilteredCommands, c => c.Name == "compact");
             Assert.Contains(vm.FilteredCommands, c => c.Name == "review-skill");
 
+            var session = factory.Created[^1];
+            session.MutableCommands =
+            [
+                new AcpAvailableCommand { Name = "compact", Description = "Compact updated" },
+                new AcpAvailableCommand { Name = "review-skill", Description = "Review advertised", IsSkill = true },
+            ];
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await Until(() => vm.Composer.AllCommands.Any(c => c.Description == "Compact updated"));
+            Assert.True(vm.IsCommandPopupOpen);
+            Assert.Contains(vm.FilteredCommands, c => c.Description == "Compact updated");
+
             vm.InputText = "use /review";
             vm.ComposerCaretIndex = vm.InputText.Length;
             await Until(() => vm.IsCommandPopupOpen);

@@ -256,8 +256,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>The prompt field's caret, two-way bound: an <c>@</c> query is the word before it.</summary>
     [ObservableProperty] public partial int PromptCaretIndex { get; set; }
 
-    /// <summary>Session / agent tokens of the draft, bound to the prompt field's <c>MentionEditing.Tokens</c>.</summary>
     public IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public IReadOnlyList<MentionSpan> MentionSpans => _mentionSpans;
 
     private readonly BatchObservableCollection<ConversationMentionTarget> _mentionSuggestions = [];
 
@@ -498,9 +498,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (text.Length == 0 && staged.Count == 0 && quoted.Count == 0) return;
         var prompt = QuoteText.Compose(quoted.Select(static q => q.Text), text);
         var attachments = staged.Count > 0 ? staged.Select(a => a.RemotePath).ToList() : null;
-        // "#图1" tokens point at attachments, which go out as attachments; only sessions and agents are mentions.
         var mentions = MentionText.DistinctInOrder(MentionText.Scan(text, _draftMentions))
-            .Where(static m => m.Kind != MentionText.ImageKind).ToList();
+            .Where(static m => !MentionText.IsNonCollabKind(m.Kind)).ToList();
         IsSending = true;
         IsExpandedComposerOpen = false;
         IsPromptWrappedMultiline = false;
@@ -823,7 +822,12 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     partial void OnPromptCaretIndexChanged(int value)
     {
-        _mentionCaret = Math.Clamp(value, 0, PromptText.Length);
+        var caret = Math.Clamp(value, 0, PromptText.Length);
+        if (_mentionCaret != caret)
+        {
+            _mentionCaret = caret;
+            SyncSkillMentions(PromptText);
+        }
         UpdateInlineStrips();
     }
 
@@ -849,11 +853,6 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         var caret = Math.Clamp(_mentionCaret, 0, text.Length);
         var sigil = Composer.Commands.Any(c => c.Prefix == "$") ? '$' : (char?)null;
         if (SlashCommandText.FindQuery(text, caret, _mentionSpans, sigil) is not { } query) return;
-        if (command.IsSkill && !_draftMentions.Any(m => m.Kind == MentionText.SkillKind && m.TargetId == command.Name))
-        {
-            _draftMentions.Add(new MentionToken(MentionText.SkillKind, command.Name, command.InsertToken));
-            PublishMentions();
-        }
         var inserted = SlashCommandText.ApplyInsertion(text, caret, query, command.InsertToken, [command.Name]);
         IsCommandStripOpen = false;
         PromptText = inserted.Text;
@@ -1000,15 +999,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         var known = Composer.Commands
             .Where(c => c.IsSkill)
             .Select(c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
-        var synced = MentionText.SyncSkillTokens(text, _draftMentions, known);
+        var (synced, spans) = MentionText.SyncSkillTokens(text, _draftMentions, known, _mentionCaret, _mentionSpans);
         if (!_draftMentions.SequenceEqual(synced))
         {
             _draftMentions.Clear();
             foreach (var token in synced) _draftMentions.Add(token);
         }
-        MentionTokens = _draftMentions.ToArray();
-        OnPropertyChanged(nameof(MentionTokens));
-        _mentionSpans = MentionText.Scan(text, _draftMentions);
+        if (!MentionTokens.SequenceEqual(synced))
+        {
+            MentionTokens = synced;
+            OnPropertyChanged(nameof(MentionTokens));
+        }
+        if (!_mentionSpans.SequenceEqual(spans)) SetProperty(ref _mentionSpans, spans, nameof(MentionSpans));
     }
 
     private void ClearMentions()

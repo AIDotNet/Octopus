@@ -378,7 +378,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     [ObservableProperty] public partial bool FastMode { get; set; }
     [ObservableProperty] public partial bool ThinkingEnabled { get; set; } = true;
 
-    public ObservableCollection<SlashCommandSuggestion> AllCommands { get; } = [];
+    public BatchObservableCollection<SlashCommandSuggestion> AllCommands { get; } = [];
     public ObservableCollection<string> CapabilityBadges { get; } = [];
 
     public bool LinksFileMentions => _dialect.LinksFileMentions;
@@ -912,6 +912,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             merged.Add(new SlashCommandSuggestion(skill.Name, skill.Description, null, true, prefix, skill.Path));
         }
 
+        ReplaceCommands(merged);
+    }
+
+    private void ReplaceCommands(IReadOnlyList<SlashCommandSuggestion> merged)
+    {
         var unchanged = AllCommands.Count == merged.Count;
         if (unchanged)
         {
@@ -930,8 +935,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             }
         }
         if (unchanged) return;
-        AllCommands.Clear();
-        foreach (var cmd in merged) AllCommands.Add(cmd);
+        AllCommands.ReplaceAll(merged);
         SupportsSlashCommands = AllCommands.Count > 0;
     }
 
@@ -1214,17 +1218,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             _sessionInitialized = true;
             SupportsFileMentions = false;
             SupportsImageAttachments = supportsUpload;
-            AllCommands.Clear();
-            _remoteSkillSigil = composer.Commands?.Any(c => c.Prefix?.StartsWith('$', StringComparison.Ordinal) == true) == true ? '$' : null;
-            if (composer.Commands is { Count: > 0 } remoteCommands)
-            {
-                foreach (var cmd in remoteCommands)
-                {
-                    var prefix = string.IsNullOrEmpty(cmd.Prefix) ? '/' : cmd.Prefix[0];
-                    AllCommands.Add(new SlashCommandSuggestion(cmd.Name, cmd.Description, cmd.InputHint, cmd.IsSkill, prefix));
-                }
-            }
-            SupportsSlashCommands = AllCommands.Count > 0;
+            var commands = (composer.Commands ?? [])
+                .Select(c => new SlashCommandSuggestion(c.Name, c.Description, c.InputHint, c.IsSkill, string.IsNullOrEmpty(c.Prefix) ? '/' : c.Prefix[0]))
+                .ToList();
+            _remoteSkillSigil = commands.Any(c => c.TokenPrefix == '$') ? '$' : null;
+            ReplaceCommands(commands);
             _modeConfigId = _modelConfigId = null;
             _effortConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Effort;
             _fastConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Fast;

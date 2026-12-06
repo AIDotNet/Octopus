@@ -79,13 +79,15 @@ public sealed class AgentLocalSkillScannerTests
     [Theory]
     [InlineData(">", "Folded descriptions become one line")]
     [InlineData(">-", "Folded descriptions become one line")]
+    [InlineData(">+", "Folded descriptions become one line")]
     [InlineData("|", "Literal descriptions keep one line")]
     [InlineData("|-", "Literal descriptions keep one line")]
+    [InlineData("|+", "Literal descriptions keep one line")]
     public void Scanner_reads_yaml_block_scalar_descriptions_as_clean_text(string marker, string firstLine)
     {
         var root = Path.Combine(Path.GetTempPath(), "octopus-skill-scan-" + Guid.NewGuid().ToString("N"));
         var project = Path.Combine(root, "project");
-        WriteRawSkill(project, ".codex/skills/block", $"---\nname: block-skill\ndescription: {marker}\n  {firstLine}\n  continued here\n---\n");
+        WriteRawSkill(project, ".codex/skills/block", $"---\nname: block-skill\ndescription: {marker}\n  {firstLine}\n\n  continued here\n---\n");
 
         try
         {
@@ -125,13 +127,38 @@ public sealed class AgentLocalSkillScannerTests
     }
 
     [Fact]
+    public void Scanner_only_discovers_skills_in_real_catalog_directories()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-linked-catalog-").FullName;
+        try
+        {
+            var project = Path.Combine(root, "project");
+            var home = Path.Combine(root, "home");
+            var separateCatalog = Path.Combine(root, "separate-catalog");
+            WriteSkill(project, ".codex/skills/real", "real-skill", "Real");
+            WriteSkill(separateCatalog, "skills/linked", "linked-skill", "Linked");
+            Directory.CreateDirectory(home);
+            Directory.CreateSymbolicLink(Path.Combine(home, ".codex"), separateCatalog);
+            Directory.CreateSymbolicLink(Path.Combine(project, ".codex/skills/linked"), Path.Combine(separateCatalog, "skills/linked"));
+
+            var skills = AgentLocalSkillScanner.Scan(new CodexAdapterDialect().SkillProfile, project, home);
+            Assert.Equal("real-skill", Assert.Single(skills).Name);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Scanner_bounds_total_visited_directory_entries_before_reading()
     {
         var root = Path.Combine(Path.GetTempPath(), "octopus-skill-scan-" + Guid.NewGuid().ToString("N"));
         var project = Path.Combine(root, "project");
         var skillsRoot = Path.Combine(project, ".codex/skills");
         for (var i = 0; i < 300; i++) Directory.CreateDirectory(Path.Combine(skillsRoot, $" filler-{i:000}"));
-        WriteSkill(project, ".codex/skills/zzzz-valid", "zzzz-valid", "Beyond the visit budget");
+        var unvisited = Directory.EnumerateDirectories(skillsRoot).Last();
+        File.WriteAllText(Path.Combine(unvisited, "SKILL.md"), "---\nname: unvisited\ndescription: Beyond the visit budget\n---\n");
 
         try
         {

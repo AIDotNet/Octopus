@@ -213,8 +213,9 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
     {
         Dispatcher.UIThread.Post(() =>
         {
+            var caret = _model?.ComposerCaretIndex ?? ComposerInput.CaretIndex;
             ComposerInput.Focus();
-            ComposerInput.CaretIndex = ComposerInput.Text?.Length ?? 0;
+            ComposerInput.CaretIndex = Math.Clamp(caret, 0, ComposerInput.Text?.Length ?? 0);
         }, DispatcherPriority.Input);
     }
 

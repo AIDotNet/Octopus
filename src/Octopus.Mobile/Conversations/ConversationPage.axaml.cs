@@ -111,9 +111,9 @@ public partial class ConversationPage : Page, IClosablePage
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var field = IsExpandedComposerOpen ? ExpandedPromptField : PromptField;
+            var field = ActivePromptField;
             field.Focus();
-            field.CaretIndex = _viewModel.PromptCaretIndex;
+            SyncActivePromptCaretFromViewModel();
         }, DispatcherPriority.Input);
     }
 

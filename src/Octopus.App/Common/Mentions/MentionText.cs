@@ -211,13 +211,14 @@ public static class MentionText
     public static bool IsNonCollabKind(string kind) => kind is ImageKind or SkillKind;
 
     /// <summary>
-    /// Returns existing non-skill tokens plus the known skill tokens currently present in <paramref name="text"/>.
-    /// Skill occurrences are recognized on the same token boundaries as mentions, so pasted and restored skills become pills.
+    /// Rehydrates skill pills from draft text. An ambiguous occurrence can stay open for completion until it becomes a pill.
     /// </summary>
-    public static IReadOnlyList<MentionToken> SyncSkillTokens(
+    public static (IReadOnlyList<MentionToken> Tokens, IReadOnlyList<MentionSpan> Spans) SyncSkillTokens(
         string? text,
         IEnumerable<MentionToken> existing,
-        IEnumerable<MentionToken> knownSkills)
+        IEnumerable<MentionToken> knownSkills,
+        int activeCaret = -1,
+        IReadOnlyList<MentionSpan>? previousSpans = null)
     {
         var existingList = existing as IReadOnlyCollection<MentionToken> ?? existing.ToList();
         var nonSkills = existingList.Where(t => t.Kind != SkillKind).ToList();
@@ -227,13 +228,31 @@ public static class MentionText
         {
             if (token.Kind == SkillKind && token.Text.Length > 0 && seen.Add(token.Text)) candidates.Add(token);
         }
-        if (candidates.Count == 0) return nonSkills;
-
-        foreach (var token in DistinctInOrder(Scan(text, candidates)))
+        var skillSpans = Scan(text, candidates);
+        MentionSpan? unfinished = null;
+        if (text is not null && activeCaret > 0 && activeCaret <= text.Length &&
+            (activeCaret == text.Length || char.IsWhiteSpace(text[activeCaret])))
         {
-            if (token.Kind == SkillKind) nonSkills.Add(token);
+            foreach (var span in skillSpans)
+            {
+                if (span.End != activeCaret) continue;
+                if (previousSpans?.Contains(span) != true &&
+                    candidates.Any(c => c.Text.Length > span.Length && c.Text.StartsWith(span.Token.Text, StringComparison.OrdinalIgnoreCase)))
+                {
+                    unfinished = span;
+                    skillSpans = skillSpans.Where(s => s != span).ToArray();
+                }
+                break;
+            }
         }
-        return nonSkills;
+
+        nonSkills.AddRange(DistinctInOrder(skillSpans));
+        var spans = Scan(text, nonSkills);
+        if (unfinished is { } partial && spans.Contains(partial))
+        {
+            spans = spans.Where(s => s != partial).ToArray();
+        }
+        return (nonSkills, spans);
     }
 
     /// <summary>Distinct tokens in the order they first appear in <paramref name="spans"/>.</summary>

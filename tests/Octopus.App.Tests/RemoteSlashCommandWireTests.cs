@@ -45,4 +45,17 @@ public sealed class RemoteSlashCommandWireTests
         Assert.True(json.Length <= AcpLimits.ComposerCommandsUtf8Bytes, $"wire catalog was {json.Length} bytes");
     }
 
+    [Fact]
+    public void Wire_catalog_uses_capacity_left_over_from_the_other_command_kind()
+    {
+        var commands = Enumerable.Range(0, 64)
+            .Select(i => new SlashCommandSuggestion($"command-{i}", new string('x', 256), new string('h', 128), false))
+            .Prepend(new SlashCommandSuggestion("review", "Review", null, true));
+
+        var catalog = HostConversations.BuildWireCommands(commands);
+
+        Assert.Equal(AcpLimits.ComposerCommands, catalog.Count);
+        Assert.True(catalog[0].IsSkill);
+        Assert.Equal("command-62", catalog[^1].Name);
+    }
 }

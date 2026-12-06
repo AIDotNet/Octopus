@@ -147,7 +147,7 @@ public sealed class SlashCommandTextTests
         var skill = new MentionToken(MentionText.SkillKind, tokenText.TrimStart('/'), tokenText);
 
         Assert.Empty(MentionText.Scan(text, [skill]));
-        Assert.DoesNotContain(MentionText.SyncSkillTokens(text, [], [skill]), t => t.Kind == MentionText.SkillKind);
+        Assert.DoesNotContain(MentionText.SyncSkillTokens(text, [], [skill]).Tokens, t => t.Kind == MentionText.SkillKind);
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class SlashCommandTextTests
         var session = new MentionToken("session", "s1", "@Codex");
         const string text = "@Codex please use /review now";
 
-        var synced = MentionText.SyncSkillTokens(text, [session], [skill]);
+        var synced = MentionText.SyncSkillTokens(text, [session], [skill]).Tokens;
         var spans = MentionText.Scan(text, synced);
 
         Assert.Contains(spans, s => s.Token.Kind == MentionText.SkillKind && s.Token.Text == "/review");
@@ -222,7 +222,7 @@ public sealed class SlashCommandTextTests
         var review = new MentionToken(MentionText.SkillKind, "review-skill", "/review-skill");
         const string text = "use /test-skill then /review-skill with @Codex";
 
-        var synced = MentionText.SyncSkillTokens(text, [session], [test, review]);
+        var synced = MentionText.SyncSkillTokens(text, [session], [test, review]).Tokens;
 
         Assert.Equal(3, synced.Count);
         Assert.Contains(synced, t => ReferenceEquals(t, session));
@@ -239,9 +239,9 @@ public sealed class SlashCommandTextTests
     {
         var test = new MentionToken(MentionText.SkillKind, "test-skill", "/test-skill");
 
-        var kept = MentionText.SyncSkillTokens("use /test-skill now", [], [test]);
-        var pruned = MentionText.SyncSkillTokens("use plain text", kept, [test]);
-        var longer = MentionText.SyncSkillTokens("use /test-skill-extra", [], [test]);
+        var kept = MentionText.SyncSkillTokens("use /test-skill now", [], [test]).Tokens;
+        var pruned = MentionText.SyncSkillTokens("use plain text", kept, [test]).Tokens;
+        var longer = MentionText.SyncSkillTokens("use /test-skill-extra", [], [test]).Tokens;
 
         Assert.Single(kept, t => t.Kind == MentionText.SkillKind);
         Assert.Empty(pruned);

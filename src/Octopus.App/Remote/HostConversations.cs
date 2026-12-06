@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
@@ -592,7 +591,6 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.EffortChoices.CollectionChanged += OnComposerChoicesChanged;
-            composer.AllCommands.CollectionChanged += OnComposerChoicesChanged;
             composer.CustomConfigOptions.CollectionChanged += OnCustomConfigOptionsChanged;
         }
 
@@ -605,7 +603,6 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             c.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.EffortChoices.CollectionChanged -= OnComposerChoicesChanged;
-            c.AllCommands.CollectionChanged -= OnComposerChoicesChanged;
             c.CustomConfigOptions.CollectionChanged -= OnCustomConfigOptionsChanged;
             _watchedComposer = null;
         }
@@ -1181,7 +1178,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             }
             if (composer.SupportsSlashCommands && composer.AllCommands.Count > 0)
             {
-                message.Commands = BuildWireCommands(composer.AllCommands);
+                var commands = BuildWireCommands(composer.AllCommands);
+                if (commands.Count > 0) message.Commands = commands;
             }
             if (composer.ShowCustomOptionsButton && composer.CustomConfigOptions.Count > 0)
             {
@@ -1265,42 +1263,34 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             IsSkill = c.IsSkill,
             Prefix = c.TokenPrefix is '/' or '$' ? c.TokenPrefix.ToString() : "/",
         }).Where(static c => !string.IsNullOrWhiteSpace(c.Name)).ToList();
-        var ordinaryCount = source.Count(static c => !c.IsSkill);
-        var skillCount = source.Count - ordinaryCount;
-        var reservedSkillSlots = ordinaryCount > 0 ? Math.Min(skillCount, AcpLimits.ComposerCommands / 2) : 0;
-        var ordinarySlotCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommands - reservedSkillSlots : AcpLimits.ComposerCommands;
-        var ordinaryByteCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommandsUtf8Bytes / 2 : AcpLimits.ComposerCommandsUtf8Bytes;
-        var skillByteCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommandsUtf8Bytes / 2 : AcpLimits.ComposerCommandsUtf8Bytes;
-        var ordinarySlots = Math.Min(ordinaryCount, ordinarySlotCap);
-        var skillSlots = AcpLimits.ComposerCommands - ordinarySlots;
-        List<AcpSlashCommandMessage> result = [with(capacity: Math.Min(source.Count, AcpLimits.ComposerCommands))];
-        var ordinaryTaken = 0;
-        var skillTaken = 0;
-        var ordinaryBytes = 0;
-        var skillBytes = 0;
-        var totalBytes = 2;
-        foreach (var command in source)
+        var bytes = source.Select(c => Write(c, RemoteJsonContext.Default.AcpSlashCommandMessage, hash: false).ByteLength + 1).ToArray();
+        var included = new bool[source.Count];
+        var slotsLeft = AcpLimits.ComposerCommands;
+        // Each cost includes a comma, so one byte in addition to those costs accounts for both array brackets.
+        var bytesLeft = AcpLimits.ComposerCommandsUtf8Bytes - 1;
+        if (source.Any(c => c.IsSkill) && source.Any(c => !c.IsSkill))
         {
-            var isSkill = command.IsSkill;
-            if (isSkill ? skillTaken >= skillSlots : ordinaryTaken >= ordinarySlots) continue;
-            var bytes = Encoding.UTF8.GetByteCount(command.Name) + Encoding.UTF8.GetByteCount(command.Description) + Encoding.UTF8.GetByteCount(command.InputHint ?? "") + 110;
-            if (totalBytes + bytes > AcpLimits.ComposerCommandsUtf8Bytes) continue;
-            if (isSkill)
-            {
-                if (skillBytes + bytes > skillByteCap) continue;
-                skillBytes += bytes;
-                skillTaken++;
-            }
-            else
-            {
-                if (ordinaryBytes + bytes > ordinaryByteCap) continue;
-                ordinaryBytes += bytes;
-                ordinaryTaken++;
-            }
-            totalBytes += bytes;
-            result.Add(command);
+            var slots = slotsLeft / 2;
+            var budget = bytesLeft / 2;
+            Fill(isSkill: false, slots, budget);
+            Fill(isSkill: true, slots, budget);
         }
-        return result;
+        Fill(isSkill: null, slotsLeft, bytesLeft);
+
+        return source.Where((_, index) => included[index]).ToList();
+
+        void Fill(bool? isSkill, int slots, int budget)
+        {
+            for (var i = 0; i < source.Count && slots > 0; i++)
+            {
+                if (included[i] || (isSkill.HasValue && source[i].IsSkill != isSkill.Value) || bytes[i] > budget) continue;
+                included[i] = true;
+                slots--;
+                slotsLeft--;
+                budget -= bytes[i];
+                bytesLeft -= bytes[i];
+            }
+        }
     }
 
     private static string TrimChars(string? value, int maxChars) => Head(value, maxChars) ?? "";

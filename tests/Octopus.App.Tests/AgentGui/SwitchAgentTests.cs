@@ -231,6 +231,38 @@ public sealed class SwitchAgentTests
     }
 
     [AvaloniaFact]
+    public async Task Switching_agents_keeps_the_open_skill_picker_in_sync_with_the_new_session()
+    {
+        var (_, vm, window, tempDir, factory, _) = OpenGuiTab();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            factory.ConfigureNext = session =>
+            {
+                session.MutableCommands = [new AcpAvailableCommand { Name = "review", Description = "Initial review", IsSkill = true }];
+            };
+            Assert.True(await vm.SwitchAgentAsync(MakeAcpAgent("codex", "Codex"), carryContext: false));
+            vm.InputText = "/rev";
+            await WaitUntilAsync(() => vm.IsCommandPopupOpen);
+
+            var session = factory.Created[^1];
+            session.MutableCommands = [new AcpAvailableCommand { Name = "review-pr", Description = "Updated review", IsSkill = true }];
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await WaitUntilAsync(() => vm.Composer.AllCommands.Any(c => c.Name == "review-pr"));
+            Assert.True(vm.IsCommandPopupOpen);
+            Assert.Contains(vm.FilteredCommands, c => c.Name == "review-pr");
+            Assert.DoesNotContain(vm.FilteredCommands, c => c.Name == "review");
+        }
+        finally
+        {
+            factory.ConfigureNext = null;
+            vm.Dispose();
+            window.Close();
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Active_run_guard_blocks_switching_while_turn_is_running()
     {
         var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();

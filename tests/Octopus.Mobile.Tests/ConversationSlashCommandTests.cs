@@ -262,7 +262,7 @@ public class ConversationSlashCommandTests
     public async Task Remote_wire_carries_live_skill_commands_and_delivers_the_selected_prompt_exactly()
     {
         await using var relay = new FakeRelay();
-        await using var studio = await Computer.StartAsync(relay);
+        await using var studio = await Computer.StartAsync(relay, advertiseAcpMentions: true);
         var project = studio.Workspace.AddProject("Octopus", "/home/ada/code/Octopus");
         var item = studio.Workspace.AddItem(project, "接口文档", "claude", surface: ItemSurfaces.Gui);
         var hostConversation = studio.Workspace.ConversationOf(item.Id);
@@ -282,6 +282,7 @@ public class ConversationSlashCommandTests
         Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage));
         var vm = phone.Model<ConversationViewModel>();
         Assert.True(Phone.Until(() => vm.IsLoaded && vm.Composer.HasCommands));
+        Assert.True(vm.SupportsMentions);
 
         vm.PromptText = "/";
         vm.PromptCaretIndex = 1;
@@ -300,7 +301,10 @@ public class ConversationSlashCommandTests
         vm.PromptText += "v1.2";
         vm.PromptCaretIndex = vm.PromptText.Length;
         vm.SendCommand.Execute(null);
-        Assert.True(Phone.Until(() => hostConversation.Prompts.TryDequeue(out var prompt) && prompt.Text == "/release-notes v1.2"));
+        Assert.True(Phone.Until(() => !hostConversation.Prompts.IsEmpty));
+        Assert.True(hostConversation.Prompts.TryDequeue(out var prompt));
+        Assert.Equal("/release-notes v1.2", prompt.Text);
+        Assert.Null(prompt.Mentions);
     }
     [AvaloniaFact]
     public void Mobile_composer_inserts_multiple_skills_inline_and_restores_focus()
@@ -335,6 +339,52 @@ public class ConversationSlashCommandTests
         vm.PromptText = "open src/foo";
         vm.PromptCaretIndex = vm.PromptText.Length;
         Assert.True(Phone.Until(() => !vm.IsCommandStripOpen));
+    }
+
+    [AvaloniaFact]
+    public void Mobile_keeps_longer_skill_names_selectable_while_typing_a_shared_prefix()
+    {
+        using var phone = new Phone();
+        var (page, vm) = OpenDemoConversation(phone);
+        var field = page.FindControl<TextArea>("PromptField")!;
+        var strip = page.FindControl<ScrollViewer>("CommandStrip")!;
+        vm.Composer.Commands =
+        [
+            new("review", "Review", null, true),
+            new("review-pr", "Review a pull request", null, true),
+        ];
+        vm.PromptText = "/revie";
+        vm.PromptCaretIndex = vm.PromptText.Length;
+        Click(phone, WaitForChip(strip, "review"));
+        Assert.Equal("/review ", field.Text);
+
+        vm.PromptText += "then /revie and test";
+        field.Focus();
+        field.CaretIndex = "/review then /revie".Length;
+        Phone.Pump();
+        Assert.True(vm.IsCommandStripOpen);
+
+        phone.Window.KeyTextInput("w");
+        Phone.Pump();
+        Assert.Equal("/review then /review and test", field.Text);
+        Assert.True(vm.IsCommandStripOpen);
+        var pill = Assert.Single(Octopus.App.Common.Mentions.MentionEditing.GetSpans(field));
+        Assert.Equal(0, pill.Start);
+
+        Click(phone, WaitForChip(strip, "review-pr"));
+        Assert.Equal("/review then /review-pr and test", field.Text);
+        Assert.Equal(2, Octopus.App.Common.Mentions.MentionEditing.GetSpans(field).Count);
+
+        field.CaretIndex = "/review".Length;
+        Phone.Pump();
+        Assert.False(vm.IsCommandStripOpen);
+        Assert.Equal(2, Octopus.App.Common.Mentions.MentionEditing.GetSpans(field).Count);
+
+        field.Text = field.Text!.Remove(field.CaretIndex - 1, 1);
+        Phone.Pump();
+        Assert.Equal(" then /review-pr and test", field.Text);
+        Assert.Equal(field.Text, vm.PromptText);
+        Assert.Single(Octopus.App.Common.Mentions.MentionEditing.GetSpans(field));
     }
 
     [AvaloniaFact]

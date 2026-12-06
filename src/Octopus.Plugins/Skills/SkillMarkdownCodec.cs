@@ -46,19 +46,24 @@ public static class SkillMarkdownCodec
                     var key = line[..colon].Trim().ToLowerInvariant();
                     var rawValue = line[(colon + 1)..].Trim();
                     string value;
-                    if (rawValue is ">" or ">-" or "|" or "|-" && key == "description")
+                    if (rawValue is ">" or ">-" or ">+" or "|" or "|-" or "|+" && key == "description")
                     {
                         var block = new List<string>();
                         while (lineIndex + 1 < lines.Length)
                         {
                             var next = lines[lineIndex + 1];
-                            if (next.Length == 0 || !char.IsWhiteSpace(next[0])) break;
+                            if (next.Length > 0 && !char.IsWhiteSpace(next[0])) break;
                             lineIndex++;
                             block.Add(next.Trim());
                         }
                         value = rawValue.StartsWith('|', StringComparison.Ordinal)
-                            ? string.Join('\n', block)
+                            ? string.Join('\n', block).TrimEnd('\n')
                             : string.Join(' ', block.Where(static l => l.Length > 0));
+                        if (rawValue.EndsWith('+') && block.Count > 0)
+                        {
+                            var lastContent = block.FindLastIndex(static line => line.Length > 0);
+                            value += new string('\n', block.Count - Math.Max(0, lastContent));
+                        }
                     }
                     else
                     {

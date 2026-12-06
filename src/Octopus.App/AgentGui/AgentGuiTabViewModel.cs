@@ -693,7 +693,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
-        Composer.AllCommands.CollectionChanged += OnComposerCommandsChanged;
         InitAgentSwitchState();
 
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
@@ -1012,6 +1011,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <c>让 @Codex（重构登录） 和 @Claude Code 一起处理</c>). Bound to the composer's <c>MentionEditing.Tokens</c>.
     /// </summary>
     public IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public IReadOnlyList<MentionSpan> MentionSpans => _mentionSpans;
 
     /// <summary>The composer's caret, two-way bound so <c>@</c> queries and insertion follow the caret, not the text's end.</summary>
     [ObservableProperty] public partial int ComposerCaretIndex { get; set; }
@@ -2237,7 +2237,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     partial void OnComposerCaretIndexChanged(int value)
     {
-        _caretForPickers = Math.Clamp(value, 0, InputText.Length);
+        var caret = Math.Clamp(value, 0, InputText.Length);
+        if (_caretForPickers != caret)
+        {
+            _caretForPickers = caret;
+            RefreshMentionSpans();
+        }
         UpdateInlinePickers(InputText);
     }
 
@@ -5572,11 +5577,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var caret = Math.Clamp(_caretForPickers, 0, text.Length);
         if (SlashCommandText.FindQuery(text, caret, _mentionSpans, Composer.SkillSigil) is not { } query) return;
 
-        if (cmd.IsSkill && !_draftMentions.Any(m => m.Kind == MentionText.SkillKind && m.TargetId == cmd.Name))
-        {
-            _draftMentions.Add(new MentionToken(MentionText.SkillKind, cmd.Name, cmd.InsertToken));
-            PublishMentionTokens();
-        }
         var inserted = SlashCommandText.ApplyInsertion(text, caret, query, cmd.InsertToken, [cmd.Name]);
         IsCommandPopupOpen = false;
         _dismissedSlashTriggerKey = null;
@@ -5673,7 +5673,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var knownSkills = Composer.AllCommands
             .Where(c => c.IsSkill)
             .Select(c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
-        var synced = MentionText.SyncSkillTokens(InputText, _draftMentions, knownSkills);
+        var (synced, spans) = MentionText.SyncSkillTokens(InputText, _draftMentions, knownSkills, _caretForPickers, _mentionSpans);
         if (!_draftMentions.SequenceEqual(synced))
         {
             _draftMentions.Clear();
@@ -5683,7 +5683,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         var hadSession = HasSessionMention;
-        _mentionSpans = MentionText.Scan(InputText, _draftMentions);
+        if (!_mentionSpans.SequenceEqual(spans)) SetProperty(ref _mentionSpans, spans, nameof(MentionSpans));
         if (hadSession != HasSessionMention) OnPropertyChanged(nameof(HasSessionMention));
         if (!HasSessionMention) IsDirectRelayMode = false;
     }
@@ -5862,19 +5862,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var generation = Interlocked.Increment(ref _localSkillsGeneration);
         var root = WorkingDirectory;
-        _ = Task.Run(() => Composer.ScanLocalSkills(root)).ContinueWith(task =>
+        var composer = Composer;
+        _ = Task.Run(() => composer.ScanLocalSkills(root)).ContinueWith(task =>
         {
             if (!task.IsCompletedSuccessfully) return;
             Dispatcher.UIThread.Post(() =>
             {
                 if (_disposed || generation != _localSkillsGeneration) return;
-                Composer.ApplyLocalSkills(task.Result);
-                RefreshMentionSpans();
-                if (!IsCommandPopupOpen) return;
-                _lastCommandFilterQuery = "\u0000";
-                UpdateInlinePickers(InputText);
+                composer.ApplyLocalSkills(task.Result);
             });
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    partial void OnComposerChanged(AgentComposerCapabilities oldValue, AgentComposerCapabilities newValue)
+    {
+        if (oldValue is not null) oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+        newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
     }
 
     private void OnComposerCommandsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -9709,6 +9712,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CancelPendingSessionFetch();
         CancelPendingSessionEnrichment();
         FinalizeSessionStats();
+        Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _projects.Changed -= OnProjectsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         _channelRuntime?.TurnBridge.ReceiptUpdated -= OnChannelReceiptUpdated;
