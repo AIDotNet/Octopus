@@ -1811,6 +1811,19 @@ public sealed class AgentGuiAcpWireTests
             Assert.Single(vm.QueuedPrompts);
             Assert.Equal(1, wire.Calls.Count(c => c.Method == "session/prompt"));
             Assert.Equal(PermissionModes.Default, vm.Composer.SelectedPermissionId);
+
+            await vm.SendQueuedPromptNowAsync(vm.QueuedPrompts[0]);
+            Assert.True(await vm.DeliverCollabPromptAsync(
+                new CollabDeliveryRequest("internal wakeup after failed restore", ThreadId: "t-wake-blocked", ExpectReply: false, IsInternalWakeup: true)));
+            for (var i = 0; i < 10; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(1, wire.Calls.Count(c => c.Method == "session/prompt"));
+            Assert.Single(vm.QueuedPrompts);
+            Assert.Equal(1, vm.PendingInternalCollabCount);
         }
         finally
         {
@@ -2031,6 +2044,10 @@ public sealed class AgentGuiAcpWireTests
                 () => vm.State == AgentGuiState.Waiting && vm.Timeline.OfType<QuestionCardItem>().Any(q => !q.IsResolved),
                 "Startup elicitation card did not appear.");
 
+            Assert.True(await vm.DeliverCollabPromptAsync(
+                new CollabDeliveryRequest("queued while startup card open", ThreadId: "t-wait-open-1", ExpectReply: false)));
+            Assert.Single(vm.QueuedPrompts);
+
             gate.TrySetResult();
             for (var i = 0; i < 15; i++)
             {
@@ -2040,10 +2057,13 @@ public sealed class AgentGuiAcpWireTests
 
             Assert.Equal(AgentGuiState.Waiting, vm.State);
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            Assert.DoesNotContain(wire.Calls, c => c.Method == "session/prompt");
 
             var card = Assert.Single(vm.Timeline.OfType<QuestionCardItem>());
             card.CancelCommand.Execute(null);
-            await WaitUntilAsync(() => card.IsResolved && vm.State == AgentGuiState.Ready, "Session did not transition cleanly to Ready after dismissing startup card.");
+            await WaitUntilAsync(
+                () => card.IsResolved && vm.State == AgentGuiState.Ready && wire.Calls.Any(c => c.Method == "session/prompt"),
+                "Session did not transition cleanly to Ready and resume queued work after dismissing startup card.");
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
         }
         finally
