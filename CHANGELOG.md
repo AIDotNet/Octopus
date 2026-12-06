@@ -2,6 +2,49 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3027 — 2026-12-06
+
+### 新功能与改进
+
+- **统一引擎胶囊**：Agent 切换器与模型 / 推理强度选择合并为输入区三段式胶囊（Agent 标志 ｜ 模型与推理 ｜ 一键循环 Effort），两个弹层互斥开合，切换中与待交接状态以加载指示和角标清晰呈现。
+- **Arc 组件库升级至 1.3.3-preview.11**：桌面与移动端全面改用官方裁剪安全的选择性注册（`UseArcBlocksApp` / `UseArcSpecial` / `UseArcSpecialAi` / `UseArcControls`），移除全部 `UnsafeAccessor` 私有反射 workaround，并新增 `TKCode.Arc.RichTextEditor` 用于 Markdown 文档编辑。
+- **远程会话权限**：远程启动智能体会话现在正确携带用户选择的权限模式。
+
+### 修复
+
+- **启动权限竞争**：会话启动期间 Agent 上报的默认 mode / config_option（如 Devin 的 accept-edits）不再覆盖用户配置的权限模式，初始权限应用通过 FIFO 屏障按序释放。
+- **Codex 提示建议**：支持 Codex 行内提示建议（Tab 接受）与 ACP v2 提示建议协商，终端输出不再误入工具活动通知（#247）。
+
+## 1.0.3026 — 2026-12-06
+
+### 新功能与改进
+
+- **Octopus.Cli 无头工具**：新增 headless host / client 命令行工具并纳入发布产物，支持桌面守护进程接管、trust-account 配置与密钥校验。
+- **移动端打磨**：界面样式与人机工学优化、应用内语言切换、iOS / Android 加固，修复导航、worktree 安全、云端唤醒与深链等一系列 P0 问题，Composer、流式 Markdown 与语音输入全面加固。
+
+### 修复
+
+- **鸿蒙（OHOS）**：接入真实 MobileRemote、深链、下载与诊断；修复 OHOS 返回手势与异步长按测试。
+- **发布流水线**：仅文件类平台可在没有 update.json 条目时发布。
+
+## 1.0.3025 — 2026-12-06
+
+### 新功能与改进
+
+- **HarmonyOS 支持**：新增 Octopus.Mobile.Ohos 鸿蒙端，端到端 HAP 构建流水线（musl libcrypto / libghostty-vt 打包、华为证书签名、syscall 拦截模拟 ENOSYS），并纳入发布流水线。
+- **Linux arm64**：补齐 linux-arm64 发布打包。
+
+## 1.0.3024 — 2026-12-05
+
+### 新功能与改进
+
+- **MiniMax Code 智能体**：新增 MiniMax Code agent，含 ACP 方言与服务商支持；服务商设置暴露显式模型厂商。
+- **协作裁判可靠性**：独立裁判需持久化证据方可确认；插件视图在 provider 消失时可恢复，启动时正确还原插件标签页。
+
+### 修复
+
+- **移动端登出**：丢弃登出后迟到的设备刷新，避免陈旧设备数据回流。
+
 ## 1.0.3023 — 2026-12-05
 
 ### 新功能与改进

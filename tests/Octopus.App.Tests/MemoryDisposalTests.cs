@@ -385,9 +385,12 @@ public class MemoryDisposalTests
         var runtime = ArcRuntime.Current;
         Assert.NotNull(runtime);
         Assert.Contains("TKCode.Arc.Markdown", runtime!.Packages);
-        Assert.Contains("TKCode.Arc.Blocks", runtime.Packages);
+        Assert.Contains("TKCode.Arc.RichTextEditor", runtime.Packages);
+        Assert.Contains("TKCode.Arc.Blocks.App", runtime.Packages);
         Assert.Contains("TKCode.Arc.Special", runtime.Packages);
+        Assert.Contains("TKCode.Arc.Special.Ai", runtime.Packages);
 
+        Assert.True(runtime.Themes.Defines(typeof(RichTextEditor)));
         Assert.True(runtime.Themes.Defines(typeof(SettingsGroup)));
         Assert.True(runtime.Themes.Defines(typeof(SettingsRow)));
         Assert.True(runtime.Themes.Defines(typeof(TKCode.Arc.Sidebar)));
@@ -396,6 +399,7 @@ public class MemoryDisposalTests
 
         Assert.False(runtime.Themes.Defines(typeof(CommandPalette)));
         Assert.False(runtime.Themes.Defines(typeof(EmojiPicker)));
+        Assert.False(runtime.Themes.Defines(typeof(ToolCall)));
 
         Assert.True(CodeSyntax.Supports("cs"));
         Assert.NotNull(CodeSyntax.CreateSession("cs"));

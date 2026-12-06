@@ -178,6 +178,123 @@ public sealed class AgentGuiAcpWireTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Devin_v1_configured_full_access_is_not_clobbered_by_startup_accept_edits_notifications()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-wire-perm-").FullName;
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "medium",
+            initialMode: "accept-edits",
+            emitStartupModeUpdatesBeforeNewResponse: true);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var settings = AppHost.Get<ISettingsStore>();
+        var hadProfile = settings.Current.Agents.Profiles.TryGetValue("devin", out var previousProfile);
+        var previousProfilePerm = previousProfile?.Permission;
+        settings.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue("devin", out var p))
+            {
+                p = new AgentProfile();
+                s.Agents.Profiles["devin"] = p;
+            }
+            p.Permission = PermissionModes.Full;
+        });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-wire-perm");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            Prompt = "check permission mode",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => wire.Calls.Any(c => c.Method == "session/prompt") && vm.State == AgentGuiState.Ready,
+                "Devin session did not complete initial prompt with startup mode updates");
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            var modeWrites = wire.Calls.Where(c => c.Method == "session/set_config_option" && c.ConfigId == "mode").ToArray();
+            var modeWrite = Assert.Single(modeWrites);
+            Assert.Equal("bypass", modeWrite.Value);
+
+            // After startup completes, an agent-initiated mode update (e.g. /plan) must still update the UI selector.
+            await wire.SendModeUpdateAsync("plan");
+            await WaitUntilAsync(
+                () => vm.Composer.SelectedPermissionId == PermissionModes.Plan,
+                "post-startup mode update to plan was not reflected in Composer.SelectedPermissionId");
+        }
+        finally
+        {
+            settings.Update(s =>
+            {
+                if (hadProfile && s.Agents.Profiles.TryGetValue("devin", out var p)) p.Permission = previousProfilePerm;
+                else if (!hadProfile) s.Agents.Profiles.Remove("devin");
+            });
+            factory.CreateOverride = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Devin_v1_explicit_launch_full_access_is_not_clobbered_by_startup_accept_edits_notifications()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-wire-remote-perm-").FullName;
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "medium",
+            initialMode: "accept-edits",
+            emitStartupModeUpdatesBeforeNewResponse: true);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-wire-remote-perm");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Permission = PermissionModes.Full,
+            Surface = AgentSurface.Gui,
+            Prompt = "check delegated permission mode",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => wire.Calls.Any(c => c.Method == "session/prompt") && vm.State == AgentGuiState.Ready,
+                "Devin delegated session did not complete initial prompt");
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            var modeWrites = wire.Calls.Where(c => c.Method == "session/set_config_option" && c.ConfigId == "mode").ToArray();
+            var modeWrite = Assert.Single(modeWrites);
+            Assert.Equal("bypass", modeWrite.Value);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
     /// <summary>An <see cref="IAcpSession"/> backed by the production runtime/parser, with the agent replaced by the wire server.</summary>
     private sealed class DevinV1WireSession : IAcpSession
     {
@@ -276,7 +393,7 @@ public sealed class AgentGuiAcpWireTests
                 bool deferEffortConfig = false,
                 bool suppressConfigOptionUpdateEvents = false,
                 string initialMode = "ask",
-                bool includeAllDevinModes = false,
+                bool includeAllDevinModes = true,
                 bool emitStartupModeUpdatesBeforeNewResponse = false,
                 TaskCompletionSource? modeWriteGate = null,
                 bool rejectModeWrite = false,
@@ -426,6 +543,8 @@ public sealed class AgentGuiAcpWireTests
                     new JsonObject { ["value"] = "normal", ["name"] = "Normal" })));
                 return config;
             }
+
+            public Task SendModeUpdateAsync(string modeId) => EmitServerModeUpdateAsync(modeId);
 
             private JsonObject ModesState()
             {

@@ -422,6 +422,17 @@
             <Style Selector="^:pointerover /template/ Border#PART_SplitBg">
                 <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
             </Style>
+            <Style Selector="^.open /template/ Border#PART_SplitBg">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            </Style>
+            <Style Selector="^.active /template/ Border#PART_SplitBg">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            </Style>
+            <Style Selector="^.agentLogo">
+                <Setter Property="MinWidth" Value="{DynamicResource OctopusAgentGuiComposerCapsuleInnerHeight}" />
+                <Setter Property="Padding" Value="5,0" />
+                <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
             <Style Selector="^:pressed">
                 <Setter Property="RenderTransform" Value="scale(0.96)" />
             </Style>

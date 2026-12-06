@@ -66,6 +66,37 @@ public sealed class MobileThemeCornersTests
         }
     }
 
+    [AvaloniaFact]
+    public void MobileSetup_registers_only_selected_Arc_and_Special_controls_for_trimming()
+    {
+        var runtime = ArcRuntime.Current;
+        Assert.NotNull(runtime);
+
+        // Selected TKCode.Arc controls
+        Assert.True(runtime!.Themes.Defines(typeof(Alert)));
+        Assert.True(runtime.Themes.Defines(typeof(Badge)));
+        Assert.True(runtime.Themes.Defines(typeof(EmptyState)));
+        Assert.True(runtime.Themes.Defines(typeof(CopyButton)));
+        Assert.True(runtime.Themes.Defines(typeof(Skeleton)));
+        Assert.True(runtime.Themes.Defines(typeof(ElasticSlider)));
+        Assert.True(runtime.Themes.Defines(typeof(UsageMeter)));
+
+        // Selected TKCode.Arc.Special controls (GlassPane tokens pulled in automatically as transitive dependency)
+        Assert.True(runtime.Themes.Defines(typeof(GlassCard)));
+        Assert.True(runtime.Themes.Defines(typeof(GlassTabBar)));
+        Assert.True(runtime.Themes.Defines(typeof(LiquidTabBar)));
+        Assert.True(runtime.Themes.Defines(typeof(GlassSegmented)));
+
+        // Markdown registered selectively without pulling all desktop Arc controls
+        Assert.True(runtime.Themes.Defines(typeof(Markdown)));
+
+        // Unused desktop / special controls must stay unregistered so R8 / NativeAOT can trim them
+        Assert.False(runtime.Themes.Defines(typeof(TKCode.Arc.Calendar)));
+        Assert.False(runtime.Themes.Defines(typeof(TKCode.Arc.TreeView)));
+        Assert.False(runtime.Themes.Defines(typeof(EmojiPicker)));
+        Assert.False(runtime.Themes.Defines(typeof(BranchGraph)));
+    }
+
     private static void AssertHalvedCorners(Control host)
     {
         // ArcDesign radii (defaults: Control=18, Panel=26, Surface=34, Step16=16, Pill=9999).

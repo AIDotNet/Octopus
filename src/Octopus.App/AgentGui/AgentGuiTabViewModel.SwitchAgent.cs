@@ -29,7 +29,7 @@ public sealed partial class AgentGuiTabViewModel
     private List<AgentSwitchChoiceViewModel> _allSwitchableAgents = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowAgentSearch), nameof(ShowNoSwitchableAgents))]
+    [NotifyPropertyChangedFor(nameof(ShowAgentSearch), nameof(ShowNoSwitchableAgents), nameof(IsEngineCapsuleOpen))]
     public partial bool IsAgentPickerOpen { get; set; }
 
     [ObservableProperty]
@@ -77,11 +77,30 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>False while a turn is actively running or a switch is already in flight (Active-Run Guard).</summary>
     public bool CanSelectSwitchTarget => !IsTurnActive && !IsSwitchingAgent;
 
+    /// <summary>True when either Agent switcher or Model selector should render inside the unified engine capsule.</summary>
+    public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
+
+    /// <summary>True when both the Agent logo segment and Model segment are visible inside the unified engine capsule.</summary>
+    public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
+
+    /// <summary>True when the Agent segment is the sole segment in the capsule, so it shows the agent name instead of logo-only.</summary>
+    public bool ShowAgentNameInCapsule => CanSwitchAgent && !Composer.ShowModelSelector;
+
+    /// <summary>True when either popover anchored inside the unified engine capsule is currently open.</summary>
+    public bool IsEngineCapsuleOpen => IsAgentPickerOpen || Composer.IsModelPickerOpen;
+
     public bool ShowAgentSearch => _allSwitchableAgents.Count > 5;
     public bool ShowNoSwitchableAgents => FilteredSwitchableAgents.Count == 0;
-    public string AgentSwitcherTooltip => AppLangResources.Format(
-        AppLangResourceKind.AgentGuiSwitchAgentTip,
-        OperatingSystem.IsMacOS() ? "⌘⇧A" : "Ctrl+Shift+A");
+    public string AgentSwitcherTooltip
+    {
+        get
+        {
+            var tip = AppLangResources.Format(
+                AppLangResourceKind.AgentGuiSwitchAgentTip,
+                OperatingSystem.IsMacOS() ? "⌘⇧A" : "Ctrl+Shift+A");
+            return string.IsNullOrWhiteSpace(AgentName) ? tip : $"{AgentName} · {tip}";
+        }
+    }
 
     public string SwitchContextHint => SwitchCarryContext
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiSwitchCarryContextHint)
@@ -97,8 +116,31 @@ public sealed partial class AgentGuiTabViewModel
     {
         if (value)
         {
+            if (Composer.IsModelPickerOpen)
+            {
+                Composer.IsModelPickerOpen = false;
+            }
             AgentSearchQuery = "";
             RefreshSwitchableAgents();
+        }
+    }
+
+    private void OnComposerCapabilitiesPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        switch (e.PropertyName)
+        {
+            case nameof(AgentComposerCapabilities.ShowModelSelector):
+                OnPropertyChanged(nameof(ShowEngineCapsule));
+                OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
+                OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                break;
+            case nameof(AgentComposerCapabilities.IsModelPickerOpen):
+                if (Composer.IsModelPickerOpen && IsAgentPickerOpen)
+                {
+                    IsAgentPickerOpen = false;
+                }
+                OnPropertyChanged(nameof(IsEngineCapsuleOpen));
+                break;
         }
     }
 

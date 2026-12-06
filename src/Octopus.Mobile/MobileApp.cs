@@ -270,56 +270,10 @@ public class MobileApp : Application
 /// <summary>How every head (a phone, the desktop preview, a test host) sets up Avalonia and Arc for the phone app.</summary>
 public static class MobileSetup
 {
-    // Selective registration of mobile-friendly TKCode.Arc controls (Alert, Badge, EmptyState, CopyButton) via .NET 10
-    // UnsafeAccessorType keeps R8 / iOS NativeAOT trimming able to drop the other ~174 unused Arc controls.
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "AlertTheme")]
-    private static extern ArcThemeAsset CreateAlertThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "BadgeTheme")]
-    private static extern ArcThemeAsset CreateBadgeThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "EmptyStateTheme")]
-    private static extern ArcThemeAsset CreateEmptyStateThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CopyButtonTheme")]
-    private static extern ArcThemeAsset CreateCopyButtonThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "SkeletonTheme")]
-    private static extern ArcThemeAsset CreateSkeletonThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ElasticSliderTheme")]
-    private static extern ArcThemeAsset CreateElasticSliderThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "UsageMeterTheme")]
-    private static extern ArcThemeAsset CreateUsageMeterThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArc.ArcGeneratedThemeAssets, TKCode.Arc")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassPaneTheme")]
-    private static extern ArcThemeAsset CreateGlassPaneThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassTabBarTheme")]
-    private static extern ArcThemeAsset CreateGlassTabBarThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "LiquidTabBarTheme")]
-    private static extern ArcThemeAsset CreateLiquidTabBarThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassCardTheme")]
-    private static extern ArcThemeAsset CreateGlassCardThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GlassSegmentedTheme")]
-    private static extern ArcThemeAsset CreateGlassSegmentedThemeAsset(
-        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcSpecial.ArcGeneratedThemeAssets, TKCode.Arc.Special")] object? target);
-
+    // TKCode.Arc.Markdown's UseArcMarkdown() still depends on parameterless UseArcControls(), which would root
+    // all desktop Arc controls. Registering only MarkdownTheme via UnsafeAccessorType keeps R8 / iOS NativeAOT
+    // trimming able to drop unused desktop controls while TKCode.Arc and TKCode.Arc.Special use their official
+    // trim-safe selective builders below.
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "MarkdownTheme")]
     private static extern ArcThemeAsset CreateMarkdownThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcMarkdown.ArcGeneratedThemeAssets, TKCode.Arc.Markdown")] object? target);
@@ -331,41 +285,23 @@ public static class MobileSetup
                .UseArc(arc => arc
                    .UseLanguages(InitialLanguage, [LanguageTags.ZhCN, LanguageTags.EnUS])
                    .UseArcMobile()
+                   .UseArcControls(static controls => controls
+                       .UseAlert()
+                       .UseBadge()
+                       .UseEmptyState()
+                       .UseCopyButton()
+                       .UseSkeleton()
+                       .UseElasticSlider()
+                       .UseUsageMeter())
+                   .UseArcSpecial(static special => special
+                       .UseGlassCard()
+                       .UseGlassTabBar()
+                       .UseLiquidTabBar()
+                       .UseGlassSegmented())
                    .UseArcCorners()
-                   .UsePackage("TKCode.Arc.Mobile.SharedControls", static p => p
-                       .AddTokens([
-                           AlertTokens.Descriptor,
-                           BadgeTokens.Descriptor,
-                           EmptyStateTokens.Descriptor,
-                           CopyButtonTokens.Descriptor,
-                           ButtonTokens.Descriptor,
-                           SkeletonTokens.Descriptor,
-                           ElasticSliderTokens.Descriptor,
-                           UsageMeterTokens.Descriptor,
-                           GlassPaneTokens.Descriptor,
-                           GlassTabBarTokens.Descriptor,
-                           GlassTabTokens.Descriptor,
-                           LiquidTabBarTokens.Descriptor,
-                           GlassCardTokens.Descriptor,
-                           GlassSegmentedTokens.Descriptor,
-                           GlassSegmentTokens.Descriptor,
-                           MarkdownTokens.Descriptor,
-                       ])
-                       .AddThemes([
-                           CreateAlertThemeAsset(null),
-                           CreateBadgeThemeAsset(null),
-                           CreateEmptyStateThemeAsset(null),
-                           CreateCopyButtonThemeAsset(null),
-                           CreateSkeletonThemeAsset(null),
-                           CreateElasticSliderThemeAsset(null),
-                           CreateUsageMeterThemeAsset(null),
-                           CreateGlassPaneThemeAsset(null),
-                           CreateGlassTabBarThemeAsset(null),
-                           CreateLiquidTabBarThemeAsset(null),
-                           CreateGlassCardThemeAsset(null),
-                           CreateGlassSegmentedThemeAsset(null),
-                           CreateMarkdownThemeAsset(null),
-                       ]))
+                   .UsePackage("TKCode.Arc.Mobile.Markdown", static p => p
+                       .AddTokens([MarkdownTokens.Descriptor])
+                       .AddThemes([CreateMarkdownThemeAsset(null)]))
                    // The app's own package: its text (Localization/).
                    .UsePackage("Octopus.Mobile", static p => TKCode.Arc.Generated.OctopusMobile.ArcGeneratedAssets.AddTo(p))
                    .WithTheme(MobilePreferences.Current.ApplyStartupTheme));

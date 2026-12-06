@@ -1,7 +1,10 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
@@ -54,6 +57,115 @@ public sealed class TimelineFullOutputTests
         Assert.Null(tool.FullOutputPath);
         Assert.Null(tool.FullDiffPath);
         Assert.False(Directory.Exists(spillDir));
+    }
+
+    [Fact]
+    public void V2_git_patch_keeps_file_identity_inline_changes_and_copy_text()
+    {
+        const string patch = "diff --git a/Program.cs b/Program.cs\n--- a/Program.cs\n+++ b/Program.cs\n@@ -8 +8 @@\n-old\n+new\n";
+        using var tool = new ToolCallItemViewModel("v2-edit");
+        tool.Apply(new AcpToolCallUpdate
+        {
+            ToolCallId = "v2-edit",
+            Kind = "edit",
+            Status = "completed",
+            Diffs = [new AcpToolDiff { Path = "Program.cs", Operation = "modify", GitPatch = patch }],
+        });
+
+        Assert.Equal("Program.cs", tool.PrimaryPath);
+        Assert.Equal(1, tool.AddedLines);
+        Assert.Equal(1, tool.RemovedLines);
+        tool.IsExpanded = true;
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "+" && line.Text == "new");
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "-" && line.Text == "old");
+        Assert.Equal(patch, tool.ReadFullDiff());
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_preserves_text_hunks_binary_sections_and_full_patch()
+    {
+        const string textSection = """
+            diff --git a/src/text.txt b/src/text.txt
+            --- a/src/text.txt
+            +++ b/src/text.txt
+            @@ -1 +1 @@
+            -old
+            +new
+
+            """;
+        const string binarySection = """
+            diff --git a/assets/logo.png b/assets/logo.png
+            index 1111111..2222222 100644
+            Binary files a/assets/logo.png and b/assets/logo.png differ
+
+            """;
+        var patch = textSection + binarySection;
+        var updateJson = new JsonObject
+        {
+            ["toolCallId"] = "edit-multi",
+            ["kind"] = "edit",
+            ["content"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "diff",
+                    ["changes"] = JsonNode.Parse("""
+                        [
+                          { "operation": "modify", "path": "src/text.txt" },
+                          { "operation": "modify", "path": "assets/logo.png" }
+                        ]
+                        """),
+                    ["patch"] = new JsonObject
+                    {
+                        ["format"] = "git_patch",
+                        ["text"] = patch,
+                    },
+                },
+            },
+        };
+        using var doc = JsonDocument.Parse(updateJson.ToJsonString());
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect());
+
+        Assert.Equal(2, update.Diffs.Count);
+        Assert.Equal(textSection, update.Diffs[0].GitPatch);
+        Assert.Equal(binarySection, update.Diffs[1].GitPatch);
+
+        using var tool = new ToolCallItemViewModel("edit-multi");
+        tool.Apply(update);
+        Assert.Equal(1, tool.AddedLines);
+        Assert.Equal(1, tool.RemovedLines);
+        tool.IsExpanded = true;
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "+" && line.Text == "new");
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "-" && line.Text == "old");
+        Assert.Equal(patch, tool.ReadFullDiff());
+    }
+
+    [Fact]
+    public void V2_terminal_chunks_spill_exactly_and_snapshots_replace_prior_output()
+    {
+        using var tool = new ToolCallItemViewModel("v2-terminal");
+        var firstSnapshot = new string('a', ToolCallItemViewModel.MaxOutputChars + 5);
+        var nextSnapshot = new string('b', ToolCallItemViewModel.MaxOutputChars + 10);
+        var chunks = Enumerable.Range(0, 100).Select(i => $"{i:D3}-" + new string('z', 3000)).ToArray();
+
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = firstSnapshot });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = "old chunk" });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = nextSnapshot });
+        foreach (var chunk in chunks)
+        {
+            tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = chunk });
+        }
+
+        Assert.True(tool.IsOutputTruncated);
+        Assert.True(tool.Stdout!.Length <= ToolCallItemViewModel.MaxOutputChars);
+        Assert.StartsWith("bbbb", tool.Stdout);
+        Assert.EndsWith(chunks[^1], tool.Stdout);
+        Assert.Equal(nextSnapshot + string.Concat(chunks), tool.ReadFullOutput());
+
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", Stdout = "reset " });
+        tool.Apply(new AcpToolCallUpdate { ToolCallId = "v2-terminal", StdoutDelta = "🤝\nok" });
+        Assert.False(tool.IsOutputTruncated);
+        Assert.Equal("reset 🤝\nok", tool.ReadFullOutput());
     }
 
     [Fact]

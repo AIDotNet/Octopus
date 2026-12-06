@@ -13,9 +13,9 @@ using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
-using Octopus.App.Common.Mentions;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Launcher;
 using Octopus.App.Services;
@@ -57,6 +57,7 @@ public sealed class FakeAcpSession : IAcpSession
 
     public Func<FakeAcpSession, string, IReadOnlyList<AcpPromptAttachment>?, CancellationToken, Task<AcpPromptResult>>? PromptHandler { get; set; }
     public Func<FakeAcpSession, Task>? CancelHandler { get; set; }
+    public Func<FakeAcpSession, string, CancellationToken, Task>? SetModeHandler { get; set; }
     public Func<FakeAcpSession, string, CancellationToken, Task>? SetModelHandler { get; set; }
     public Func<FakeAcpSession, string, string, CancellationToken, Task>? SetConfigOptionHandler { get; set; }
     public Func<FakeAcpSession, string?, string?, CancellationToken, Task<AcpSessionListResult>>? ListSessionsHandler { get; set; }
@@ -180,11 +181,14 @@ public sealed class FakeAcpSession : IAcpSession
         return CancelHandler is not null ? CancelHandler(this) : Task.CompletedTask;
     }
 
-    public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default)
+    public async Task SetModeAsync(string modeId, CancellationToken cancellationToken = default)
     {
         SetModes.Add(modeId);
+        if (SetModeHandler is not null)
+        {
+            await SetModeHandler(this, modeId, cancellationToken).ConfigureAwait(false);
+        }
         Modes?.CurrentModeId = modeId;
-        return Task.CompletedTask;
     }
 
     public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default)
