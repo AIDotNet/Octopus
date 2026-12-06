@@ -1870,12 +1870,12 @@ public sealed class AgentGuiAcpWireTests
         Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
-        var turnFinished = new TaskCompletionSource<(bool Succeeded, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
-        vm.TurnFinished += (_, opId, _, succeeded, error) =>
+        var turnFinished = new TaskCompletionSource<(bool Cancelled, string? Error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.TurnFinished += (_, opId, _, cancelled, error) =>
         {
             if (opId == "op-bot-override-1")
             {
-                turnFinished.TrySetResult((succeeded, error));
+                turnFinished.TrySetResult((cancelled, error));
             }
         };
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1893,9 +1893,9 @@ public sealed class AgentGuiAcpWireTests
             Assert.True(delivered);
 
             await WaitUntilAsync(() => turnFinished.Task.IsCompleted, "Bot override turn did not finish.");
-            var (succeeded, error) = await turnFinished.Task;
+            var (cancelled, error) = await turnFinished.Task;
 
-            Assert.False(succeeded);
+            Assert.False(cancelled);
             Assert.False(string.IsNullOrWhiteSpace(error));
             Assert.DoesNotContain(wire.Calls, c => c.Method == "session/prompt");
             var askWrites = wire.Calls.Where(c => c.Method == "session/set_config_option" && c.ConfigId == "mode" && c.Value == "ask").ToList();

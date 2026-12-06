@@ -3211,6 +3211,8 @@ public class AcpRuntimeAndPermissionTests
         using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
         using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
 
+        var modeRequestObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseModeResponse = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
         var serverTask = Task.Run(async () =>
         {
@@ -3272,11 +3274,12 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
-            using var req1 = await ReadJsonAsync();
-            using var req2 = await ReadJsonAsync();
-            var reqs = new[] { req1, req2 };
-            var modeReq = reqs.Single(r => r.RootElement.GetProperty("params").GetProperty("configId").GetString() == "mode");
-            var effortReq = reqs.Single(r => r.RootElement.GetProperty("params").GetProperty("configId").GetString() == "thought_level");
+            using var modeReq = await ReadJsonAsync();
+            Assert.Equal("mode", modeReq.RootElement.GetProperty("params").GetProperty("configId").GetString());
+            modeRequestObserved.TrySetResult();
+
+            using var effortReq = await ReadJsonAsync();
+            Assert.Equal("thought_level", effortReq.RootElement.GetProperty("params").GetProperty("configId").GetString());
 
             // Respond to thought_level FIRST with an authoritative configOptions payload (where mode is still accept-edits).
             await SendAsync(new JsonObject
@@ -3317,6 +3320,8 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
+            await releaseModeResponse.Task.ConfigureAwait(false);
+
             // Then respond to mode with an empty ack {}. Mode must still synthesize "bypass"!
             await SendAsync(new JsonObject
             {
@@ -3327,9 +3332,11 @@ public class AcpRuntimeAndPermissionTests
         });
 
         await runtime.StartSessionAsync("/tmp/workspace");
-        await Task.WhenAll(
-            runtime.SetConfigOptionAsync("mode", "bypass"),
-            runtime.SetConfigOptionAsync("thought_level", "xhigh"));
+        var modeTask = runtime.SetConfigOptionAsync("mode", "bypass");
+        await modeRequestObserved.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await runtime.SetConfigOptionAsync("thought_level", "xhigh");
+        releaseModeResponse.TrySetResult();
+        await modeTask;
         await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
 
         Assert.Equal("bypass", Assert.Single(runtime.ConfigOptions, c => c.Id == "mode").CurrentValue);
