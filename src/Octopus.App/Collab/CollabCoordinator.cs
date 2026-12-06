@@ -681,6 +681,31 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }, CancellationToken.None);
     }
 
+    /// <summary>
+    /// A replay that just restored one member of a sealed batch may be the last thing its owner was waiting for: the
+    /// recovery pass that ran at reconnect skipped the batch because that report was unconfirmed. A multi-member batch
+    /// whose other members still depend on restart recovery gets a fresh pass, so the connected owner receives the
+    /// single aggregate wake. A single-member batch keeps the documented manual <c>batch_seal</c> recovery path.
+    /// </summary>
+    private void ScheduleRecoveryForReplayedBatchMember(CollabBatchRecord batch, string replayedTaskId)
+    {
+        if (_disposed || _lifecycleToken.IsCancellationRequested) return;
+        string callerItemId;
+        lock (_ledger.Gate)
+        {
+            if (batch.State != CollabBatchState.Sealed || batch.Paused || batch.Triggered) return;
+            if (!_ledger.EvaluateBatch(batch).ShouldTrigger) return;
+            if (batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId))) return;
+            var otherMemberStillInterrupted = batch.Members.Any(m =>
+                !string.Equals(m.TaskId, replayedTaskId, StringComparison.Ordinal)
+                && _ledger.Tasks.TryGetValue(m.TaskId, out var task)
+                && _ledger.WasInterruptedByRestart(task));
+            if (!otherMemberStillInterrupted) return;
+            callerItemId = batch.CallerItemId;
+        }
+        if (_sessions.Find(callerItemId) is { } owner) ScheduleRestartRecoveryWake(owner);
+    }
+
     private async Task DispatchRestartRecoveryWakesAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
         if (_disposed || ct.IsCancellationRequested) return;
@@ -688,11 +713,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         if (!IsCurrentBridge(bridge)) return;
 
         ClearRestartRecoveryDeferred(bridge.ItemId);
-        var needsRetry = false;
-        // Isolation: one failed batch or task must never stop the remaining recovery work.
+        // Isolation: one failed batch or task must never stop the remaining recovery work. A failed save is deferred
+        // and handed off by NoteRecoverySaveFailure, which owns the deferred set and the replacement wake.
         try
         {
-            needsRetry |= await SettleRestartInterruptedBatchesAsync(bridge, ct).ConfigureAwait(false);
+            await SettleRestartInterruptedBatchesAsync(bridge, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -705,7 +730,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         if (_disposed || ct.IsCancellationRequested) return;
         try
         {
-            needsRetry |= await WakeRestartInterruptedTasksAsync(bridge, ct).ConfigureAwait(false);
+            await WakeRestartInterruptedTasksAsync(bridge, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -714,8 +739,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         catch (Exception e) when (e is not OperationCanceledException)
         {
         }
-
-        if (needsRetry) MarkRestartRecoveryDeferred(bridge.ItemId);
     }
 
     /// <summary>True while this exact registered instance, rather than a replacement or a closed tab, owns the item.</summary>
@@ -811,9 +834,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     /// Sealed batches that are ready to settle were left behind by the restart: either their interrupted members were
     /// recovered by a report replay, or the settlement that was due was never saved. They are settled now that their
     /// owner is reachable. A batch with an unconfirmed report is left for that report's retry.
-    /// Returns true when a save failure deferred the settlement until storage recovers.
     /// </summary>
-    private async Task<bool> SettleRestartInterruptedBatchesAsync(ICollabSessionBridge bridge, CancellationToken ct)
+    private async Task SettleRestartInterruptedBatchesAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
         List<CollabBatchRecord> ready = [];
         lock (_ledger.Gate)
@@ -830,14 +852,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
         }
 
-        var needsRetry = false;
         foreach (var batch in ready)
         {
-            if (_disposed || ct.IsCancellationRequested) return needsRetry;
+            if (_disposed || ct.IsCancellationRequested) return;
             if (!IsCurrentBridge(bridge))
             {
                 HandOffRestartRecovery(bridge);
-                return needsRetry;
+                return;
             }
             var persistVersionBefore = _ledger.PersistSuccessVersion;
             try
@@ -849,14 +870,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     bridge).ConfigureAwait(false);
                 if (settlement.SaveFailed)
                 {
-                    needsRetry = true;
                     NoteRecoverySaveFailure(bridge, persistVersionBefore);
                 }
                 else if (!settlement.Triggered && !IsCurrentBridge(bridge))
                 {
                     // Nothing was delivered; the replacement must attempt this batch itself.
                     HandOffRestartRecovery(bridge);
-                    return needsRetry;
+                    return;
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -869,22 +889,20 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (!IsCurrentBridge(bridge))
                 {
                     HandOffRestartRecovery(bridge);
-                    return needsRetry;
+                    return;
                 }
             }
         }
-        return needsRetry;
     }
 
     /// <summary>
     /// Standalone tasks interrupted by the restart get one deferred interruption wake when their owner reconnects.
     /// Each event is claimed, persisted, delivered and finalized on its own, so a crash or rejection never leaves a
     /// later, never-attempted event looking ambiguous.
-    /// Returns true when a save failure deferred the claim until storage recovers.
     /// </summary>
-    private async Task<bool> WakeRestartInterruptedTasksAsync(ICollabSessionBridge bridge, CancellationToken ct)
+    private async Task WakeRestartInterruptedTasksAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
-        if (!_policy.WakeCallerOnReply) return false;
+        if (!_policy.WakeCallerOnReply) return;
 
         List<(CollabInboxEvent Event, CollabTaskRecord Task, CollabThreadRecord? Thread)> candidates = [];
         lock (_ledger.Gate)
@@ -908,14 +926,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
         }
 
-        var needsRetry = false;
         foreach (var (evt, task, thread) in candidates)
         {
-            if (_disposed || ct.IsCancellationRequested) return needsRetry;
+            if (_disposed || ct.IsCancellationRequested) return;
             if (!IsCurrentBridge(bridge))
             {
                 HandOffRestartRecovery(bridge);
-                return needsRetry;
+                return;
             }
             var persistVersionBefore = _ledger.PersistSuccessVersion;
             switch (ClaimRestartWakeEvent(evt.EventId))
@@ -923,7 +940,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 case RestartWakeClaim.NotEligible:
                     continue;
                 case RestartWakeClaim.StorageFailed:
-                    needsRetry = true;
                     NoteRecoverySaveFailure(bridge, persistVersionBefore);
                     continue;
             }
@@ -978,11 +994,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     // Nothing reached the bridge, so a retry cannot duplicate a prompt.
                     ReleaseRestartWakeClaim(evt.EventId);
-                    needsRetry = true;
                     if (!IsCurrentBridge(bridge))
                     {
                         HandOffRestartRecovery(bridge);
-                        return needsRetry;
+                        return;
                     }
                     continue;
                 }
@@ -991,7 +1006,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     // The replaced bridge rejected the prompt before acceptance; leave it for the replacement.
                     ReleaseRestartWakeClaim(evt.EventId);
                     HandOffRestartRecovery(bridge);
-                    return needsRetry;
+                    return;
                 }
                 finalState = delivered ? "delivered" : "failed";
             }
@@ -1000,22 +1015,21 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (!attempted)
                 {
                     ReleaseRestartWakeClaim(evt.EventId);
-                    return needsRetry;
+                    return;
                 }
                 // Coordinator shutdown after the attempt started: acceptance is uncertain and must never be resent.
                 SetDurableEventState(evt.EventId, "ambiguous");
-                return needsRetry;
+                return;
             }
             catch (Exception)
             {
                 if (!attempted)
                 {
                     ReleaseRestartWakeClaim(evt.EventId);
-                    needsRetry = true;
                     if (!IsCurrentBridge(bridge))
                     {
                         HandOffRestartRecovery(bridge);
-                        return needsRetry;
+                        return;
                     }
                     continue;
                 }
@@ -1024,13 +1038,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (!IsCurrentBridge(bridge))
                 {
                     HandOffRestartRecovery(bridge);
-                    return needsRetry;
+                    return;
                 }
                 continue;
             }
             SetDurableEventState(evt.EventId, finalState);
         }
-        return needsRetry;
+        return;
     }
 
     private enum RestartWakeClaim
@@ -7016,11 +7030,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
         // Retrying a seal evaluates only the members' terminal states. A member whose durable terminal report has not
         // reached its projection yet counts as still running here, so the seal waits for the recovered report instead
-        // of settling the batch with the restart cancellation as the member's result. A replay of that report passes
-        // its event id and settles normally.
+        // of settling the batch with the restart cancellation as the member's result. The reporting member's own
+        // receipt is excluded — it just projected — while any other member's unprojected final still blocks.
         bool UnconfirmedMemberReportLocked() =>
-            durableReportEventId is null && !force
-            && batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId));
+            !force
+            && batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId, excludeEventId: durableReportEventId));
 
         using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
         {
@@ -7914,6 +7928,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var callerActivelyAwaiting = false;
         var alreadyProjected = false;
         CollabBatchRecord? reportBatch = null;
+        string? replayRestoredTaskId = null;
         var suppressIndividualWake = false;
 
         lock (_ledger.Gate)
@@ -7954,7 +7969,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
             // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
             // persisted tail) must not append or settle again. The aged-out heuristic is only safe for an already
-            // projected report: a restart-interrupted task still needs this replay to restore its result and member.
+            // projected report: a restart-interrupted task still needs a terminal replay to restore its result and
+            // member. An aged-out progress replay must never re-append the old hop or rewrite the thread status.
             var projectedMessage = !string.IsNullOrWhiteSpace(messageId)
                 ? thread.Messages.FirstOrDefault(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
                 : null;
@@ -7965,6 +7981,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             var replayRestoresInterruptedTask = agedOutOfRetainedTail
                 && durableEventId is not null
                 && !dispatch
+                && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
+                    || status is CollabResults.Agreed or CollabResults.Blocked)
                 && threadTasks.Any(t => _ledger.WasInterruptedByRestart(t) && MatchesSettledTask(t));
             alreadyProjected = projectedMessage is not null || (agedOutOfRetainedTail && !replayRestoresInterruptedTask);
 
@@ -8486,6 +8504,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         var memberBatch = _ledger.FindBatchForTask(task.TaskId);
                         var ownedMember = memberBatch is not null
                             && string.Equals(memberBatch.CallerItemId, task.CallerItemId, StringComparison.Ordinal);
+                        if (ownedMember && _ledger.WasInterruptedByRestart(task)) replayRestoredTaskId = task.TaskId;
                         var batchFinal = ownedMember && !isImplicitFallback
                             && recordOutcome is not (CollabResults.NeedsInput or CollabResults.Continue);
                         if (ownedMember && !batchFinal)
@@ -8566,6 +8585,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (durableEventId is not null) _ledger.ReleaseDeliveryClaim(durableEventId);
         }
         FlushReadyDeferredTurns();
+
+        if (reportBatch is not null && replayRestoredTaskId is not null && durableEventId is not null && !dispatch)
+        {
+            ScheduleRecoveryForReplayedBatchMember(reportBatch, replayRestoredTaskId);
+        }
 
         if (!alreadyProjected && !string.IsNullOrWhiteSpace(settledDeliveryId))
         {

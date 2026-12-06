@@ -351,14 +351,16 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>
     /// True when a terminal report for this task is recorded but its projection or dispatch is still unconfirmed.
     /// Settling the task's batch or waking its owner now would race the retry that completes that report and lose its
-    /// summary. Progress receipts and already-projected terminal reports never block. Hold <see cref="Gate"/>.
+    /// summary. Progress receipts and already-projected terminal reports never block. <paramref name="excludeEventId"/>
+    /// skips the reporting member's own receipt, so a different member's unprojected final still blocks. Hold
+    /// <see cref="Gate"/>.
     /// </summary>
-    public bool HasUnconfirmedReportForTask(string taskId)
+    public bool HasUnconfirmedReportForTask(string taskId, string? excludeEventId = null)
     {
         if (!Tasks.TryGetValue(taskId, out var task)) return false;
         foreach (var e in Inbox)
         {
-            if (IsUnprojectedTerminalReportForTaskLocked(task, e)) return true;
+            if (IsUnprojectedTerminalReportForTaskLocked(task, e, excludeEventId)) return true;
         }
         return false;
     }
@@ -369,8 +371,16 @@ internal sealed class CollabLedger : IDisposable
     /// itself terminal proves projection: a progress receipt on the same delivery and unrelated later traffic never
     /// stand in for the interrupted turn's final. Hold <see cref="Gate"/>.
     /// </summary>
-    private bool IsUnprojectedTerminalReportForTaskLocked(CollabTaskRecord task, CollabInboxEvent report)
+    private bool IsUnprojectedTerminalReportForTaskLocked(
+        CollabTaskRecord task,
+        CollabInboxEvent report,
+        string? excludeEventId = null)
     {
+        if (!string.IsNullOrWhiteSpace(excludeEventId)
+            && string.Equals(report.EventId, excludeEventId, StringComparison.Ordinal))
+        {
+            return false;
+        }
         if (!string.Equals(report.Kind, "report", StringComparison.Ordinal)
             || !string.Equals(report.TaskId, task.TaskId, StringComparison.Ordinal)
             || report.State is not ("reserving" or "recorded" or "dispatching"))
@@ -379,6 +389,13 @@ internal sealed class CollabLedger : IDisposable
         }
         var payload = ParseEventPayload(report.Payload);
         if (payload is null || !IsTerminalReportPayload(payload)) return false;
+        // A report that could never project its task cannot stand in for the task's end: the restart interruption is
+        // still the authoritative record, and a batch must be free to settle without waiting for a replay that will
+        // never restore the member.
+        if (IsTrueProperty(payload, "task_projection_blocked") || IsTrueProperty(payload, "pure_conversation"))
+        {
+            return false;
+        }
         if (TryGetStringProperty(payload, "delivery", out var delivery) && delivery == "batched_pending_seal")
         {
             return false;
@@ -432,6 +449,11 @@ internal sealed class CollabLedger : IDisposable
         }
         return false;
     }
+
+    private static bool IsTrueProperty(JsonElement? node, string name) =>
+        node is { ValueKind: JsonValueKind.Object } element
+        && element.TryGetProperty(name, out var flag)
+        && flag.ValueKind == JsonValueKind.True;
 
     private static bool TryGetStringProperty(JsonElement? node, string name, out string? value)
     {
