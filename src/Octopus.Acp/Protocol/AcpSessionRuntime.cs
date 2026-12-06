@@ -95,8 +95,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private AcpInitializeResult? _initialized;
     private AcpSessionStartResult? _started;
     private readonly object _stateRevisionGate = new();
-    private long _modesRevision;
-    private long _configOptionsRevision;
+    private long _modesAuthoritativeRevision;
+    private long _configOptionsAuthoritativeRevision;
     private AcpSessionModeState? _modes;
     private List<AcpSessionConfigOption> _configOptions = [];
     private AcpSessionModelState? _models;
@@ -930,7 +930,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         long modesRevisionBefore;
         lock (_stateRevisionGate)
         {
-            modesRevisionBefore = _modesRevision;
+            modesRevisionBefore = _modesAuthoritativeRevision;
         }
         await _peer.RequestAsync(
             "session/set_mode",
@@ -940,16 +940,23 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         AcpSessionModeState? synthesized = null;
         lock (_stateRevisionGate)
         {
-            if (_modes is not null && _modesRevision == modesRevisionBefore)
+            if (_modes is not null && _modesAuthoritativeRevision == modesRevisionBefore)
             {
                 synthesized = WithCurrentModeId(_modes, modeId);
                 _modes = synthesized;
-                _modesRevision++;
             }
         }
         if (synthesized is not null)
         {
-            Emit(new AcpModesUpdatedEvent(synthesized));
+            bool shouldEmit;
+            lock (_stateRevisionGate)
+            {
+                shouldEmit = _modesAuthoritativeRevision == modesRevisionBefore;
+            }
+            if (shouldEmit)
+            {
+                Emit(new AcpModesUpdatedEvent(synthesized));
+            }
         }
     }
 
@@ -1000,7 +1007,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         long configRevisionBefore;
         lock (_stateRevisionGate)
         {
-            configRevisionBefore = _configOptionsRevision;
+            configRevisionBefore = _configOptionsAuthoritativeRevision;
         }
         var raw = await _peer.RequestAsync(
             "session/set_config_option",
@@ -1013,7 +1020,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_stateRevisionGate)
             {
                 _configOptions = parsed;
-                _configOptionsRevision++;
+                _configOptionsAuthoritativeRevision++;
             }
             Emit(new AcpConfigOptionsUpdatedEvent(parsed));
         }
@@ -1022,20 +1029,27 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             List<AcpSessionConfigOption>? synthesized = null;
             lock (_stateRevisionGate)
             {
-                if (_configOptionsRevision == configRevisionBefore)
+                if (_configOptionsAuthoritativeRevision == configRevisionBefore)
                 {
                     var candidate = WithConfigOptionValue(_configOptions, configId, mapped, out var updated);
                     if (updated)
                     {
                         _configOptions = candidate;
-                        _configOptionsRevision++;
                         synthesized = candidate;
                     }
                 }
             }
             if (synthesized is not null)
             {
-                Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
+                bool shouldEmit;
+                lock (_stateRevisionGate)
+                {
+                    shouldEmit = _configOptionsAuthoritativeRevision == configRevisionBefore;
+                }
+                if (shouldEmit)
+                {
+                    Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
+                }
             }
         }
     }
@@ -1054,7 +1068,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_stateRevisionGate)
             {
                 _configOptions = parsed;
-                _configOptionsRevision++;
+                _configOptionsAuthoritativeRevision++;
             }
             Emit(new AcpConfigOptionsUpdatedEvent(parsed));
         }
@@ -1109,7 +1123,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_stateRevisionGate)
             {
                 _modes = started.Modes;
-                _modesRevision++;
+                _modesAuthoritativeRevision++;
             }
             Emit(new AcpModesUpdatedEvent(started.Modes) { SessionId = started.SessionId });
         }
@@ -1118,7 +1132,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_stateRevisionGate)
             {
                 _configOptions = started.ConfigOptions;
-                _configOptionsRevision++;
+                _configOptionsAuthoritativeRevision++;
             }
             Emit(new AcpConfigOptionsUpdatedEvent(started.ConfigOptions) { SessionId = started.SessionId });
         }
@@ -1607,7 +1621,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     {
                         nextModes = WithCurrentModeId(_modes, modeId);
                         _modes = nextModes;
-                        _modesRevision++;
+                        _modesAuthoritativeRevision++;
                     }
                     Emit(new AcpModesUpdatedEvent(nextModes) { SessionId = sessionId });
                 }
@@ -1632,7 +1646,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     lock (_stateRevisionGate)
                     {
                         _configOptions = parsed;
-                        _configOptionsRevision++;
+                        _configOptionsAuthoritativeRevision++;
                     }
                     Emit(new AcpConfigOptionsUpdatedEvent(parsed) { SessionId = sessionId });
                 }

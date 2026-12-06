@@ -985,7 +985,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
             var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            if (modeOpt is { Options.Count: > 1 })
+            if (modeOpt is { Options.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modeOpt.Options.All(m => permValues.Contains(m.Value));
@@ -1001,7 +1001,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modeOpt.Options.Count > 1)
                 {
                     _modeConfigId = modeOpt.Id;
                     ModeOptions = [.. modeOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
@@ -1009,8 +1009,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = true;
                     RebuildModeChoices(modeOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
                 }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
+                }
             }
-            else if (modes is { AvailableModes.Count: > 1 })
+            else if (modes is { AvailableModes.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modes.AvailableModes.All(m => permValues.Contains(m.Id));
@@ -1026,12 +1032,18 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modes.AvailableModes.Count > 1)
                 {
                     ModeOptions = [.. modes.AvailableModes.Select(m => new SelectOption(m.Id, m.Name))];
                     SelectedModeId = string.IsNullOrEmpty(modes.CurrentModeId) ? modes.AvailableModes[0].Id : modes.CurrentModeId;
                     ShowModeSelector = true;
                     RebuildModeChoices(modes.AvailableModes.Select(m => (m.Id, m.Name, m.Description)));
+                }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
                 }
             }
             else
