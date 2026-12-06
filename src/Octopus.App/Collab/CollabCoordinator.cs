@@ -736,12 +736,15 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     /// <see cref="CollabLedger.PersistenceRecovered"/> before this item was in the deferred set, so a success version
     /// that advanced since the attempt re-drives the work now instead of waiting for another save.
     /// </summary>
-    private void NoteRecoverySaveFailure(string itemId, long persistVersionBefore)
+    private void NoteRecoverySaveFailure(ICollabSessionBridge bridge, long persistVersionBefore)
     {
-        MarkRestartRecoveryDeferred(itemId);
+        // A closed tab is not deferred: its next registration schedules a fresh recovery pass instead of leaving a
+        // stale owner in the set that no recovery sweep can ever deliver.
+        if (!IsCurrentBridge(bridge)) return;
+        MarkRestartRecoveryDeferred(bridge.ItemId);
         if (_ledger.PersistSuccessVersion <= persistVersionBefore) return;
-        ClearRestartRecoveryDeferred(itemId);
-        if (_sessions.Find(itemId) is { } bridge) ScheduleRestartRecoveryWake(bridge);
+        ClearRestartRecoveryDeferred(bridge.ItemId);
+        if (_sessions.Find(bridge.ItemId) is { } current) ScheduleRestartRecoveryWake(current);
     }
 
     /// <summary>
@@ -790,7 +793,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         foreach (var itemId in itemIds)
         {
             if (_disposed || ct.IsCancellationRequested) return;
-            if (_sessions.Find(itemId) is not { } bridge) continue;
+            if (_sessions.Find(itemId) is not { } bridge)
+            {
+                // The owner closed while its recovery was deferred; its next registration schedules a fresh pass.
+                ClearRestartRecoveryDeferred(itemId);
+                continue;
+            }
             await DispatchRestartRecoveryWakesAsync(bridge, ct).ConfigureAwait(false);
         }
     }
@@ -838,7 +846,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (settlement.SaveFailed)
                 {
                     needsRetry = true;
-                    NoteRecoverySaveFailure(bridge.ItemId, persistVersionBefore);
+                    NoteRecoverySaveFailure(bridge, persistVersionBefore);
                 }
                 else if (!settlement.Triggered && !IsCurrentBridge(bridge))
                 {
@@ -912,7 +920,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     continue;
                 case RestartWakeClaim.StorageFailed:
                     needsRetry = true;
-                    NoteRecoverySaveFailure(bridge.ItemId, persistVersionBefore);
+                    NoteRecoverySaveFailure(bridge, persistVersionBefore);
                     continue;
             }
 
@@ -937,6 +945,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 task.UpdatedSeq,
                 [(task.TaskId, task.UpdatedSeq)]);
             var attempted = false;
+            var uncertain = false;
             string finalState;
             try
             {
@@ -951,7 +960,16 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     reopenCompletedTask: false,
                     ct: ct,
                     requiredExistingBridge: bridge,
-                    onDeliveryAttempt: () => attempted = true).ConfigureAwait(false);
+                    onDeliveryAttempt: () => attempted = true,
+                    onUncertainDelivery: () => uncertain = true).ConfigureAwait(false);
+                if (uncertain)
+                {
+                    // The owner closed after the prompt was handed to the bridge. Acceptance is uncertain, so the
+                    // receipt must stay ambiguous; releasing it would let the next registration resend the wake.
+                    SetDurableEventState(evt.EventId, "ambiguous");
+                    if (!IsCurrentBridge(bridge)) HandOffRestartRecovery(bridge);
+                    continue;
+                }
                 if (!delivered && !attempted)
                 {
                     // Nothing reached the bridge, so a retry cannot duplicate a prompt.
@@ -6889,7 +6907,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         BatchEvaluation Evaluation,
         bool WakeAttemptedByThisCall);
 
-    private sealed record BatchDeliveryResult(bool Delivered, bool Deferred);
+    private sealed record BatchDeliveryResult(bool Delivered, bool Deferred, bool Uncertain = false);
 
     private sealed record DeferredBatchWake(
         string TargetItemId,
@@ -7088,6 +7106,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 throw;
             }
+            if (delivery.Uncertain)
+            {
+                // The owner closed after the aggregate reached the bridge. Acceptance is uncertain, so the batch must
+                // keep its one-shot wake as ambiguous instead of rolling back for a duplicate resend.
+                SetBatchWakeState(batch, "ambiguous");
+                return new BatchSettlementResult(true, false, false, false, wakeDeliveryId, evaluation, true);
+            }
             if (!delivery.Delivered && !delivery.Deferred
                 && requiredExistingBridge is not null
                 && !IsCurrentBridge(requiredExistingBridge))
@@ -7215,6 +7240,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             return new BatchDeliveryResult(false, true);
         }
+        var uncertain = false;
         var delivered = await DeliverEnvelopeCoreAsync(
             batch.CallerItemId,
             envelope,
@@ -7227,7 +7253,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             ct: ct,
             reservedDeliveryId: wakeDeliveryId,
             requireIdle: true,
-            requiredExistingBridge: requiredExistingBridge).ConfigureAwait(false);
+            requiredExistingBridge: requiredExistingBridge,
+            onUncertainDelivery: () => uncertain = true).ConfigureAwait(false);
+        if (uncertain)
+        {
+            // The owner closed after the aggregate reached the bridge; never resend or roll back an uncertain wake.
+            return new BatchDeliveryResult(false, false, Uncertain: true);
+        }
         if (!delivered && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
         {
             return new BatchDeliveryResult(false, true);
@@ -8357,9 +8389,23 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 var taskOwnerItemId = settledCallerItemId;
                 if (!pureConversation && !taskProjectionBlocked)
                 {
+                    // A durable replay of a terminal report may complete the task the restart cancelled before that
+                    // report's projection was lost. Nothing else may reopen a finished task here.
+                    var restorableInterruptedTaskId = durableEventId is not null
+                        && !string.IsNullOrWhiteSpace(settledTaskId)
+                        && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
+                            || status is CollabResults.Agreed or CollabResults.Blocked)
+                            ? settledTaskId
+                            : null;
                     foreach (var task in _ledger.Tasks.Values)
                     {
-                        if (task.ThreadId != threadId || task.TargetItemId != responderItemId || task.IsFinished) continue;
+                        if (task.ThreadId != threadId || task.TargetItemId != responderItemId) continue;
+                        if (task.IsFinished
+                            && !(string.Equals(task.TaskId, restorableInterruptedTaskId, StringComparison.Ordinal)
+                                && _ledger.WasInterruptedByRestart(task)))
+                        {
+                            continue;
+                        }
                         if (!string.IsNullOrWhiteSpace(settledTaskId))
                         {
                             if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
@@ -8884,7 +8930,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         string? reservedDeliveryId = null,
         bool requireIdle = false,
         ICollabSessionBridge? requiredExistingBridge = null,
-        Action? onDeliveryAttempt = null)
+        Action? onDeliveryAttempt = null,
+        Action? onUncertainDelivery = null)
     {
         if (_index.FindItem(targetItemId) is not { } targetItem || _index.FindProjectOf(targetItemId) is not { } targetProject) return false;
         ICollabSessionBridge? bridge;
@@ -9037,6 +9084,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (wakeup is not null) _ledger.RemoveActiveWakeup(targetItemId, wakeup);
             }
             _deliveryTracker.UntrackDeliveryForOwner(lifetime, deliveryId);
+            // Close-time cancellation arrived after the prompt reached the bridge. The caller cannot know whether it
+            // was accepted, so it must record an uncertain outcome instead of a definite rejection.
+            onUncertainDelivery?.Invoke();
             return false;
         }
 

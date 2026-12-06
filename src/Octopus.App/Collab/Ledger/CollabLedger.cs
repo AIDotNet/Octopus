@@ -365,9 +365,9 @@ internal sealed class CollabLedger : IDisposable
 
     /// <summary>
     /// True when a terminal report for this task's current turn is durably recorded but has not reached its thread
-    /// projection yet. A report already visible in the thread (by message id, by delivery from the task's target, or
-    /// because a later round reopened the turn) belongs to an earlier turn and never stands in for the interrupted
-    /// one. Hold <see cref="Gate"/>.
+    /// projection yet. Only a task that already settled terminally (with that outcome) or a thread message that is
+    /// itself terminal proves projection: a progress receipt on the same delivery and unrelated later traffic never
+    /// stand in for the interrupted turn's final. Hold <see cref="Gate"/>.
     /// </summary>
     private bool IsUnprojectedTerminalReportForTaskLocked(CollabTaskRecord task, CollabInboxEvent report)
     {
@@ -383,7 +383,11 @@ internal sealed class CollabLedger : IDisposable
         {
             return false;
         }
-        if (string.Equals(task.ResultDeliveryId, report.DeliveryId, StringComparison.Ordinal)) return false;
+        if (string.Equals(task.ResultDeliveryId, report.DeliveryId, StringComparison.Ordinal)
+            && (IsTerminalOutcome(task.Outcome) || (task.IsFinished && !WasInterruptedByRestart(task))))
+        {
+            return false;
+        }
         if (string.IsNullOrWhiteSpace(task.ThreadId) || !Threads.TryGetValue(task.ThreadId, out var thread))
         {
             return true;
@@ -391,21 +395,23 @@ internal sealed class CollabLedger : IDisposable
         return !IsReportProjectedIntoThreadLocked(thread, task, report, payload);
     }
 
+    private static bool IsTerminalOutcome(string? outcome) => outcome is "agreed" or "blocked";
+
     /// <summary>A report whose payload already settles its task (agreed or blocked), as opposed to progress.</summary>
-    private static bool IsTerminalReportPayload(JsonObject payload)
+    private static bool IsTerminalReportPayload(JsonElement? payload)
     {
         if (TryGetStringProperty(payload, "outcome", out var outcome) && !string.IsNullOrWhiteSpace(outcome))
         {
-            return outcome is "agreed" or "blocked";
+            return IsTerminalOutcome(outcome);
         }
-        return TryGetStringProperty(payload, "status", out var status) && status is "agreed" or "blocked";
+        return TryGetStringProperty(payload, "status", out var status) && IsTerminalOutcome(status);
     }
 
     private static bool IsReportProjectedIntoThreadLocked(
         CollabThreadRecord thread,
         CollabTaskRecord task,
         CollabInboxEvent report,
-        JsonObject payload)
+        JsonElement? payload)
     {
         TryGetStringProperty(payload, "message_id", out var messageId);
         var deliveryId = report.DeliveryId;
@@ -418,38 +424,43 @@ internal sealed class CollabLedger : IDisposable
             }
             if (!string.IsNullOrWhiteSpace(deliveryId)
                 && string.Equals(message.FromItemId, task.TargetItemId, StringComparison.Ordinal)
-                && string.Equals(message.DeliveryId, deliveryId, StringComparison.Ordinal))
+                && string.Equals(message.DeliveryId, deliveryId, StringComparison.Ordinal)
+                && (IsTerminalOutcome(message.Outcome) || IsTerminalOutcome(message.Status)))
             {
                 return true;
             }
         }
-        // Retention can drop the projected message. A thread that advanced past the report's round has reopened the
-        // turn, so that report is not the authoritative end of the current one.
-        return payload["round"] is JsonValue roundValue
-            && roundValue.TryGetValue<int>(out var round)
-            && thread.Hops > round;
-    }
-
-    private static bool TryGetStringProperty(JsonObject? node, string name, out string? value)
-    {
-        if (node?[name] is JsonValue jsonValue && jsonValue.TryGetValue<string>(out var text))
-        {
-            value = text;
-            return true;
-        }
-        value = null;
         return false;
     }
 
-    private static JsonObject? ParseEventPayload(string? payload)
+    private static bool TryGetStringProperty(JsonElement? node, string name, out string? value)
+    {
+        value = null;
+        if (node is not { ValueKind: JsonValueKind.Object } element
+            || !element.TryGetProperty(name, out var property)
+            || property.ValueKind != JsonValueKind.String)
+        {
+            return false;
+        }
+        value = property.GetString();
+        return true;
+    }
+
+    private static JsonElement? ParseEventPayload(string? payload)
     {
         if (string.IsNullOrWhiteSpace(payload)) return null;
         try
         {
-            return JsonNode.Parse(payload) as JsonObject;
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.Clone();
         }
         catch (JsonException)
         {
+            return null;
+        }
+        catch (ArgumentException)
+        {
+            // A payload this build cannot read is an unreadable receipt, never a restore-time crash.
             return null;
         }
     }
@@ -2553,31 +2564,36 @@ internal sealed class CollabLedger : IDisposable
 
     /// <summary>
     /// Publishes only restore-deferred events that the saved snapshot actually contains. An event pruned out of memory
-    /// is forgotten; an in-memory event that retention excluded from this snapshot stays deferred, because publishing
-    /// it would let a reader advance its cursor past a sequence the file never held. Hold <see cref="Gate"/>.
+    /// is forgotten; an in-memory event that retention excluded from this snapshot is retired entirely, because a
+    /// receipt the file never held must neither publish nor stop readers at its sequence. Hold <see cref="Gate"/>.
     /// </summary>
     private bool ReleaseRestoreDeferredPublicationsLocked(long snapshotVersion, HashSet<string> snapshotEventIds)
     {
         if (_restoreDeferredPublications.Count == 0) return false;
         List<string>? release = null;
-        List<string>? forget = null;
+        List<string>? retire = null;
         foreach (var (eventId, version) in _restoreDeferredPublications)
         {
-            if (!_eventById.ContainsKey(eventId))
+            if (!_eventById.ContainsKey(eventId) || !snapshotEventIds.Contains(eventId))
             {
-                (forget ??= []).Add(eventId);
+                (retire ??= []).Add(eventId);
             }
-            else if (snapshotEventIds.Contains(eventId) && version <= snapshotVersion)
+            else if (version <= snapshotVersion)
             {
                 (release ??= []).Add(eventId);
             }
         }
-        if (forget is not null)
+        if (retire is not null)
         {
-            foreach (var eventId in forget)
+            foreach (var eventId in retire)
             {
-                _restoreDeferredPublications.Remove(eventId);
-                _publicationDeferredEventIds.Remove(eventId);
+                // Removing the event clears its publication deferral and idempotency keys. A pruned event is already
+                // absent from memory, so its bookkeeping is cleared directly.
+                if (!RemoveEvent(eventId))
+                {
+                    _publicationDeferredEventIds.Remove(eventId);
+                    _restoreDeferredPublications.Remove(eventId);
+                }
             }
         }
         if (release is null) return false;
