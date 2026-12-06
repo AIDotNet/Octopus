@@ -203,6 +203,14 @@ public sealed class CollabRestartRecoveryTests
     private static async Task SealAsync(CollabCoordinator coordinator, ProjectItem parent, string batchId, CancellationToken ct) =>
         Body(await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
 
+    /// <summary>A seal retry whose returned payload matters to the test.</summary>
+    private static async Task<JsonObject> SealResultAsync(
+        CollabCoordinator coordinator,
+        ProjectItem parent,
+        string batchId,
+        CancellationToken ct) =>
+        Body(await coordinator.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
+
     private static async Task<JsonObject> ReportAsync(
         CollabCoordinator coordinator,
         ProjectItem worker,
@@ -1145,6 +1153,11 @@ public sealed class CollabRestartRecoveryTests
             .GetField("_restartRecoveryDeferred", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(coordinator)!;
 
+    private static CollabLedger LedgerOf(CollabCoordinator coordinator) =>
+        (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+
     [AvaloniaFact, FreshApp]
     public async Task Reopened_keyed_batch_member_still_records_interruption_and_settles_after_restart()
     {
@@ -1664,5 +1677,329 @@ public sealed class CollabRestartRecoveryTests
         restarted.Server.Start();
         var read = Body(await AwaitFromZeroAsync(restarted, w.Parent, taskId, ct));
         Assert.Contains(read["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "task_interrupted");
+    }
+
+    /// <summary>
+    /// Rewrites a completed batch member report into the state left by a crash after its durable receipt was saved and
+    /// before any projection or settlement was persisted: the task is running, the thread has no report message, and
+    /// the owning batch is still sealed and untriggered.
+    /// </summary>
+    private static void RevertReportToCrashBeforeProjection(
+        CollabStateStore store,
+        string idempotencyKey,
+        string taskId,
+        string threadId,
+        string workerId)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var keyed = document["idempotency"]!.AsArray().Single(i =>
+            i!["tool"]!.GetValue<string>() == "reply_thread"
+            && i["key"]!.GetValue<string>() == idempotencyKey);
+        var eventId = keyed!["event_id"]!.GetValue<string>();
+        var reportEvent = document["inbox"]!.AsArray()
+            .Single(e => e!["event_id"]!.GetValue<string>() == eventId)!.AsObject();
+        reportEvent["state"] = "recorded";
+        var payload = JsonNode.Parse(reportEvent["payload"]!.GetValue<string>())!.AsObject();
+        var messageId = payload["message_id"]?.GetValue<string>();
+        payload.Remove("delivery");
+        payload.Remove("local_publication");
+        payload.Remove("delivery_error");
+        reportEvent["payload"] = payload.ToJsonString();
+
+        var task = document["tasks"]!.AsArray()
+            .Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+        task["status"] = "Running";
+        task["activity"] = null;
+        task["result"] = null;
+        task["reported_summary"] = null;
+        task["result_delivery_id"] = null;
+        task["outcome"] = null;
+        task["exit_reason"] = null;
+        task["completed"] = null;
+
+        var thread = document["threads"]!.AsArray()
+            .Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+        var messages = thread["messages"]!.AsArray();
+        for (var i = messages.Count - 1; i >= 0; i--)
+        {
+            var message = messages[i]!;
+            var fromReporter = message["from"]?.GetValue<string>() == workerId;
+            var isReport = messageId is not null && message["id"]?.GetValue<string>() == messageId;
+            if (fromReporter || isReport) messages.RemoveAt(i);
+        }
+        thread["status"] = "active";
+
+        var batch = document["batches"]!.AsArray()
+            .Single(b => b!["members"]!.AsArray().Any(m => m!["task_id"]!.GetValue<string>() == taskId))!.AsObject();
+        batch["state"] = "sealed";
+        batch["triggered"] = false;
+        batch["triggered_reason"] = null;
+        batch["settled"] = null;
+        batch["wake_delivery_id"] = null;
+        batch["wake_delivery_state"] = null;
+        foreach (var member in batch["members"]!.AsArray())
+        {
+            member!["reported"] = false;
+            member["tentative_reported"] = false;
+            member["report_status"] = null;
+            member["report_text"] = null;
+            member["reported_at"] = null;
+        }
+
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+    }
+
+    /// <summary>
+    /// Replaces a thread's retained tail with 40 unrelated messages whose rounds are all newer than a replay's reserved
+    /// round, so the report message has provably aged out of the persisted window.
+    /// </summary>
+    private static void ReplaceThreadWithAgedOutTail(
+        CollabStateStore store,
+        string threadId,
+        string parentId,
+        string workerId)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var thread = document["threads"]!.AsArray()
+            .Single(t => t!["thread_id"]!.GetValue<string>() == threadId)!.AsObject();
+        var messages = new JsonArray();
+        for (var i = 0; i < 40; i++)
+        {
+            messages.Add(new JsonObject
+            {
+                ["id"] = $"aged_{i}",
+                ["from"] = parentId,
+                ["from_label"] = "Parent",
+                ["to"] = workerId,
+                ["text"] = $"Unrelated message {i}.",
+                ["status"] = "continue",
+                ["round"] = 10 + i,
+                ["at"] = DateTimeOffset.UtcNow,
+            });
+        }
+        thread["messages"] = messages;
+        thread["hops"] = 49;
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Replay_before_reconnect_settles_a_sealed_batch_whose_only_member_was_fully_recovered()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-replay-batch-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Only half.", batchId, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "recovered-final", taskId, threadId, w.Workers[0].Id);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+
+        // The worker retries its durable receipt before the parent reconnects. The replay restores the member and task
+        // but dispatches nothing itself, so the batch is ready yet still untriggered when the parent arrives.
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("1/1 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final result.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Seal_retry_before_replay_keeps_the_batch_sealed_until_the_durable_final_is_projected()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-seal-before-replay-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Only half.", batchId, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "recovered-final", taskId, threadId, w.Workers[0].Id);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+
+        // Retrying the seal before the receipt is replayed must not settle the batch with the restart cancellation as
+        // the member's result; it stays sealed until the durable terminal report is projected.
+        var earlySeal = await SealResultAsync(restarted, w.Parent, batchId, ct);
+        Assert.False(earlySeal["triggered"]!.GetValue<bool>());
+        Assert.Equal("sealed", earlySeal["state"]!.GetValue<string>());
+        await Task.Delay(300, ct);
+        Assert.Empty(parent.Prompts());
+
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var settled = await SealResultAsync(restarted, w.Parent, batchId, ct);
+        Assert.True(settled["triggered"]!.GetValue<bool>());
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.Contains("1/1 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final result.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Aged_out_retained_history_does_not_hide_a_replay_that_restores_an_interrupted_member()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-aged-out-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Only half.", batchId, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "recovered-final", taskId, threadId, w.Workers[0].Id);
+        ReplaceThreadWithAgedOutTail(store, threadId, w.Parent.Id, w.Workers[0].Id);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+
+        // The report's round is older than every retained message, which used to look like an already projected
+        // replay. The interrupted task still needs its recovered result and member state.
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "recovered-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("1/1 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final result.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Failed_claim_save_racing_a_replacement_bridge_hands_recovery_to_the_replacement()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-replacement-race-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var ledger = LedgerOf(restarted);
+        var first = NewBridge(w, w.Parent);
+        var replacement = NewBridge(w, w.Parent);
+
+        // Registering a session cannot be held off, so keep recovery disabled while the replacement takes ownership.
+        // That reproduces the moment after a failed claim saved by the replaced bridge: the replacement is current
+        // and its own pass has nothing to do because the failed pass still held the staged claim.
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.Enabled = false);
+        restarted.RegisterGuiSession(replacement);
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.Enabled = true);
+
+        var versionBefore = ledger.PersistSuccessVersion;
+        var noteFailure = typeof(CollabCoordinator).GetMethod(
+            "NoteRecoverySaveFailure",
+            BindingFlags.NonPublic | BindingFlags.Instance)!;
+        noteFailure.Invoke(restarted, [first, versionBefore]);
+
+        await WaitUntilAsync(() => replacement.Prompts().Count > 0, ct);
+        Assert.Empty(first.Prompts());
+        Assert.Contains("restarted", Assert.Single(replacement.Prompts()), StringComparison.Ordinal);
+        await WaitUntilAsync(() => StateOf(PersistedInbox(store), taskId) == "delivered", ct);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Duplicate_json_property_names_stay_readable_and_replayable()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-duplicate-payload-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Final work.", batchId: null, ct);
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Original result.", ct, idempotencyKey: "duplicate-payload");
+        }
+
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var keyed = document["idempotency"]!.AsArray().Single(i =>
+            i!["tool"]!.GetValue<string>() == "reply_thread"
+            && i["key"]!.GetValue<string>() == "duplicate-payload");
+        var reportEvent = document["inbox"]!.AsArray()
+            .Single(e => e!["event_id"]!.GetValue<string>() == keyed!["event_id"]!.GetValue<string>())!.AsObject();
+        var payload = reportEvent["payload"]!.GetValue<string>();
+        reportEvent["payload"] = payload[..^1] + ",\"summary\":\"first\",\"summary\":\"last\"}";
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+
+        // await_events materializes and trims the payload, and a keyed retry reads its stored summary and status.
+        var reread = Body(await AwaitFromZeroAsync(restarted, w.Parent, threadId, ct));
+        var recovered = Assert.Single(reread["events"]!.AsArray(), e => e!["kind"]!.GetValue<string>() == "report");
+        Assert.Equal("last", recovered!["payload"]!["summary"]!.GetValue<string>());
+
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Retried result.", ct, idempotencyKey: "duplicate-payload");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
     }
 }
