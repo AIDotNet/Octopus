@@ -476,7 +476,7 @@ public class RemoteAgentGuiTests
         Assert.Equal(vm.InputText.Length, vm.ComposerCaretIndex);
         Assert.False(vm.IsCommandPopupOpen);
 
-        vm.InputText = "check /review";
+        vm.InputText = "check /compact";
         Assert.False(vm.IsCommandPopupOpen);
 
         vm.InputText = "/";
@@ -1226,4 +1226,32 @@ public class RemoteAgentGuiTests
         Assert.True(composer.IsPermissionDanger);
         Assert.Equal([(AcpOptionKinds.Mode, PermissionModes.Full)], sent);
     }
+    [AvaloniaFact]
+    public void Remote_composer_offers_and_inserts_inline_skill_tokens()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/repo", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "item-skill-remote", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Codex", Surface = AgentSurface.Gui };
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = item.Id,
+            Sequence = 1,
+            Composer = new AcpComposerMessage
+            {
+                Commands = [new AcpSlashCommandMessage { Name = "test-skill", Description = "Test", IsSkill = true, Prefix = "$" }],
+            },
+        }));
+
+        vm.InputText = "please run $tes";
+        vm.ComposerCaretIndex = vm.InputText.Length;
+
+        Assert.True(vm.IsCommandPopupOpen);
+        var suggestion = Assert.Single(vm.FilteredCommands);
+        Assert.Equal("$test-skill", suggestion.InsertToken);
+        vm.InsertSlashCommandCommand.Execute(suggestion);
+        Assert.Equal("please run $test-skill ", vm.InputText);
+        Assert.Contains(vm.MentionTokens, t => t.Kind == Octopus.App.Common.Mentions.MentionText.SkillKind && t.TargetId == "test-skill");
+    }
+
 }

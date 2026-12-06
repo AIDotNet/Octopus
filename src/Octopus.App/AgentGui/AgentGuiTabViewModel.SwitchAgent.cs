@@ -725,6 +725,7 @@ public sealed partial class AgentGuiTabViewModel
                     onModelChanged: ApplyModelAsync,
                     onConfigSelectChanged: ApplyConfigSelectAsync,
                     onConfigBoolChanged: ApplyConfigBoolAsync);
+                QueueRefreshLocalSkills();
 
                 // Persist segment & agent switch on ProjectItem (keeps Item.Id intact, refreshes sidebar & collab).
                 _projects.SwitchItemAgent(

@@ -261,8 +261,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             if (pickerOpen)
             {
                 e.Handled = true;
-                _model.IsMentionPopupOpen = false;
-                _model.IsCommandPopupOpen = false;
+                _model.DismissInlinePickers();
                 return;
             }
             if (_model.IsTurnActive)
@@ -393,7 +392,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         {
             if (_model is not null)
             {
-                _model.IsMentionPopupOpen = false;
+                _model.DismissInlinePickers();
                 if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
                 if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
             }

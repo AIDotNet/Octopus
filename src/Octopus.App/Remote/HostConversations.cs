@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text;
 using System.Text.Json;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
@@ -29,11 +30,6 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     // below it, whatever the agent printed.
     private const int MessageBudget = 768 * 1024;
     private const int EntryBudget = 256 * 1024;
-    private const int MaxSlashCommands = 128;
-    private const int SlashCommandNameChars = 128;
-    private const int SlashCommandDescriptionChars = 256;
-    private const int SlashCommandInputHintChars = 128;
-    private const int SlashCommandsUtf8Bytes = 32 * 1024;
 
     // Ids for the life of a timeline item or queued prompt on this computer, the same for every device and every attachment.
     private static readonly ConditionalWeakTable<AgentTimelineItem, string> Ids = new();
@@ -591,6 +587,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             DetachWatchedComposer();
             _watchedComposer = composer;
             composer.PropertyChanged += OnComposerChanged;
+            composer.AllCommands.CollectionChanged += OnComposerChoicesChanged;
             composer.ModelChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.ModeChoices.CollectionChanged += OnComposerChoicesChanged;
             composer.PermissionChoices.CollectionChanged += OnComposerChoicesChanged;
@@ -603,6 +600,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             if (_watchedComposer is not { } c) return;
             c.PropertyChanged -= OnComposerChanged;
+            c.AllCommands.CollectionChanged -= OnComposerChoicesChanged;
             c.ModelChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.ModeChoices.CollectionChanged -= OnComposerChoicesChanged;
             c.PermissionChoices.CollectionChanged -= OnComposerChoicesChanged;
@@ -1181,6 +1179,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 message.ShowThinkingToggle = true;
                 message.ThinkingEnabled = composer.ThinkingEnabled;
             }
+            if (composer.SupportsSlashCommands && composer.AllCommands.Count > 0)
+            {
+                message.Commands = BuildWireCommands(composer.AllCommands);
+            }
             if (composer.ShowCustomOptionsButton && composer.CustomConfigOptions.Count > 0)
             {
                 message.CustomOptions =
@@ -1196,30 +1198,6 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                         Choices = o.IsBoolean ? null : [.. o.Choices.Select(Option)],
                     }),
                 ];
-            }
-            if (composer.AllCommands.Count > 0)
-            {
-                var commands = new List<AcpSlashCommandMessage>();
-                foreach (var command in composer.AllCommands)
-                {
-                    if (commands.Count >= MaxSlashCommands) break;
-                    if (string.IsNullOrWhiteSpace(command.Name)) continue;
-                    commands.Add(new AcpSlashCommandMessage
-                    {
-                        Name = Head(command.Name, SlashCommandNameChars)!,
-                        Description = Head(command.Description, SlashCommandDescriptionChars) ?? "",
-                        InputHint = Blank(Head(command.InputHint, SlashCommandInputHintChars)),
-                        IsSkill = command.IsSkill,
-                    });
-                    var length = Write(commands, RemoteJsonContext.Default.ListAcpSlashCommandMessage, hash: false).ByteLength;
-                    if (length > SlashCommandsUtf8Bytes)
-                    {
-                        commands.RemoveAt(commands.Count - 1);
-                        break;
-                    }
-                    if (length == SlashCommandsUtf8Bytes) break;
-                }
-                if (commands.Count > 0) message.Commands = commands;
             }
             return message;
         }
@@ -1275,6 +1253,57 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             }
         }
     }
+
+
+    internal static List<AcpSlashCommandMessage> BuildWireCommands(IEnumerable<SlashCommandSuggestion> commands)
+    {
+        var source = commands.Select(static c => new AcpSlashCommandMessage
+        {
+            Name = TrimChars(c.Name, AcpLimits.ComposerCommandNameChars),
+            Description = TrimChars(c.Description, AcpLimits.ComposerCommandDescriptionChars),
+            InputHint = string.IsNullOrWhiteSpace(c.InputHint) ? null : TrimChars(c.InputHint, AcpLimits.ComposerCommandNameChars),
+            IsSkill = c.IsSkill,
+            Prefix = c.TokenPrefix is '/' or '$' ? c.TokenPrefix.ToString() : "/",
+        }).Where(static c => !string.IsNullOrWhiteSpace(c.Name)).ToList();
+        var ordinaryCount = source.Count(static c => !c.IsSkill);
+        var skillCount = source.Count - ordinaryCount;
+        var reservedSkillSlots = ordinaryCount > 0 ? Math.Min(skillCount, AcpLimits.ComposerCommands / 2) : 0;
+        var ordinarySlotCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommands - reservedSkillSlots : AcpLimits.ComposerCommands;
+        var ordinaryByteCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommandsUtf8Bytes / 2 : AcpLimits.ComposerCommandsUtf8Bytes;
+        var skillByteCap = ordinaryCount > 0 && skillCount > 0 ? AcpLimits.ComposerCommandsUtf8Bytes / 2 : AcpLimits.ComposerCommandsUtf8Bytes;
+        var ordinarySlots = Math.Min(ordinaryCount, ordinarySlotCap);
+        var skillSlots = AcpLimits.ComposerCommands - ordinarySlots;
+        List<AcpSlashCommandMessage> result = [with(capacity: Math.Min(source.Count, AcpLimits.ComposerCommands))];
+        var ordinaryTaken = 0;
+        var skillTaken = 0;
+        var ordinaryBytes = 0;
+        var skillBytes = 0;
+        var totalBytes = 2;
+        foreach (var command in source)
+        {
+            var isSkill = command.IsSkill;
+            if (isSkill ? skillTaken >= skillSlots : ordinaryTaken >= ordinarySlots) continue;
+            var bytes = Encoding.UTF8.GetByteCount(command.Name) + Encoding.UTF8.GetByteCount(command.Description) + Encoding.UTF8.GetByteCount(command.InputHint ?? "") + 110;
+            if (totalBytes + bytes > AcpLimits.ComposerCommandsUtf8Bytes) continue;
+            if (isSkill)
+            {
+                if (skillBytes + bytes > skillByteCap) continue;
+                skillBytes += bytes;
+                skillTaken++;
+            }
+            else
+            {
+                if (ordinaryBytes + bytes > ordinaryByteCap) continue;
+                ordinaryBytes += bytes;
+                ordinaryTaken++;
+            }
+            totalBytes += bytes;
+            result.Add(command);
+        }
+        return result;
+    }
+
+    private static string TrimChars(string? value, int maxChars) => Head(value, maxChars) ?? "";
 
     // ---- the timeline as entries ----
 

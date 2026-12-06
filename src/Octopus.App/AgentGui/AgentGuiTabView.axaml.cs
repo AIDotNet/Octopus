@@ -384,8 +384,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             if (pickerOpen)
             {
                 e.Handled = true;
-                _model.IsCommandPopupOpen = false;
-                _model.IsFilePopupOpen = false;
+                _model.DismissInlinePickers();
                 return;
             }
             if (_model.IsEditingTurn)

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Text;
 using System.Text.Json;
 using Avalonia;
@@ -429,6 +430,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _isTurnActive;
     private volatile bool _manualStopRequested;
     private string _lastFileFilterQuery = "";
+    private string _lastCommandFilterQuery = "";
+    private bool _lastCommandFilterIsLeading;
+    private string? _dismissedSlashTriggerKey;
+    private string? _dismissedSlashTriggerText;
     private readonly List<MentionToken> _draftMentions = [];
     private IReadOnlyList<MentionSpan> _mentionSpans = [];
     private int _caretForPickers;
@@ -688,11 +693,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
+        Composer.AllCommands.CollectionChanged += OnComposerCommandsChanged;
         InitAgentSwitchState();
 
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
         WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
+        QueueRefreshLocalSkills();
         _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
         QuickPrompts =
@@ -5560,9 +5567,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand]
     public void InsertSlashCommand(SlashCommandSuggestion? cmd)
     {
-        if (cmd is null) return;
-        InputText = $"/{cmd.Name} ";
+        if (cmd is null || !Composer.AllCommands.Any(c => ReferenceEquals(c, cmd))) return;
+        var text = InputText;
+        var caret = Math.Clamp(_caretForPickers, 0, text.Length);
+        if (SlashCommandText.FindQuery(text, caret, _mentionSpans, Composer.SkillSigil) is not { } query) return;
+
+        if (cmd.IsSkill && !_draftMentions.Any(m => m.Kind == MentionText.SkillKind && m.TargetId == cmd.Name))
+        {
+            _draftMentions.Add(new MentionToken(MentionText.SkillKind, cmd.Name, cmd.InsertToken));
+            PublishMentionTokens();
+        }
+        var inserted = SlashCommandText.ApplyInsertion(text, caret, query, cmd.InsertToken, [cmd.Name]);
         IsCommandPopupOpen = false;
+        _dismissedSlashTriggerKey = null;
+        InputText = inserted.Text;
+        ComposerCaretIndex = inserted.Caret;
+    }
+
+    internal void DismissInlinePickers()
+    {
+        if (IsCommandPopupOpen
+            && SlashCommandText.FindQuery(InputText, _caretForPickers, _mentionSpans, Composer.SkillSigil) is { } query)
+        {
+            _dismissedSlashTriggerKey = query.TriggerKey;
+            _dismissedSlashTriggerText = InputText;
+        }
+        IsCommandPopupOpen = false;
+        IsFilePopupOpen = false;
     }
 
     [RelayCommand]
@@ -5624,7 +5655,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var result = new List<AcpPromptAttachment>();
         foreach (var token in MentionText.DistinctInOrder(_mentionSpans))
         {
-            if (token.Kind == MentionText.ImageKind) continue; // the image itself is an attachment chip
+            if (MentionText.IsNonCollabKind(token.Kind)) continue;
             result.Add(new AcpPromptAttachment
             {
                 Kind = token.Kind,
@@ -5639,6 +5670,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void RefreshMentionSpans()
     {
+        var knownSkills = Composer.AllCommands
+            .Where(c => c.IsSkill)
+            .Select(c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
+        var synced = MentionText.SyncSkillTokens(InputText, _draftMentions, knownSkills);
+        if (!_draftMentions.SequenceEqual(synced))
+        {
+            _draftMentions.Clear();
+            foreach (var token in synced) _draftMentions.Add(token);
+            MentionTokens = _draftMentions.ToArray();
+            OnPropertyChanged(nameof(MentionTokens));
+        }
+
         var hadSession = HasSessionMention;
         _mentionSpans = MentionText.Scan(InputText, _draftMentions);
         if (hadSession != HasSessionMention) OnPropertyChanged(nameof(HasSessionMention));
@@ -5774,16 +5817,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void UpdateInlinePickers(string text)
     {
-        if (Composer.SupportsSlashCommands && text.StartsWith('/') && !text.Contains(' ') && !text.Contains('\n'))
+        var slashQuery = Composer.SupportsSlashCommands
+            ? SlashCommandText.FindQuery(text, _caretForPickers, _mentionSpans, Composer.SkillSigil)
+            : null;
+        var mentionQuery = MentionText.FindQuery(text, _caretForPickers, _mentionSpans);
+        if (slashQuery is { } slash && (mentionQuery is not { } mention || slash.Start >= mention.Start))
         {
             IsFilePopupOpen = false;
-            IsCommandPopupOpen = true;
-            FilterCommands(text[1..]);
+            if (!string.Equals(slash.TriggerKey, _dismissedSlashTriggerKey, StringComparison.Ordinal))
+            {
+                var filterChanged = !string.Equals(slash.Query, _lastCommandFilterQuery, StringComparison.Ordinal)
+                    || slash.IsLeading != _lastCommandFilterIsLeading;
+                if (!IsCommandPopupOpen || filterChanged)
+                {
+                    FilterCommands(slash.Query, slash.IsLeading);
+                }
+                IsCommandPopupOpen = FilteredCommands.Count > 0;
+            }
+            else
+            {
+                IsCommandPopupOpen = false;
+            }
             return;
         }
+        if (slashQuery is null && !string.Equals(text, _dismissedSlashTriggerText, StringComparison.Ordinal)) _dismissedSlashTriggerKey = null;
         IsCommandPopupOpen = false;
 
-        if (MentionText.FindQuery(text, _caretForPickers, _mentionSpans) is { } query)
+        if (mentionQuery is { } query)
         {
             // Caret moves inside the same query must not reset the highlighted suggestion.
             if (!IsFilePopupOpen || !string.Equals(query.Query, _lastFileFilterQuery, StringComparison.Ordinal))
@@ -5796,20 +5856,54 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IsFilePopupOpen = false;
     }
 
-    private void FilterCommands(string query)
+    private int _localSkillsGeneration;
+
+    private void QueueRefreshLocalSkills()
     {
-        List<SlashCommandSuggestion> next = [with(capacity: 16)];
+        var generation = Interlocked.Increment(ref _localSkillsGeneration);
+        var root = WorkingDirectory;
+        _ = Task.Run(() => Composer.ScanLocalSkills(root)).ContinueWith(task =>
+        {
+            if (!task.IsCompletedSuccessfully) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || generation != _localSkillsGeneration) return;
+                Composer.ApplyLocalSkills(task.Result);
+                RefreshMentionSpans();
+                if (!IsCommandPopupOpen) return;
+                _lastCommandFilterQuery = "\u0000";
+                UpdateInlinePickers(InputText);
+            });
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    private void OnComposerCommandsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_disposed) return;
+        RefreshMentionSpans();
+        if (!IsCommandPopupOpen) return;
+        _lastCommandFilterQuery = "\u0000";
+        UpdateInlinePickers(InputText);
+    }
+
+    private void FilterCommands(string query, bool isLeading)
+    {
+        _lastCommandFilterQuery = query;
+        _lastCommandFilterIsLeading = isLeading;
+        var q = query.StartsWith("skill:", StringComparison.Ordinal) ? query[6..] : query;
+        List<(int Rank, SlashCommandSuggestion Command)> scored = [with(capacity: 16)];
         foreach (var cmd in Composer.AllCommands)
         {
-            if (string.IsNullOrEmpty(query)
-                || cmd.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || cmd.Description.Contains(query, StringComparison.OrdinalIgnoreCase))
-            {
-                next.Add(cmd);
-                if (next.Count >= 16) break;
-            }
+            if (!isLeading && !cmd.IsSkill) continue;
+            var rank = string.IsNullOrEmpty(q) ? 0
+                : string.Equals(cmd.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                : cmd.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                : cmd.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : cmd.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                : -1;
+            if (rank >= 0) scored.Add((rank, cmd));
         }
-        _filteredCommands.ReplaceAll(next);
+        _filteredCommands.ReplaceAll(scored.OrderBy(static c => c.Rank).Take(16).Select(static c => c.Command).ToList());
         SelectedPickerIndex = 0;
         SyncPickerHighlights();
     }
