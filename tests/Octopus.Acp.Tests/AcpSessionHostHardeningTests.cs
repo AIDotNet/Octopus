@@ -305,6 +305,8 @@ public sealed class AcpSessionHostHardeningTests
 
             Assert.True(sessionNewWireSeen.Wait(TimeSpan.FromSeconds(2)), "The session/new reply did not reach the client wire logger.");
             await closeSent.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            // Allow loopback WebSocket close frame to arrive in the client receive buffer before releasing session/new.
+            await Task.Delay(30, ct);
             releaseSessionNewWire.Set();
 
             await Assert.ThrowsAsync<AcpConnectionClosedException>(() => startTask);
@@ -408,6 +410,8 @@ public sealed class AcpSessionHostHardeningTests
 
             Assert.True(sessionNewWireSeen.Wait(TimeSpan.FromSeconds(2)), "The session/new reply did not reach the client wire logger.");
             await closeSent.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            // Allow loopback WebSocket close frame to arrive in the client receive buffer before releasing session/new.
+            await Task.Delay(30, ct);
             releaseSessionNewWire.Set();
 
             await Assert.ThrowsAsync<AcpConnectionClosedException>(() => startTask);

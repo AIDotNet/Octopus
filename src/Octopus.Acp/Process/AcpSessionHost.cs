@@ -141,7 +141,7 @@ public sealed class AcpProcessSession : IAcpSession
     private readonly StringBuilder _diagnostics = new();
     private readonly object _stderrGate = new();
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(15);
+    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(30);
     private (AcpSessionRuntime Runtime, Exception Reason)? _runtimeCloseReasonDuringStart;
     private OwnedProcess? _process;
     private Action? _processExitedHandler;
@@ -824,7 +824,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(15);
+    private static readonly TimeSpan StartupCloseObservationWindow = TimeSpan.FromMilliseconds(30);
     private (AcpSessionRuntime Runtime, Exception Reason)? _runtimeCloseReasonDuringStart;
     private readonly StringBuilder _diagnostics = new();
     private readonly object _diagGate = new();
