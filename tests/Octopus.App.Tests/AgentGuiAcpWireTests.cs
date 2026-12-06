@@ -14,6 +14,7 @@ using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Storage;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -176,6 +177,123 @@ public sealed class AgentGuiAcpWireTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Devin_v1_configured_full_access_is_not_clobbered_by_startup_accept_edits_notifications()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-wire-perm-").FullName;
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "medium",
+            initialMode: "accept-edits",
+            emitStartupModeUpdatesBeforeNewResponse: true);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var settings = AppHost.Get<ISettingsStore>();
+        var hadProfile = settings.Current.Agents.Profiles.TryGetValue("devin", out var previousProfile);
+        var previousProfilePerm = previousProfile?.Permission;
+        settings.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue("devin", out var p))
+            {
+                p = new AgentProfile();
+                s.Agents.Profiles["devin"] = p;
+            }
+            p.Permission = PermissionModes.Full;
+        });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-wire-perm");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            Prompt = "check permission mode",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => wire.Calls.Any(c => c.Method == "session/prompt") && vm.State == AgentGuiState.Ready,
+                "Devin session did not complete initial prompt with startup mode updates");
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            var modeWrites = wire.Calls.Where(c => c.Method == "session/set_config_option" && c.ConfigId == "mode").ToArray();
+            var modeWrite = Assert.Single(modeWrites);
+            Assert.Equal("bypass", modeWrite.Value);
+
+            // After startup completes, an agent-initiated mode update (e.g. /plan) must still update the UI selector.
+            await wire.SendModeUpdateAsync("plan");
+            await WaitUntilAsync(
+                () => vm.Composer.SelectedPermissionId == PermissionModes.Plan,
+                "post-startup mode update to plan was not reflected in Composer.SelectedPermissionId");
+        }
+        finally
+        {
+            settings.Update(s =>
+            {
+                if (hadProfile && s.Agents.Profiles.TryGetValue("devin", out var p)) p.Permission = previousProfilePerm;
+                else if (!hadProfile) s.Agents.Profiles.Remove("devin");
+            });
+            factory.CreateOverride = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Devin_v1_explicit_launch_full_access_is_not_clobbered_by_startup_accept_edits_notifications()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-wire-remote-perm-").FullName;
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "medium",
+            initialMode: "accept-edits",
+            emitStartupModeUpdatesBeforeNewResponse: true);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-wire-remote-perm");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Permission = PermissionModes.Full,
+            Surface = AgentSurface.Gui,
+            Prompt = "check delegated permission mode",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => wire.Calls.Any(c => c.Method == "session/prompt") && vm.State == AgentGuiState.Ready,
+                "Devin delegated session did not complete initial prompt");
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            var modeWrites = wire.Calls.Where(c => c.Method == "session/set_config_option" && c.ConfigId == "mode").ToArray();
+            var modeWrite = Assert.Single(modeWrites);
+            Assert.Equal("bypass", modeWrite.Value);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
     /// <summary>An <see cref="IAcpSession"/> backed by the production runtime/parser, with the agent replaced by the wire server.</summary>
     private sealed class DevinV1WireSession : IAcpSession
     {
@@ -247,19 +365,30 @@ public sealed class AgentGuiAcpWireTests
             private readonly bool _rejectThoughtLevelWrite;
             private readonly bool _deferEffortConfig;
             private readonly bool _suppressConfigOptionUpdateEvents;
+            private readonly bool _emitStartupModeUpdatesBeforeNewResponse;
             private readonly object _gate = new();
+            private readonly SemaphoreSlim _writeGate = new(1, 1);
             private readonly List<Call> _calls = [];
-            private string _mode = "ask";
+            private string _mode;
             private string _thoughtLevel;
             private AnonymousPipeServerStream? _input;
             private AnonymousPipeServerStream? _output;
+            private StreamWriter? _writer;
             private Task? _task;
 
-            public Server(bool rejectThoughtLevelWrite, string initialThoughtLevel, bool deferEffortConfig = false, bool suppressConfigOptionUpdateEvents = false)
+            public Server(
+                bool rejectThoughtLevelWrite,
+                string initialThoughtLevel,
+                bool deferEffortConfig = false,
+                bool suppressConfigOptionUpdateEvents = false,
+                string initialMode = "ask",
+                bool emitStartupModeUpdatesBeforeNewResponse = false)
             {
                 _rejectThoughtLevelWrite = rejectThoughtLevelWrite;
                 _deferEffortConfig = deferEffortConfig;
                 _suppressConfigOptionUpdateEvents = suppressConfigOptionUpdateEvents;
+                _emitStartupModeUpdatesBeforeNewResponse = emitStartupModeUpdatesBeforeNewResponse;
+                _mode = initialMode;
                 _thoughtLevel = initialThoughtLevel;
             }
 
@@ -287,8 +416,11 @@ public sealed class AgentGuiAcpWireTests
                 var config = new JsonArray
                 {
                     Select("mode", "mode", _mode, new JsonArray(
+                        new JsonObject { ["value"] = "accept-edits", ["name"] = "Code" },
+                        new JsonObject { ["value"] = "smart", ["name"] = "Smart" },
                         new JsonObject { ["value"] = "ask", ["name"] = "Ask" },
-                        new JsonObject { ["value"] = "smart", ["name"] = "Smart" })),
+                        new JsonObject { ["value"] = "plan", ["name"] = "Plan" },
+                        new JsonObject { ["value"] = "bypass", ["name"] = "Bypass Permissions" })),
                     Select("model", "model", "swe-2-1-medium", new JsonArray(
                         new JsonObject { ["value"] = "swe-2-1-medium", ["name"] = "SWE 2.1 Medium" })),
                 };
@@ -299,6 +431,66 @@ public sealed class AgentGuiAcpWireTests
                 config.Add(Select("speed", "model_config", "normal", new JsonArray(
                     new JsonObject { ["value"] = "normal", ["name"] = "Normal" })));
                 return config;
+            }
+
+            private JsonObject ModesObject() => new()
+            {
+                ["currentModeId"] = _mode,
+                ["availableModes"] = new JsonArray(
+                    new JsonObject { ["id"] = "accept-edits", ["name"] = "Code" },
+                    new JsonObject { ["id"] = "smart", ["name"] = "Smart" },
+                    new JsonObject { ["id"] = "ask", ["name"] = "Ask" },
+                    new JsonObject { ["id"] = "plan", ["name"] = "Plan" },
+                    new JsonObject { ["id"] = "bypass", ["name"] = "Bypass Permissions" }),
+            };
+
+            private async Task WriteJsonAsync(JsonObject payload)
+            {
+                await _writeGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (_writer is not null)
+                    {
+                        await _writer.WriteLineAsync(payload.ToJsonString()).ConfigureAwait(false);
+                    }
+                }
+                finally
+                {
+                    _writeGate.Release();
+                }
+            }
+
+            public async Task SendModeUpdateAsync(string modeId)
+            {
+                _mode = modeId;
+                await WriteJsonAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["method"] = "session/update",
+                    ["params"] = new JsonObject
+                    {
+                        ["sessionId"] = "devin-wire-session",
+                        ["update"] = new JsonObject
+                        {
+                            ["sessionUpdate"] = "config_option_update",
+                            ["configOptions"] = ConfigOptions(includeEffort: !_deferEffortConfig),
+                        },
+                    },
+                }).ConfigureAwait(false);
+                await WriteJsonAsync(new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["method"] = "session/update",
+                    ["params"] = new JsonObject
+                    {
+                        ["sessionId"] = "devin-wire-session",
+                        ["update"] = new JsonObject
+                        {
+                            ["sessionUpdate"] = "current_mode_update",
+                            ["currentModeId"] = modeId,
+                        },
+                    },
+                }).ConfigureAwait(false);
             }
 
             private static JsonObject Select(string id, string category, string current, JsonArray options) => new()
@@ -317,6 +509,7 @@ public sealed class AgentGuiAcpWireTests
                 {
                     using var reader = new StreamReader(_input!, Encoding.UTF8);
                     await using var writer = new StreamWriter(_output!, new UTF8Encoding(false)) { AutoFlush = true };
+                    _writer = writer;
                     while (await reader.ReadLineAsync() is { } line)
                     {
                         using var doc = JsonDocument.Parse(line);
@@ -347,9 +540,15 @@ public sealed class AgentGuiAcpWireTests
                         }
                         else if (method == "session/new")
                         {
+                            if (_emitStartupModeUpdatesBeforeNewResponse)
+                            {
+                                await SendModeUpdateAsync(_mode);
+                                await Task.Delay(60);
+                            }
                             response = Result(id, new JsonObject
                             {
                                 ["sessionId"] = "devin-wire-session",
+                                ["modes"] = ModesObject(),
                                 ["configOptions"] = ConfigOptions(includeEffort: !_deferEffortConfig),
                             });
                         }
@@ -385,7 +584,7 @@ public sealed class AgentGuiAcpWireTests
                             };
                         }
 
-                        await writer.WriteLineAsync(response.ToJsonString());
+                        await WriteJsonAsync(response);
                     }
                 }
                 catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)

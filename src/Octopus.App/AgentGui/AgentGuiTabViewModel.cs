@@ -391,6 +391,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private readonly object _credentialLeaseGate = new();
     private long _credentialSessionGeneration;
+    private long _pendingInitialPermissionGeneration;
     private IDisposable? _activeCollabLease;
     private IDisposable? _activeBotScheduleLease;
     private IDisposable? _activePluginMcpLease;
@@ -698,6 +699,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
+        Composer.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         InitAgentSwitchState();
 
         WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
@@ -2387,6 +2389,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IDisposable? botScheduleLease = null;
         IDisposable? pluginMcpLease = null;
         var leasesCommitted = false;
+        var pendingPermissionReleaseQueued = false;
         IAcpSession? createdSession = null;
         Action<AcpRuntimeEvent>? createdHandler = null;
 
@@ -2623,6 +2626,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _sessionEventHandler = createdHandler;
                     _session = session;
                     _launchedEvidence = launchedEvidence;
+                    Volatile.Write(ref _pendingInitialPermissionGeneration, generation);
                     published = true;
                 }
             }
@@ -2663,14 +2667,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
 
-            var desiredPermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
-
+            var desiredPermission = PermissionModes.Default;
             var appliedStart = false;
             var needsLocalTranscriptHydration = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 appliedStart = true;
+                desiredPermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
                 _lastConnectedSessionKind = started.Kind;
                 AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
                 AuthMethods.Clear();
@@ -2770,13 +2774,25 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             // Apply configured AgentMode permission (unless fullAccessArgs already granted full access at process launch).
-            var launchedWithFullArgs = desiredPermission == PermissionModes.Full
-                && _definition.Acp?.FullAccessArgs is { Count: > 0 };
-            if (_definition.Acp?.PermissionStrategy == AcpPermissionStrategy.AgentMode
-                && !launchedWithFullArgs
-                && !string.IsNullOrEmpty(desiredPermission))
+            try
             {
-                await ApplyPermissionAsync(desiredPermission).ConfigureAwait(false);
+                var launchedWithFullArgs = desiredPermission == PermissionModes.Full
+                    && _definition.Acp?.FullAccessArgs is { Count: > 0 };
+                if (_definition.Acp?.PermissionStrategy == AcpPermissionStrategy.AgentMode
+                    && !launchedWithFullArgs
+                    && !string.IsNullOrEmpty(desiredPermission))
+                {
+                    await ApplyPermissionAsync(desiredPermission).ConfigureAwait(false);
+                }
+            }
+            finally
+            {
+                // Release through the same FIFO UI queue so startup mode/config_option updates already queued before
+                // ApplyPermissionAsync finished still preserve the configured permission instead of clobbering it.
+                pendingPermissionReleaseQueued = true;
+                EnqueueBarrierAction(
+                    () => Interlocked.CompareExchange(ref _pendingInitialPermissionGeneration, 0, generation),
+                    turnScoped: false);
             }
 
             // Apply requested launch/profile model, effort, and fast mode when the session started on a different default.
@@ -2956,6 +2972,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         finally
         {
+            if (!pendingPermissionReleaseQueued)
+            {
+                Interlocked.CompareExchange(ref _pendingInitialPermissionGeneration, 0, generation);
+            }
             if (!leasesCommitted)
             {
                 collabLease?.Dispose();
@@ -6482,10 +6502,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpConfigOptionsUpdatedEvent:
                 if (_session is not null)
                 {
-                    // When launched with fullAccessArgs (e.g. agy acp --dangerously-skip-permissions), the server's
-                    // reported mode may still say "default" even though full access is active -> preserve user's mode.
-                    var preservePerm = Composer.SelectedPermissionId == PermissionModes.Full
-                        && _definition.Acp?.FullAccessArgs is { Count: > 0 };
+                    if (sessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+                    {
+                        return false;
+                    }
+                    // Preserve the configured permission while this session is still starting and applying its
+                    // initial AgentMode permission (agents like Devin emit current_mode_update / config_option_update
+                    // with their server default such as "accept-edits" before session/new even completes), or when
+                    // launched with fullAccessArgs (e.g. agy acp --dangerously-skip-permissions).
+                    var preservePerm = sessionGeneration == Volatile.Read(ref _pendingInitialPermissionGeneration)
+                        || (Composer.SelectedPermissionId == PermissionModes.Full
+                            && _definition.Acp?.FullAccessArgs is { Count: > 0 });
                     Composer.UpdateFromSession(
                         _session.Initialized,
                         _session.Modes,
@@ -9869,6 +9896,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         WeakReferenceMessenger.Default.UnregisterAll(this);
         ArcLanguage.Changed -= OnLanguageChanged;
+        Composer.PropertyChanged -= OnComposerCapabilitiesPropertyChanged;
         ScriptPreview.PropertyChanged -= OnScriptPreviewPropertyChanged;
         PlanPreview.PropertyChanged -= OnPlanPreviewPropertyChanged;
         StopLiveTickTimer();

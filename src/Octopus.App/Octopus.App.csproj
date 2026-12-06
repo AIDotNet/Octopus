@@ -57,8 +57,10 @@
         <PackageReference Include="Avalonia.Desktop" />
         <PackageReference Include="Avalonia.Fonts.Inter" />
         <PackageReference Include="TKCode.Arc" />
-        <PackageReference Include="TKCode.Arc.Blocks" />
+        <PackageReference Include="TKCode.Arc.RichTextEditor" />
+        <PackageReference Include="TKCode.Arc.Blocks.App" />
         <PackageReference Include="TKCode.Arc.Special" />
+        <PackageReference Include="TKCode.Arc.Special.Ai" />
         <PackageReference Include="TKCode.Arc.Dock" />
         <PackageReference Include="TKCode.Arc.Editor.Controls" />
         <PackageReference Include="TKCode.Arc.Fonts" />
