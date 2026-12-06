@@ -275,6 +275,38 @@ public sealed class CollabRestartRecoveryTests
     private static string? StateOf(JsonArray inbox, string taskId) =>
         inbox.FirstOrDefault(e => e!["task_id"]?.GetValue<string>() == taskId)?["state"]?.GetValue<string>();
 
+    private static string? TaskStatusOf(CollabStateStore store, string taskId) =>
+        JsonNode.Parse(File.ReadAllText(store.FilePath))!["tasks"]!.AsArray()
+            .Single(t => t!["task_id"]!.GetValue<string>() == taskId)!["status"]!.GetValue<string>();
+
+    /// <summary>Records a durable report that could not project its task, so no replay will ever restore it.</summary>
+    private static void MarkReportProjectionBlocked(CollabStateStore store, string idempotencyKey)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var keyed = document["idempotency"]!.AsArray().Single(i =>
+            i!["tool"]!.GetValue<string>() == "reply_thread"
+            && i["key"]!.GetValue<string>() == idempotencyKey);
+        var eventId = keyed!["event_id"]!.GetValue<string>();
+        var reportEvent = document["inbox"]!.AsArray()
+            .Single(e => e!["event_id"]!.GetValue<string>() == eventId)!.AsObject();
+        var payload = JsonNode.Parse(reportEvent["payload"]!.GetValue<string>())!.AsObject();
+        payload["task_projection_blocked"] = true;
+        reportEvent["payload"] = payload.ToJsonString();
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+    }
+
+    /// <summary>
+    /// Makes a task a remote one, which keeps running across this desktop's restart instead of being interrupted.
+    /// </summary>
+    private static void MarkTaskRemote(CollabStateStore store, string taskId)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var task = document["tasks"]!.AsArray()
+            .Single(t => t!["task_id"]!.GetValue<string>() == taskId)!.AsObject();
+        task["remote_host"] = "test-remote-host";
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+    }
+
     private static void SetCollabDirectoryWritable(CollabStateStore store, bool writable)
     {
         if (OperatingSystem.IsWindows()) return;
@@ -1545,6 +1577,7 @@ public sealed class CollabRestartRecoveryTests
 
         using var restarted = NewCoordinator(store);
         restarted.Server.Start();
+        var ledger = LedgerOf(restarted);
         SetCollabDirectoryWritable(store, false);
         try
         {
@@ -1554,10 +1587,29 @@ public sealed class CollabRestartRecoveryTests
             Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
 
             // Close the owner while the claim's save is still held. The failed save must not re-defer the closed owner.
-            var close = Task.Run(() => restarted.UnregisterGuiSession(closing));
-            await Task.Delay(100, ct);
+            await Task.Run(() => restarted.UnregisterGuiSession(closing)).WaitAsync(TimeSpan.FromSeconds(5), ct);
             paths.BlockRelease.Set();
-            await close.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+            // Keep storage failing until the pass has rolled its staged claim back; a successful save would re-drive
+            // the deferred set and hide what the pass left behind.
+            var staged = false;
+            await WaitUntilAsync(
+                () =>
+                {
+                    lock (ledger.Gate)
+                    {
+                        var state = ledger.Inbox
+                            .First(e => string.Equals(e.TaskId, taskId, StringComparison.Ordinal)).State;
+                        if (string.Equals(state, "dispatching", StringComparison.Ordinal)) staged = true;
+                        return staged && string.Equals(state, "recorded", StringComparison.Ordinal);
+                    }
+                },
+                ct);
+            await Task.Delay(100, ct);
+
+            // The outer pass itself must not retain the closed owner. A retained owner would be re-driven by the
+            // next unrelated persistence recovery.
+            Assert.Empty(DeferredRecoveryItems(restarted));
         }
         finally
         {
@@ -1565,13 +1617,9 @@ public sealed class CollabRestartRecoveryTests
         }
 
         Assert.Equal("recorded", StateOf(PersistedInbox(store), taskId) ?? "recorded");
-        var ledger = (CollabLedger)typeof(CollabCoordinator)
-            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(restarted)!;
         Assert.True(ledger.Flush());
-
-        var deadline = Environment.TickCount64 + 5000;
-        while (DeferredRecoveryItems(restarted).Count > 0 && Environment.TickCount64 < deadline)
+        var flushDeadline = Environment.TickCount64 + 5000;
+        while (DeferredRecoveryItems(restarted).Count > 0 && Environment.TickCount64 < flushDeadline)
         {
             await Task.Delay(25, ct);
         }
@@ -1729,21 +1777,25 @@ public sealed class CollabRestartRecoveryTests
         }
         thread["status"] = "active";
 
-        var batch = document["batches"]!.AsArray()
-            .Single(b => b!["members"]!.AsArray().Any(m => m!["task_id"]!.GetValue<string>() == taskId))!.AsObject();
-        batch["state"] = "sealed";
-        batch["triggered"] = false;
-        batch["triggered_reason"] = null;
-        batch["settled"] = null;
-        batch["wake_delivery_id"] = null;
-        batch["wake_delivery_state"] = null;
-        foreach (var member in batch["members"]!.AsArray())
+        var batch = document["batches"]?.AsArray()
+            .SingleOrDefault(b => b!["members"]!.AsArray().Any(m => m!["task_id"]?.GetValue<string>() == taskId));
+        if (batch is not null)
         {
-            member!["reported"] = false;
-            member["tentative_reported"] = false;
-            member["report_status"] = null;
-            member["report_text"] = null;
-            member["reported_at"] = null;
+            var batchObject = batch.AsObject();
+            batchObject["state"] = "sealed";
+            batchObject["triggered"] = false;
+            batchObject["triggered_reason"] = null;
+            batchObject["settled"] = null;
+            batchObject["wake_delivery_id"] = null;
+            batchObject["wake_delivery_state"] = null;
+            foreach (var member in batchObject["members"]!.AsArray())
+            {
+                member!["reported"] = false;
+                member["tentative_reported"] = false;
+                member["report_status"] = null;
+                member["report_text"] = null;
+                member["reported_at"] = null;
+            }
         }
 
         File.WriteAllText(store.FilePath, document.ToJsonString());
@@ -1922,6 +1974,7 @@ public sealed class CollabRestartRecoveryTests
     [AvaloniaFact, FreshApp]
     public async Task Failed_claim_save_racing_a_replacement_bridge_hands_recovery_to_the_replacement()
     {
+        if (OperatingSystem.IsWindows()) return;
         var ct = TestContext.Current.CancellationToken;
         var w = CreateWorkspace(1);
         using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-replacement-race-store-").FullName);
@@ -1943,23 +1996,41 @@ public sealed class CollabRestartRecoveryTests
         var first = NewBridge(w, w.Parent);
         var replacement = NewBridge(w, w.Parent);
 
-        // Registering a session cannot be held off, so keep recovery disabled while the replacement takes ownership.
-        // That reproduces the moment after a failed claim saved by the replaced bridge: the replacement is current
-        // and its own pass has nothing to do because the failed pass still held the staged claim.
-        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.Enabled = false);
-        restarted.RegisterGuiSession(replacement);
-        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Collab.Enabled = true);
+        // The real outer recovery pass holds its claim save in flight while the replacement takes ownership. The save
+        // then fails, so the pass must hand the wake to the live replacement instead of keeping the replaced owner.
+        paths.BlockNextDataRead(1);
+        SetCollabDirectoryWritable(store, false);
+        try
+        {
+            restarted.RegisterGuiSession(first);
+            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+            restarted.RegisterGuiSession(replacement);
+            paths.BlockRelease.Set();
+            await WaitUntilAsync(
+                () =>
+                {
+                    lock (ledger.Gate)
+                    {
+                        return ledger.Inbox.Any(e =>
+                            string.Equals(e.TaskId, taskId, StringComparison.Ordinal)
+                            && string.Equals(e.State, "recorded", StringComparison.Ordinal));
+                    }
+                },
+                ct);
+        }
+        finally
+        {
+            SetCollabDirectoryWritable(store, true);
+        }
 
-        var versionBefore = ledger.PersistSuccessVersion;
-        var noteFailure = typeof(CollabCoordinator).GetMethod(
-            "NoteRecoverySaveFailure",
-            BindingFlags.NonPublic | BindingFlags.Instance)!;
-        noteFailure.Invoke(restarted, [first, versionBefore]);
+        // A successful save after the failure re-drives the deferred work for the session that owns the item now.
+        Assert.True(ledger.Flush());
 
         await WaitUntilAsync(() => replacement.Prompts().Count > 0, ct);
         Assert.Empty(first.Prompts());
         Assert.Contains("restarted", Assert.Single(replacement.Prompts()), StringComparison.Ordinal);
         await WaitUntilAsync(() => StateOf(PersistedInbox(store), taskId) == "delivered", ct);
+        Assert.Empty(DeferredRecoveryItems(restarted));
     }
 
     [AvaloniaFact, FreshApp]
@@ -2001,5 +2072,209 @@ public sealed class CollabRestartRecoveryTests
 
         var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Retried result.", ct, idempotencyKey: "duplicate-payload");
         Assert.True(replay["deduplicated"]!.GetValue<bool>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Replay_of_a_crashed_member_settles_a_mixed_restart_batch_without_another_reconnect()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(2);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-mixed-replay-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string replayedTaskId;
+        string interruptedTaskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var replayed = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First half.", batchId, ct);
+            var interrupted = await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second half.", batchId, ct);
+            replayedTaskId = replayed["task_id"]!.GetValue<string>();
+            interruptedTaskId = interrupted["task_id"]!.GetValue<string>();
+            threadId = replayed["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "member-a-final");
+        }
+
+        // Member A's terminal receipt survived the crash before its projection; member B was still running.
+        RevertReportToCrashBeforeProjection(store, "member-a-final", replayedTaskId, threadId, w.Workers[0].Id);
+        Assert.Equal("Running", TaskStatusOf(store, interruptedTaskId));
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+
+        // The reconnect pass skips the batch: member A's final is unconfirmed and member B is interrupted.
+        await Task.Delay(300, ct);
+        Assert.Empty(parent.Prompts());
+
+        // Member A's replay restores it. Member B still depends on restart recovery, so the already-connected owner
+        // gets the one aggregate wake without a second reconnect or a manual seal.
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "member-a-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final result.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Keyed_final_from_one_member_does_not_settle_a_batch_with_an_unconfirmed_member_final()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(2);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-unconfirmed-member-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string unconfirmedTaskId;
+        string unconfirmedThreadId;
+        string reportingTaskId;
+        string reportingThreadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var unconfirmed = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First half.", batchId, ct);
+            var reporting = await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second half.", batchId, ct);
+            unconfirmedTaskId = unconfirmed["task_id"]!.GetValue<string>();
+            unconfirmedThreadId = unconfirmed["thread_id"]!.GetValue<string>();
+            reportingTaskId = reporting["task_id"]!.GetValue<string>();
+            reportingThreadId = reporting["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], unconfirmedThreadId, "First final.", ct, idempotencyKey: "member-a-final");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "member-a-final", unconfirmedTaskId, unconfirmedThreadId, w.Workers[0].Id);
+        // Member B ran on a paired computer, so this desktop's restart did not interrupt its turn.
+        MarkTaskRemote(store, reportingTaskId);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+
+        // Member B's new keyed final restores B, but member A's different receipt is still unprojected: the batch must
+        // stay sealed instead of permanently recording A as cancelled by the restart.
+        await ReportAsync(restarted, w.Workers[1], reportingThreadId, "Second final.", ct, idempotencyKey: "member-b-final");
+
+        var ledger = LedgerOf(restarted);
+        lock (ledger.Gate)
+        {
+            var batch = ledger.FindBatch(batchId)!;
+            Assert.False(batch.Triggered);
+            Assert.Equal(CollabBatchState.Sealed, batch.State);
+        }
+        await Task.Delay(300, ct);
+        Assert.Empty(parent.Prompts());
+
+        // Member A's replay supplies its recovered final; sealing now settles with both results intact.
+        var replay = await ReportAsync(restarted, w.Workers[0], unconfirmedThreadId, "First final.", ct, idempotencyKey: "member-a-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+        var sealedResult = await SealResultAsync(restarted, w.Parent, batchId, ct);
+        Assert.True(sealedResult["triggered"]!.GetValue<bool>());
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.Contains("2/2 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("First final.", prompt, StringComparison.Ordinal);
+        Assert.Contains("Second final.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Aged_out_progress_replay_does_not_re_append_or_advance_an_interrupted_task()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-aged-out-progress-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Still working.", ct, status: "continue", idempotencyKey: "progress-1");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "progress-1", taskId, threadId, w.Workers[0].Id);
+        ReplaceThreadWithAgedOutTail(store, threadId, w.Parent.Id, w.Workers[0].Id);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+
+        // The aged-out progress receipt looks already projected, and the restart-interrupted task must not be used as
+        // an excuse to replay it: an old hop would be appended again and the thread status rewritten.
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Still working.", ct, status: "continue", idempotencyKey: "progress-1");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var thread = restarted.FindThread(threadId)!;
+        Assert.Equal(40, thread.Messages.Count);
+        Assert.Equal(49, thread.Hops);
+        Assert.DoesNotContain(thread.Messages, m => string.Equals(m.Text, "Still working.", StringComparison.Ordinal));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Projection_blocked_final_does_not_suppress_interruption_or_block_batch_settlement()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(2);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-projection-blocked-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string blockedTaskId;
+        string blockedThreadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[1]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var blocked = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "First half.", batchId, ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[1], "Second half.", batchId, ct);
+            blockedTaskId = blocked["task_id"]!.GetValue<string>();
+            blockedThreadId = blocked["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], blockedThreadId, "Blocked final.", ct, idempotencyKey: "blocked-final");
+        }
+
+        // The receipt survives the crash, but its payload says the task projection was blocked, so no replay can ever
+        // restore the member. The restart interruption is the authoritative record of how that task ended.
+        RevertReportToCrashBeforeProjection(store, "blocked-final", blockedTaskId, blockedThreadId, w.Workers[0].Id);
+        MarkReportProjectionBlocked(store, "blocked-final");
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var read = Body(await AwaitFromZeroAsync(restarted, w.Parent, blockedTaskId, ct));
+        var interruptedEvent = Assert.Single(
+            read["events"]!.AsArray(),
+            e => e!["kind"]!.GetValue<string>() == "task_interrupted");
+        Assert.Equal("recorded", interruptedEvent!["state"]!.GetValue<string>());
+
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+        Assert.Contains("0/2 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("cancelled", prompt, StringComparison.Ordinal);
     }
 }

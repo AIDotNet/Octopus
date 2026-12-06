@@ -754,7 +754,7 @@ public sealed class CollabBatchSameKeyOwnershipTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Unprojected_terminal_replay_restores_a_restart_interrupted_member_and_seal_carries_it()
+    public async Task Unprojected_terminal_replay_restores_a_restart_interrupted_member_and_settles_the_mixed_batch()
     {
         var ct = TestContext.Current.CancellationToken;
         var dir = Directory.CreateTempSubdirectory("octopus-batch-replay-").FullName;
@@ -839,7 +839,6 @@ public sealed class CollabBatchSameKeyOwnershipTests
         var recovered = Body(await restarted.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
         Assert.True(recovered["deduplicated"]!.GetValue<bool>());
         Assert.True(recovered["recorded"]!.GetValue<bool>());
-        Assert.Empty(restartedParent.Prompts());
         Assert.Contains(
             restarted.FindThread(threadId)!.Messages,
             m => m.Text.Contains("Recovered final report", StringComparison.Ordinal));
@@ -848,15 +847,21 @@ public sealed class CollabBatchSameKeyOwnershipTests
         Assert.Equal("agreed", firstTask.Outcome);
         Assert.Equal("Recovered final report", firstTask.ReportedSummary);
 
-        var seal = Body(await restarted.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
-        Assert.Equal("settled", seal["state"]!.GetValue<string>());
-        Assert.Equal("delivered", seal["delivery"]!.GetValue<string>());
+        // The already-connected owner gets the single aggregate wake once the replay restores the member.
+        await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
         var prompt = Assert.Single(restartedParent.Prompts());
+        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
         Assert.Contains("Recovered final report", prompt, StringComparison.Ordinal);
         Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
         var recoveredLine = prompt.Split('\n').Single(line => line.Contains(first.Id, StringComparison.Ordinal));
         Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
         Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
+
+        // A later seal is idempotent: the batch already settled and sends no second wake.
+        var seal = Body(await restarted.CallToolAsync(parent.Id, "batch_seal", new JsonObject { ["batch_id"] = batchId }, ct));
+        Assert.Equal("settled", seal["state"]!.GetValue<string>());
+        await Task.Delay(200, ct);
+        Assert.Single(restartedParent.Prompts());
     }
 
     [AvaloniaFact, FreshApp]
@@ -928,23 +933,28 @@ public sealed class CollabBatchSameKeyOwnershipTests
 
         using (var restarted = NewCoordinator(crashStore))
         {
-            restarted.RegisterGuiSession(new FakeBridge(parent.Id, "claude", parent.Title, dir));
+            var restartedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
+            restarted.RegisterGuiSession(restartedParent);
             var recovered = Body(await restarted.CallToolAsync(first.Id, "reply_thread", report.DeepClone().AsObject(), ct));
             Assert.True(recovered["deduplicated"]!.GetValue<bool>());
+
+            // The connected owner already receives the aggregate wake once the replay restores the member.
+            await WaitUntilAsync(() => restartedParent.Prompts().Count > 0, ct);
+            var prompt = Assert.Single(restartedParent.Prompts());
+            Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
+            Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
+            Assert.Contains("Recovered final report", prompt, StringComparison.Ordinal);
+            var recoveredLine = prompt.Split('\n').Single(line => line.Contains(first.Id, StringComparison.Ordinal));
+            Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
+            Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
         }
 
-        // A later reconnect of the owner settles the sealed batch with the recovered member report, not "cancelled".
+        // A later reconnect never sends a second wake for the already settled batch.
         using var reconnected = NewCoordinator(crashStore);
         var reconnectedParent = new FakeBridge(parent.Id, "claude", parent.Title, dir);
         reconnected.RegisterGuiSession(reconnectedParent);
-        await WaitUntilAsync(() => reconnectedParent.Prompts().Count > 0, ct);
-        var prompt = Assert.Single(reconnectedParent.Prompts());
-        Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
-        Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
-        Assert.Contains("Recovered final report", prompt, StringComparison.Ordinal);
-        var recoveredLine = prompt.Split('\n').Single(line => line.Contains(first.Id, StringComparison.Ordinal));
-        Assert.Contains("completed", recoveredLine, StringComparison.Ordinal);
-        Assert.DoesNotContain("cancelled", recoveredLine, StringComparison.Ordinal);
+        await Task.Delay(500, ct);
+        Assert.Empty(reconnectedParent.Prompts());
         Assert.Contains(reconnected.GetTasksForItem(first.Id), t => t.TaskId == firstTaskId && t.Status == CollabTaskStatus.Completed);
     }
 }
