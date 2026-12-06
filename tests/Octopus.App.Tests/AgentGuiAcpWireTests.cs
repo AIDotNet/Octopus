@@ -252,6 +252,7 @@ public sealed class AgentGuiAcpWireTests
             private readonly bool _includeAllDevinModes;
             private readonly bool _emitStartupModeUpdatesBeforeNewResponse;
             private readonly TaskCompletionSource? _modeWriteGate;
+            private readonly TaskCompletionSource? _effortWriteGate;
             private readonly TaskCompletionSource? _firstPromptGate;
             private readonly bool _rejectModeWrite;
             private readonly int _modeWriteErrorCode;
@@ -283,7 +284,8 @@ public sealed class AgentGuiAcpWireTests
                 bool closeTransportOnModeWrite = false,
                 Func<string?, bool>? rejectModePredicate = null,
                 Func<string?, int, bool>? rejectModeByAttempt = null,
-                TaskCompletionSource? firstPromptGate = null)
+                TaskCompletionSource? firstPromptGate = null,
+                TaskCompletionSource? effortWriteGate = null)
             {
                 _rejectThoughtLevelWrite = rejectThoughtLevelWrite;
                 _deferEffortConfig = deferEffortConfig;
@@ -292,6 +294,7 @@ public sealed class AgentGuiAcpWireTests
                 _includeAllDevinModes = includeAllDevinModes;
                 _emitStartupModeUpdatesBeforeNewResponse = emitStartupModeUpdatesBeforeNewResponse;
                 _modeWriteGate = modeWriteGate;
+                _effortWriteGate = effortWriteGate;
                 _firstPromptGate = firstPromptGate;
                 _rejectModeWrite = rejectModeWrite;
                 _modeWriteErrorCode = modeWriteErrorCode;
@@ -302,6 +305,7 @@ public sealed class AgentGuiAcpWireTests
 
             public bool SuppressConfigOptionUpdateEvents => _suppressConfigOptionUpdateEvents;
             public TaskCompletionSource ModeWriteObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public TaskCompletionSource EffortWriteObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
             public TaskCompletionSource FirstPromptObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
             public IReadOnlyList<Call> Calls
@@ -562,8 +566,28 @@ public sealed class AgentGuiAcpWireTests
                             }
                             else
                             {
-                                if (configId == "thought_level" && value is not null) _thoughtLevel = value;
+                                if (configId == "thought_level")
+                                {
+                                    EffortWriteObserved.TrySetResult();
+                                    if (value is not null) _thoughtLevel = value;
+                                }
                                 response = Result(id, new JsonObject { ["configOptions"] = ConfigOptions() });
+                                if (configId == "thought_level" && _effortWriteGate is not null)
+                                {
+                                    var deferred = response;
+                                    _ = Task.Run(async () =>
+                                    {
+                                        try
+                                        {
+                                            await _effortWriteGate.Task.ConfigureAwait(false);
+                                            await SendAsync(deferred).ConfigureAwait(false);
+                                        }
+                                        catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
+                                        {
+                                        }
+                                    });
+                                    continue;
+                                }
                             }
                         }
                         else if (method == "session/prompt")
@@ -623,6 +647,7 @@ public sealed class AgentGuiAcpWireTests
             public async ValueTask DisposeAsync()
             {
                 _modeWriteGate?.TrySetResult();
+                _effortWriteGate?.TrySetResult();
                 _firstPromptGate?.TrySetResult();
                 try { _input?.Dispose(); } catch { }
                 try { _output?.Dispose(); } catch { }
@@ -1947,6 +1972,156 @@ public sealed class AgentGuiAcpWireTests
         finally
         {
             gate.TrySetResult();
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Devin_startup_interactive_card_open_past_mode_write_survives_ready_handoff_and_transitions_on_dismiss()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-wait-past-ready-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Full;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "low",
+            initialMode: "accept-edits",
+            includeAllDevinModes: true,
+            emitStartupModeUpdatesBeforeNewResponse: true,
+            modeWriteGate: gate);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-wait-past-ready");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+        });
+        Assert.NotNull(item);
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => wire.ModeWriteObserved.Task.IsCompleted, "Startup mode write was not observed.");
+
+            await wire.SendFormElicitationRequestAsync("elic-open-past-ready");
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Waiting && vm.Timeline.OfType<QuestionCardItem>().Any(q => !q.IsResolved),
+                "Startup elicitation card did not appear.");
+
+            gate.TrySetResult();
+            for (var i = 0; i < 15; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+
+            Assert.Equal(AgentGuiState.Waiting, vm.State);
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+
+            var card = Assert.Single(vm.Timeline.OfType<QuestionCardItem>());
+            card.CancelCommand.Execute(null);
+            await WaitUntilAsync(() => card.IsResolved && vm.State == AgentGuiState.Ready, "Session did not transition cleanly to Ready after dismissing startup card.");
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+        }
+        finally
+        {
+            gate.TrySetResult();
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Devin_late_startup_picker_click_during_preferences_is_reconciled_before_ready()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-devin-late-click-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Full;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        var effortGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var wire = new DevinV1WireSession.Server(
+            rejectThoughtLevelWrite: false,
+            initialThoughtLevel: "low",
+            suppressConfigOptionUpdateEvents: true,
+            initialMode: "accept-edits",
+            includeAllDevinModes: true,
+            emitStartupModeUpdatesBeforeNewResponse: true,
+            effortWriteGate: effortGate);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new DevinV1WireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "devin-late-click");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            Effort = "xhigh",
+        });
+        Assert.NotNull(item);
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => wire.EffortWriteObserved.Task.IsCompleted, "Startup effort preference write was not observed.");
+
+            Assert.Equal(AgentGuiState.Connecting, vm.State);
+            vm.Composer.SelectedPermissionId = PermissionModes.Plan;
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Assert.Single(wire.Calls, c => c.Method == "session/set_config_option" && c.ConfigId == "mode");
+
+            effortGate.TrySetResult();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, "Devin tab did not reach Ready.");
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+        }
+        finally
+        {
+            effortGate.TrySetResult();
             factory.CreateOverride = null;
             settings.Update(s =>
             {
