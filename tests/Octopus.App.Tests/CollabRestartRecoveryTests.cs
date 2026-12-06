@@ -259,7 +259,7 @@ public sealed class CollabRestartRecoveryTests
             var prompt = Assert.Single(freshParent.Prompts());
             Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
             Assert.Contains(batchId, prompt, StringComparison.Ordinal);
-            Assert.Contains("2/2", prompt, StringComparison.Ordinal);
+            Assert.Contains("0/2 tasks settled", prompt, StringComparison.Ordinal);
             Assert.DoesNotContain(freshParent.Prompts(), p => p.StartsWith("[Octopus Collab Reply", StringComparison.Ordinal));
 
             await WaitUntilAsync(() => PersistedInbox(store).Count == 2, ct);
@@ -451,7 +451,7 @@ public sealed class CollabRestartRecoveryTests
         var prompt = Assert.Single(freshParent.Prompts());
         Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
         Assert.Contains(batchId, prompt, StringComparison.Ordinal);
-        Assert.Contains("2/2", prompt, StringComparison.Ordinal);
+        Assert.Contains("1/2 tasks settled", prompt, StringComparison.Ordinal);
         Assert.Contains("Early result.", prompt, StringComparison.Ordinal);
         Assert.Contains("cancelled", prompt, StringComparison.Ordinal);
         Assert.DoesNotContain(freshParent.Prompts(), p => p.StartsWith("[Octopus Collab Reply", StringComparison.Ordinal));

@@ -464,9 +464,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _ledger = new CollabLedger(store);
         // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
         _ledger.TaskSettled += OnTaskSettled;
-        _ledger.Restore();
-        var hasRestoredRemoteTasks = RestoreRemoteTaskExpectations();
 
+        // Providers must exist before Restore so a deferred restart-recovery delivery can reach a GUI session that
+        // reconnects after the ledger is loaded.
         // First match wins: another computer's project or branch workspace, then a GUI tab here, then a terminal here.
         _remoteProvider = new RemoteSessionProvider(_sessions, () => RemoteHosts, this, id => RaiseChanged(id), () => _remoteHostsFactory?.Invoke());
         _sessions.AddProvider(_remoteProvider);
@@ -490,6 +490,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             NotifyTerminalDeliveryAccepted,
             ReleaseCollabDelivery);
         _sessions.AddProvider(_terminalProvider);
+
+        _ledger.Restore();
+        var hasRestoredRemoteTasks = RestoreRemoteTaskExpectations();
 
         _server.AttachHandler(this);
         _projects.Changed += OnProjectsChanged;
@@ -640,7 +643,164 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             _sessions.Register(bridge);
         }
         RaiseChanged(bridge.ItemId);
+        ScheduleRestartRecoveryWake(bridge.ItemId);
     }
+
+    /// <summary>
+    /// A reconnected GUI session may be the owner of work interrupted by the previous run. Recovery runs off the UI
+    /// thread so registration never blocks on delivery; the lifecycle token and <see cref="_disposed"/> guard shutdown.
+    /// </summary>
+    private void ScheduleRestartRecoveryWake(string itemId)
+    {
+        if (_disposed || _lifecycleCts.IsCancellationRequested) return;
+        var ct = _lifecycleCts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await DispatchRestartRecoveryWakesAsync(itemId, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // Recovery is best effort: a failed wake must never break the reconnected session.
+            }
+        }, CancellationToken.None);
+    }
+
+    private async Task DispatchRestartRecoveryWakesAsync(string itemId, CancellationToken ct)
+    {
+        if (_disposed || ct.IsCancellationRequested) return;
+        await SettleRestartInterruptedBatchesAsync(itemId, ct).ConfigureAwait(false);
+        await WakeRestartInterruptedTasksAsync(itemId, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Sealed batches whose members are all terminal because the restart interrupted the still-running ones are settled
+    /// now that their owner is reachable. A batch with an unconfirmed report is left for that report's retry.
+    /// </summary>
+    private async Task SettleRestartInterruptedBatchesAsync(string itemId, CancellationToken ct)
+    {
+        List<CollabBatchRecord> ready = [];
+        lock (_ledger.Gate)
+        {
+            foreach (var batch in _ledger.Batches.Values)
+            {
+                if (!string.Equals(batch.CallerItemId, itemId, StringComparison.Ordinal)) continue;
+                if (batch.State != CollabBatchState.Sealed || batch.Paused || batch.Triggered) continue;
+                var interruptedMember = batch.Members.Any(m =>
+                    _ledger.Tasks.TryGetValue(m.TaskId, out var task) && _ledger.WasInterruptedByRestart(task));
+                if (!interruptedMember) continue;
+                if (batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId))) continue;
+                if (!_ledger.EvaluateBatch(batch).ShouldTrigger) continue;
+                ready.Add(batch);
+            }
+        }
+
+        foreach (var batch in ready)
+        {
+            if (_disposed || ct.IsCancellationRequested) return;
+            await TrySettleBatchAsync(batch, durableReportEventId: null, ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Standalone tasks interrupted by the restart get one deferred interruption wake when their owner reconnects.
+    /// The event moves recorded -> dispatching durably before delivery, so a crash becomes ambiguous on the next
+    /// restore and is never sent twice.
+    /// </summary>
+    private async Task WakeRestartInterruptedTasksAsync(string itemId, CancellationToken ct)
+    {
+        if (!_policy.WakeCallerOnReply) return;
+
+        List<(CollabInboxEvent Event, CollabTaskRecord Task, CollabThreadRecord? Thread)> pending = [];
+        lock (_ledger.Gate)
+        {
+            var seen = _ledger.Seen.GetValueOrDefault(itemId);
+            foreach (var e in _ledger.Inbox)
+            {
+                if (!string.Equals(e.OwnerItemId, itemId, StringComparison.Ordinal)) continue;
+                if (!string.Equals(e.Kind, "task_interrupted", StringComparison.Ordinal)) continue;
+                if (!string.Equals(e.State, "recorded", StringComparison.Ordinal)) continue;
+                if (string.IsNullOrWhiteSpace(e.TaskId)) continue;
+                if (_ledger.FindBatchForTask(e.TaskId) is not null) continue;
+                if (!_ledger.Tasks.TryGetValue(e.TaskId, out var task)) continue;
+                if (seen is not null
+                    && (seen.ContainsKey(task.TaskId)
+                        || (!string.IsNullOrWhiteSpace(task.ThreadId) && seen.ContainsKey(task.ThreadId))))
+                {
+                    continue;
+                }
+                if (_ledger.HasUnconfirmedReportForTask(task.TaskId)) continue;
+                if (!_ledger.TrySetEventState(e.EventId, "dispatching")) continue;
+                pending.Add((
+                    e,
+                    task,
+                    !string.IsNullOrWhiteSpace(task.ThreadId) && _ledger.Threads.TryGetValue(task.ThreadId, out var thread)
+                        ? thread
+                        : null));
+            }
+        }
+        if (pending.Count == 0) return;
+
+        if (!_ledger.Flush())
+        {
+            lock (_ledger.Gate)
+            {
+                foreach (var (evt, _, _) in pending) _ledger.TrySetEventState(evt.EventId, "recorded");
+            }
+            return;
+        }
+
+        foreach (var (evt, task, thread) in pending)
+        {
+            if (_disposed || ct.IsCancellationRequested) return;
+            var threadId = thread?.ThreadId ?? task.ThreadId!;
+            var fromLabel = _index.FindItem(task.TargetItemId)?.DisplayTitle ?? task.TargetItemId;
+            var envelope = CollabEnvelope.Reply(
+                threadId,
+                thread?.Title ?? task.Title,
+                fromLabel,
+                thread?.Hops ?? 0,
+                thread?.MaxHops ?? CollabSettings.DefaultMaxNegotiationHops,
+                "blocked",
+                task.ResultSummary ?? RestartInterruptionText);
+            var wakeup = new QueuedWakeup(
+                _ledger.NextId("wkp"),
+                threadId,
+                task.UpdatedSeq,
+                [(task.TaskId, task.UpdatedSeq)]);
+            string finalState;
+            try
+            {
+                var delivered = await DeliverEnvelopeCoreAsync(
+                    itemId,
+                    envelope,
+                    threadId,
+                    taskId: null,
+                    expectReply: false,
+                    callerItemId: task.TargetItemId,
+                    wakeup: wakeup,
+                    reopenCompletedTask: false,
+                    ct: ct).ConfigureAwait(false);
+                finalState = delivered ? "delivered" : "failed";
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                finalState = "failed";
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                finalState = "ambiguous";
+            }
+            SetDurableEventState(evt.EventId, finalState);
+        }
+    }
+
+    private const string RestartInterruptionText =
+        "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.";
 
     public void UnregisterGuiSession(string itemId)
     {

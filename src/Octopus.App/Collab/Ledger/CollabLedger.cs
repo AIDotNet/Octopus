@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Octopus.Core.Agents;
 
 namespace Octopus.App.Collab.Ledger;
@@ -326,6 +327,21 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>The batch a task belongs to, when it was delegated with a <c>batch_id</c>.</summary>
     public CollabBatchRecord? FindBatchForTask(string taskId) =>
         _batchByTask.TryGetValue(taskId, out var batchId) ? Batches.GetValueOrDefault(batchId) : null;
+
+    /// <summary>True when this task was cancelled because the desktop restarted while it was running. Hold <see cref="Gate"/>.</summary>
+    public bool WasInterruptedByRestart(CollabTaskRecord task) =>
+        task.Status == CollabTaskStatus.Cancelled
+        && string.Equals(task.LatestActivity, RestartInterruptionActivity, StringComparison.Ordinal);
+
+    /// <summary>
+    /// True when a report for this task was recorded but its projection or dispatch is still unconfirmed. Settling the
+    /// task's batch or waking its owner now would race the retry that completes that report and lose its summary.
+    /// Hold <see cref="Gate"/>.
+    /// </summary>
+    public bool HasUnconfirmedReportForTask(string taskId) =>
+        Inbox.Any(e => string.Equals(e.Kind, "report", StringComparison.Ordinal)
+            && string.Equals(e.TaskId, taskId, StringComparison.Ordinal)
+            && e.State is "reserving" or "recorded" or "dispatching");
 
     public CollabBatchRecord? FindBatch(string batchId) => Batches.GetValueOrDefault(batchId);
 
@@ -2483,7 +2499,7 @@ internal sealed class CollabLedger : IDisposable
             _restoring = true;
             try
             {
-                FromDocument(doc, maxEventSeq);
+                recovered = FromDocument(doc, maxEventSeq);
                 _persistedBatchIds = Batches.Keys.ToHashSet(StringComparer.Ordinal);
             }
             finally
@@ -2491,7 +2507,7 @@ internal sealed class CollabLedger : IDisposable
                 _restoring = false;
             }
             PruneInboxIfOversizedLocked();
-            recovered = MarkReservedReportsRecorded();
+            recovered += MarkReservedReportsRecorded();
             recovered += MarkUnconfirmedDispatchesAmbiguous();
         }
         if (recovered > 0) Flush();
@@ -3148,7 +3164,7 @@ internal sealed class CollabLedger : IDisposable
         };
     }
 
-    private void FromDocument(CollabLedgerDocument doc, long maxEventSeq)
+    private int FromDocument(CollabLedgerDocument doc, long maxEventSeq)
     {
         _idSeq = Math.Max(_idSeq, doc.IdSeq);
         var highWater = Math.Max(doc.EventSeq, maxEventSeq);
@@ -3174,6 +3190,7 @@ internal sealed class CollabLedger : IDisposable
         _eventSeq = Math.Max(_eventSeq, highWater);
 
         HashSet<string> liveRemoteThreadIds = [with(StringComparer.Ordinal)];
+        List<CollabTaskRecord> restartInterrupted = [];
         foreach (var t in doc.Tasks)
         {
             if (t.TaskId.Length == 0) continue;
@@ -3233,6 +3250,7 @@ internal sealed class CollabLedger : IDisposable
                 else
                 {
                     SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
+                    restartInterrupted.Add(task);
                 }
             }
         }
@@ -3418,8 +3436,56 @@ internal sealed class CollabLedger : IDisposable
             _eventSeq = Math.Max(_eventSeq, batch.UpdatedSeq);
         }
 
+        // Record each restart-interrupted local task once for its owner, after the inbox high-water mark, seen state
+        // and batch membership are known. A second restart loads the task as already Cancelled, so it is never
+        // interrupted or recorded again.
+        var recorded = 0;
+        foreach (var task in restartInterrupted)
+        {
+            if (_eventSeq == long.MaxValue) break;
+            if (string.IsNullOrWhiteSpace(task.CallerItemId)
+                || string.Equals(task.CallerItemId, "user", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (Inbox.Any(e => string.Equals(e.Kind, "task_interrupted", StringComparison.Ordinal)
+                && string.Equals(e.TaskId, task.TaskId, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+            // A report already owned by this task is its durable record. Adding an interruption beside it would
+            // duplicate the owner's view and race the retry that projects that report.
+            if (Inbox.Any(e => string.Equals(e.Kind, "report", StringComparison.Ordinal)
+                && string.Equals(e.TaskId, task.TaskId, StringComparison.Ordinal)))
+            {
+                continue;
+            }
+            var payload = new JsonObject
+            {
+                ["reason"] = "interrupted_by_restart",
+                ["status"] = "cancelled",
+                ["activity"] = RestartInterruptionActivity,
+                ["result"] = RestartInterruptionResult,
+                ["task_id"] = task.TaskId,
+            };
+            if (!string.IsNullOrWhiteSpace(task.ThreadId)) payload["thread_id"] = task.ThreadId;
+            if (!string.IsNullOrWhiteSpace(task.DeliveryId)) payload["delivery_id"] = task.DeliveryId;
+            if (FindBatchForTask(task.TaskId) is { } batch) payload["batch_id"] = batch.BatchId;
+            AppendEvent(
+                task.CallerItemId,
+                task.TargetItemId,
+                "task_interrupted",
+                task.ThreadId,
+                task.TaskId,
+                task.DeliveryId,
+                "recorded",
+                payload.ToJsonString());
+            recorded++;
+        }
+
         // A crash between "dispatching" being written and the bridge confirming it is not evidence of delivery.
         // Restore marks it ambiguous so a later retry never silently turns it into a second prompt.
+        return recorded;
     }
 
     /// <summary>
