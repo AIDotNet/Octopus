@@ -569,14 +569,18 @@ public sealed class AcpProcessSession : IAcpSession
         var proc = OwnedProcess.Start(psi);
         Action onExited = () =>
         {
+            bool isStarted;
             lock (_processGate)
             {
-                if (ReferenceEquals(_process, proc) && _lifecycleState == SessionLifecycleState.Started)
+                isStarted = ReferenceEquals(_process, proc) && _lifecycleState == SessionLifecycleState.Started;
+                if (isStarted)
                 {
                     _processExited.TrySetResult();
                 }
             }
-            ScheduleLeaderExitDrain(proc, TimeSpan.FromMilliseconds(300));
+            // Started sessions may drain trailing stdout from a short-lived child after leader exit while credentials
+            // are revoked on ProcessExited; Starting/AuthPending exits reap descendants promptly.
+            ScheduleLeaderExitDrain(proc, isStarted ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(300));
         };
         proc.Exited += onExited;
         return (proc, onExited, effectiveCwd);

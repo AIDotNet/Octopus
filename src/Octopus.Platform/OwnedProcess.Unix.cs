@@ -18,11 +18,6 @@ public sealed partial class OwnedProcess
         private const int EChild = 10;
         private const int SigTerm = 15;
         private const int SigKill = 9;
-        private const int PidTypeProcess = 1;
-        private const int WExited = 4;
-        private const int CldExited = 1;
-        private const int CldKilled = 2;
-        private const int CldDumped = 3;
 
         private static readonly object NativeProbeGate = new();
         private static IntPtr s_libcHandle;
@@ -270,53 +265,48 @@ public sealed partial class OwnedProcess
         {
             _ = Task.Run(() =>
             {
-                var info = AllocateZeroed(256);
-                try
+                int? exitCode = null;
+                int? exitSignal = null;
+                var observed = false;
+                while (true)
                 {
-                    int? exitCode = null;
-                    int? exitSignal = null;
-                    var observed = false;
-                    while (true)
+                    var result = UnixWaitPid(Id, out var status, 0);
+                    if (result == Id)
                     {
-                        unsafe
+                        Volatile.Write(ref _leaderReaped, 1);
+                        if ((status & 0x7f) == 0)
                         {
-                            NativeMemory.Clear((void*)info, 256);
+                            exitCode = (status >> 8) & 0xff;
                         }
-                        var result = UnixWaitId(PidTypeProcess, Id, info, WExited | WaitNoWait);
-                        if (result == 0)
+                        else
                         {
-                            var childPid = Marshal.ReadInt32(info, SigInfoPidOffset);
-                            if (childPid == Id)
+                            var sig = status & 0x7f;
+                            if (sig != 0x7f)
                             {
-                                var childCode = Marshal.ReadInt32(info, 8);
-                                var childStatus = Marshal.ReadInt32(info, SigInfoStatusOffset);
-                                if (childCode == CldExited)
-                                {
-                                    exitCode = childStatus;
-                                }
-                                else if (childCode is CldKilled or CldDumped)
-                                {
-                                    exitSignal = childStatus;
-                                    exitCode = 128 + childStatus;
-                                }
-                                observed = true;
+                                exitSignal = sig;
+                                exitCode = 128 + sig;
                             }
-                            break;
                         }
-                        if (result < 0)
-                        {
-                            var error = Marshal.GetLastPInvokeError();
-                            if (error == EIntr) continue;
-                            if (error == EChild) break;
-                        }
+                        observed = true;
                         break;
                     }
-                    CompleteExit(observed, exitCode, exitSignal);
+                    if (result < 0)
+                    {
+                        var error = Marshal.GetLastPInvokeError();
+                        if (error == EIntr) continue;
+                        if (error == EChild)
+                        {
+                            Volatile.Write(ref _leaderReaped, 1);
+                            break;
+                        }
+                    }
+                    break;
                 }
-                finally
+                if (IsSafeUnixProcessGroup(Id) && !IsUnixProcessGroupAlive(Id))
                 {
-                    Free(info);
+                    Volatile.Write(ref _groupTerminated, 1);
                 }
+                CompleteExit(observed, exitCode, exitSignal);
             });
         }
 
@@ -416,7 +406,6 @@ public sealed partial class OwnedProcess
                     "fcntl",
                     "close",
                     "waitpid",
-                    "waitid",
                     "kill",
                     "getpgrp",
                 ];
@@ -603,16 +592,6 @@ public sealed partial class OwnedProcess
             catch { }
         }
 
-        private static int WaitNoWait => OperatingSystem.IsMacOS() ? 0x20 : 0x01000000;
-
-        private static int SigInfoPidOffset => OperatingSystem.IsMacOS()
-            ? 12
-            : IntPtr.Size == 8 ? 16 : 12;
-
-        private static int SigInfoStatusOffset => OperatingSystem.IsMacOS()
-            ? 20
-            : SigInfoPidOffset + 8;
-
         private sealed class PosixSpawnAttributes : IDisposable
         {
             private PosixSpawnAttributes(IntPtr pointer)
@@ -796,9 +775,6 @@ public sealed partial class OwnedProcess
 
         [LibraryImport("libc", EntryPoint = "waitpid", SetLastError = true)]
         private static partial int UnixWaitPid(int pid, out int status, int options);
-
-        [LibraryImport("libc", EntryPoint = "waitid", SetLastError = true)]
-        private static partial int UnixWaitId(int idType, int id, IntPtr info, int options);
 
         [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
         private static partial int UnixKill(int pid, int signal);
