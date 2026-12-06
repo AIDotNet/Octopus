@@ -1157,7 +1157,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive || _permissionRestoreBlocked || !IsCurrentSessionReady())
+            if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
             {
                 EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 tcs.TrySetResult(true);
@@ -1215,7 +1215,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive || _permissionRestoreBlocked || !IsCurrentSessionReady() || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
+            if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady() || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
             {
                 EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
@@ -2101,7 +2101,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasQuotes => Quotes.Count > 0;
     public int QueuedCount => QueuedPrompts.Count;
     public bool HasQueuedPrompts => QueuedPrompts.Count > 0;
-    public bool ShowResumeQueueButton => IsQueuePaused && !_permissionRestoreBlocked && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
+    public bool ShowResumeQueueButton => IsQueuePaused && !_permissionRestoreBlocked && Volatile.Read(ref _turnPermissionOverrideActive) == 0 && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedPrompts;
     public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedPrompts.Count);
@@ -3247,7 +3247,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
 
         // If a turn is currently active (Working or Waiting for approval/question), or dispatch is gated, queue FIFO.
-        if (_isTurnActive || IsTurnActive || _permissionRestoreBlocked || !IsCurrentSessionReady())
+        if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
         {
             QueuedPrompts.Add(prompt);
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
@@ -3436,7 +3436,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(ShowResumeQueueButton), AllowConcurrentExecutions = true)]
     public async Task ResumeQueueAsync()
     {
-        if (_disposed || _session is null || _permissionRestoreBlocked || !IsCurrentSessionReady() || QueuedPrompts.Count == 0) return;
+        if (_disposed || _session is null || _permissionRestoreBlocked || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || !IsCurrentSessionReady() || QueuedPrompts.Count == 0) return;
         IsQueuePaused = false;
         RefreshQueueState();
         if (_isTurnActive || IsTurnActive) return;
@@ -3850,12 +3850,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (!applied)
                     {
                         var errMsg = permError ?? $"Failed to apply permission mode '{mappedPerm}'.";
+                        var previousPermToRestore = previousPermissionId;
                         await RunOnUiAsync(() =>
                         {
                             if (_disposed || !ReferenceEquals(_session, session)) return;
                             ErrorBanner = errMsg;
                             OnPropertyChanged(nameof(HasErrorBanner));
-                            if (session.IsConnected)
+                            if (session.IsConnected && IsCurrentSessionReady())
                             {
                                 Composer.UpdateFromSession(
                                     session.Initialized,
@@ -3864,6 +3865,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                                     session.ConfigOptions,
                                     session.AvailableCommands,
                                     preserveConfiguredPermission: false);
+                            }
+                            else if (!string.IsNullOrWhiteSpace(previousPermToRestore))
+                            {
+                                Composer.SyncPermissionSelectionSilently(previousPermToRestore);
                             }
                         });
                         if (collabTurn is { DeliveryId: { Length: > 0 } delId })
@@ -4330,7 +4335,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (overrideApplied && !string.IsNullOrWhiteSpace(previousPermissionId))
                 {
                     var restorePerm = previousPermissionId;
-                    if (!session.IsConnected || !ReferenceEquals(_session, session))
+                    if (!session.IsConnected || !ReferenceEquals(_session, session) || !IsCurrentSessionReady())
                     {
                         if (!_disposed && ReferenceEquals(_session, session))
                         {
@@ -4352,7 +4357,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                                 Composer.SyncPermissionSelectionSilently(restorePerm);
                             });
                         }
-                        else if (!session.IsConnected || !ReferenceEquals(_session, session))
+                        else if (!session.IsConnected || !ReferenceEquals(_session, session) || !IsCurrentSessionReady())
                         {
                             if (!_disposed && ReferenceEquals(_session, session))
                             {
@@ -4391,6 +4396,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _activeTurnOverridePermission = null;
                     Volatile.Write(ref _turnPermissionOverrideActive, 0);
+                    SetUi(RefreshQueueState);
                 }
             }
         }
@@ -5435,7 +5441,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabExpectReply: parsedCollab?.ExpectsReply ?? false,
             collabCallerLabel: parsedCollab?.FromLabel,
             collabCallerDevice: string.IsNullOrWhiteSpace(collabSenderDevice) ? null : collabSenderDevice.Trim());
-        if (State == AgentGuiState.Connecting || _permissionRestoreBlocked || !IsCurrentSessionReady())
+        if (State == AgentGuiState.Connecting || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
         {
             QueuedPrompts.Add(prompt);
             RefreshQueueState();
@@ -6763,6 +6769,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     }
                     var preservePerm = (currentGeneration > 0
                             && Volatile.Read(ref _startupPermissionPendingGeneration) == currentGeneration)
+                        || Volatile.Read(ref _turnPermissionOverrideActive) != 0
                         || (Composer.SelectedPermissionId == PermissionModes.Full
                             && _definition.Acp?.FullAccessArgs is { Count: > 0 });
                     Composer.UpdateFromSession(
@@ -9836,6 +9843,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private async Task ApplyPermissionAsync(string unifiedMode)
     {
+        if (State is AgentGuiState.Disconnected or AgentGuiState.Error)
+        {
+            return;
+        }
         if (Volatile.Read(ref _turnPermissionOverrideActive) != 0)
         {
             var restoreTarget = _activeTurnOverridePermission
@@ -9845,10 +9856,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 SetUi(() => Composer.SyncPermissionSelectionSilently(restoreTarget));
             }
-            return;
-        }
-        if (State is AgentGuiState.Disconnected or AgentGuiState.Error)
-        {
             return;
         }
         var isStartupWindow = Volatile.Read(ref _startupPermissionPendingGeneration) != 0
@@ -9902,15 +9909,27 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 await session.SetModeAsync(nativeMode).ConfigureAwait(false);
             }
-            var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
-            if (!string.IsNullOrWhiteSpace(reportedMode)
-                && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase))
+            if (seq != Volatile.Read(ref _permissionWriteSeq)
+                || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                || _disposed
+                || !ReferenceEquals(_session, session))
             {
-                if (seq != Volatile.Read(ref _permissionWriteSeq)) return;
+                return;
+            }
+            var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+            var wasRestoreBlocked = _permissionRestoreBlocked;
+            var modeMismatched = !string.IsNullOrWhiteSpace(reportedMode)
+                && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase);
+            var missingConfirmationWhileBlocked = wasRestoreBlocked
+                && string.IsNullOrWhiteSpace(reportedMode);
+            if (modeMismatched || missingConfirmationWhileBlocked)
+            {
                 SetUi(() =>
                 {
                     if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
-                    ErrorBanner = $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
+                    ErrorBanner = missingConfirmationWhileBlocked
+                        ? $"{AgentName} did not confirm permission mode '{unifiedMode}' ({nativeMode})."
+                        : $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
                     OnPropertyChanged(nameof(HasErrorBanner));
                     Composer.UpdateFromSession(
                         session.Initialized,
@@ -9922,13 +9941,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
                 return;
             }
-            var wasRestoreBlocked = _permissionRestoreBlocked;
             _permissionRestoreBlocked = false;
             if (wasRestoreBlocked)
             {
                 SetUi(() =>
                 {
-                    if (_disposed || !ReferenceEquals(_session, session)) return;
+                    if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
                     ErrorBanner = null;
                     OnPropertyChanged(nameof(HasErrorBanner));
                     RefreshQueueState();
@@ -9936,6 +9954,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         && State == AgentGuiState.Ready
                         && !_isTurnActive
                         && !IsTurnActive
+                        && Volatile.Read(ref _turnPermissionOverrideActive) == 0
                         && ((!IsQueuePaused && QueuedPrompts.Count > 0) || _internalCollabQueue.Count > 0))
                     {
                         _ = StartPumpAsync();

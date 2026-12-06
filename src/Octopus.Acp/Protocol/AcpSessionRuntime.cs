@@ -1313,31 +1313,29 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var previous = _configOptions;
         _configOptions = parsed;
 
-        if (!string.IsNullOrWhiteSpace(targetConfigId))
+        if (string.IsNullOrWhiteSpace(targetConfigId))
         {
-            IncrementConfigOptionRevisionLocked(targetConfigId);
+            // Unsolicited config_option_update notifications and startup snapshots are authoritative
+            // for every option they carry, even when an option's value matches the prior cache.
+            foreach (var nextOpt in parsed)
+            {
+                IncrementConfigOptionRevisionLocked(nextOpt.Id);
+            }
+            return;
         }
 
-        var anyChanged = false;
+        IncrementConfigOptionRevisionLocked(targetConfigId);
         foreach (var nextOpt in parsed)
         {
+            if (string.Equals(nextOpt.Id, targetConfigId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             var prevOpt = previous.FirstOrDefault(p => string.Equals(p.Id, nextOpt.Id, StringComparison.OrdinalIgnoreCase));
             var changed = prevOpt is null
                 || !string.Equals(prevOpt.CurrentValue, nextOpt.CurrentValue, StringComparison.Ordinal)
                 || prevOpt.CurrentBoolValue != nextOpt.CurrentBoolValue;
             if (changed)
-            {
-                anyChanged = true;
-                if (!string.Equals(nextOpt.Id, targetConfigId, StringComparison.OrdinalIgnoreCase))
-                {
-                    IncrementConfigOptionRevisionLocked(nextOpt.Id);
-                }
-            }
-        }
-
-        if (targetConfigId is null && !anyChanged)
-        {
-            foreach (var nextOpt in parsed)
             {
                 IncrementConfigOptionRevisionLocked(nextOpt.Id);
             }
