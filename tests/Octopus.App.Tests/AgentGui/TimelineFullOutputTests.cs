@@ -1,7 +1,10 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
@@ -70,6 +73,65 @@ public sealed class TimelineFullOutputTests
         });
 
         Assert.Equal("Program.cs", tool.PrimaryPath);
+        Assert.Equal(1, tool.AddedLines);
+        Assert.Equal(1, tool.RemovedLines);
+        tool.IsExpanded = true;
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "+" && line.Text == "new");
+        Assert.Contains(tool.DiffLines, line => line.Prefix == "-" && line.Text == "old");
+        Assert.Equal(patch, tool.ReadFullDiff());
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_preserves_text_hunks_binary_sections_and_full_patch()
+    {
+        const string textSection = """
+            diff --git a/src/text.txt b/src/text.txt
+            --- a/src/text.txt
+            +++ b/src/text.txt
+            @@ -1 +1 @@
+            -old
+            +new
+
+            """;
+        const string binarySection = """
+            diff --git a/assets/logo.png b/assets/logo.png
+            index 1111111..2222222 100644
+            Binary files a/assets/logo.png and b/assets/logo.png differ
+
+            """;
+        var patch = textSection + binarySection;
+        var updateJson = new JsonObject
+        {
+            ["toolCallId"] = "edit-multi",
+            ["kind"] = "edit",
+            ["content"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "diff",
+                    ["changes"] = JsonNode.Parse("""
+                        [
+                          { "operation": "modify", "path": "src/text.txt" },
+                          { "operation": "modify", "path": "assets/logo.png" }
+                        ]
+                        """),
+                    ["patch"] = new JsonObject
+                    {
+                        ["format"] = "git_patch",
+                        ["text"] = patch,
+                    },
+                },
+            },
+        };
+        using var doc = JsonDocument.Parse(updateJson.ToJsonString());
+        var update = AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect());
+
+        Assert.Equal(2, update.Diffs.Count);
+        Assert.Equal(textSection, update.Diffs[0].GitPatch);
+        Assert.Equal(binarySection, update.Diffs[1].GitPatch);
+
+        using var tool = new ToolCallItemViewModel("edit-multi");
+        tool.Apply(update);
         Assert.Equal(1, tool.AddedLines);
         Assert.Equal(1, tool.RemovedLines);
         tool.IsExpanded = true;

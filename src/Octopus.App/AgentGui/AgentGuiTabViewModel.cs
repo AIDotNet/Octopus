@@ -430,9 +430,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private TaskCompletionSource? _activeTurnSettled;
     private TaskCompletionSource? _cancellingTurn;
     private QueuedPrompt? _urgentPrompt;
+    private const int PromptSuggestionTurnPhaseIdle = 0;
+    private const int PromptSuggestionTurnPhasePreparing = 1;
+    private const int PromptSuggestionTurnPhaseSubmitted = 2;
     private bool _isTurnActive;
     private int _queuedPromptCount;
     private long _promptSuggestionEpoch;
+    private int _promptSuggestionTurnPhase;
     private volatile bool _manualStopRequested;
     private string _lastFileFilterQuery = "";
     private readonly List<MentionToken> _draftMentions = [];
@@ -2111,7 +2115,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
     public string? PromptSuggestion => _promptSuggestion.Suggestion;
-    public bool ShowPromptSuggestion => !IsComposerImeComposing
+    public bool ShowPromptSuggestion => !IsEditingTurn
+        && !IsComposerImeComposing
         && _promptSuggestion.IsVisible(
             InputText,
             IsCommandPopupOpen || IsFilePopupOpen,
@@ -2122,6 +2127,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
     {
+        if (IsEditingTurn) return false;
         if (!_promptSuggestion.TryAccept(
                 InputText,
                 IsCommandPopupOpen || IsFilePopupOpen,
@@ -3675,6 +3681,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? operationIdOverride = null,
         IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
+        Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhasePreparing);
+        try
+        {
+            await ExecutePromptCoreAsync(session, text, attached, collabTurn, collabExpectReply, contextPreamble, permissionOverride, operationIdOverride, independentJudgeWriteAuthority);
+        }
+        finally
+        {
+            Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseIdle);
+        }
+    }
+
+    private async Task ExecutePromptCoreAsync(
+        IAcpSession session,
+        string text,
+        IReadOnlyList<AcpPromptAttachment> attached,
+        CollabTurnRef? collabTurn = null,
+        bool collabExpectReply = false,
+        string? contextPreamble = null,
+        string? permissionOverride = null,
+        string? operationIdOverride = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
+    {
         ClearPromptSuggestion();
         string? previousPermissionId = null;
         var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
@@ -3816,6 +3844,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptWritten = () =>
                     _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
             }
+            Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseSubmitted);
             var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, turnCts.Token);
             var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
@@ -4612,6 +4641,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         InputText = turn.PromptText;
         OnPropertyChanged(nameof(IsEditingTurn));
         OnPropertyChanged(nameof(EditingTurnPreview));
+        NotifyPromptSuggestionPresentationChanged();
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -4630,6 +4660,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             previous.IsBeingEdited = false;
             OnPropertyChanged(nameof(IsEditingTurn));
             OnPropertyChanged(nameof(EditingTurnPreview));
+            NotifyPromptSuggestionPresentationChanged();
         }
         if (restoreDraft && previous is not null)
         {
@@ -6112,8 +6143,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
             var suggestionEpoch = Volatile.Read(ref _promptSuggestionEpoch);
+            var turnPhaseAtArrival = Volatile.Read(ref _promptSuggestionTurnPhase);
             var busyAtArrival = Volatile.Read(ref _queuedPromptCount) > 0
-                || (!suggestionEvt.AfterV2Idle && (Volatile.Read(ref _isTurnActive) || IsTurnActive));
+                || turnPhaseAtArrival == PromptSuggestionTurnPhasePreparing
+                || ((!suggestionEvt.AfterV2Idle || turnPhaseAtArrival != PromptSuggestionTurnPhaseSubmitted)
+                    && (Volatile.Read(ref _isTurnActive) || IsTurnActive));
             var hasNonEmpty = suggestionEvt.Suggestions.Count > 0
                 && suggestionEvt.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
             if (hasNonEmpty && (busyAtArrival
@@ -6481,11 +6515,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     return false;
                 }
+                var turnPhase = Volatile.Read(ref _promptSuggestionTurnPhase);
                 if (_promptSuggestion.ApplyUpdate(
                         suggestions.Suggestions,
                         suggestions.IsReplay,
                         acceptNonEmpty: !HasQueuedPrompts
-                            && (suggestions.AfterV2Idle || (!IsTurnActive && !Volatile.Read(ref _isTurnActive)))))
+                            && turnPhase != PromptSuggestionTurnPhasePreparing
+                            && ((suggestions.AfterV2Idle && turnPhase == PromptSuggestionTurnPhaseSubmitted)
+                                || (!IsTurnActive && !Volatile.Read(ref _isTurnActive)))))
                 {
                     OnPropertyChanged(nameof(PromptSuggestion));
                     NotifyPromptSuggestionPresentationChanged();

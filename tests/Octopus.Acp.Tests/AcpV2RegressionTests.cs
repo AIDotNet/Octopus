@@ -1,0 +1,784 @@
+using System.Collections.Concurrent;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Octopus.Acp.Dialects;
+using Octopus.Acp.Protocol;
+
+namespace Octopus.Acp.Tests;
+
+public class AcpV2RegressionTests
+{
+    [Fact]
+    public void V2_initialize_with_capabilities_but_without_info_uses_v2_wire_format()
+    {
+        using var capabilitiesOnlyDoc = JsonDocument.Parse("""
+            { "protocolVersion": 2, "capabilities": { "session": { "prompt": { "image": {} } } } }
+            """);
+        var capabilitiesOnly = AcpProtocolParser.ParseInitialize(capabilitiesOnlyDoc.RootElement);
+        Assert.True(capabilitiesOnly.UsesV2WireFormat);
+        Assert.True(capabilitiesOnly.AgentCapabilities.PromptCapabilities.Image);
+
+        using var legacyShapedDoc = JsonDocument.Parse("""
+            { "protocolVersion": 2, "agentInfo": { "name": "legacy", "version": "1" } }
+            """);
+        Assert.False(AcpProtocolParser.ParseInitialize(legacyShapedDoc.RootElement).UsesV2WireFormat);
+
+        using var bareDoc = JsonDocument.Parse("""{ "protocolVersion": 2 }""");
+        Assert.False(AcpProtocolParser.ParseInitialize(bareDoc.RootElement).UsesV2WireFormat);
+    }
+
+    [Fact]
+    public void V2_permission_request_does_not_reintroduce_oversized_raw_input()
+    {
+        var oversized = new string('x', 4097);
+        using var oversizedDoc = JsonDocument.Parse($$"""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "write-big",
+                  "kind": "edit",
+                  "rawInput": { "path": "big.txt", "content": {{JsonSerializer.Serialize(oversized)}} }
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var oversizedRequest = AcpProtocolParser.ParsePermissionRequest(
+            oversizedDoc.RootElement,
+            "perm-oversized",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(oversizedRequest);
+        Assert.Null(oversizedRequest.ToolCall.RawInput);
+
+        using var smallDoc = JsonDocument.Parse("""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "write-small",
+                  "kind": "edit",
+                  "rawInput": { "path": "small.txt", "content": "small" }
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var smallRequest = AcpProtocolParser.ParsePermissionRequest(
+            smallDoc.RootElement,
+            "perm-small",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(smallRequest);
+        Assert.Equal("small", smallRequest.ToolCall.RawInput?.GetProperty("content").GetString());
+
+        using var arrayArgsDoc = JsonDocument.Parse("""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-args",
+                  "kind": "execute",
+                  "args": [ "one", "two" ]
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var arrayArgsRequest = AcpProtocolParser.ParsePermissionRequest(
+            arrayArgsDoc.RootElement,
+            "perm-array-args",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(arrayArgsRequest);
+        Assert.Equal(JsonValueKind.Array, arrayArgsRequest.ToolCall.RawInput?.ValueKind);
+        Assert.Equal(["one", "two"], arrayArgsRequest.ToolCall.RawInput!.Value.EnumerateArray().Select(e => e.GetString()!).ToArray());
+
+        using var oversizedArrayArgsDoc = JsonDocument.Parse($$"""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-big-args",
+                  "kind": "execute",
+                  "args": [ {{JsonSerializer.Serialize(oversized)}} ]
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var oversizedArrayRequest = AcpProtocolParser.ParsePermissionRequest(
+            oversizedArrayArgsDoc.RootElement,
+            "perm-oversized-array",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(oversizedArrayRequest);
+        Assert.Null(oversizedArrayRequest.ToolCall.RawInput);
+
+        using var structuredObjectDoc = JsonDocument.Parse("""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-argv",
+                  "kind": "execute",
+                  "rawInput": { "argv": [ "one", "two" ] }
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var structuredObjectRequest = AcpProtocolParser.ParsePermissionRequest(
+            structuredObjectDoc.RootElement,
+            "perm-structured-obj",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(structuredObjectRequest);
+        Assert.NotNull(structuredObjectRequest.ToolCall.RawInput);
+        Assert.Equal(["one", "two"], structuredObjectRequest.ToolCall.RawInput.Value.GetProperty("argv").EnumerateArray().Select(e => e.GetString()!).ToArray());
+
+        using var structuredArrayDoc = JsonDocument.Parse("""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-nested",
+                  "kind": "execute",
+                  "args": [ [ "one" ], { "flag": true } ]
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var structuredArrayRequest = AcpProtocolParser.ParsePermissionRequest(
+            structuredArrayDoc.RootElement,
+            "perm-structured-arr",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(structuredArrayRequest);
+        Assert.Equal(JsonValueKind.Array, structuredArrayRequest.ToolCall.RawInput?.ValueKind);
+        Assert.True(structuredArrayRequest.ToolCall.RawInput!.Value[1].GetProperty("flag").GetBoolean());
+
+        var oversizedNumber = new string('9', 4097);
+        using var oversizedNumberArrayDoc = JsonDocument.Parse($$"""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-big-num",
+                  "kind": "execute",
+                  "args": [ {{oversizedNumber}} ]
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var oversizedNumberArrayRequest = AcpProtocolParser.ParsePermissionRequest(
+            oversizedNumberArrayDoc.RootElement,
+            "perm-oversized-num",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(oversizedNumberArrayRequest);
+        Assert.Null(oversizedNumberArrayRequest.ToolCall.RawInput);
+
+        using var oversizedPropNameDoc = JsonDocument.Parse($$"""
+            {
+              "sessionId": "s1",
+              "subject": {
+                "type": "tool_call",
+                "toolCall": {
+                  "toolCallId": "run-big-key",
+                  "kind": "execute",
+                  "rawInput": { {{JsonSerializer.Serialize(oversized)}}: true }
+                }
+              },
+              "options": [ { "optionId": "allow", "kind": "allow_once" } ]
+            }
+            """);
+        var oversizedPropNameRequest = AcpProtocolParser.ParsePermissionRequest(
+            oversizedPropNameDoc.RootElement,
+            "perm-oversized-key",
+            new CodexAdapterDialect(),
+            v2: true);
+        Assert.NotNull(oversizedPropNameRequest);
+        Assert.Null(oversizedPropNameRequest.ToolCall.RawInput);
+    }
+
+    [Fact]
+    public async Task Cancelled_v2_prompt_swallows_late_non_acp_fault_without_unobserved_exception()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var unobserved = new ConcurrentQueue<Exception>();
+        void OnUnobserved(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            unobserved.Enqueue(e.Exception);
+            e.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += OnUnobserved;
+        try
+        {
+            await using var harness = await V2RuntimeHarness.StartAsync(ct);
+            using var promptCts = new CancellationTokenSource();
+            var prompt = harness.Runtime.PromptAsync("cancel me", cancellationToken: promptCts.Token);
+            var request = await harness.ReadRequestAsync("session/prompt", ct);
+            await harness.RespondAsync(request.Id, new JsonObject { ["messageId"] = "message-1" });
+            await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+
+            promptCts.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await prompt);
+
+            // Fault the background v2 completion through the public DrainNotifications path with a non-AcpException.
+            harness.Runtime.DrainNotifications(new InvalidOperationException("non-acp-late-fault-sentinel"));
+            await Task.Delay(50, ct);
+
+            for (var i = 0; i < 3; i++)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+
+            Assert.DoesNotContain(unobserved, ex => ex.ToString().Contains("non-acp-late-fault-sentinel", StringComparison.Ordinal));
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= OnUnobserved;
+        }
+    }
+
+    [Fact]
+    public async Task DrainNotifications_wakes_a_v2_prompt_waiting_for_idle_with_the_drain_error()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+        var prompt = harness.Runtime.PromptAsync("wait for idle", cancellationToken: ct);
+        var request = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(request.Id, new JsonObject { ["messageId"] = "message-1" });
+        await Task.Delay(100, ct);
+
+        var drainError = new InvalidOperationException("drain requested by test");
+        harness.Runtime.DrainNotifications(drainError);
+
+        var thrown = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await prompt.WaitAsync(TimeSpan.FromSeconds(2), ct));
+        Assert.Same(drainError, thrown);
+    }
+
+    [Fact]
+    public async Task Late_turn1_suggestion_during_turn2_pre_send_settlement_is_not_marked_after_v2_idle()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        using var firstCts = new CancellationTokenSource();
+        var firstPrompt = harness.Runtime.PromptAsync("first turn", cancellationToken: firstCts.Token);
+        var firstRequest = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(firstRequest.Id, new JsonObject { ["messageId"] = "message-1" });
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await Task.Delay(75, ct);
+        firstCts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await firstPrompt);
+
+        var secondPrompt = harness.Runtime.PromptAsync("second turn", cancellationToken: ct);
+        await WaitUntilAsync(
+            () => harness.Events.OfType<AcpDiagnosticEvent>().Any(e => e.Message.Contains("Waiting for previous cancelled prompt", StringComparison.Ordinal)),
+            ct);
+
+        await harness.EmitUpdatesAtomicAsync(
+            """{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}""",
+            """{"sessionUpdate":"prompt_suggestions_update","suggestions":[{"prompt":[{"type":"text","text":"stale turn-one suggestion"}]}]}""");
+
+        await WaitUntilAsync(
+            () => harness.Events.OfType<AcpPromptSuggestionsUpdatedEvent>().Any(e => e.Suggestions.Contains("stale turn-one suggestion")),
+            ct);
+        var stale = harness.Events.OfType<AcpPromptSuggestionsUpdatedEvent>().Single(e => e.Suggestions.Contains("stale turn-one suggestion"));
+        Assert.False(stale.AfterV2Idle);
+
+        var secondRequest = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(secondRequest.Id, new JsonObject { ["messageId"] = "message-2" });
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}""");
+        var secondResult = await secondPrompt.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("end_turn", secondResult.StopReason);
+    }
+
+    [Fact]
+    public async Task Codex_v2_terminal_output_preserves_split_multibyte_text_resets_snapshots_and_flushes_at_exit()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+        var cjk = Encoding.UTF8.GetBytes("你");
+        var emoji = Encoding.UTF8.GetBytes("😀");
+
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(cjk[..1])}}"}""");
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(cjk[1..])}}"}""");
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(emoji[..2])}}"}""");
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(emoji[2..])}}"}""");
+
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(cjk[..2])}}"}""");
+        var resetData = Convert.ToBase64String("reset"u8.ToArray());
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_update","terminalId":"shell","output":{"data":"{{resetData}}" } }""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"terminal_update","terminalId":"shell","output":{"data":""}}""");
+
+        await harness.EmitUpdateAsync($$"""{"sessionUpdate":"terminal_output_chunk","terminalId":"shell","data":"{{Convert.ToBase64String(cjk[..1])}}"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"terminal_update","terminalId":"shell","exitStatus":{"exitCode":0}}""");
+
+        await WaitUntilAsync(
+            () => harness.Events.OfType<AcpToolCallEvent>().Any(e => e.IsTerminalOutput && e.Update.ExitCode == 0),
+            ct);
+        var terminalUpdates = harness.Events.OfType<AcpToolCallEvent>()
+            .Where(e => e.IsTerminalOutput && e.Update.ToolCallId == "shell")
+            .Select(e => e.Update)
+            .ToArray();
+        Assert.Equal(["reset", ""], terminalUpdates.Where(u => u.Stdout is not null).Select(u => u.Stdout!).ToArray());
+        Assert.Equal(["你", "😀", "\uFFFD"], terminalUpdates.Where(u => u.StdoutDelta is not null).Select(u => u.StdoutDelta!).ToArray());
+        var exit = Assert.Single(terminalUpdates, u => u.ExitCode == 0);
+        Assert.Null(exit.Stdout);
+        Assert.Equal("\uFFFD", exit.StdoutDelta);
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_is_split_and_matched_to_each_change_by_normalized_path()
+    {
+        const string textSection = """
+            diff --git a/src/text.txt b/src/text.txt
+            --- a/src/text.txt
+            +++ b/src/text.txt
+            @@ -1 +1 @@
+            -old
+            +new
+
+            """;
+        const string binarySection = """
+            diff --git a/assets/logo.png b/assets/logo.png
+            index 1111111..2222222 100644
+            Binary files a/assets/logo.png and b/assets/logo.png differ
+
+            """;
+        const string unicodeSection = """
+            diff --git "a/src/\346\274\242\345\255\227 new.txt" "b/src/\346\274\242\345\255\227 new.txt"
+            --- "a/src/\346\274\242\345\255\227 new.txt"
+            +++ "b/src/\346\274\242\345\255\227 new.txt"
+            @@ -1 +1 @@
+            -before
+            +after
+
+            """;
+        var patch = textSection + binarySection + unicodeSection;
+        var diffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "/repo/src/text.txt" },
+              { "operation": "modify", "path": "assets/logo.png" },
+              { "operation": "modify", "path": "/repo/src/漢字 new.txt" }
+            ]
+            """,
+            patch);
+
+        Assert.Equal(3, diffs.Count);
+        Assert.Equal(textSection, diffs[0].GitPatch);
+        Assert.Equal(binarySection, diffs[1].GitPatch);
+        Assert.Equal(unicodeSection, diffs[2].GitPatch);
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_positional_fallback_uses_only_remaining_unmatched_sections()
+    {
+        const string firstSection = """
+            diff --git a/actual-one.txt b/actual-one.txt
+            --- a/actual-one.txt
+            +++ b/actual-one.txt
+            @@ -1 +1 @@
+            -one
+            +uno
+
+            """;
+        const string secondSection = """
+            diff --git a/actual-two.txt b/actual-two.txt
+            --- a/actual-two.txt
+            +++ b/actual-two.txt
+            @@ -1 +1 @@
+            -two
+            +dos
+
+            """;
+        var diffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "fallback-one.txt" },
+              { "operation": "modify", "path": "actual-two.txt" }
+            ]
+            """,
+            firstSection + secondSection);
+
+        Assert.Equal(firstSection, diffs[0].GitPatch);
+        Assert.Equal(secondSection, diffs[1].GitPatch);
+    }
+
+    [Fact]
+    public void V2_headerless_git_patch_keeps_the_existing_first_change_fallback()
+    {
+        const string patch = "@@ -1 +1 @@\n-before\n+after\n";
+        var diffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "notes.txt" },
+              { "operation": "modify", "path": "other.txt" }
+            ]
+            """,
+            patch);
+
+        Assert.Equal(patch, diffs[0].GitPatch);
+        Assert.Null(diffs[1].GitPatch);
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_ignores_hunk_lines_and_matches_windows_absolute_paths()
+    {
+        const string firstSection = """
+            diff --git a/src/A.cs b/src/A.cs
+            --- a/src/A.cs
+            +++ b/src/A.cs
+            @@ -1 +1,2 @@
+             existing
+            +++ b/src/B.cs
+
+            """;
+        const string secondSection = """
+            diff --git a/src/B.cs b/src/B.cs
+            --- a/src/B.cs
+            +++ b/src/B.cs
+            @@ -1 +1 @@
+            -old
+            +new
+
+            """;
+        var diffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "C:\\repo\\src\\B.cs" },
+              { "operation": "modify", "path": "C:\\repo\\src\\A.cs" }
+            ]
+            """,
+            firstSection + secondSection);
+
+        Assert.Equal(secondSection, diffs[0].GitPatch);
+        Assert.Equal(firstSection, diffs[1].GitPatch);
+    }
+
+    [Fact]
+    public void V2_multi_file_git_patch_prefers_longest_suffix_preserves_rename_a_dir_and_decodes_surrogate_pairs()
+    {
+        // 1) Longest suffix match wins so shorter "index.ts" does not steal "C:\repo\src\index.ts" from "src/index.ts".
+        const string rootIndexSection = """
+            diff --git a/index.ts b/index.ts
+            --- a/index.ts
+            +++ b/index.ts
+            @@ -1 +1 @@
+            -root-old
+            +root-new
+
+            """;
+        const string nestedIndexSection = """
+            diff --git a/src/index.ts b/src/index.ts
+            --- a/src/index.ts
+            +++ b/src/index.ts
+            @@ -1 +1 @@
+            -nested-old
+            +nested-new
+
+            """;
+        var suffixDiffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "C:\\repo\\src\\index.ts" },
+              { "operation": "modify", "path": "C:\\repo\\index.ts" }
+            ]
+            """,
+            rootIndexSection + nestedIndexSection);
+        Assert.Equal(nestedIndexSection, suffixDiffs[0].GitPatch);
+        Assert.Equal(rootIndexSection, suffixDiffs[1].GitPatch);
+
+        // 2) Pure rename to literal "a/new.txt" must not strip "a/" and collide with separate "new.txt".
+        const string renameSection = """
+            diff --git a/old.txt b/a/new.txt
+            similarity index 100%
+            rename from old.txt
+            rename to a/new.txt
+
+            """;
+        const string addSection = """
+            diff --git a/new.txt b/new.txt
+            new file mode 100644
+            --- /dev/null
+            +++ b/new.txt
+            @@ -0,0 +1 @@
+            +added
+
+            """;
+        var renameDiffs = ParseDiffs(
+            """
+            [
+              { "operation": "add", "path": "new.txt" },
+              { "operation": "move", "path": "a/new.txt" }
+            ]
+            """,
+            renameSection + addSection);
+        Assert.Equal(addSection, renameDiffs[0].GitPatch);
+        Assert.Equal(renameSection, renameDiffs[1].GitPatch);
+
+        // 3) C-quoted paths containing literal UTF-16 surrogate pairs (emoji) + escapes must decode intact.
+        const string grinSection = """
+            diff --git "a/😀\tname.txt" "b/😀\tname.txt"
+            --- "a/😀\tname.txt"
+            +++ "b/😀\tname.txt"
+            @@ -1 +1 @@
+            -grin-old
+            +grin-new
+
+            """;
+        const string rocketSection = """
+            diff --git "a/🚀\tname.txt" "b/🚀\tname.txt"
+            --- "a/🚀\tname.txt"
+            +++ "b/🚀\tname.txt"
+            @@ -1 +1 @@
+            -rocket-old
+            +rocket-new
+
+            """;
+        var emojiDiffs = ParseDiffs(
+            """
+            [
+              { "operation": "modify", "path": "🚀\tname.txt" },
+              { "operation": "modify", "path": "😀\tname.txt" }
+            ]
+            """,
+            grinSection + rocketSection);
+        Assert.Equal(rocketSection, emojiDiffs[0].GitPatch);
+        Assert.Equal(grinSection, emojiDiffs[1].GitPatch);
+    }
+
+    private static List<AcpToolDiff> ParseDiffs(string changesJson, string patch)
+    {
+        var update = new JsonObject
+        {
+            ["toolCallId"] = "edit",
+            ["kind"] = "edit",
+            ["content"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "diff",
+                    ["changes"] = JsonNode.Parse(changesJson),
+                    ["patch"] = new JsonObject
+                    {
+                        ["format"] = "git_patch",
+                        ["text"] = patch,
+                    },
+                },
+            },
+        };
+        using var doc = JsonDocument.Parse(update.ToJsonString());
+        return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect()).Diffs;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
+    {
+        var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+        while (!condition())
+        {
+            if (DateTime.UtcNow >= deadline)
+            {
+                Assert.True(condition(), "Timed out waiting for condition.");
+                return;
+            }
+            await Task.Delay(10, ct);
+        }
+    }
+
+    private sealed record V2Request(long Id, string Method);
+
+    private sealed class V2RuntimeHarness : IAsyncDisposable
+    {
+        private readonly AnonymousPipeServerStream _clientToAgentServer;
+        private readonly AnonymousPipeClientStream _clientToAgentClient;
+        private readonly AnonymousPipeServerStream _agentToClientServer;
+        private readonly AnonymousPipeClientStream _agentToClientClient;
+        private readonly StreamReader _reader;
+        private readonly StreamWriter _writer;
+        private readonly SemaphoreSlim _writeGate = new(1, 1);
+        private readonly CancellationTokenSource _serverStop = new();
+        private readonly Channel<V2Request> _requests = Channel.CreateUnbounded<V2Request>();
+        private readonly Task _serverTask;
+
+        private V2RuntimeHarness()
+        {
+            _clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+            _clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, _clientToAgentServer.ClientSafePipeHandle);
+            _agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+            _agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, _agentToClientServer.ClientSafePipeHandle);
+            _reader = new StreamReader(_clientToAgentServer, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
+            _writer = new StreamWriter(_agentToClientServer, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true };
+            Runtime = new AcpSessionRuntime(
+                _agentToClientClient,
+                _clientToAgentClient,
+                new AcpSessionRuntimeOptions
+                {
+                    Dialect = new CodexAdapterDialect(),
+                    PreferredProtocolVersion = 2,
+                });
+            Runtime.EventReceived += Events.Enqueue;
+            _serverTask = Task.Run(ServerLoopAsync);
+        }
+
+        public AcpSessionRuntime Runtime { get; }
+        public ConcurrentQueue<AcpRuntimeEvent> Events { get; } = new();
+
+        public static async Task<V2RuntimeHarness> StartAsync(CancellationToken ct)
+        {
+            var harness = new V2RuntimeHarness();
+            var initialized = await harness.Runtime.InitializeAsync(ct);
+            Assert.True(initialized.UsesV2WireFormat);
+            var started = await harness.Runtime.StartSessionAsync("/tmp/acp-v2-regression", cancellationToken: ct);
+            Assert.Equal("v2-session", started.SessionId);
+            return harness;
+        }
+
+        public async Task<V2Request> ReadRequestAsync(string method, CancellationToken ct)
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            var request = await _requests.Reader.ReadAsync(timeout.Token);
+            Assert.Equal(method, request.Method);
+            return request;
+        }
+
+        public Task RespondAsync(long id, JsonNode result) => WriteJsonAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["id"] = id,
+            ["result"] = result,
+        });
+
+        public Task EmitUpdateAsync(string updateJson) => EmitUpdatesAtomicAsync(updateJson);
+
+        public async Task EmitUpdatesAtomicAsync(params string[] updates)
+        {
+            var lines = updates.Select(update => new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "v2-session",
+                    ["update"] = JsonNode.Parse(update),
+                },
+            }.ToJsonString()).ToArray();
+            await _writeGate.WaitAsync();
+            try
+            {
+                await _writer.WriteAsync(string.Concat(lines.Select(line => line + "\n")));
+                await _writer.FlushAsync();
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }
+
+        private async Task ServerLoopAsync()
+        {
+            try
+            {
+                while (!_serverStop.IsCancellationRequested)
+                {
+                    var line = await _reader.ReadLineAsync(_serverStop.Token);
+                    if (line is null) return;
+                    using var doc = JsonDocument.Parse(line);
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("method", out var methodElement) || !root.TryGetProperty("id", out var idElement))
+                    {
+                        continue;
+                    }
+                    var method = methodElement.GetString();
+                    var id = idElement.GetInt64();
+                    if (method == "initialize")
+                    {
+                        await WriteJsonAsync(new JsonObject
+                        {
+                            ["jsonrpc"] = "2.0",
+                            ["id"] = id,
+                            ["result"] = new JsonObject
+                            {
+                                ["protocolVersion"] = 2,
+                                ["info"] = new JsonObject { ["name"] = "codex-acp", ["version"] = "test" },
+                                ["capabilities"] = new JsonObject
+                                {
+                                    ["session"] = new JsonObject
+                                    {
+                                        ["prompt"] = new JsonObject { ["image"] = new JsonObject() },
+                                    },
+                                },
+                            },
+                        });
+                    }
+                    else if (method == "session/new")
+                    {
+                        await WriteJsonAsync(new JsonObject
+                        {
+                            ["jsonrpc"] = "2.0",
+                            ["id"] = id,
+                            ["result"] = new JsonObject { ["sessionId"] = "v2-session" },
+                        });
+                    }
+                    else
+                    {
+                        _requests.Writer.TryWrite(new V2Request(id, method ?? ""));
+                    }
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        private async Task WriteJsonAsync(JsonObject node)
+        {
+            await _writeGate.WaitAsync();
+            try
+            {
+                await _writer.WriteLineAsync(node.ToJsonString());
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Runtime.DisposeAsync();
+            _serverStop.Cancel();
+            try { await _serverTask.WaitAsync(TimeSpan.FromSeconds(1)); } catch { }
+            _reader.Dispose();
+            _writer.Dispose();
+            _clientToAgentClient.Dispose();
+            _clientToAgentServer.Dispose();
+            _agentToClientClient.Dispose();
+            _agentToClientServer.Dispose();
+            _serverStop.Dispose();
+            _writeGate.Dispose();
+        }
+    }
+}

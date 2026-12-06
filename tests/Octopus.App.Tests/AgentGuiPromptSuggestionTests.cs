@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -9,6 +10,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
@@ -175,6 +177,148 @@ public class AgentGuiPromptSuggestionTests
 
         EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
         await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Stale_after_idle_suggestion_arriving_during_next_turn_pre_send_preparation_is_dropped()
+    {
+        var firstStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fullModeEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFullMode = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptCount = 0;
+        var fullModeWriteArmed = 0;
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (_, _, _, _) =>
+            {
+                if (Interlocked.Increment(ref promptCount) == 1)
+                {
+                    firstStarted.TrySetResult();
+                    return firstGate.Task;
+                }
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+            session.SetModeHandler = async (_, modeId, _) =>
+            {
+                if (modeId == "agent-full-access" && Interlocked.CompareExchange(ref fullModeWriteArmed, 1, 0) == 0)
+                {
+                    fullModeEntered.TrySetResult();
+                    session.Emit(new AcpPromptSuggestionsUpdatedEvent(["stale turn-one suggestion"]) { AfterV2Idle = true });
+                    await releaseFullMode.Task;
+                }
+            };
+        });
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "first turn";
+        var firstPump = vm.SendPromptAsync();
+        await firstStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        firstGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+        await firstPump.WaitAsync(TimeSpan.FromSeconds(5));
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.IsTurnActive);
+
+        var delivery = vm.DeliverPromptAsync("second turn", permissionOverride: "full");
+        await fullModeEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        releaseFullMode.TrySetResult();
+        Assert.True(await delivery.WaitAsync(TimeSpan.FromSeconds(5)));
+        await WaitUntilAsync(() => session.SentPrompts.Count == 2 && vm.State == AgentGuiState.Ready && !vm.IsTurnActive);
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+
+        EmitFromBackgroundThread(session, new AcpPromptSuggestionsUpdatedEvent(["fresh idle suggestion"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion && vm.PromptSuggestion == "fresh idle suggestion");
+    }
+
+    [AvaloniaFact]
+    public async Task Editing_a_turn_hides_prompt_suggestion_and_blocks_acceptance_until_edit_is_cleared()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync();
+        var vm = harness.Vm;
+        var session = harness.Session;
+
+        vm.InputText = "original prompt";
+        await vm.SendPromptAsync();
+        var userTurn = Assert.Single(vm.Timeline.OfType<UserTurnItem>());
+
+        session.Emit(new AcpPromptSuggestionsUpdatedEvent(["suggestion while editing"]));
+        await WaitUntilAsync(() => vm.ShowPromptSuggestion);
+
+        vm.BeginEditUserTurn(userTurn);
+        vm.InputText = "";
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(vm.IsEditingTurn);
+        Assert.False(vm.ShowPromptSuggestion);
+        Assert.False(vm.TryAcceptPromptSuggestion());
+        Assert.Equal("", vm.InputText);
+
+        var presentationNotifications = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(AgentGuiTabViewModel.ShowPromptSuggestion) or nameof(AgentGuiTabViewModel.EffectiveComposerPlaceholder))
+            {
+                presentationNotifications++;
+            }
+        };
+        vm.CancelEditTurn();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(vm.IsEditingTurn);
+        Assert.True(presentationNotifications > 0);
+        Assert.True(vm.ShowPromptSuggestion);
+    }
+
+    [AvaloniaFact]
+    public async Task V2_multi_file_git_patch_FileImpact_counts_text_file_without_binary_swallowing_hunks()
+    {
+        const string textSection = """
+            diff --git a/src/text.txt b/src/text.txt
+            --- a/src/text.txt
+            +++ b/src/text.txt
+            @@ -1 +1 @@
+            -old
+            +new
+
+            """;
+        const string binarySection = """
+            diff --git a/assets/logo.png b/assets/logo.png
+            index 1111111..2222222 100644
+            Binary files a/assets/logo.png and b/assets/logo.png differ
+
+            """;
+        var update = ParseV2DiffToolUpdate(
+            textSection + binarySection,
+            """
+            [
+              { "operation": "modify", "path": "src/text.txt" },
+              { "operation": "modify", "path": "assets/logo.png" }
+            ]
+            """);
+
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                s.Emit(new AcpToolCallEvent(update));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        });
+        var vm = harness.Vm;
+
+        vm.InputText = "edit files";
+        await vm.SendPromptAsync();
+        await WaitUntilAsync(() => vm.ImpactedFiles.Count == 2);
+
+        var textImpact = Assert.Single(vm.ImpactedFiles, file => file.RelativePath == "src/text.txt");
+        Assert.Equal(1, textImpact.AddedLines);
+        Assert.Equal(1, textImpact.RemovedLines);
+        var binaryImpact = Assert.Single(vm.ImpactedFiles, file => file.RelativePath == "assets/logo.png");
+        Assert.Equal(0, binaryImpact.AddedLines);
+        Assert.Equal(0, binaryImpact.RemovedLines);
     }
 
     [AvaloniaFact]
@@ -663,6 +807,51 @@ public class AgentGuiPromptSuggestionTests
             ArcLanguage.Set(previous);
             Dispatcher.UIThread.RunJobs();
         }
+    }
+
+    private static AcpToolCallUpdate ParseV2DiffToolUpdate(string patch, string changesJson)
+    {
+        var update = new JsonObject
+        {
+            ["toolCallId"] = "edit",
+            ["kind"] = "edit",
+            ["content"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "diff",
+                    ["changes"] = JsonNode.Parse(changesJson),
+                    ["patch"] = new JsonObject
+                    {
+                        ["format"] = "git_patch",
+                        ["text"] = patch,
+                    },
+                },
+            },
+        };
+        using var doc = JsonDocument.Parse(update.ToJsonString());
+        return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect());
+    }
+
+    [AvaloniaFact]
+    public async Task Current_turn_after_v2_idle_suggestion_emitted_synchronously_during_prompt_submission_is_kept()
+    {
+        await using var harness = await CodexGuiHarness.StartAsync(session =>
+        {
+            session.PromptHandler = (s, _, _, _) =>
+            {
+                s.Emit(new AcpPromptSuggestionsUpdatedEvent(["synchronous v2 idle suggestion"]) { AfterV2Idle = true });
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        });
+        var vm = harness.Vm;
+
+        vm.InputText = "run sync prompt";
+        await vm.SendPromptAsync();
+        await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts);
+
+        Assert.Equal("synchronous v2 idle suggestion", vm.PromptSuggestion);
+        Assert.True(vm.ShowPromptSuggestion);
     }
 
     private sealed class CodexGuiHarness : IAsyncDisposable
