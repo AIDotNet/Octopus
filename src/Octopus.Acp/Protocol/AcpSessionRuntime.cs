@@ -97,6 +97,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly object _stateRevisionGate = new();
     private long _modesAuthoritativeRevision;
     private long _configOptionsAuthoritativeRevision;
+    private long _modesSnapshotSeq;
+    private long _configOptionsSnapshotSeq;
     private AcpSessionModeState? _modes;
     private List<AcpSessionConfigOption> _configOptions = [];
     private AcpSessionModelState? _models;
@@ -938,25 +940,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             TimeSpan.FromSeconds(20),
             cancellationToken).ConfigureAwait(false);
         AcpSessionModeState? synthesized = null;
+        long emitSeq = 0;
         lock (_stateRevisionGate)
         {
             if (_modes is not null && _modesAuthoritativeRevision == modesRevisionBefore)
             {
                 synthesized = WithCurrentModeId(_modes, modeId);
                 _modes = synthesized;
+                emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
             }
         }
-        if (synthesized is not null)
+        if (synthesized is not null && Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
         {
-            bool shouldEmit;
-            lock (_stateRevisionGate)
-            {
-                shouldEmit = _modesAuthoritativeRevision == modesRevisionBefore;
-            }
-            if (shouldEmit)
-            {
-                Emit(new AcpModesUpdatedEvent(synthesized));
-            }
+            Emit(new AcpModesUpdatedEvent(synthesized));
         }
     }
 
@@ -1017,16 +1013,22 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (AcpProtocolParser.TryArr(raw, "configOptions") is { } arr)
         {
             var parsed = AcpProtocolParser.ParseConfigOptions(arr);
+            long emitSeq;
             lock (_stateRevisionGate)
             {
                 _configOptions = parsed;
                 _configOptionsAuthoritativeRevision++;
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
             }
-            Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            }
         }
         else
         {
             List<AcpSessionConfigOption>? synthesized = null;
+            long emitSeq = 0;
             lock (_stateRevisionGate)
             {
                 if (_configOptionsAuthoritativeRevision == configRevisionBefore)
@@ -1036,20 +1038,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     {
                         _configOptions = candidate;
                         synthesized = candidate;
+                        emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
                     }
                 }
             }
-            if (synthesized is not null)
+            if (synthesized is not null && Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
             {
-                bool shouldEmit;
-                lock (_stateRevisionGate)
-                {
-                    shouldEmit = _configOptionsAuthoritativeRevision == configRevisionBefore;
-                }
-                if (shouldEmit)
-                {
-                    Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
-                }
+                Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
             }
         }
     }
@@ -1065,12 +1060,17 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (AcpProtocolParser.TryArr(raw, "configOptions") is { } arr)
         {
             var parsed = AcpProtocolParser.ParseConfigOptions(arr);
+            long emitSeq;
             lock (_stateRevisionGate)
             {
                 _configOptions = parsed;
                 _configOptionsAuthoritativeRevision++;
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
             }
-            Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            }
         }
     }
 
@@ -1120,21 +1120,31 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         _started = started;
         if (started.Modes is not null)
         {
+            long emitSeq;
             lock (_stateRevisionGate)
             {
                 _modes = started.Modes;
                 _modesAuthoritativeRevision++;
+                emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
             }
-            Emit(new AcpModesUpdatedEvent(started.Modes) { SessionId = started.SessionId });
+            if (Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpModesUpdatedEvent(started.Modes) { SessionId = started.SessionId });
+            }
         }
         if (started.ConfigOptions.Count > 0)
         {
+            long emitSeq;
             lock (_stateRevisionGate)
             {
                 _configOptions = started.ConfigOptions;
                 _configOptionsAuthoritativeRevision++;
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
             }
-            Emit(new AcpConfigOptionsUpdatedEvent(started.ConfigOptions) { SessionId = started.SessionId });
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(started.ConfigOptions) { SessionId = started.SessionId });
+            }
         }
         if (started.Models is not null)
         {
@@ -1617,13 +1627,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 if (!string.IsNullOrEmpty(modeId))
                 {
                     AcpSessionModeState nextModes;
+                    long emitSeq;
                     lock (_stateRevisionGate)
                     {
                         nextModes = WithCurrentModeId(_modes, modeId);
                         _modes = nextModes;
                         _modesAuthoritativeRevision++;
+                        emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
                     }
-                    Emit(new AcpModesUpdatedEvent(nextModes) { SessionId = sessionId });
+                    if (Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
+                    {
+                        Emit(new AcpModesUpdatedEvent(nextModes) { SessionId = sessionId });
+                    }
                 }
                 break;
             }
@@ -1643,12 +1658,17 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 if (AcpProtocolParser.TryArr(upd, "configOptions") is { } opts)
                 {
                     var parsed = AcpProtocolParser.ParseConfigOptions(opts);
+                    long emitSeq;
                     lock (_stateRevisionGate)
                     {
                         _configOptions = parsed;
                         _configOptionsAuthoritativeRevision++;
+                        emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
                     }
-                    Emit(new AcpConfigOptionsUpdatedEvent(parsed) { SessionId = sessionId });
+                    if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+                    {
+                        Emit(new AcpConfigOptionsUpdatedEvent(parsed) { SessionId = sessionId });
+                    }
                 }
                 break;
             }
