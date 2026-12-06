@@ -538,6 +538,11 @@ public sealed class AgentGuiAcpWireTests
                                     }
                                     response = Result(id, new JsonObject { ["configOptions"] = ConfigOptions() });
                                 }
+                                var emitPreResponseModeUpdate = !shouldReject
+                                    && _emitStartupModeUpdatesBeforeNewResponse
+                                    && !_suppressConfigOptionUpdateEvents
+                                    && value is not null;
+                                var appliedMode = value;
                                 if (_modeWriteGate is not null)
                                 {
                                     var deferred = response;
@@ -546,6 +551,10 @@ public sealed class AgentGuiAcpWireTests
                                         try
                                         {
                                             await _modeWriteGate.Task.ConfigureAwait(false);
+                                            if (emitPreResponseModeUpdate && appliedMode is not null)
+                                            {
+                                                await EmitServerModeUpdateAsync(appliedMode).ConfigureAwait(false);
+                                            }
                                             await SendAsync(deferred).ConfigureAwait(false);
                                         }
                                         catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException)
@@ -553,6 +562,10 @@ public sealed class AgentGuiAcpWireTests
                                         }
                                     });
                                     continue;
+                                }
+                                if (emitPreResponseModeUpdate && appliedMode is not null)
+                                {
+                                    await EmitServerModeUpdateAsync(appliedMode).ConfigureAwait(false);
                                 }
                             }
                             else if (configId == "thought_level" && _rejectThoughtLevelWrite)
