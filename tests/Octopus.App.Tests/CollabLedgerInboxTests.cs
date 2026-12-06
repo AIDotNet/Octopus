@@ -1329,7 +1329,7 @@ public sealed class CollabLedgerInboxTests
     }
 
     [Fact]
-    public void Persisted_tail_exclusion_keeps_a_restore_deferred_event_unpublished()
+    public void Persisted_tail_exclusion_retires_the_restore_deferred_event_and_keeps_newer_events_readable()
     {
         if (OperatingSystem.IsWindows()) return;
         using var paths = NewPaths();
@@ -1392,16 +1392,205 @@ public sealed class CollabLedgerInboxTests
 
             lock (ledger.Gate)
             {
-                // The event is still in memory but retention excluded it from the saved snapshot.
-                Assert.NotNull(ledger.FindEvent(deferredId));
-                Assert.True(ledger.IsEventPublicationDeferred(deferredId));
-                Assert.Empty(ledger.ReadEventsAfter("A", 0, 2000));
+                // Retention excluded the receipt from the saved snapshot. Retiring it keeps it unpublished without
+                // letting it act as a cursor barrier that hides every newer saved event from its owner.
+                Assert.Null(ledger.FindEvent(deferredId));
+                Assert.False(ledger.IsEventPublicationDeferred(deferredId));
+                var readable = ledger.ReadEventsAfter("A", 0, 2000);
+                Assert.Equal(500, readable.Count);
+                Assert.DoesNotContain(readable, e => string.Equals(e.EventId, deferredId, StringComparison.Ordinal));
+                Assert.All(readable, e => Assert.True(e.Seq > 11));
             }
         }
 
         var saved = JsonNode.Parse(File.ReadAllText(store.FilePath))!["inbox"]!.AsArray();
         Assert.Equal(500, saved.Count);
         Assert.DoesNotContain(saved, e => e!["event_id"]!.GetValue<string>() == deferredId);
+    }
+
+    [Fact]
+    public void Progress_on_the_same_delivery_never_makes_a_later_final_look_projected()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var thread = new CollabThreadRecord
+            {
+                ThreadId = "thread",
+                Title = "Work",
+                InitiatorItemId = "owner",
+                Hops = 2,
+            };
+            thread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(thread);
+            var task = new CollabTaskRecord
+            {
+                TaskId = "task",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Work",
+                Goal = "Work",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread",
+                DeliveryId = "dlv_1",
+            };
+            ledger.Add(task);
+
+            // A reopened delivery D2 reported progress: the task anchors D2 and the thread holds its non-terminal message.
+            task.ResultDeliveryId = "dlv_2";
+            task.Outcome = "continue";
+            ledger.AppendMessage(thread, new CollabMessageRecord
+            {
+                MessageId = "msg_progress",
+                ThreadId = "thread",
+                FromItemId = "worker",
+                FromLabel = "Worker",
+                Round = 2,
+                Text = "Still working",
+                Status = "continue",
+                Outcome = "continue",
+                DeliveryId = "dlv_2",
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread",
+                "task",
+                "dlv_2",
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_final","round":3}""");
+
+            // The final report ends the turn, so the earlier progress on the same delivery cannot stand in for it.
+            Assert.True(ledger.HasUnconfirmedReportForTask("task"));
+
+            ledger.AppendMessage(thread, new CollabMessageRecord
+            {
+                MessageId = "msg_final",
+                ThreadId = "thread",
+                FromItemId = "worker",
+                FromLabel = "Worker",
+                Round = 3,
+                Text = "Done",
+                Status = "agreed",
+                Outcome = "agreed",
+                DeliveryId = "dlv_2",
+            });
+            Assert.False(ledger.HasUnconfirmedReportForTask("task"));
+        }
+    }
+
+    [Fact]
+    public void A_progress_message_or_a_later_thread_round_never_makes_a_final_look_projected()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var thread = new CollabThreadRecord
+            {
+                ThreadId = "thread",
+                Title = "Work",
+                InitiatorItemId = "owner",
+                Hops = 5,
+            };
+            thread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(thread);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "task",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Work",
+                Goal = "Work",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread",
+                DeliveryId = "dlv_1",
+            });
+            ledger.AppendMessage(thread, new CollabMessageRecord
+            {
+                MessageId = "msg_progress",
+                ThreadId = "thread",
+                FromItemId = "worker",
+                FromLabel = "Worker",
+                Round = 2,
+                Text = "Still working",
+                Status = "continue",
+                Outcome = "continue",
+                DeliveryId = "dlv_2",
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread",
+                "task",
+                "dlv_2",
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_final","round":3}""");
+
+            // Unrelated traffic can advance the thread past the report's round without projecting this final.
+            Assert.True(ledger.HasUnconfirmedReportForTask("task"));
+        }
+    }
+
+    [Fact]
+    public void A_payload_with_duplicate_property_names_does_not_break_restore()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        WriteDocument(store, new JsonObject
+        {
+            ["version"] = 1,
+            ["event_seq"] = 5,
+            ["tasks"] = new JsonArray(new JsonObject
+            {
+                ["task_id"] = "task",
+                ["caller"] = "owner",
+                ["target"] = "worker",
+                ["agent"] = "codex",
+                ["title"] = "Work",
+                ["goal"] = "g",
+                ["status"] = "Running",
+                ["seq"] = 5,
+                ["delivery_id"] = "dlv_1",
+            }),
+            ["threads"] = new JsonArray(new JsonObject
+            {
+                ["thread_id"] = "thread",
+                ["title"] = "Work",
+                ["initiator"] = "owner",
+                ["participants"] = new JsonArray("owner", "worker"),
+                ["seq"] = 5,
+            }),
+            ["seen"] = new JsonObject(),
+            ["inbox"] = new JsonArray(new JsonObject
+            {
+                ["event_id"] = "duplicate_payload",
+                ["seq"] = 5,
+                ["owner"] = "owner",
+                ["actor"] = "worker",
+                ["kind"] = "report",
+                ["state"] = "recorded",
+                ["thread_id"] = "thread",
+                ["task_id"] = "task",
+                ["delivery_id"] = "dlv_1",
+                ["payload"] = """{"outcome":"agreed","outcome":"blocked","status":"agreed","message_id":"m1","message_id":"m2"}""",
+            }),
+        }.ToJsonString());
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+
+        lock (ledger.Gate)
+        {
+            Assert.False(ledger.IsStorePreserved);
+            var task = Assert.Single(ledger.Tasks.Values);
+            Assert.Equal(CollabTaskStatus.Cancelled, task.Status);
+            Assert.True(ledger.WasInterruptedByRestart(task));
+            Assert.Equal("duplicate_payload", Assert.Single(ledger.Inbox).EventId);
+        }
     }
 
     private static void SetCollabDirectoryWritable(CollabStateStore store, bool writable)

@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
@@ -31,6 +32,9 @@ public sealed class CollabRestartRecoveryTests
         /// <summary>Runs before the bridge decides whether to accept, so a test can hold a delivery in flight.</summary>
         public Func<string, Task>? BeforeDeliver { get; set; }
 
+        /// <summary>Runs with the caller's cancellation token, so a test can observe a close-time cancellation.</summary>
+        public Func<string, CancellationToken, Task>? BeforeDeliverWithCancellation { get; set; }
+
         /// <summary>Returns an exception to throw for a matching prompt, simulating an uncertain delivery attempt.</summary>
         public Func<string, Exception?>? FailWhen { get; set; }
 
@@ -45,6 +49,10 @@ public sealed class CollabRestartRecoveryTests
         public async Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
         {
             if (BeforeDeliver is not null) await BeforeDeliver(request.PromptText).ConfigureAwait(false);
+            if (BeforeDeliverWithCancellation is not null)
+            {
+                await BeforeDeliverWithCancellation(request.PromptText, cancellationToken).ConfigureAwait(false);
+            }
             if (request.ShouldCommit is not null && !request.ShouldCommit()) return false;
             if (FailWhen?.Invoke(request.PromptText) is { } failure) throw failure;
             lock (_gate) _prompts.Add(request.PromptText);
@@ -67,9 +75,14 @@ public sealed class CollabRestartRecoveryTests
     private sealed class TempPaths(string root) : IAppPaths, IDisposable
     {
         private string _dataDirectory = Path.Combine(root, "data");
+        private int _reads;
+        private int _blockNextRead;
 
         /// <summary>One-shot injected storage failure, consumed by the next path lookup inside the state store.</summary>
         public int FailNextDataRead;
+
+        public ManualResetEventSlim BlockEntered { get; } = new(false);
+        public ManualResetEventSlim BlockRelease { get; } = new(false);
 
         public string DataDirectory
         {
@@ -79,15 +92,33 @@ public sealed class CollabRestartRecoveryTests
                 {
                     throw new IOException("injected storage failure");
                 }
+                var read = Interlocked.Increment(ref _reads);
+                if (Interlocked.CompareExchange(ref _blockNextRead, 0, read) == read)
+                {
+                    BlockEntered.Set();
+                    BlockRelease.Wait(TimeSpan.FromSeconds(15));
+                }
                 return _dataDirectory;
             }
             set => _dataDirectory = value;
+        }
+
+        /// <summary>Holds the n-th path lookup inside a save so a test can act while that save is in flight.</summary>
+        public void BlockNextDataRead(int number = 1)
+        {
+            BlockEntered.Reset();
+            BlockRelease.Reset();
+            Interlocked.Exchange(ref _reads, 0);
+            Interlocked.Exchange(ref _blockNextRead, number);
         }
 
         public string CacheDirectory => Path.Combine(root, "cache");
 
         public void Dispose()
         {
+            BlockRelease.Set();
+            BlockEntered.Dispose();
+            BlockRelease.Dispose();
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
@@ -1108,6 +1139,12 @@ public sealed class CollabRestartRecoveryTests
         JsonNode.Parse(File.ReadAllText(store.FilePath))!["batches"]!.AsArray()
             .FirstOrDefault(b => b!["batch_id"]!.GetValue<string>() == batchId)?["wake_delivery_state"]?.GetValue<string>();
 
+    /// <summary>The owners whose recovery is deferred until storage recovers.</summary>
+    private static HashSet<string> DeferredRecoveryItems(CollabCoordinator coordinator) =>
+        (HashSet<string>)typeof(CollabCoordinator)
+            .GetField("_restartRecoveryDeferred", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+
     [AvaloniaFact, FreshApp]
     public async Task Reopened_keyed_batch_member_still_records_interruption_and_settles_after_restart()
     {
@@ -1383,6 +1420,149 @@ public sealed class CollabRestartRecoveryTests
         restarted.RegisterGuiSession(parent);
         await WaitUntilAsync(() => BatchWakeState(store, batchId) == "ambiguous", ct);
         Assert.Empty(parent.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Close_during_a_standalone_wake_records_ambiguous_and_never_redelivers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-close-standalone-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closing = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliverWithCancellation = async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            },
+        };
+        restarted.RegisterGuiSession(closing);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Closing the owner cancels the in-flight prompt. It may already have reached the agent, so the receipt must
+        // stay ambiguous instead of returning to the retryable state a replacement would deliver again.
+        restarted.UnregisterGuiSession(closing);
+        await WaitUntilAsync(() => StateOf(PersistedInbox(store), taskId) == "ambiguous", ct);
+        Assert.Empty(closing.Prompts());
+
+        var reopened = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(reopened);
+        await Task.Delay(500, ct);
+        Assert.Empty(reopened.Prompts());
+        Assert.Equal("ambiguous", StateOf(PersistedInbox(store), taskId));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Close_during_a_batch_aggregate_records_ambiguous_and_never_redelivers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-close-batch-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Batch work.", batchId, ct);
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closing = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliverWithCancellation = async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            },
+        };
+        restarted.RegisterGuiSession(closing);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        restarted.UnregisterGuiSession(closing);
+        await WaitUntilAsync(() => BatchWakeState(store, batchId) == "ambiguous", ct);
+        Assert.Empty(closing.Prompts());
+
+        var reopened = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(reopened);
+        await Task.Delay(500, ct);
+        Assert.Empty(reopened.Prompts());
+        Assert.Equal("ambiguous", BatchWakeState(store, batchId));
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Closed_owner_is_not_re_deferred_after_a_failed_recovery_claim()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-restart-closed-owner-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        SetCollabDirectoryWritable(store, false);
+        try
+        {
+            var closing = NewBridge(w, w.Parent);
+            paths.BlockNextDataRead(1);
+            restarted.RegisterGuiSession(closing);
+            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+
+            // Close the owner while the claim's save is still held. The failed save must not re-defer the closed owner.
+            var close = Task.Run(() => restarted.UnregisterGuiSession(closing));
+            await Task.Delay(100, ct);
+            paths.BlockRelease.Set();
+            await close.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            SetCollabDirectoryWritable(store, true);
+        }
+
+        Assert.Equal("recorded", StateOf(PersistedInbox(store), taskId) ?? "recorded");
+        var ledger = (CollabLedger)typeof(CollabCoordinator)
+            .GetField("_ledger", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(restarted)!;
+        Assert.True(ledger.Flush());
+
+        var deadline = Environment.TickCount64 + 5000;
+        while (DeferredRecoveryItems(restarted).Count > 0 && Environment.TickCount64 < deadline)
+        {
+            await Task.Delay(25, ct);
+        }
+        Assert.Empty(DeferredRecoveryItems(restarted));
     }
 
     [AvaloniaFact, FreshApp]
