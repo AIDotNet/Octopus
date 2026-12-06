@@ -181,8 +181,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         DropOverlay.IsVisible = false;
         if (_model is not null)
         {
-            _model.IsMentionPopupOpen = false;
-            _model.IsCommandPopupOpen = false;
+            _model.CloseInlinePickers();
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
@@ -393,7 +392,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         {
             if (_model is not null)
             {
-                _model.DismissInlinePickers();
+                _model.CloseInlinePickers();
                 if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
                 if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
             }

@@ -263,6 +263,64 @@ public sealed class SwitchAgentTests
     }
 
     [AvaloniaFact]
+    public async Task Switching_to_an_empty_catalog_closes_the_previous_agents_picker()
+    {
+        var (_, vm, window, tempDir, factory, _) = OpenGuiTab();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            var session = factory.Created[^1];
+            session.MutableCommands = [new AcpAvailableCommand { Name = "review", IsSkill = true }];
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await WaitUntilAsync(() => vm.Composer.AllCommands.Any(c => c.Name == "review"));
+            vm.InputText = "/rev";
+            vm.ComposerCaretIndex = vm.InputText.Length;
+            Assert.True(vm.IsCommandPopupOpen);
+
+            factory.ConfigureNext = next => next.MutableCommands = [];
+            Assert.True(await vm.SwitchAgentAsync(MakeAcpAgent("codex", "Codex"), carryContext: false));
+            Dispatcher.UIThread.RunJobs();
+            Assert.Empty(vm.Composer.AllCommands);
+            Assert.Equal("/rev", vm.InputText);
+            Assert.False(vm.IsCommandPopupOpen);
+            Assert.Empty(vm.FilteredCommands);
+        }
+        finally
+        {
+            factory.ConfigureNext = null;
+            vm.Dispose();
+            window.Close();
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Late_skill_discovery_rechecks_the_current_query()
+    {
+        var (_, vm, window, tempDir, factory, _) = OpenGuiTab();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "/rev";
+            vm.ComposerCaretIndex = vm.InputText.Length;
+            Assert.False(vm.IsCommandPopupOpen);
+
+            var session = factory.Created[^1];
+            session.MutableCommands = [new AcpAvailableCommand { Name = "review", IsSkill = true }];
+            session.Emit(new AcpCommandsUpdatedEvent(session.AvailableCommands));
+            await WaitUntilAsync(() => vm.Composer.AllCommands.Any(c => c.Name == "review"));
+            Assert.True(vm.IsCommandPopupOpen);
+            Assert.Equal("review", Assert.Single(vm.FilteredCommands).Name);
+        }
+        finally
+        {
+            vm.Dispose();
+            window.Close();
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Active_run_guard_blocks_switching_while_turn_is_running()
     {
         var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();

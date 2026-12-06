@@ -5951,7 +5951,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void UpdateInlinePickers(string text)
     {
-        var slashQuery = Composer.SupportsSlashCommands
+        var slashQuery = Composer.AllCommands.Count > 0
             ? SlashCommandText.FindQuery(text, _caretForPickers, _mentionSpans, Composer.SkillSigil)
             : null;
         var mentionQuery = MentionText.FindQuery(text, _caretForPickers, _mentionSpans);
@@ -6010,7 +6010,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     partial void OnComposerChanged(AgentComposerCapabilities oldValue, AgentComposerCapabilities newValue)
     {
-        if (oldValue is not null) oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+        if (oldValue is not null)
+        {
+            oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+            IsCommandPopupOpen = false;
+            _filteredCommands.Clear();
+        }
         newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
     }
 
@@ -6018,7 +6023,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         RefreshMentionSpans();
-        if (!IsCommandPopupOpen) return;
         _lastCommandFilterQuery = "\u0000";
         UpdateInlinePickers(InputText);
     }

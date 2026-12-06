@@ -549,6 +549,23 @@ public class RemoteAgentGuiTests
     }
 
     [AvaloniaFact]
+    public void Remote_picker_can_reopen_when_typing_resumes_after_hiding_the_tab()
+    {
+        using var vm = OpenRemoteSkillComposer();
+        var view = new RemoteAgentGuiTabView { DataContext = vm };
+        vm.InputText = "use /re";
+        Assert.True(vm.IsCommandPopupOpen);
+
+        view.SetHostVisible(false);
+        Assert.False(vm.IsCommandPopupOpen);
+        view.SetHostVisible(true);
+        vm.InputText += "v";
+
+        Assert.True(vm.IsCommandPopupOpen);
+        Assert.Equal("review", Assert.Single(vm.FilteredCommands).Name);
+    }
+
+    [AvaloniaFact]
     public void Remote_slash_toolbar_can_insert_into_an_empty_draft()
     {
         using var vm = OpenRemoteSkillComposer();

@@ -997,6 +997,12 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 _dismissedSlashTriggerText = InputText;
             }
         }
+        CloseInlinePickers();
+    }
+
+    internal void CloseInlinePickers()
+    {
+        if (!_disposed) _mentionCts?.Cancel();
         IsCommandPopupOpen = false;
         IsMentionPopupOpen = false;
     }
