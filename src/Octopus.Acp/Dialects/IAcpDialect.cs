@@ -26,6 +26,9 @@ public sealed class AcpDialectRequestHandling
     public string? ApprovalNotice { get; init; }
 }
 
+/// <summary>How an agent spells inline skill tokens and where its local <c>SKILL.md</c> roots live.</summary>
+public sealed record AcpSkillProfile(char SkillPrefix, IReadOnlyList<string> LocalSkillRoots);
+
 /// <summary>
 /// Per-agent ACP compatibility adapter modeled directly on Orca's <c>src/main/acp/acp-dialects/acp-dialect.ts</c>.
 /// Keeps protocol core and GUI completely free of per-agent conditionals.
@@ -85,6 +88,9 @@ public interface IAcpDialect
 
     /// <summary>Normalizes agent-specific <c>tool_call</c> / <c>tool_call_update</c> fields into unified Command/Stdout/Stderr/ExitCode/Diff.</summary>
     void NormalizeToolUpdate(AcpToolCallUpdate update) { }
+
+    /// <summary>Inline skill token spelling and local discovery roots; null when the agent has no skill surface.</summary>
+    AcpSkillProfile? SkillProfile => null;
 
     /// <summary>Classifies whether an advertised slash command is actually a skill and cleans its description.</summary>
     string? ExtractSkillDescription(AcpAvailableCommand command) => null;

@@ -35,6 +35,9 @@ public static class MentionText
     /// <summary>Kind of the <c>#图1</c> tokens a pasted image leaves in the prompt; they point at an attachment, not a collab target.</summary>
     public const string ImageKind = "image";
 
+    /// <summary>Kind of inline skill tokens; they stay in prompt text and are never collab mention targets.</summary>
+    public const string SkillKind = "skill";
+
     private const int MaxQueryLength = 48;
     private const int MaxDetailLength = 12;
 
@@ -44,14 +47,14 @@ public static class MentionText
         if (string.IsNullOrEmpty(text) || tokens is null || tokens.Count == 0) return [];
 
         List<MentionSpan>? found = null;
-        foreach (var token in tokens.OrderByDescending(t => t.Text.Length))
+        foreach (var token in tokens.OrderByDescending(t => t.Text.Length).ThenBy(t => t.Kind == SkillKind ? 1 : 0))
         {
             if (token.Text.Length == 0) continue;
             var i = text.IndexOf(token.Text, StringComparison.Ordinal);
             while (i >= 0)
             {
                 var end = i + token.Text.Length;
-                if (IsBoundaryBefore(text, i) && IsBoundaryAfter(text, end) && !Overlaps(found, i, end))
+                if (IsBoundaryBefore(text, i, token) && IsBoundaryAfter(text, end, token) && !Overlaps(found, i, end))
                 {
                     (found ??= []).Add(new MentionSpan(i, token.Text.Length, token));
                 }
@@ -204,6 +207,35 @@ public static class MentionText
         return max + 1;
     }
 
+    /// <summary>True for inline token kinds that must not be routed as collab session/agent mentions.</summary>
+    public static bool IsNonCollabKind(string kind) => kind is ImageKind or SkillKind;
+
+    /// <summary>
+    /// Returns existing non-skill tokens plus the known skill tokens currently present in <paramref name="text"/>.
+    /// Skill occurrences are recognized on the same token boundaries as mentions, so pasted and restored skills become pills.
+    /// </summary>
+    public static IReadOnlyList<MentionToken> SyncSkillTokens(
+        string? text,
+        IEnumerable<MentionToken> existing,
+        IEnumerable<MentionToken> knownSkills)
+    {
+        var existingList = existing as IReadOnlyCollection<MentionToken> ?? existing.ToList();
+        var nonSkills = existingList.Where(t => t.Kind != SkillKind).ToList();
+        var candidates = new List<MentionToken>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var token in existingList.Where(t => t.Kind == SkillKind).Concat(knownSkills))
+        {
+            if (token.Kind == SkillKind && token.Text.Length > 0 && seen.Add(token.Text)) candidates.Add(token);
+        }
+        if (candidates.Count == 0) return nonSkills;
+
+        foreach (var token in DistinctInOrder(Scan(text, candidates)))
+        {
+            if (token.Kind == SkillKind) nonSkills.Add(token);
+        }
+        return nonSkills;
+    }
+
     /// <summary>Distinct tokens in the order they first appear in <paramref name="spans"/>.</summary>
     public static IReadOnlyList<MentionToken> DistinctInOrder(IReadOnlyList<MentionSpan> spans)
     {
@@ -227,9 +259,19 @@ public static class MentionText
         return false;
     }
 
-    private static bool IsBoundaryBefore(string text, int index) => index == 0 || !IsWordChar(text[index - 1]);
+    private static bool IsBoundaryBefore(string text, int index) =>
+        index == 0 || !IsWordChar(text[index - 1]);
 
-    private static bool IsBoundaryAfter(string text, int end) => end >= text.Length || !IsWordChar(text[end]);
+    private static bool IsBoundaryBefore(string text, int index, MentionToken token) =>
+        token.Kind == SkillKind
+            ? index == 0 || char.IsWhiteSpace(text[index - 1])
+            : IsBoundaryBefore(text, index);
+
+    private static bool IsBoundaryAfter(string text, int end, MentionToken token) =>
+        end >= text.Length
+        || (token.Kind == SkillKind
+            ? !IsWordChar(text[end]) && text[end] is not '-' and not '_' and not '/' and not ':'
+            : !IsWordChar(text[end]));
 
     /// <summary>ASCII word characters only: CJK text may sit right next to a token (<c>让@Codex处理</c>).</summary>
     private static bool IsWordChar(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';

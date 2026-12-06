@@ -1509,7 +1509,9 @@ public static partial class AcpProtocolParser
             if (item.ValueKind != JsonValueKind.Object) continue;
             var name = TryStr(item, "name");
             if (string.IsNullOrEmpty(name)) continue;
-            var bare = name.TrimStart('/');
+            var rawName = name.Trim();
+            var stripDollar = dialect.SkillProfile?.SkillPrefix == '$';
+            var bare = stripDollar ? rawName.TrimStart('/', '$') : rawName.TrimStart('/');
             if (withheld.Contains(bare, StringComparer.OrdinalIgnoreCase)) continue;
 
             var cmd = new AcpAvailableCommand
@@ -1519,6 +1521,10 @@ public static partial class AcpProtocolParser
                 InputHint = TryStr(TryObj(item, "input"), "hint"),
                 Meta = TryClone(item, "_meta"),
             };
+            if (stripDollar && rawName.StartsWith('$', StringComparison.Ordinal))
+            {
+                cmd.IsSkill = true;
+            }
             if (dialect.ExtractSkillDescription(cmd) is { } skillDesc)
             {
                 cmd.IsSkill = true;
