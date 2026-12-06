@@ -337,8 +337,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private sealed class QueuedUiEvent
     {
         public QueuedUiEventKind Kind;
+        public long SessionGeneration;
         public long TurnEpoch;
-        public long SessionGeneration { get; init; }
         public string? Channel;
         public string? MessageId;
         public string? SessionId;
@@ -391,7 +391,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private readonly object _credentialLeaseGate = new();
     private long _credentialSessionGeneration;
-    private long _pendingInitialPermissionGeneration;
+    private long _readySessionGeneration;
+    private long _startupPermissionPendingGeneration;
+    private volatile string? _startupDesiredPermission;
+    private readonly SemaphoreSlim _permissionWriteGate = new(1, 1);
+    private long _permissionWriteSeq;
+    private int _turnPermissionOverrideActive;
+    private volatile string? _activeTurnOverridePermission;
+    private volatile bool _permissionRestoreBlocked;
     private IDisposable? _activeCollabLease;
     private IDisposable? _activeBotScheduleLease;
     private IDisposable? _activePluginMcpLease;
@@ -455,6 +462,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _titledFromPrompt;
     private bool _hasConnectedOnce;
     private volatile bool _acceptReplay;
+    private long _replayGeneration;
     private readonly object _replayGate = new();
     private readonly List<AcpRuntimeEvent> _replayBuffer = [];
     private readonly object _streamGate = new();
@@ -1149,7 +1157,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive)
+            if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
             {
                 EnqueuePrompt(trimmed, attached, permissionOverride: permissionOverride, operationId: opId);
                 tcs.TrySetResult(true);
@@ -1207,7 +1215,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
+            if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady() || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
             {
                 EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
@@ -2082,7 +2090,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasComposerInput => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => State is AgentGuiState.Ready or AgentGuiState.Waiting or AgentGuiState.Working
         && HasComposerInput;
-    public bool CanSendNow => IsTurnActive && CanSend;
+    public bool CanSendNow => IsTurnActive && CanSend && IsCurrentSessionReady() && !_permissionRestoreBlocked;
     public bool ShowComposerLoading => IsTurnActive && !HasComposerInput;
     public bool CanStopFromComposerButton => ShowComposerLoading && !IsCancelling;
     public bool CanExecuteComposerAction => CanSend || IsTurnActive;
@@ -2093,7 +2101,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasQuotes => Quotes.Count > 0;
     public int QueuedCount => QueuedPrompts.Count;
     public bool HasQueuedPrompts => QueuedPrompts.Count > 0;
-    public bool ShowResumeQueueButton => IsQueuePaused && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
+    public bool ShowResumeQueueButton => IsQueuePaused && !_permissionRestoreBlocked && Volatile.Read(ref _turnPermissionOverrideActive) == 0 && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedPrompts;
     public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedPrompts.Count);
@@ -2389,7 +2397,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IDisposable? botScheduleLease = null;
         IDisposable? pluginMcpLease = null;
         var leasesCommitted = false;
-        var pendingPermissionReleaseQueued = false;
         IAcpSession? createdSession = null;
         Action<AcpRuntimeEvent>? createdHandler = null;
 
@@ -2451,6 +2458,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             var installation = _scanner.Find(_definition.Id);
             var perm = Composer.SelectedPermissionId ?? PermissionModes.Default;
+            var launchedWithFullArgs = perm == PermissionModes.Full
+                && _definition.Acp?.FullAccessArgs is { Count: > 0 };
+            var needsStartupPermission = _definition.Acp?.PermissionStrategy == AcpPermissionStrategy.AgentMode
+                && !launchedWithFullArgs
+                && !string.IsNullOrEmpty(perm);
             IReadOnlyDictionary<string, string>? mergedLaunchEnv = _item.Launch?.Env;
             var memoryEnv = _projectMemory is not null && _appPaths is not null
                 ? _projectMemory.BuildAcpLaunchEnv(_definition.Id, WorkingDirectory, _appPaths.CacheDirectory)
@@ -2549,7 +2561,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
-                Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
+                var isCurrent = false;
+                lock (_credentialLeaseGate)
+                {
+                    if (IsCurrentConnectLocked(generation, attempt.Cancellation))
+                    {
+                        Interlocked.Exchange(ref _pendingConnectorReconnect, 0);
+                        isCurrent = true;
+                    }
+                }
+                if (!isCurrent)
+                {
+                    return;
+                }
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
@@ -2626,7 +2650,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _sessionEventHandler = createdHandler;
                     _session = session;
                     _launchedEvidence = launchedEvidence;
-                    Volatile.Write(ref _pendingInitialPermissionGeneration, generation);
+                    _startupDesiredPermission = (needsStartupPermission || launchedWithFullArgs) ? perm : null;
+                    Volatile.Write(ref _startupPermissionPendingGeneration, needsStartupPermission ? generation : 0);
                     published = true;
                 }
             }
@@ -2641,12 +2666,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // fire-and-forget UI post can run after those events and drop them (empty timeline on reopen).
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
+                if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 SourceLabel = session.SourceLabel;
                 AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
                 // Rebuild history from session/load replay only when nothing is on screen yet
                 // (reopened tab / app restart); a reconnect in a live tab already shows it.
-                _acceptReplay = Timeline.Count == 0;
-                ClearReplayBuffer();
+                BeginHistoryReplay(generation, Timeline.Count == 0);
             });
             if (!IsCurrentConnect(generation, attempt.Cancellation))
             {
@@ -2667,14 +2692,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
 
-            var desiredPermission = PermissionModes.Default;
             var appliedStart = false;
             var needsLocalTranscriptHydration = false;
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 appliedStart = true;
-                desiredPermission = Composer.SelectedPermissionId ?? PermissionModes.Default;
                 _lastConnectedSessionKind = started.Kind;
                 AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
                 AuthMethods.Clear();
@@ -2685,10 +2708,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (!string.IsNullOrWhiteSpace(requestedResumeId) && started.Kind == "new" && _acceptReplay)
                 {
                     // session/load fell back to session/new -> discard any partial replay buffer without touching Timeline.
-                    ClearReplayBuffer();
+                    ClearReplayBuffer(onlyGeneration: generation);
                     _acceptReplay = false;
                 }
-                FinishHistoryReplay();
+                FinishHistoryReplay(generation);
                 needsLocalTranscriptHydration = !string.IsNullOrWhiteSpace(requestedResumeId)
                     && (string.Equals(started.Kind, "load", StringComparison.OrdinalIgnoreCase)
                         || string.Equals(started.Kind, "resume", StringComparison.OrdinalIgnoreCase))
@@ -2710,19 +2733,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _confirmedModelId ?? _desiredModelId,
                     isResumed: !string.IsNullOrWhiteSpace(requestedResumeId) && !string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase));
                 ResetInteractiveWaitOnUi();
-                var wasReady = State == AgentGuiState.Ready;
-                State = AgentGuiState.Ready;
-                if (wasReady)
-                {
-                    _activity?.ReportStatus(_item.Id, ItemActivity.Idle);
-                }
-                OnPropertyChanged(nameof(CanLogout));
-                OnPropertyChanged(nameof(CanForkSession));
-                OnPropertyChanged(nameof(CanListSessions));
-                ForkSessionCommand.NotifyCanExecuteChanged();
-                SideQuestCommand.NotifyCanExecuteChanged();
-                LogoutCommand.NotifyCanExecuteChanged();
-                RefreshDiagnostics();
             });
             if (!appliedStart)
             {
@@ -2773,42 +2783,77 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return;
             }
 
-            // Apply configured AgentMode permission (unless fullAccessArgs already granted full access at process launch).
-            try
+            var confirmedStartupPermission = launchedWithFullArgs ? perm : null;
+            if (needsStartupPermission)
             {
-                var launchedWithFullArgs = desiredPermission == PermissionModes.Full
-                    && _definition.Acp?.FullAccessArgs is { Count: > 0 };
-                if (_definition.Acp?.PermissionStrategy == AcpPermissionStrategy.AgentMode
-                    && !launchedWithFullArgs
-                    && !string.IsNullOrEmpty(desiredPermission))
-                {
-                    await ApplyPermissionAsync(desiredPermission).ConfigureAwait(false);
-                }
-            }
-            finally
-            {
-                // Release through the same FIFO UI queue so startup mode/config_option updates already queued before
-                // ApplyPermissionAsync finished still preserve the configured permission instead of clobbering it.
-                pendingPermissionReleaseQueued = true;
-                EnqueueBarrierAction(
-                    () => Interlocked.CompareExchange(ref _pendingInitialPermissionGeneration, 0, generation),
-                    turnScoped: false);
+                var isExplicitLaunchPermission = !string.IsNullOrWhiteSpace(_item.Launch?.Permission);
+                confirmedStartupPermission = await ApplyStartupPermissionAsync(session, generation, perm, isExplicitLaunchPermission, launchedWithFullArgs, ct).ConfigureAwait(false);
             }
 
             // Apply requested launch/profile model, effort, and fast mode when the session started on a different default.
+            var syncedInitialPreferences = false;
             if (!_hasSyncedInitialPreferences)
             {
-                _hasSyncedInitialPreferences = true;
                 await ApplyInitialLaunchPreferencesAsync(session, ct).ConfigureAwait(false);
+                syncedInitialPreferences = true;
             }
 
-            // If Bot connectors changed while this session was starting up (after BuildAcpMcpServersAsync),
-            // reconnect immediately with the fresh MCP servers/tokens before dispatching any queued prompt.
-            if (!_disposed
-                && IsCurrentConnect(generation, attempt.Cancellation)
-                && Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+            var becameReady = false;
+            var needsConnectorReconnect = false;
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (!IsCurrentConnect(generation, attempt.Cancellation)
+                    || !ReferenceEquals(_session, session)
+                    || !session.IsConnected
+                    || State is not (AgentGuiState.Connecting or AgentGuiState.Waiting))
+                {
+                    return;
+                }
+                if (Interlocked.Exchange(ref _pendingConnectorReconnect, 0) != 0)
+                {
+                    needsConnectorReconnect = true;
+                    return;
+                }
+                becameReady = true;
+                Volatile.Write(ref _readySessionGeneration, generation);
+                if (syncedInitialPreferences)
+                {
+                    _hasSyncedInitialPreferences = true;
+                }
+                var finalStartupPermission = launchedWithFullArgs
+                    ? perm
+                    : (ResolveConfirmedUnifiedPermissionMode(session) ?? confirmedStartupPermission);
+                if (!string.IsNullOrEmpty(finalStartupPermission)
+                    && !string.Equals(Composer.SelectedPermissionId, finalStartupPermission, StringComparison.OrdinalIgnoreCase))
+                {
+                    Composer.SyncPermissionSelectionSilently(finalStartupPermission);
+                }
+                if (State == AgentGuiState.Waiting)
+                {
+                    _stateBeforeInteractiveWait = AgentGuiState.Ready;
+                }
+                else
+                {
+                    State = AgentGuiState.Ready;
+                }
+                OnPropertyChanged(nameof(CanLogout));
+                OnPropertyChanged(nameof(CanForkSession));
+                OnPropertyChanged(nameof(CanListSessions));
+                NotifyComposerActionStateChanged();
+                ResumeQueueCommand.NotifyCanExecuteChanged();
+                ForkSessionCommand.NotifyCanExecuteChanged();
+                SideQuestCommand.NotifyCanExecuteChanged();
+                LogoutCommand.NotifyCanExecuteChanged();
+                RefreshDiagnostics();
+            });
+            if (needsConnectorReconnect)
             {
                 await ConnectAsync().ConfigureAwait(false);
+                return;
+            }
+            if (!becameReady)
+            {
+                await CleanupFailedSessionAsync(session, createdHandler).ConfigureAwait(false);
                 return;
             }
 
@@ -2817,7 +2862,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Task? pump = null;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (_disposed || _session is null) return;
+                    if (!IsCurrentConnect(generation, attempt.Cancellation)
+                        || !ReferenceEquals(_session, session)
+                        || !IsCurrentSessionReady())
+                    {
+                        return;
+                    }
                     if (!_initialPromptSent && _item.Launch is { } launch && !string.IsNullOrWhiteSpace(launch.Prompt))
                     {
                         _initialPromptSent = true;
@@ -2889,7 +2939,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Task? pump = null;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (!_disposed && _session is not null && HasAnyPendingPrompts && !_isTurnActive && !IsTurnActive)
+                    if (IsCurrentConnect(generation, attempt.Cancellation)
+                        && ReferenceEquals(_session, session)
+                        && State == AgentGuiState.Ready
+                        && HasAnyPendingPrompts
+                        && !_isTurnActive
+                        && !IsTurnActive)
                     {
                         pump = StartPumpAsync();
                     }
@@ -2922,6 +2977,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
+                Interlocked.CompareExchange(ref _readySessionGeneration, 0, generation);
                 PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                 IsAuthRequired = true;
                 State = AgentGuiState.Disconnected;
@@ -2948,6 +3004,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
+                Interlocked.CompareExchange(ref _readySessionGeneration, 0, generation);
                 ErrorBanner = ex.Message;
                 State = AgentGuiState.Error;
                 (discardedOwned, hadCollab, discardedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
@@ -2972,10 +3029,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         finally
         {
-            if (!pendingPermissionReleaseQueued)
-            {
-                Interlocked.CompareExchange(ref _pendingInitialPermissionGeneration, 0, generation);
-            }
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
             if (!leasesCommitted)
             {
                 collabLease?.Dispose();
@@ -2984,6 +3038,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             lock (_credentialLeaseGate)
             {
+                if (Volatile.Read(ref _credentialSessionGeneration) == generation)
+                {
+                    _startupDesiredPermission = null;
+                }
                 if (ReferenceEquals(_connectCts, attempt.Cancellation))
                 {
                     _connectCts = null;
@@ -3188,8 +3246,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
-        // If a turn is currently active (Working or Waiting for approval/question), queue this follow-up.
-        if (_isTurnActive || IsTurnActive)
+        // If a turn is currently active (Working or Waiting for approval/question), or dispatch is gated, queue FIFO.
+        if (_isTurnActive || IsTurnActive || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || _permissionRestoreBlocked || !IsCurrentSessionReady())
         {
             QueuedPrompts.Add(prompt);
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
@@ -3208,7 +3266,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(CanSendNow), AllowConcurrentExecutions = true)]
     public async Task SendPromptNowAsync()
     {
-        if (_session is null) return;
+        if (_session is null || !IsCurrentSessionReady() || _permissionRestoreBlocked) return;
         var editTarget = _editingUserTurn;
         if (CaptureComposerPrompt() is not { } captured) return;
         if (editTarget is not null)
@@ -3245,7 +3303,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <summary>Promotes a queued prompt and sends it immediately (gracefully interrupting any active turn).</summary>
     public async Task SendQueuedPromptNowAsync(QueuedPrompt item)
     {
-        if (_disposed || _session is null) return;
+        if (_disposed
+            || _session is null
+            || _permissionRestoreBlocked
+            || !IsCurrentSessionReady()
+            || State is not (AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting))
+        {
+            return;
+        }
         if (!QueuedPrompts.Remove(item)) return;
         Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
@@ -3371,7 +3436,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand(CanExecute = nameof(ShowResumeQueueButton), AllowConcurrentExecutions = true)]
     public async Task ResumeQueueAsync()
     {
-        if (_disposed || _session is null || QueuedPrompts.Count == 0) return;
+        if (_disposed || _session is null || _permissionRestoreBlocked || Volatile.Read(ref _turnPermissionOverrideActive) != 0 || !IsCurrentSessionReady() || QueuedPrompts.Count == 0) return;
         IsQueuePaused = false;
         RefreshQueueState();
         if (_isTurnActive || IsTurnActive) return;
@@ -3433,6 +3498,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private async Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
     {
+        if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting || _permissionRestoreBlocked)
+        {
+            if (initialPrompt is not null)
+            {
+                QueuedPrompts.Insert(0, initialPrompt);
+                RefreshQueueState();
+            }
+            return;
+        }
         if (_pumpTask is { IsCompleted: false } existingPump)
         {
             if (initialPrompt is not null)
@@ -3482,21 +3556,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var next = initialPrompt;
         while (!_disposed && _session is { } activeSession)
         {
+            if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting || _permissionRestoreBlocked || !activeSession.IsConnected)
+            {
+                if (next is not null)
+                {
+                    QueuedPrompts.Insert(0, next);
+                    RefreshQueueState();
+                }
+                break;
+            }
             if (next is null)
             {
-                if (_urgentPrompt is { } urgent)
+                if (!_permissionRestoreBlocked && _urgentPrompt is { } urgent)
                 {
                     _urgentPrompt = null;
                     next = urgent;
                 }
-                else if (!_manualStopRequested && !IsQueuePaused && State == AgentGuiState.Ready && QueuedPrompts.Count > 0)
+                else if (!_manualStopRequested && !IsQueuePaused && !_permissionRestoreBlocked && State == AgentGuiState.Ready && QueuedPrompts.Count > 0)
                 {
                     next = QueuedPrompts[0];
                     QueuedPrompts.RemoveAt(0);
                     Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
                     RefreshQueueState();
                 }
-                else if (!_manualStopRequested && State == AgentGuiState.Ready && _internalCollabQueue.Count > 0)
+                else if (!_manualStopRequested && !_permissionRestoreBlocked && State == AgentGuiState.Ready && _internalCollabQueue.Count > 0)
                 {
                     next = DequeueCoalescedInternalCollabWakeup();
                     if (next is null) continue;
@@ -3605,8 +3688,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 break;
             }
 
-            var canDrainUserQueue = !IsQueuePaused && QueuedPrompts.Count > 0;
-            var canDrainInternalQueue = _internalCollabQueue.Count > 0;
+            var canDrainUserQueue = !IsQueuePaused && !_permissionRestoreBlocked && QueuedPrompts.Count > 0;
+            var canDrainInternalQueue = !_permissionRestoreBlocked && _internalCollabQueue.Count > 0;
             if (State != AgentGuiState.Ready || (!canDrainUserQueue && !canDrainInternalQueue))
             {
                 break;
@@ -3727,24 +3810,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
         ClearPromptSuggestion();
-        string? previousPermissionId = null;
-        var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
-        if (hasPermissionOverride)
-        {
-            var mappedPerm = Octopus.Core.Bots.BotGroupPermissionModes.ToAgentPermissionMode(permissionOverride) ?? permissionOverride!.Trim();
-            previousPermissionId = Composer.SelectedPermissionId;
-            if (!string.Equals(previousPermissionId, mappedPerm, StringComparison.Ordinal))
-            {
-                // Await ApplyPermissionAsync (SetModeAsync) BEFORE sending the prompt so a guest/channel turn
-                // never races against a previous elevated permission mode.
-                SetUi(() => Composer.SelectedPermissionId = mappedPerm);
-                await ApplyPermissionAsync(mappedPerm);
-            }
-            else
-            {
-                hasPermissionOverride = false;
-            }
-        }
         if (collabTurn is { HasIdentity: true }
             && string.IsNullOrWhiteSpace(collabTurn.CallerLabel)
             && CollabEnvelope.TryExtractCorrelation(text)?.FromLabel is { Length: > 0 } fromLabel)
@@ -3752,416 +3817,597 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabTurn = collabTurn with { CallerLabel = fromLabel };
         }
         var operationId = !string.IsNullOrWhiteSpace(operationIdOverride) ? operationIdOverride : collabTurn?.TaskId;
-        var turnStartedAt = DateTimeOffset.UtcNow;
-        var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var turnCts = new CancellationTokenSource();
-        var previousTurnCts = _turnCts;
-        _turnCts = turnCts;
-        previousTurnCts?.Dispose();
-        var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
-        _dropLateTurnEvents = false;
-        Volatile.Write(ref _cancelledTurnEpoch, 0);
-        Volatile.Write(ref _currentTurnEpoch, myEpoch);
-        _activeTurnSettled = turnSettled;
-        _activeCollabTurn = collabTurn;
-        _activeCollabExpectReply = collabExpectReply;
-        _activeCollabTransferred = false;
-        _isTurnActive = true;
-        _activeOperationId = operationId;
-        TurnStarted?.Invoke(_item.Id, operationId);
-        var telemetryStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
-        _telemetry?.RecordTurnStart(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId);
-        _pluginAgents?.NotifyTurnStarted(_item.Id, AgentId, Composer.SelectedModelId ?? _desiredModelId);
-        OnStatsTurnStarted();
 
-        var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-        var userTurn = new UserTurnItem(text, attached, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true)
-        {
-            CollabCorrelation = correlation,
-            BeforeTurnCursorId = _latestSessionCursorId,
-        };
-        var assistantTurn = CreateAssistantTurnItem();
-        assistantTurn.CollabCorrelation = correlation;
-        _activeTurn = assistantTurn;
-        _uiActiveTurnEpoch = myEpoch;
-        EnsureLiveTickTimer();
-        PruneFinishedForegroundSubagents();
-        Timeline.Add(userTurn);
-        Timeline.Add(assistantTurn);
-        IsPinnedToBottom = true;
-        OnPropertyChanged(nameof(ShowEmptyState));
-        OnPropertyChanged(nameof(HasTimeline));
-        OnPropertyChanged(nameof(ShowJumpToBottom));
-        ScrollToBottomRequested?.Invoke(this, true);
-
-        if (!_titledFromPrompt && text.Length > 0 && !userTurn.IsCollabMessage)
-        {
-            var shortTitle = SessionName.FromPrompt(text, maxLength: 60);
-            if (shortTitle.Length > 0)
-            {
-                _titledFromPrompt = true;
-                SetAutoTitle(shortTitle);
-            }
-        }
-
-        State = AgentGuiState.Working;
-
-        var keepOwnership = false;
-        PendingSessionHandoff? deliveredHandoff = null;
+        string? previousPermissionId = null;
+        var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
+        var overrideApplied = false;
+        var overrideGuardAcquired = false;
         try
         {
-            var promptToSend = text;
-            var acpAttachments = attached;
-            var collabMentions = attached.Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
-            if (collabMentions.Count > 0 && _collab is not null)
+            if (hasPermissionOverride)
             {
-                var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
-                promptToSend = promptToSend + _collab.FormatMentionContextBlock(_item.Id, refs);
-                acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
-            }
-            if (!string.IsNullOrWhiteSpace(contextPreamble))
-            {
-                promptToSend = contextPreamble + "\n\n" + promptToSend;
-            }
-            deliveredHandoff = ConsumePendingHandoffForPrompt();
-            if (deliveredHandoff is not null)
-            {
-                promptToSend = deliveredHandoff.PromptPrelude + "\n\n" + promptToSend;
-            }
-            var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
-            if (pluginMentions.Count > 0 && _pluginAgents is not null)
-            {
-                foreach (var pm in pluginMentions)
+                var mappedPerm = Octopus.Core.Bots.BotGroupPermissionModes.ToAgentPermissionMode(permissionOverride) ?? permissionOverride!.Trim();
+                Volatile.Write(ref _turnPermissionOverrideActive, 1);
+                overrideGuardAcquired = true;
+                await _permissionWriteGate.WaitAsync();
+                _permissionWriteGate.Release();
+                if (_disposed || !ReferenceEquals(_session, session) || !IsCurrentSessionReady() || !session.IsConnected)
                 {
-                    var sep = pm.Path.IndexOf("::", StringComparison.Ordinal);
-                    if (sep <= 0) continue;
-                    var providerId = pm.Path[..sep];
-                    var ctxItemId = pm.Path[(sep + 2)..];
-                    var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, turnCts.Token);
-                    if (!string.IsNullOrWhiteSpace(block))
+                    var errMsg = $"{AgentName} disconnected before applying permission mode '{mappedPerm}'.";
+                    if (collabTurn is { DeliveryId: { Length: > 0 } delId })
                     {
-                        promptToSend += block;
+                        ReleaseOwnedCollabDelivery(delId);
+                    }
+                    _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                    TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
+                    return;
+                }
+                previousPermissionId = ResolveConfirmedUnifiedPermissionMode(session);
+                _activeTurnOverridePermission = mappedPerm;
+                if (!string.Equals(previousPermissionId, mappedPerm, StringComparison.Ordinal))
+                {
+                    var (applied, permError) = await TryApplyTurnPermissionAsync(session, mappedPerm, CancellationToken.None);
+                    if (!applied)
+                    {
+                        var errMsg = permError ?? $"Failed to apply permission mode '{mappedPerm}'.";
+                        var previousPermToRestore = previousPermissionId;
+                        await RunOnUiAsync(() =>
+                        {
+                            if (_disposed || !ReferenceEquals(_session, session)) return;
+                            ErrorBanner = errMsg;
+                            OnPropertyChanged(nameof(HasErrorBanner));
+                            if (session.IsConnected && IsCurrentSessionReady())
+                            {
+                                Composer.UpdateFromSession(
+                                    session.Initialized,
+                                    session.Modes,
+                                    session.Models,
+                                    session.ConfigOptions,
+                                    session.AvailableCommands,
+                                    preserveConfiguredPermission: false);
+                            }
+                            else if (!string.IsNullOrWhiteSpace(previousPermToRestore))
+                            {
+                                Composer.SyncPermissionSelectionSilently(previousPermToRestore);
+                            }
+                        });
+                        if (collabTurn is { DeliveryId: { Length: > 0 } delId })
+                        {
+                            ReleaseOwnedCollabDelivery(delId);
+                        }
+                        _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                        TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
+                        return;
+                    }
+                    overrideApplied = true;
+                    if (_disposed || !ReferenceEquals(_session, session) || !IsCurrentSessionReady() || !session.IsConnected)
+                    {
+                        var errMsg = $"{AgentName} disconnected after applying permission mode '{mappedPerm}'.";
+                        if (collabTurn is { DeliveryId: { Length: > 0 } delId })
+                        {
+                            ReleaseOwnedCollabDelivery(delId);
+                        }
+                        _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                        TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
+                        return;
+                    }
+                    await RunOnUiAsync(() =>
+                    {
+                        if (_disposed || !ReferenceEquals(_session, session)) return;
+                        Composer.SyncPermissionSelectionSilently(mappedPerm);
+                    });
+                }
+                else
+                {
+                    if (!string.Equals(Composer.SelectedPermissionId, mappedPerm, StringComparison.Ordinal))
+                    {
+                        await RunOnUiAsync(() =>
+                        {
+                            if (_disposed || !ReferenceEquals(_session, session)) return;
+                            Composer.SyncPermissionSelectionSilently(mappedPerm);
+                        });
                     }
                 }
-                acpAttachments = acpAttachments.Where(a => a.Kind != "plugin").ToList();
             }
-            if (!_pluginInstructionsApplied && _pluginLaunchInstructions.Count > 0)
+            var turnStartedAt = DateTimeOffset.UtcNow;
+            var turnSettled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var turnCts = new CancellationTokenSource();
+            var previousTurnCts = _turnCts;
+            _turnCts = turnCts;
+            previousTurnCts?.Dispose();
+            var myEpoch = Interlocked.Increment(ref _turnEpochSeq);
+            _dropLateTurnEvents = false;
+            Volatile.Write(ref _cancelledTurnEpoch, 0);
+            Volatile.Write(ref _currentTurnEpoch, myEpoch);
+            _activeTurnSettled = turnSettled;
+            _activeCollabTurn = collabTurn;
+            _activeCollabExpectReply = collabExpectReply;
+            _activeCollabTransferred = false;
+            _isTurnActive = true;
+            _activeOperationId = operationId;
+            TurnStarted?.Invoke(_item.Id, operationId);
+            var telemetryStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
+            _telemetry?.RecordTurnStart(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId);
+            _pluginAgents?.NotifyTurnStarted(_item.Id, AgentId, Composer.SelectedModelId ?? _desiredModelId);
+            OnStatsTurnStarted();
+
+            var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
+            var userTurn = new UserTurnItem(text, attached, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true)
             {
-                _pluginInstructionsApplied = true;
-                promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
-            }
-            if (_pluginPromptSuffixes.Count > 0)
+                CollabCorrelation = correlation,
+                BeforeTurnCursorId = _latestSessionCursorId,
+            };
+            var assistantTurn = CreateAssistantTurnItem();
+            assistantTurn.CollabCorrelation = correlation;
+            _activeTurn = assistantTurn;
+            _uiActiveTurnEpoch = myEpoch;
+            EnsureLiveTickTimer();
+            PruneFinishedForegroundSubagents();
+            Timeline.Add(userTurn);
+            Timeline.Add(assistantTurn);
+            IsPinnedToBottom = true;
+            OnPropertyChanged(nameof(ShowEmptyState));
+            OnPropertyChanged(nameof(HasTimeline));
+            OnPropertyChanged(nameof(ShowJumpToBottom));
+            ScrollToBottomRequested?.Invoke(this, true);
+
+            if (!_titledFromPrompt && text.Length > 0 && !userTurn.IsCollabMessage)
             {
-                promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
+                var shortTitle = SessionName.FromPrompt(text, maxLength: 60);
+                if (shortTitle.Length > 0)
+                {
+                    _titledFromPrompt = true;
+                    SetAutoTitle(shortTitle);
+                }
             }
 
-            Action? promptWritten = null;
-            if (_collab is not null
-                && independentJudgeWriteAuthority is { } writeAuthority
-                && collabTurn is { HasIdentity: true } submissionTurn)
+            State = AgentGuiState.Working;
+
+            var keepOwnership = false;
+            PendingSessionHandoff? deliveredHandoff = null;
+            try
             {
-                // Only the exact initial prompt object carries the immutable originating generation captured at
-                // validation; manual steering inheriting collab ids never does. The callback runs synchronously in
-                // the transport write loop: eligibility capture there is bounded lock work, while the durable
-                // transaction it schedules never blocks shared transport progress.
-                promptWritten = () =>
-                    _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
-            }
-            Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseSubmitted);
-            var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, turnCts.Token);
-            var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
-            var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
-            var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
-            string? finalMarkdown = null;
-            await RunOnUiAsync(() =>
-            {
-                DrainEventQueue();
-                if (promptResult.Usage is { TotalTokens: > 0 } turnUsage)
+                var promptToSend = text;
+                var acpAttachments = attached;
+                var collabMentions = attached.Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
+                if (collabMentions.Count > 0 && _collab is not null)
                 {
-                    _budgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
-                    if (ContextSize == 0)
+                    var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
+                    promptToSend = promptToSend + _collab.FormatMentionContextBlock(_item.Id, refs);
+                    acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
+                }
+                if (!string.IsNullOrWhiteSpace(contextPreamble))
+                {
+                    promptToSend = contextPreamble + "\n\n" + promptToSend;
+                }
+                deliveredHandoff = ConsumePendingHandoffForPrompt();
+                if (deliveredHandoff is not null)
+                {
+                    promptToSend = deliveredHandoff.PromptPrelude + "\n\n" + promptToSend;
+                }
+                var pluginMentions = acpAttachments.Where(a => a.Kind == "plugin").ToList();
+                if (pluginMentions.Count > 0 && _pluginAgents is not null)
+                {
+                    foreach (var pm in pluginMentions)
                     {
-                        ContextUsed = turnUsage.TotalTokens;
-                        OnPropertyChanged(nameof(HasContextUsage));
-                        OnPropertyChanged(nameof(ContextUsageText));
-                        OnPropertyChanged(nameof(ContextUsagePercent));
-                        OnPropertyChanged(nameof(ContextUsageTooltip));
-                        NotifyUsagePresentationProperties();
+                        var sep = pm.Path.IndexOf("::", StringComparison.Ordinal);
+                        if (sep <= 0) continue;
+                        var providerId = pm.Path[..sep];
+                        var ctxItemId = pm.Path[(sep + 2)..];
+                        var block = await _pluginAgents.ResolveContextAsync(providerId, ctxItemId, WorkingDirectory, AgentId, turnCts.Token);
+                        if (!string.IsNullOrWhiteSpace(block))
+                        {
+                            promptToSend += block;
+                        }
                     }
+                    acpAttachments = acpAttachments.Where(a => a.Kind != "plugin").ToList();
                 }
-                _telemetry?.RecordTurnComplete(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId, promptResult.Usage, turnElapsedSeconds);
-                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, promptResult.StopReason, promptResult.StopReason == "cancelled", turnElapsedSeconds, promptResult.Usage?.TotalTokens ?? 0);
-                OnStatsTurnCompleted(promptResult.Usage, promptResult.StopReason, turnElapsedSeconds);
-                var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming)
+                if (!_pluginInstructionsApplied && _pluginLaunchInstructions.Count > 0)
                 {
-                    closingTurn.Complete(stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
+                    _pluginInstructionsApplied = true;
+                    promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
                 }
-                else if (!string.IsNullOrWhiteSpace(stopNotice) || stopKind is not null)
+                if (_pluginPromptSuffixes.Count > 0)
                 {
-                    closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
+                    promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
                 }
-                finalMarkdown = !string.IsNullOrEmpty(closingTurn.MarkdownText)
-                    ? closingTurn.MarkdownText
-                    : assistantTurn.MarkdownText;
-                if (_uiActiveTurnEpoch == myEpoch)
+
+                Action? promptWritten = null;
+                if (_collab is not null
+                    && independentJudgeWriteAuthority is { } writeAuthority
+                    && collabTurn is { HasIdentity: true } submissionTurn)
                 {
-                    _activeTurn = null;
-                    _uiActiveTurnEpoch = 0;
-                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    // Only the exact initial prompt object carries the immutable originating generation captured at
+                    // validation; manual steering inheriting collab ids never does. The callback runs synchronously in
+                    // the transport write loop: eligibility capture there is bounded lock work, while the durable
+                    // transaction it schedules never blocks shared transport progress.
+                    promptWritten = () =>
+                        _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
                 }
-                ResetInteractiveWaitOnUi();
-                var isCancelledStop = promptResult.StopReason == "cancelled";
-                if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+                Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseSubmitted);
+                var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, turnCts.Token);
+                var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
+                var stopKind = ClassifyStopKind(promptResult.StopReason, _manualStopRequested);
+                string? finalMarkdown = null;
+                await RunOnUiAsync(() =>
                 {
-                    if (isCancelledStop) _pendingStateCancelledOverride = true;
-                    State = AgentGuiState.Ready;
-                    _pendingStateCancelledOverride = false;
-                }
-                else if (State == AgentGuiState.Ready)
+                    DrainEventQueue();
+                    if (promptResult.Usage is { TotalTokens: > 0 } turnUsage)
+                    {
+                        _budgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
+                        if (ContextSize == 0)
+                        {
+                            ContextUsed = turnUsage.TotalTokens;
+                            OnPropertyChanged(nameof(HasContextUsage));
+                            OnPropertyChanged(nameof(ContextUsageText));
+                            OnPropertyChanged(nameof(ContextUsagePercent));
+                            OnPropertyChanged(nameof(ContextUsageTooltip));
+                            NotifyUsagePresentationProperties();
+                        }
+                    }
+                    _telemetry?.RecordTurnComplete(_item.Id, AgentId, AgentName, Composer.SelectedModelId ?? _desiredModelId, promptResult.Usage, turnElapsedSeconds);
+                    _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, promptResult.StopReason, promptResult.StopReason == "cancelled", turnElapsedSeconds, promptResult.Usage?.TotalTokens ?? 0);
+                    OnStatsTurnCompleted(promptResult.Usage, promptResult.StopReason, turnElapsedSeconds);
+                    var closingTurn = _activeTurn ?? assistantTurn;
+                    if (closingTurn.IsStreaming)
+                    {
+                        closingTurn.Complete(stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
+                    }
+                    else if (!string.IsNullOrWhiteSpace(stopNotice) || stopKind is not null)
+                    {
+                        closingTurn.Complete(showDuration: false, stopReasonNotice: stopNotice, stopReason: promptResult.StopReason, stopKind: stopKind);
+                    }
+                    finalMarkdown = !string.IsNullOrEmpty(closingTurn.MarkdownText)
+                        ? closingTurn.MarkdownText
+                        : assistantTurn.MarkdownText;
+                    if (_uiActiveTurnEpoch == myEpoch)
+                    {
+                        _activeTurn = null;
+                        _uiActiveTurnEpoch = 0;
+                        Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    }
+                    ResetInteractiveWaitOnUi();
+                    var isCancelledStop = promptResult.StopReason == "cancelled";
+                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    {
+                        if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+                        {
+                            if (isCancelledStop) _pendingStateCancelledOverride = true;
+                            State = AgentGuiState.Ready;
+                            _pendingStateCancelledOverride = false;
+                        }
+                        else if (State == AgentGuiState.Ready)
+                        {
+                            if (isCancelledStop) _activity?.ReportCancelled(_item.Id);
+                            else _activity?.ReportStatus(_item.Id, ItemActivity.Idle);
+                        }
+                    }
+                    RefreshDiagnostics();
+                    EnsureLiveTickTimer();
+                    if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
+                    {
+                        PollAgySubagents(finalizeMissingTranscript: true);
+                    }
+                    SchedulePersistMultiAgentTimeline();
+                });
+                if (promptResult.StopReason == "cancelled")
                 {
-                    if (isCancelledStop) _activity?.ReportCancelled(_item.Id);
-                    else _activity?.ReportStatus(_item.Id, ItemActivity.Idle);
+                    if (_activeCollabTransferred)
+                    {
+                        keepOwnership = true;
+                    }
+                    else
+                    {
+                        NotifyCollabTurnStopped(turnStartedAt, finalMarkdown, collabTurn);
+                    }
+                    TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, true, null);
                 }
-                RefreshDiagnostics();
-                EnsureLiveTickTimer();
-                if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
+                else
                 {
-                    PollAgySubagents(finalizeMissingTranscript: true);
+                    if (collabTurn is { HasIdentity: true })
+                    {
+                        if (_collab?.HasUnfinishedDelegationsForTurn(_item.Id, collabTurn) == true)
+                        {
+                            keepOwnership = true;
+                            _collab.NotifyTurnDeferred(_item.Id, collabTurn);
+                            SetUi(() => assistantTurn.SetCollabDeferred(true));
+                        }
+                        else
+                        {
+                            _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, collabTurn);
+                        }
+                    }
+                    else
+                    {
+                        // Explicitly signal a non-collab manual turn so it never consumes a pending collab task.
+                        _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, new CollabTurnRef());
+                    }
+                    TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, false, null);
                 }
-                SchedulePersistMultiAgentTimeline();
-            });
-            if (promptResult.StopReason == "cancelled")
+            }
+            catch (OperationCanceledException)
             {
+                _dropLateTurnEvents = true;
+                Volatile.Write(ref _cancelledTurnEpoch, myEpoch);
+                _telemetry?.RecordTurnCancelled(_item.Id);
+                var cancelledSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                await RunOnUiAsync(() =>
+                {
+                    DrainEventQueue();
+                    OnStatsTurnCancelled(cancelledSeconds);
+                    var closingTurn = _activeTurn ?? assistantTurn;
+                    if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
+                    if (_uiActiveTurnEpoch == myEpoch)
+                    {
+                        _activeTurn = null;
+                        _uiActiveTurnEpoch = 0;
+                        Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    }
+                    InterruptRunningAsyncSubagents();
+                    ResetInteractiveWaitOnUi();
+                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    {
+                        if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+                        {
+                            _pendingStateCancelledOverride = true;
+                            State = AgentGuiState.Ready;
+                            _pendingStateCancelledOverride = false;
+                        }
+                        else if (State == AgentGuiState.Ready)
+                        {
+                            _activity?.ReportCancelled(_item.Id);
+                        }
+                    }
+                    EnsureLiveTickTimer();
+                });
                 if (_activeCollabTransferred)
                 {
                     keepOwnership = true;
                 }
-                else
+                else if (_manualStopRequested)
                 {
-                    NotifyCollabTurnStopped(turnStartedAt, finalMarkdown, collabTurn);
-                }
-                TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, true, null);
-            }
-            else
-            {
-                if (collabTurn is { HasIdentity: true })
-                {
-                    if (_collab?.HasUnfinishedDelegationsForTurn(_item.Id, collabTurn) == true)
-                    {
-                        keepOwnership = true;
-                        _collab.NotifyTurnDeferred(_item.Id, collabTurn);
-                        SetUi(() => assistantTurn.SetCollabDeferred(true));
-                    }
-                    else
-                    {
-                        _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, collabTurn);
-                    }
+                    NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
                 }
                 else
                 {
-                    // Explicitly signal a non-collab manual turn so it never consumes a pending collab task.
-                    _collab?.NotifyTurnCompleted(_item.Id, finalMarkdown, new CollabTurnRef());
+                    keepOwnership = true;
                 }
-                TurnFinished?.Invoke(_item.Id, operationId, finalMarkdown, false, null);
+                TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
             }
-        }
-        catch (OperationCanceledException)
-        {
-            _dropLateTurnEvents = true;
-            Volatile.Write(ref _cancelledTurnEpoch, myEpoch);
-            _telemetry?.RecordTurnCancelled(_item.Id);
-            var cancelledSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
-            await RunOnUiAsync(() =>
+            catch (AcpRpcException ex) when (ex.Code == -32800)
             {
-                DrainEventQueue();
-                OnStatsTurnCancelled(cancelledSeconds);
-                var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
+                _dropLateTurnEvents = true;
+                Volatile.Write(ref _cancelledTurnEpoch, myEpoch);
+                var cancelledSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                await RunOnUiAsync(() =>
+                {
+                    DrainEventQueue();
+                    OnStatsTurnCancelled(cancelledSeconds);
+                    var closingTurn = _activeTurn ?? assistantTurn;
+                    if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
+                    if (_uiActiveTurnEpoch == myEpoch)
+                    {
+                        _activeTurn = null;
+                        _uiActiveTurnEpoch = 0;
+                        Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    }
+                    InterruptRunningAsyncSubagents();
+                    ResetInteractiveWaitOnUi();
+                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    {
+                        if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+                        {
+                            _pendingStateCancelledOverride = true;
+                            State = AgentGuiState.Ready;
+                            _pendingStateCancelledOverride = false;
+                        }
+                        else if (State == AgentGuiState.Ready)
+                        {
+                            _activity?.ReportCancelled(_item.Id);
+                        }
+                    }
+                    EnsureLiveTickTimer();
+                });
+                if (_activeCollabTransferred)
+                {
+                    keepOwnership = true;
+                }
+                else if (_manualStopRequested)
+                {
+                    NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
+                }
+                else
+                {
+                    keepOwnership = true;
+                }
+                TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
+            }
+            catch (AcpAuthRequiredException authEx)
+            {
+                RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
+                var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                await RunOnUiAsync(() =>
+                {
+                    DrainEventQueue();
+                    OnStatsTurnFailed(failedSeconds);
+                    PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
+                    var closingTurn = _activeTurn ?? assistantTurn;
+                    closingTurn.Complete(AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle), stopKind: AcpStopKinds.Error);
+                    if (_uiActiveTurnEpoch == myEpoch)
+                    {
+                        _activeTurn = null;
+                        _uiActiveTurnEpoch = 0;
+                        Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    }
+                    ResetInteractiveWaitOnUi();
+                    if (ReferenceEquals(_session, session))
+                    {
+                        Volatile.Write(ref _readySessionGeneration, 0);
+                    }
+                    IsAuthRequired = true;
+                    var wasDisconnected = State == AgentGuiState.Disconnected;
+                    _pendingStateActivityOverride = ItemActivity.Error;
+                    State = AgentGuiState.Disconnected;
+                    _pendingStateActivityOverride = null;
+                    if (wasDisconnected)
+                    {
+                        _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                    }
+                    RefreshDiagnostics();
+                    EnsureLiveTickTimer();
+                });
+                var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
+                _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
+            }
+            catch (Exception ex)
+            {
+                RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
+                var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                await RunOnUiAsync(() =>
+                {
+                    DrainEventQueue();
+                    OnStatsTurnFailed(failedSeconds);
+                    var closingTurn = _activeTurn ?? assistantTurn;
+                    // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
+                    // stronger fact instead of rewriting it as a generic error.
+                    closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
+                    if (_uiActiveTurnEpoch == myEpoch)
+                    {
+                        _activeTurn = null;
+                        _uiActiveTurnEpoch = 0;
+                        Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                    }
+                    ResetInteractiveWaitOnUi();
+                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    {
+                        var wasReady = State == AgentGuiState.Ready;
+                        _pendingStateActivityOverride = ItemActivity.Error;
+                        State = AgentGuiState.Ready;
+                        _pendingStateActivityOverride = null;
+                        if (wasReady)
+                        {
+                            _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                        }
+                    }
+                    RefreshDiagnostics();
+                    EnsureLiveTickTimer();
+                });
+                var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
+                _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
+            }
+            finally
+            {
+                if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
+                {
+                    ReleaseOwnedCollabDelivery(delId);
+                }
+                _activeCollabTurn = null;
+                _activeCollabExpectReply = false;
+                _activeCollabTransferred = false;
+                Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
+                _activeOperationId = null;
                 if (_uiActiveTurnEpoch == myEpoch)
                 {
                     _activeTurn = null;
                     _uiActiveTurnEpoch = 0;
-                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                 }
-                InterruptRunningAsyncSubagents();
-                ResetInteractiveWaitOnUi();
-                if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+                SetUi(EnsureLiveTickTimer);
+                _isTurnActive = false;
+                if (ReferenceEquals(_activeTurnSettled, turnSettled))
                 {
-                    _pendingStateCancelledOverride = true;
-                    State = AgentGuiState.Ready;
-                    _pendingStateCancelledOverride = false;
+                    _activeTurnSettled = null;
                 }
-                else if (State == AgentGuiState.Ready)
+                if (ReferenceEquals(_cancellingTurn, turnSettled))
                 {
-                    _activity?.ReportCancelled(_item.Id);
+                    _cancellingTurn = null;
+                    SetUi(() => IsCancelling = false);
                 }
-                EnsureLiveTickTimer();
-            });
-            if (_activeCollabTransferred)
-            {
-                keepOwnership = true;
+                turnSettled.TrySetResult();
             }
-            else if (_manualStopRequested)
-            {
-                NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
-            }
-            else
-            {
-                keepOwnership = true;
-            }
-            TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
-        }
-        catch (AcpRpcException ex) when (ex.Code == -32800)
-        {
-            _dropLateTurnEvents = true;
-            Volatile.Write(ref _cancelledTurnEpoch, myEpoch);
-            var cancelledSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
-            await RunOnUiAsync(() =>
-            {
-                DrainEventQueue();
-                OnStatsTurnCancelled(cancelledSeconds);
-                var closingTurn = _activeTurn ?? assistantTurn;
-                if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
-                if (_uiActiveTurnEpoch == myEpoch)
-                {
-                    _activeTurn = null;
-                    _uiActiveTurnEpoch = 0;
-                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
-                }
-                InterruptRunningAsyncSubagents();
-                ResetInteractiveWaitOnUi();
-                if (State is AgentGuiState.Working or AgentGuiState.Waiting)
-                {
-                    _pendingStateCancelledOverride = true;
-                    State = AgentGuiState.Ready;
-                    _pendingStateCancelledOverride = false;
-                }
-                else if (State == AgentGuiState.Ready)
-                {
-                    _activity?.ReportCancelled(_item.Id);
-                }
-                EnsureLiveTickTimer();
-            });
-            if (_activeCollabTransferred)
-            {
-                keepOwnership = true;
-            }
-            else if (_manualStopRequested)
-            {
-                NotifyCollabTurnStopped(turnStartedAt, partialText: null, collabTurn);
-            }
-            else
-            {
-                keepOwnership = true;
-            }
-            TurnFinished?.Invoke(_item.Id, operationId, null, true, null);
-        }
-        catch (AcpAuthRequiredException authEx)
-        {
-            RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
-            var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
-            await RunOnUiAsync(() =>
-            {
-                DrainEventQueue();
-                OnStatsTurnFailed(failedSeconds);
-                PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
-                var closingTurn = _activeTurn ?? assistantTurn;
-                closingTurn.Complete(AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle), stopKind: AcpStopKinds.Error);
-                if (_uiActiveTurnEpoch == myEpoch)
-                {
-                    _activeTurn = null;
-                    _uiActiveTurnEpoch = 0;
-                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
-                }
-                ResetInteractiveWaitOnUi();
-                IsAuthRequired = true;
-                var wasDisconnected = State == AgentGuiState.Disconnected;
-                _pendingStateActivityOverride = ItemActivity.Error;
-                State = AgentGuiState.Disconnected;
-                _pendingStateActivityOverride = null;
-                if (wasDisconnected)
-                {
-                    _activity?.ReportStatus(_item.Id, ItemActivity.Error);
-                }
-                RefreshDiagnostics();
-                EnsureLiveTickTimer();
-            });
-            var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
-            _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
-            TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
-        }
-        catch (Exception ex)
-        {
-            RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
-            var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
-            await RunOnUiAsync(() =>
-            {
-                DrainEventQueue();
-                OnStatsTurnFailed(failedSeconds);
-                var closingTurn = _activeTurn ?? assistantTurn;
-                // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
-                // stronger fact instead of rewriting it as a generic error.
-                closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
-                if (_uiActiveTurnEpoch == myEpoch)
-                {
-                    _activeTurn = null;
-                    _uiActiveTurnEpoch = 0;
-                    Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
-                }
-                ResetInteractiveWaitOnUi();
-                var wasReady = State == AgentGuiState.Ready;
-                _pendingStateActivityOverride = ItemActivity.Error;
-                State = AgentGuiState.Ready;
-                _pendingStateActivityOverride = null;
-                if (wasReady)
-                {
-                    _activity?.ReportStatus(_item.Id, ItemActivity.Error);
-                }
-                RefreshDiagnostics();
-                EnsureLiveTickTimer();
-            });
-            var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
-            _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
-            TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
         }
         finally
         {
-            if (hasPermissionOverride)
+            try
             {
-                var restorePerm = previousPermissionId;
-                SetUi(() => Composer.SelectedPermissionId = restorePerm);
-                if (!string.IsNullOrWhiteSpace(restorePerm))
+                if (overrideApplied && !string.IsNullOrWhiteSpace(previousPermissionId))
                 {
-                    await ApplyPermissionAsync(restorePerm);
+                    var restorePerm = previousPermissionId;
+                    var activeOverridePerm = _activeTurnOverridePermission;
+                    if (!session.IsConnected || !ReferenceEquals(_session, session) || !IsCurrentSessionReady())
+                    {
+                        if (!_disposed && ReferenceEquals(_session, session))
+                        {
+                            await RunOnUiAsync(() =>
+                            {
+                                if (_disposed || !ReferenceEquals(_session, session)) return;
+                                if (string.IsNullOrEmpty(activeOverridePerm)
+                                    || string.Equals(Composer.SelectedPermissionId, activeOverridePerm, StringComparison.Ordinal))
+                                {
+                                    Composer.SyncPermissionSelectionSilently(restorePerm);
+                                }
+                            });
+                        }
+                    }
+                    else
+                    {
+                        var (restored, restoreError) = await TryApplyTurnPermissionAsync(session, restorePerm, CancellationToken.None);
+                        if (restored)
+                        {
+                            await RunOnUiAsync(() =>
+                            {
+                                if (_disposed || !ReferenceEquals(_session, session)) return;
+                                Composer.SyncPermissionSelectionSilently(restorePerm);
+                            });
+                        }
+                        else if (!session.IsConnected || !ReferenceEquals(_session, session) || !IsCurrentSessionReady())
+                        {
+                            if (!_disposed && ReferenceEquals(_session, session))
+                            {
+                                await RunOnUiAsync(() =>
+                                {
+                                    if (_disposed || !ReferenceEquals(_session, session)) return;
+                                    if (string.IsNullOrEmpty(activeOverridePerm)
+                                        || string.Equals(Composer.SelectedPermissionId, activeOverridePerm, StringComparison.Ordinal))
+                                    {
+                                        Composer.SyncPermissionSelectionSilently(restorePerm);
+                                    }
+                                });
+                            }
+                        }
+                        else
+                        {
+                            await RunOnUiAsync(() =>
+                            {
+                                if (_disposed || !ReferenceEquals(_session, session)) return;
+                                _permissionRestoreBlocked = true;
+                                IsQueuePaused = true;
+                                RefreshQueueState();
+                                ErrorBanner = restoreError ?? $"Failed to restore permission mode '{restorePerm}'.";
+                                OnPropertyChanged(nameof(HasErrorBanner));
+                                Composer.UpdateFromSession(
+                                    session.Initialized,
+                                    session.Modes,
+                                    session.Models,
+                                    session.ConfigOptions,
+                                    session.AvailableCommands,
+                                    preserveConfiguredPermission: false);
+                            });
+                        }
+                    }
                 }
             }
-            if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
+            finally
             {
-                ReleaseOwnedCollabDelivery(delId);
+                if (overrideGuardAcquired)
+                {
+                    _activeTurnOverridePermission = null;
+                    Volatile.Write(ref _turnPermissionOverrideActive, 0);
+                    SetUi(RefreshQueueState);
+                }
             }
-            _activeCollabTurn = null;
-            _activeCollabExpectReply = false;
-            _activeCollabTransferred = false;
-            Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
-            _activeOperationId = null;
-            if (_uiActiveTurnEpoch == myEpoch)
-            {
-                _activeTurn = null;
-                _uiActiveTurnEpoch = 0;
-            }
-            SetUi(EnsureLiveTickTimer);
-            _isTurnActive = false;
-            if (ReferenceEquals(_activeTurnSettled, turnSettled))
-            {
-                _activeTurnSettled = null;
-            }
-            if (ReferenceEquals(_cancellingTurn, turnSettled))
-            {
-                _cancellingTurn = null;
-                SetUi(() => IsCancelling = false);
-            }
-            turnSettled.TrySetResult();
         }
     }
 
@@ -5204,6 +5450,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             collabExpectReply: parsedCollab?.ExpectsReply ?? false,
             collabCallerLabel: parsedCollab?.FromLabel,
             collabCallerDevice: string.IsNullOrWhiteSpace(collabSenderDevice) ? null : collabSenderDevice.Trim());
+        if (State == AgentGuiState.Connecting || _permissionRestoreBlocked || !IsCurrentSessionReady())
+        {
+            QueuedPrompts.Add(prompt);
+            RefreshQueueState();
+            return true;
+        }
         if (_isTurnActive || IsTurnActive)
         {
             if (immediate)
@@ -5213,6 +5465,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             QueuedPrompts.Add(prompt);
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
+            RefreshQueueState();
+            return true;
+        }
+        if (Volatile.Read(ref _turnPermissionOverrideActive) != 0)
+        {
+            QueuedPrompts.Add(prompt);
             RefreshQueueState();
             return true;
         }
@@ -6141,9 +6399,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             ReleaseActiveCredentialLeases(onlyGeneration: sessionGeneration);
         }
 
+        if (sessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+        {
+            return;
+        }
+
         if (evt is AcpReplayResetEvent)
         {
-            ClearReplayBuffer();
+            ClearReplayBuffer(onlyGeneration: sessionGeneration);
             return;
         }
 
@@ -6154,7 +6417,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (!_acceptReplay) return;
             lock (_replayGate)
             {
-                if (_acceptReplay) _replayBuffer.Add(evt);
+                if (_acceptReplay
+                    && _replayGeneration == sessionGeneration
+                    && sessionGeneration == Volatile.Read(ref _credentialSessionGeneration))
+                {
+                    _replayBuffer.Add(evt);
+                }
             }
             return;
         }
@@ -6197,20 +6465,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // eliminating the dual-queue race where Text(2) after Tool(A) could flush ahead of Tool(A).
         if (evt is AcpTextDeltaEvent textDelta)
         {
-            EnqueueTextDelta(textDelta, epoch);
+            EnqueueTextDelta(textDelta, epoch, sessionGeneration);
             return;
         }
 
         EnqueueRuntimeEvent(evt, epoch, sessionGeneration);
     }
 
-    private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch)
+    private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch, long sessionGeneration)
     {
         if (string.IsNullOrEmpty(delta.Text)) return;
         var shouldScheduleDelayed = false;
         lock (_streamGate)
         {
             if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.TextDelta } last
+                && last.SessionGeneration == sessionGeneration
                 && last.TurnEpoch == turnEpoch
                 && last.Channel == delta.Channel
                 && string.Equals(last.SessionId ?? "", delta.SessionId ?? "", StringComparison.Ordinal)
@@ -6229,6 +6498,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _eventQueue.Add(new QueuedUiEvent
                 {
                     Kind = QueuedUiEventKind.TextDelta,
+                    SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
                     Channel = delta.Channel,
                     MessageId = delta.MessageId,
@@ -6260,8 +6530,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _eventQueue.Add(new QueuedUiEvent
             {
                 Kind = QueuedUiEventKind.RuntimeEvent,
-                TurnEpoch = turnEpoch,
                 SessionGeneration = sessionGeneration,
+                TurnEpoch = turnEpoch,
                 RuntimeEvent = evt,
             });
             if (!_immediateFlushPosted)
@@ -6335,6 +6605,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 if (_disposed) return;
                 var item = batch[i];
+
+                if (item.SessionGeneration > 0 && item.SessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+                {
+                    continue;
+                }
 
                 var isTurnEpochItem = item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.BarrierAction
                     || (item.RuntimeEvent is not null && IsTurnScopedEvent(item.RuntimeEvent));
@@ -6502,15 +6777,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpConfigOptionsUpdatedEvent:
                 if (_session is not null)
                 {
-                    if (sessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+                    var currentGeneration = Volatile.Read(ref _credentialSessionGeneration);
+                    if (sessionGeneration != currentGeneration)
                     {
                         return false;
                     }
-                    // Preserve the configured permission while this session is still starting and applying its
-                    // initial AgentMode permission (agents like Devin emit current_mode_update / config_option_update
-                    // with their server default such as "accept-edits" before session/new even completes), or when
-                    // launched with fullAccessArgs (e.g. agy acp --dangerously-skip-permissions).
-                    var preservePerm = sessionGeneration == Volatile.Read(ref _pendingInitialPermissionGeneration)
+                    var preservePerm = (currentGeneration > 0
+                            && Volatile.Read(ref _startupPermissionPendingGeneration) == currentGeneration)
+                        || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                        || !_session.IsConnected
+                        || State is AgentGuiState.Disconnected or AgentGuiState.Error
                         || (Composer.SelectedPermissionId == PermissionModes.Full
                             && _definition.Acp?.FullAccessArgs is { Count: > 0 });
                     Composer.UpdateFromSession(
@@ -6560,6 +6836,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return false;
 
             case AcpClosedEvent closed:
+                Volatile.Write(ref _readySessionGeneration, 0);
                 ClearPromptSuggestion();
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
                 _activeTurn = null;
@@ -6602,26 +6879,48 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private void ClearReplayBuffer()
+    private void BeginHistoryReplay(long generation, bool acceptReplay)
     {
         lock (_replayGate)
         {
+            _replayGeneration = generation;
+            _acceptReplay = acceptReplay;
             _replayBuffer.Clear();
         }
     }
 
+    private void ClearReplayBuffer(long? onlyGeneration = null)
+    {
+        lock (_replayGate)
+        {
+            if (onlyGeneration is { } expected && _replayGeneration != expected)
+            {
+                return;
+            }
+            _replayBuffer.Clear();
+            if (onlyGeneration is null)
+            {
+                _acceptReplay = false;
+                _replayGeneration = 0;
+            }
+        }
+    }
+
     /// <summary>Materializes buffered <c>session/load</c> replay events into the timeline in one batch without live timers.</summary>
-    private void FinishHistoryReplay()
+    private void FinishHistoryReplay(long generation)
     {
         List<AcpRuntimeEvent>? events = null;
         lock (_replayGate)
         {
-            if (_acceptReplay && _replayBuffer.Count > 0)
+            if (_acceptReplay && _replayGeneration == generation && _replayBuffer.Count > 0)
             {
                 events = [.. _replayBuffer];
             }
-            _replayBuffer.Clear();
-            _acceptReplay = false;
+            if (_replayGeneration == generation)
+            {
+                _replayBuffer.Clear();
+                _acceptReplay = false;
+            }
         }
 
         if (events is null || events.Count == 0) return;
@@ -8910,7 +9209,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_activeInteractiveWaitCount == 0)
         {
-            _stateBeforeInteractiveWait = State == AgentGuiState.Working ? AgentGuiState.Working : AgentGuiState.Ready;
+            _stateBeforeInteractiveWait = State switch
+            {
+                AgentGuiState.Working => AgentGuiState.Working,
+                AgentGuiState.Connecting => AgentGuiState.Connecting,
+                _ => IsCurrentSessionReady() ? AgentGuiState.Ready : AgentGuiState.Connecting,
+            };
         }
         _activeInteractiveWaitCount++;
         State = AgentGuiState.Waiting;
@@ -8924,9 +9228,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (_activeInteractiveWaitCount == 0 && State == AgentGuiState.Waiting)
         {
-            State = _stateBeforeInteractiveWait == AgentGuiState.Working && _isTurnActive
+            State = _stateBeforeInteractiveWait == AgentGuiState.Working && _isTurnActive && IsCurrentSessionReady()
                 ? AgentGuiState.Working
-                : AgentGuiState.Ready;
+                : IsCurrentSessionReady()
+                    ? AgentGuiState.Ready
+                    : AgentGuiState.Connecting;
+            if (State == AgentGuiState.Ready
+                && !_disposed
+                && _session is not null
+                && HasAnyPendingPrompts
+                && !_isTurnActive
+                && !IsTurnActive
+                && !_permissionRestoreBlocked)
+            {
+                _ = StartPumpAsync();
+            }
         }
     }
 
@@ -9319,20 +9635,378 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { await _session.SetModeAsync(modeId); } catch { }
     }
 
-    private async Task ApplyPermissionAsync(string unifiedMode)
+    private async Task<string?> ApplyStartupPermissionAsync(
+        IAcpSession session,
+        long generation,
+        string unifiedMode,
+        bool isExplicitLaunchPermission,
+        bool launchedWithFullArgs,
+        CancellationToken ct)
     {
-        if (_session is null || _definition.Acp?.PermissionStrategy != AcpPermissionStrategy.AgentMode) return;
-        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) == true)
+        if (_definition.Acp?.PermissionStrategy != AcpPermissionStrategy.AgentMode)
         {
-            var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            return null;
+        }
+
+        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
+            || string.IsNullOrWhiteSpace(nativeMode))
+        {
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            if (isExplicitLaunchPermission)
+            {
+                throw new InvalidOperationException($"{AgentName} does not support permission mode '{unifiedMode}'.");
+            }
+            return ResolveConfirmedUnifiedPermissionMode(session);
+        }
+
+        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
+        try
+        {
             if (!string.IsNullOrWhiteSpace(permConfigId))
             {
-                try { await _session.SetConfigOptionAsync(permConfigId, nativeMode); } catch { }
+                await session.SetConfigOptionAsync(permConfigId, nativeMode, ct).ConfigureAwait(false);
             }
             else
             {
-                try { await _session.SetModeAsync(nativeMode); } catch { }
+                await session.SetModeAsync(nativeMode, ct).ConfigureAwait(false);
             }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            throw;
+        }
+        catch (AcpAuthRequiredException)
+        {
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            throw;
+        }
+        catch (AcpConnectionClosedException)
+        {
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+            if (!session.IsConnected)
+            {
+                throw;
+            }
+            if (isExplicitLaunchPermission)
+            {
+                throw new InvalidOperationException(
+                    $"Failed to apply permission mode '{unifiedMode}' ({nativeMode}): {ex.Message}",
+                    ex);
+            }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_disposed || !ReferenceEquals(_session, session)) return;
+                ErrorBanner = $"Failed to apply permission mode '{unifiedMode}': {ex.Message}";
+                OnPropertyChanged(nameof(HasErrorBanner));
+                Composer.UpdateFromSession(
+                    session.Initialized,
+                    session.Modes,
+                    session.Models,
+                    session.ConfigOptions,
+                    session.AvailableCommands,
+                    preserveConfiguredPermission: false);
+            });
+            return ResolveConfirmedUnifiedPermissionMode(session);
+        }
+
+        Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+        _permissionRestoreBlocked = false;
+
+        var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+        if (!string.IsNullOrWhiteSpace(reportedMode)
+            && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase))
+        {
+            if (isExplicitLaunchPermission)
+            {
+                throw new InvalidOperationException(
+                    $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).");
+            }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_disposed || !ReferenceEquals(_session, session)) return;
+                Composer.UpdateFromSession(
+                    session.Initialized,
+                    session.Modes,
+                    session.Models,
+                    session.ConfigOptions,
+                    session.AvailableCommands,
+                    preserveConfiguredPermission: launchedWithFullArgs);
+                _confirmedModelId = Composer.SelectedModelId;
+            });
+            return ResolveConfirmedUnifiedPermissionMode(session);
+        }
+        else if (!string.Equals(Composer.SelectedPermissionId, unifiedMode, StringComparison.Ordinal))
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_disposed || !ReferenceEquals(_session, session)) return;
+                Composer.SyncPermissionSelectionSilently(unifiedMode);
+            });
+        }
+        return unifiedMode;
+    }
+
+    private string? ResolveConfirmedUnifiedPermissionMode(IAcpSession session)
+    {
+        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp?.PermissionConfigId;
+        var reportedNative = TryGetReportedNativePermissionMode(session, permConfigId);
+        if (!string.IsNullOrWhiteSpace(reportedNative)
+            && _definition.Acp?.PermissionModes is { Count: > 0 } permMap)
+        {
+            var matched = permMap
+                .FirstOrDefault(kv => string.Equals(kv.Value, reportedNative, StringComparison.OrdinalIgnoreCase)).Key;
+            if (!string.IsNullOrEmpty(matched))
+            {
+                return matched;
+            }
+        }
+        return Composer.SelectedPermissionId;
+    }
+
+    private string? TryGetReportedNativePermissionMode(IAcpSession session, string? permConfigId)
+    {
+        var permOpt = session.ConfigOptions.FirstOrDefault(c =>
+            (!string.IsNullOrWhiteSpace(permConfigId) && string.Equals(c.Id, permConfigId, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(c.Category, "_permission", StringComparison.OrdinalIgnoreCase));
+        if (permOpt is not null)
+        {
+            return string.IsNullOrWhiteSpace(permOpt.CurrentValue) ? null : permOpt.CurrentValue;
+        }
+
+        var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var modeOpt = session.ConfigOptions.FirstOrDefault(c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(modeOpt?.CurrentValue))
+        {
+            var modeIsPermission = permValues is { Count: > 0 }
+                && (modeOpt.Options.Count > 0
+                    ? modeOpt.Options.All(o => permValues.Contains(o.Value))
+                    : permValues.Contains(modeOpt.CurrentValue));
+            if (modeIsPermission)
+            {
+                return modeOpt.CurrentValue;
+            }
+        }
+
+        if (session.Modes is { } modes && !string.IsNullOrWhiteSpace(modes.CurrentModeId))
+        {
+            var modesArePermission = permValues is { Count: > 0 }
+                && (modes.AvailableModes.Count > 0
+                    ? modes.AvailableModes.All(m => permValues.Contains(m.Id))
+                    : permValues.Contains(modes.CurrentModeId));
+            if (modesArePermission)
+            {
+                return modes.CurrentModeId;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<(bool Succeeded, string? ErrorMessage)> TryApplyTurnPermissionAsync(
+        IAcpSession session,
+        string unifiedMode,
+        CancellationToken ct)
+    {
+        if (_definition.Acp?.PermissionStrategy != AcpPermissionStrategy.AgentMode)
+        {
+            return (true, null);
+        }
+        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
+            || string.IsNullOrWhiteSpace(nativeMode))
+        {
+            return (false, $"{AgentName} does not support permission mode '{unifiedMode}'.");
+        }
+
+        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
+        await _permissionWriteGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            Interlocked.Increment(ref _permissionWriteSeq);
+            if (!string.IsNullOrWhiteSpace(permConfigId))
+            {
+                await session.SetConfigOptionAsync(permConfigId, nativeMode, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                await session.SetModeAsync(nativeMode, ct).ConfigureAwait(false);
+            }
+            var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+            if (!string.IsNullOrWhiteSpace(reportedMode)
+                && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase))
+            {
+                return (false, $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).");
+            }
+            _permissionRestoreBlocked = false;
+            return (true, null);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Failed to apply permission mode '{unifiedMode}': {ex.Message}");
+        }
+        finally
+        {
+            _permissionWriteGate.Release();
+        }
+    }
+
+    private async Task ApplyPermissionAsync(string unifiedMode)
+    {
+        if (State is AgentGuiState.Disconnected or AgentGuiState.Error)
+        {
+            return;
+        }
+        if (Volatile.Read(ref _turnPermissionOverrideActive) != 0)
+        {
+            var restoreTarget = _activeTurnOverridePermission
+                ?? (_session is { } overrideSession ? ResolveConfirmedUnifiedPermissionMode(overrideSession) : null);
+            if (!string.IsNullOrEmpty(restoreTarget)
+                && !string.Equals(Composer.SelectedPermissionId, restoreTarget, StringComparison.Ordinal))
+            {
+                SetUi(() => Composer.SyncPermissionSelectionSilently(restoreTarget));
+            }
+            return;
+        }
+        var isStartupWindow = Volatile.Read(ref _startupPermissionPendingGeneration) != 0
+            || State == AgentGuiState.Connecting
+            || (State == AgentGuiState.Waiting && !IsCurrentSessionReady());
+        if (isStartupWindow)
+        {
+            var startupPermLocked = _definition.Acp?.PermissionStrategy == AcpPermissionStrategy.AgentMode
+                || (_startupDesiredPermission == PermissionModes.Full && _definition.Acp?.FullAccessArgs is { Count: > 0 });
+            if (startupPermLocked)
+            {
+                var restoreTarget = _startupDesiredPermission
+                    ?? (_session is { } startupSession ? ResolveConfirmedUnifiedPermissionMode(startupSession) : null);
+                if (!string.IsNullOrEmpty(restoreTarget)
+                    && !string.Equals(Composer.SelectedPermissionId, restoreTarget, StringComparison.Ordinal))
+                {
+                    SetUi(() => Composer.SyncPermissionSelectionSilently(restoreTarget));
+                }
+            }
+            return;
+        }
+        if (!IsCurrentSessionReady())
+        {
+            return;
+        }
+        var session = _session;
+        if (session is null || _definition.Acp?.PermissionStrategy != AcpPermissionStrategy.AgentMode) return;
+        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
+            || string.IsNullOrWhiteSpace(nativeMode))
+        {
+            return;
+        }
+
+        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
+        var seq = Interlocked.Increment(ref _permissionWriteSeq);
+        await _permissionWriteGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (seq != Volatile.Read(ref _permissionWriteSeq)
+                || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                || _disposed
+                || !ReferenceEquals(_session, session))
+            {
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(permConfigId))
+            {
+                await session.SetConfigOptionAsync(permConfigId, nativeMode).ConfigureAwait(false);
+            }
+            else
+            {
+                await session.SetModeAsync(nativeMode).ConfigureAwait(false);
+            }
+            if (seq != Volatile.Read(ref _permissionWriteSeq)
+                || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                || _disposed
+                || !ReferenceEquals(_session, session))
+            {
+                return;
+            }
+            var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+            var wasRestoreBlocked = _permissionRestoreBlocked;
+            var modeMismatched = !string.IsNullOrWhiteSpace(reportedMode)
+                && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase);
+            var missingConfirmationWhileBlocked = wasRestoreBlocked
+                && string.IsNullOrWhiteSpace(reportedMode);
+            if (modeMismatched || missingConfirmationWhileBlocked)
+            {
+                SetUi(() =>
+                {
+                    if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
+                    ErrorBanner = missingConfirmationWhileBlocked
+                        ? $"{AgentName} did not confirm permission mode '{unifiedMode}' ({nativeMode})."
+                        : $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
+                    OnPropertyChanged(nameof(HasErrorBanner));
+                    Composer.UpdateFromSession(
+                        session.Initialized,
+                        session.Modes,
+                        session.Models,
+                        session.ConfigOptions,
+                        session.AvailableCommands,
+                        preserveConfiguredPermission: false);
+                });
+                return;
+            }
+            if (wasRestoreBlocked)
+            {
+                SetUi(() =>
+                {
+                    if (_disposed
+                        || !ReferenceEquals(_session, session)
+                        || seq != Volatile.Read(ref _permissionWriteSeq)
+                        || Volatile.Read(ref _turnPermissionOverrideActive) != 0)
+                    {
+                        return;
+                    }
+                    _permissionRestoreBlocked = false;
+                    ErrorBanner = null;
+                    OnPropertyChanged(nameof(HasErrorBanner));
+                    RefreshQueueState();
+                    if (IsCurrentSessionReady()
+                        && State == AgentGuiState.Ready
+                        && !_isTurnActive
+                        && !IsTurnActive
+                        && ((!IsQueuePaused && QueuedPrompts.Count > 0) || _internalCollabQueue.Count > 0))
+                    {
+                        _ = StartPumpAsync();
+                    }
+                });
+            }
+        }
+        catch (OperationCanceledException) when (_disposed || !ReferenceEquals(_session, session))
+        {
+        }
+        catch (Exception ex)
+        {
+            if (seq != Volatile.Read(ref _permissionWriteSeq)) return;
+            SetUi(() =>
+            {
+                if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
+                ErrorBanner = $"Failed to apply permission mode '{unifiedMode}': {ex.Message}";
+                OnPropertyChanged(nameof(HasErrorBanner));
+                Composer.UpdateFromSession(
+                    session.Initialized,
+                    session.Modes,
+                    session.Models,
+                    session.ConfigOptions,
+                    session.AvailableCommands,
+                    preserveConfiguredPermission: false);
+            });
+        }
+        finally
+        {
+            _permissionWriteGate.Release();
         }
     }
 
@@ -9478,9 +10152,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     throw;
                 }
-                catch
+                catch (AcpAuthRequiredException)
                 {
-                    // Keep the session's active model if the server rejects the pre-selected model.
+                    throw;
+                }
+                catch (AcpConnectionClosedException)
+                {
+                    throw;
+                }
+                catch (Exception) when (session.IsConnected)
+                {
                 }
             }
             else
@@ -9502,7 +10183,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 throw;
             }
-            catch { }
+            catch (AcpAuthRequiredException)
+            {
+                throw;
+            }
+            catch (AcpConnectionClosedException)
+            {
+                throw;
+            }
+            catch (Exception) when (session.IsConnected)
+            {
+            }
         }
 
         if (_desiredFast is { } wantFast
@@ -9525,7 +10216,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 throw;
             }
-            catch { }
+            catch (AcpAuthRequiredException)
+            {
+                throw;
+            }
+            catch (AcpConnectionClosedException)
+            {
+                throw;
+            }
+            catch (Exception) when (session.IsConnected)
+            {
+            }
         }
     }
 
@@ -9659,6 +10360,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
+    private bool IsCurrentSessionReady()
+    {
+        var readyGeneration = Volatile.Read(ref _readySessionGeneration);
+        return readyGeneration != 0 && readyGeneration == Volatile.Read(ref _credentialSessionGeneration);
+    }
+
     private static void CancelIfAlive(CancellationTokenSource? cancellation)
     {
         if (cancellation is null) return;
@@ -9723,6 +10430,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return null;
             }
             generation = Interlocked.Increment(ref _credentialSessionGeneration);
+            Volatile.Write(ref _readySessionGeneration, 0);
+            Volatile.Write(ref _startupPermissionPendingGeneration, 0);
+            _startupDesiredPermission = null;
+            _permissionRestoreBlocked = false;
+            ClearReplayBuffer();
             previousConnect = _connectCts;
             _connectCts = cancellation;
             previousTurn = _turnCts;
@@ -9744,7 +10456,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         botLease?.Dispose();
         pluginLease?.Dispose();
         ClearPendingTextDeltas();
-        ClearReplayBuffer();
+        ClearReplayBuffer(onlyGeneration: generation);
         ClearPromptSuggestion();
         _activeTurn?.Complete();
         _activeTurn = null;
@@ -9790,6 +10502,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         lock (_credentialLeaseGate)
         {
             Interlocked.Increment(ref _credentialSessionGeneration);
+            Volatile.Write(ref _readySessionGeneration, 0);
+            Volatile.Write(ref _startupPermissionPendingGeneration, 0);
+            _startupDesiredPermission = null;
+            _permissionRestoreBlocked = false;
+            ClearReplayBuffer();
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
             pluginLease = _activePluginMcpLease;
@@ -9811,7 +10528,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         pluginLease?.Dispose();
         _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disconnected");
         ClearPendingTextDeltas();
-        ClearReplayBuffer();
         ClearPromptSuggestion();
         _activeTurn?.Complete();
         _activeTurn = null;
@@ -9862,6 +10578,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_disposed) return;
             _disposed = true;
             Interlocked.Increment(ref _credentialSessionGeneration);
+            Volatile.Write(ref _readySessionGeneration, 0);
+            Volatile.Write(ref _startupPermissionPendingGeneration, 0);
+            _startupDesiredPermission = null;
+            _permissionRestoreBlocked = false;
+            ClearReplayBuffer();
             collabLease = _activeCollabLease;
             botLease = _activeBotScheduleLease;
             pluginLease = _activePluginMcpLease;

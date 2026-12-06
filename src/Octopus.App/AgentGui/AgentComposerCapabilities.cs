@@ -702,6 +702,20 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    public void SyncPermissionSelectionSilently(string? permissionId)
+    {
+        _syncing = true;
+        try
+        {
+            SelectedPermissionId = permissionId;
+            SyncAllSelectionStates();
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
     /// <summary>
     /// Merges models discovered from third-party gateways / local agent config alongside live ACP session models
     /// so custom API models appear directly in the GUI model picker.
@@ -925,15 +939,16 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
             foreach (var opt in configOptions)
             {
-                if (string.Equals(opt.Category, "mode", StringComparison.OrdinalIgnoreCase))
-                {
-                    modeOpt ??= opt;
-                }
-                else if ((_definition.Acp?.PermissionConfigId is { Length: > 0 } permCfgId
+                if ((_definition.Acp?.PermissionConfigId is { Length: > 0 } permCfgId
                         && string.Equals(opt.Id, permCfgId, StringComparison.OrdinalIgnoreCase))
                     || string.Equals(opt.Category, "_permission", StringComparison.OrdinalIgnoreCase))
                 {
                     permOpt ??= opt;
+                }
+                else if (string.Equals(opt.Category, "mode", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Id, "mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    modeOpt ??= opt;
                 }
                 else if (string.Equals(opt.Category, "model", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(opt.Category, "model_config", StringComparison.OrdinalIgnoreCase)
@@ -970,7 +985,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
             var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            if (modeOpt is { Options.Count: > 1 })
+            if (modeOpt is { Options.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modeOpt.Options.All(m => permValues.Contains(m.Value));
@@ -979,14 +994,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = false;
                     ModeOptions = [];
                     ModeChoices.Clear();
-                    if (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm))
+                    if (permOpt is null && (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm)))
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modeOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modeOpt.Options.Count > 1)
                 {
                     _modeConfigId = modeOpt.Id;
                     ModeOptions = [.. modeOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
@@ -994,8 +1009,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = true;
                     RebuildModeChoices(modeOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
                 }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
+                }
             }
-            else if (modes is { AvailableModes.Count: > 1 })
+            else if (modes is { AvailableModes.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modes.AvailableModes.All(m => permValues.Contains(m.Id));
@@ -1004,19 +1025,25 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = false;
                     ModeOptions = [];
                     ModeChoices.Clear();
-                    if (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm))
+                    if (permOpt is null && (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm)))
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modes.CurrentModeId, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modes.AvailableModes.Count > 1)
                 {
                     ModeOptions = [.. modes.AvailableModes.Select(m => new SelectOption(m.Id, m.Name))];
                     SelectedModeId = string.IsNullOrEmpty(modes.CurrentModeId) ? modes.AvailableModes[0].Id : modes.CurrentModeId;
                     ShowModeSelector = true;
                     RebuildModeChoices(modes.AvailableModes.Select(m => (m.Id, m.Name, m.Description)));
+                }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
                 }
             }
             else

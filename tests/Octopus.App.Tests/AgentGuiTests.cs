@@ -181,10 +181,14 @@ public sealed class FakeAcpSession : IAcpSession
         return CancelHandler is not null ? CancelHandler(this) : Task.CompletedTask;
     }
 
-    public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default)
+    public async Task SetModeAsync(string modeId, CancellationToken cancellationToken = default)
     {
         SetModes.Add(modeId);
-        return SetModeHandler is not null ? SetModeHandler(this, modeId, cancellationToken) : Task.CompletedTask;
+        if (SetModeHandler is not null)
+        {
+            await SetModeHandler(this, modeId, cancellationToken).ConfigureAwait(false);
+        }
+        Modes?.CurrentModeId = modeId;
     }
 
     public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default)
@@ -193,10 +197,15 @@ public sealed class FakeAcpSession : IAcpSession
         return SetModelHandler is not null ? SetModelHandler(this, modelId, cancellationToken) : Task.CompletedTask;
     }
 
-    public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default)
+    public async Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default)
     {
         SetConfigs.Add((configId, value));
-        return SetConfigOptionHandler is not null ? SetConfigOptionHandler(this, configId, value, cancellationToken) : Task.CompletedTask;
+        if (SetConfigOptionHandler is not null)
+        {
+            await SetConfigOptionHandler(this, configId, value, cancellationToken).ConfigureAwait(false);
+        }
+        var opt = MutableConfigOptions.FirstOrDefault(o => string.Equals(o.Id, configId, StringComparison.OrdinalIgnoreCase));
+        opt?.CurrentValue = value;
     }
 
     public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default)
