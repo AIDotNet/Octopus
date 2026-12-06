@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
@@ -734,17 +735,20 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     /// <summary>
     /// Registers deferred recovery the moment a save fails. A concurrent successful save may already have raised
     /// <see cref="CollabLedger.PersistenceRecovered"/> before this item was in the deferred set, so a success version
-    /// that advanced since the attempt re-drives the work now instead of waiting for another save.
+    /// that advanced since the attempt re-drives the work now instead of waiting for another save. The live owner is
+    /// whatever bridge currently owns the item: a replacement registered while this attempt was in flight must be
+    /// woken, because its own recovery pass already skipped the claim this attempt had staged.
     /// </summary>
     private void NoteRecoverySaveFailure(ICollabSessionBridge bridge, long persistVersionBefore)
     {
+        var current = _sessions.Find(bridge.ItemId);
         // A closed tab is not deferred: its next registration schedules a fresh recovery pass instead of leaving a
         // stale owner in the set that no recovery sweep can ever deliver.
-        if (!IsCurrentBridge(bridge)) return;
+        if (current is null) return;
         MarkRestartRecoveryDeferred(bridge.ItemId);
-        if (_ledger.PersistSuccessVersion <= persistVersionBefore) return;
+        if (_ledger.PersistSuccessVersion <= persistVersionBefore && ReferenceEquals(current, bridge)) return;
         ClearRestartRecoveryDeferred(bridge.ItemId);
-        if (_sessions.Find(bridge.ItemId) is { } current) ScheduleRestartRecoveryWake(current);
+        ScheduleRestartRecoveryWake(current);
     }
 
     /// <summary>
@@ -804,8 +808,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     }
 
     /// <summary>
-    /// Sealed batches whose members are all terminal because the restart interrupted the still-running ones are settled
-    /// now that their owner is reachable. A batch with an unconfirmed report is left for that report's retry.
+    /// Sealed batches that are ready to settle were left behind by the restart: either their interrupted members were
+    /// recovered by a report replay, or the settlement that was due was never saved. They are settled now that their
+    /// owner is reachable. A batch with an unconfirmed report is left for that report's retry.
     /// Returns true when a save failure deferred the settlement until storage recovers.
     /// </summary>
     private async Task<bool> SettleRestartInterruptedBatchesAsync(ICollabSessionBridge bridge, CancellationToken ct)
@@ -816,10 +821,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             foreach (var batch in _ledger.Batches.Values)
             {
                 if (!string.Equals(batch.CallerItemId, bridge.ItemId, StringComparison.Ordinal)) continue;
+                // A manual batch never triggers itself, an already-triggered batch owns its one wake, and an open
+                // batch has not finished accepting members.
                 if (batch.State != CollabBatchState.Sealed || batch.Paused || batch.Triggered) continue;
-                var interruptedMember = batch.Members.Any(m =>
-                    _ledger.Tasks.TryGetValue(m.TaskId, out var task) && _ledger.WasInterruptedByRestart(task));
-                if (!interruptedMember) continue;
                 if (batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId))) continue;
                 if (!_ledger.EvaluateBatch(batch).ShouldTrigger) continue;
                 ready.Add(batch);
@@ -5875,13 +5879,37 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         if (string.IsNullOrWhiteSpace(payload)) return null;
         try
         {
-            return JsonNode.Parse(payload) as JsonObject;
+            using var document = JsonDocument.Parse(payload);
+            return document.RootElement.ValueKind == JsonValueKind.Object
+                ? EventObjectFromElement(document.RootElement)
+                : null;
         }
-        catch (System.Text.Json.JsonException)
+        catch (JsonException)
         {
             return null;
         }
     }
+
+    /// <summary>
+    /// Builds an event payload with last-write-wins properties. Constructing a <see cref="JsonObject"/> straight from
+    /// the document throws on duplicate property names as soon as a property is removed or replaced, which made a
+    /// readable receipt fail its own replay.
+    /// </summary>
+    private static JsonObject EventObjectFromElement(JsonElement element)
+    {
+        var obj = new JsonObject();
+        foreach (var property in element.EnumerateObject()) obj[property.Name] = EventElementToNode(property.Value);
+        return obj;
+    }
+
+    private static JsonNode? EventElementToNode(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => EventObjectFromElement(element),
+        JsonValueKind.Array => new JsonArray([.. element.EnumerateArray().Select(EventElementToNode).ToArray<JsonNode?>()]),
+        JsonValueKind.Null or JsonValueKind.Undefined => null,
+        // A scalar has no duplicate names to reconcile; parsing its raw text keeps the exact number or string value.
+        _ => JsonNode.Parse(element.GetRawText()),
+    };
 
     private (string? State, JsonObject? Payload, bool LiveOwnerActive) ReadEventStateAndPayload(string eventId)
     {
@@ -6981,17 +7009,35 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var reportEventMarkedDispatching = false;
         var missingDurableReportEvent = false;
         var alreadyTriggered = false;
+        var blockedByUnconfirmedReport = false;
         string? existingWakeDeliveryId = null;
         var sendWake = false;
         var wakeAttemptInFlight = false;
+
+        // Retrying a seal evaluates only the members' terminal states. A member whose durable terminal report has not
+        // reached its projection yet counts as still running here, so the seal waits for the recovered report instead
+        // of settling the batch with the restart cancellation as the member's result. A replay of that report passes
+        // its event id and settles normally.
+        bool UnconfirmedMemberReportLocked() =>
+            durableReportEventId is null && !force
+            && batch.Members.Any(m => _ledger.HasUnconfirmedReportForTask(m.TaskId));
+
         using (await AcquireBatchOperationGateAsync(batch.CallerItemId, batch.BatchId, ct).ConfigureAwait(false))
         {
             lock (_ledger.Gate)
             {
                 evaluation = _ledger.EvaluateBatch(batch);
-                if (batch.Triggered || (!force && !evaluation.ShouldTrigger))
+                blockedByUnconfirmedReport = !batch.Triggered && UnconfirmedMemberReportLocked();
+                if (batch.Triggered || blockedByUnconfirmedReport || (!force && !evaluation.ShouldTrigger))
                 {
-                    return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation, false);
+                    return new BatchSettlementResult(
+                        batch.Triggered,
+                        false,
+                        false,
+                        false,
+                        batch.WakeDeliveryId,
+                        blockedByUnconfirmedReport ? evaluation with { ShouldTrigger = false } : evaluation,
+                        false);
                 }
             }
             if (requiredExistingBridge is not null && !IsCurrentBridge(requiredExistingBridge))
@@ -7005,7 +7051,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 stageLocked: () =>
                 {
                     evaluation = _ledger.EvaluateBatch(batch);
-                    if (batch.Triggered || (!force && !evaluation.ShouldTrigger))
+                    blockedByUnconfirmedReport = !batch.Triggered && UnconfirmedMemberReportLocked();
+                    if (batch.Triggered || blockedByUnconfirmedReport || (!force && !evaluation.ShouldTrigger))
                     {
                         alreadyTriggered = batch.Triggered;
                         existingWakeDeliveryId = batch.WakeDeliveryId;
@@ -7063,7 +7110,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     return new BatchSettlementResult(false, false, false, true, null, evaluation with { ShouldTrigger = true }, false);
                 }
-                return new BatchSettlementResult(alreadyTriggered, false, false, false, existingWakeDeliveryId, evaluation, false);
+                return new BatchSettlementResult(
+                    alreadyTriggered,
+                    false,
+                    false,
+                    false,
+                    existingWakeDeliveryId,
+                    blockedByUnconfirmedReport ? evaluation with { ShouldTrigger = false } : evaluation,
+                    false);
             }
             if (!committed)
             {
@@ -7885,22 +7939,35 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     true, null, thread.Hops, null, ReplyDeliveryOutcome.Skipped, null, null, null, null, "", [], [], null, false, false);
             }
 
-            // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
-            // persisted tail) must not append or settle again.
-            var projectedMessage = !string.IsNullOrWhiteSpace(messageId)
-                ? thread.Messages.FirstOrDefault(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
-                : null;
-            alreadyProjected = projectedMessage is not null
-                || (!string.IsNullOrWhiteSpace(messageId)
-                    && reservedRound is { } rr
-                    && thread.Messages.Count > 0
-                    && rr < thread.Messages[0].Round);
-
             // A racing cancel may settle the task while this reply is queued. Do not then flip the thread to agreed,
             // append its message or wake the owner: the cancellation owns the whole terminal transition.
             var threadTasks = _ledger.Tasks.Values
                 .Where(t => t.ThreadId == threadId && t.TargetItemId == responderItemId)
                 .ToList();
+
+            bool MatchesSettledTask(CollabTaskRecord task) =>
+                !string.IsNullOrWhiteSpace(settledTaskId)
+                    ? string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)
+                    : !string.IsNullOrWhiteSpace(resolvedDeliveryId)
+                        && (string.Equals(task.ResultDeliveryId, resolvedDeliveryId, StringComparison.Ordinal)
+                            || string.Equals(task.DeliveryId, resolvedDeliveryId, StringComparison.Ordinal));
+
+            // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
+            // persisted tail) must not append or settle again. The aged-out heuristic is only safe for an already
+            // projected report: a restart-interrupted task still needs this replay to restore its result and member.
+            var projectedMessage = !string.IsNullOrWhiteSpace(messageId)
+                ? thread.Messages.FirstOrDefault(m => string.Equals(m.MessageId, messageId, StringComparison.Ordinal))
+                : null;
+            var agedOutOfRetainedTail = !string.IsNullOrWhiteSpace(messageId)
+                && reservedRound is { } rr
+                && thread.Messages.Count > 0
+                && rr < thread.Messages[0].Round;
+            var replayRestoresInterruptedTask = agedOutOfRetainedTail
+                && durableEventId is not null
+                && !dispatch
+                && threadTasks.Any(t => _ledger.WasInterruptedByRestart(t) && MatchesSettledTask(t));
+            alreadyProjected = projectedMessage is not null || (agedOutOfRetainedTail && !replayRestoresInterruptedTask);
+
             if (fromTurnCompletion && threadTasks.Count > 0 && threadTasks.All(t => t.IsFinished))
             {
                 return ReplyRecord.Fail("The task for this reply was already settled; no thread message or wakeup was recorded.");
