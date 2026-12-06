@@ -113,6 +113,7 @@ public sealed class AcpSessionCallbacks
     public Func<AcpQuestionRequest, CancellationToken, Task<IReadOnlyDictionary<string, IReadOnlyList<string>>?>>? OnQuestionRequest { get; init; }
     public Func<AcpQuestionRequest, CancellationToken, Task<AcpFormElicitationResponse>>? OnFormElicitationRequest { get; init; }
     public Func<AcpUrlElicitationRequest, CancellationToken, Task<AcpElicitationAction>>? OnUrlElicitationRequest { get; init; }
+    internal TimeSpan? StartupCloseObservationWindowOverride { get; init; }
 }
 
 /// <summary>Production factory spawning local stdio ACP subprocesses or remote WebSocket / Streamable HTTP ACP sessions.</summary>
@@ -426,7 +427,8 @@ public sealed class AcpProcessSession : IAcpSession
 
     private async Task<AcpConnectionClosedException?> CompleteStartupOrGetCloseErrorAsync(AcpSessionRuntime runtime, OwnedProcess? proc)
     {
-        await Task.Delay(StartupCloseObservationWindow, CancellationToken.None).ConfigureAwait(false);
+        var window = _callbacks.StartupCloseObservationWindowOverride ?? StartupCloseObservationWindow;
+        await Task.Delay(window, CancellationToken.None).ConfigureAwait(false);
         await WaitForObservedStartupCloseAsync(runtime).ConfigureAwait(false);
         lock (_processGate)
         {
@@ -1122,7 +1124,8 @@ public sealed class AcpRemoteSession : IAcpSession
 
     private async Task<AcpConnectionClosedException?> CompleteStartupOrGetCloseErrorAsync(AcpSessionRuntime runtime)
     {
-        await Task.Delay(StartupCloseObservationWindow, CancellationToken.None).ConfigureAwait(false);
+        var window = _callbacks.StartupCloseObservationWindowOverride ?? StartupCloseObservationWindow;
+        await Task.Delay(window, CancellationToken.None).ConfigureAwait(false);
         await WaitForObservedStartupCloseAsync(runtime).ConfigureAwait(false);
         lock (_remoteGate)
         {

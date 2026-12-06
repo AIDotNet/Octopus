@@ -293,6 +293,7 @@ public sealed class AcpSessionHostHardeningTests
             var callbacks = new AcpSessionCallbacks
             {
                 EnableWireLogging = true,
+                StartupCloseObservationWindowOverride = TimeSpan.FromMilliseconds(300),
                 OnWireLog = line =>
                 {
                     if (!line.Contains("closing-remote-session", StringComparison.Ordinal)) return;
@@ -389,6 +390,7 @@ public sealed class AcpSessionHostHardeningTests
             var callbacks = new AcpSessionCallbacks
             {
                 EnableWireLogging = true,
+                StartupCloseObservationWindowOverride = TimeSpan.FromMilliseconds(300),
                 OnWireLog = line =>
                 {
                     if (!line.Contains("dispose-close-remote-session", StringComparison.Ordinal)) return;
