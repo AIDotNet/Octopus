@@ -31,10 +31,12 @@ using Octopus.Core.Agents;
 using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
+using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc.Icons.Lucide;
+using TKCode.Arc.Localization;
 
 namespace Octopus.App.AgentGui;
 
@@ -336,6 +338,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         public QueuedUiEventKind Kind;
         public long TurnEpoch;
+        public long SessionGeneration { get; init; }
         public string? Channel;
         public string? MessageId;
         public string? SessionId;
@@ -383,6 +386,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _populatingDraftCollab;
     private readonly IWorkspaceFileIndex _workspaceFileIndex;
     private readonly Action _onWorkspaceFilesRefreshed;
+    private readonly ComposerPromptSuggestionState _promptSuggestion = new();
     private readonly Dictionary<string, UrlElicitationCardItem> _urlElicitations = new(StringComparer.Ordinal);
 
     private readonly object _credentialLeaseGate = new();
@@ -426,7 +430,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private TaskCompletionSource? _activeTurnSettled;
     private TaskCompletionSource? _cancellingTurn;
     private QueuedPrompt? _urgentPrompt;
+    private const int PromptSuggestionTurnPhaseIdle = 0;
+    private const int PromptSuggestionTurnPhasePreparing = 1;
+    private const int PromptSuggestionTurnPhaseSubmitted = 2;
     private bool _isTurnActive;
+    private int _queuedPromptCount;
+    private long _promptSuggestionEpoch;
+    private int _promptSuggestionTurnPhase;
     private volatile bool _manualStopRequested;
     private string _lastFileFilterQuery = "";
     private readonly List<MentionToken> _draftMentions = [];
@@ -721,6 +731,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
         _projects.Changed += OnProjectsChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         if (_channelRuntime is not null)
         {
             _channelRuntime.TurnBridge.ReceiptUpdated += OnChannelReceiptUpdated;
@@ -777,6 +788,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _ = ConnectAsync();
         });
     }
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
+    {
+        OnPropertyChanged(nameof(ComposerPlaceholder));
+        NotifyPromptSuggestionPresentationChanged();
+    });
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
@@ -847,6 +864,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool HasAnyPendingPrompts => QueuedPrompts.Count > 0 || _internalCollabQueue.Count > 0;
     /// <summary>Claude Code / Antigravity workflow task entries rendered in the Docked Activity Tray.</summary>
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
+    private readonly Dictionary<string, WorkflowTaskViewModel> _workflowTasksByToolCallId = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AcpPlanEntry> _pendingWorkflowTaskUpdatesById = new(StringComparer.OrdinalIgnoreCase);
+    private int _highestAllocatedWorkflowTaskNumber;
     /// <summary>SubAgents dispatched during this session (Docked Activity Tray, Slide-Over Drawer & Sidebar).</summary>
     public ObservableCollection<SubagentRunViewModel> Subagents { get; } = [];
     /// <summary>Persistent background Bash shells running or recently exited across turns.</summary>
@@ -1231,6 +1251,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     target.ThreadId, target.TaskId, target.DeliveryId))
                 {
                     QueuedPrompts.RemoveAt(i);
+                    Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
                     ReleaseOwnedCollabDelivery(q.CollabDeliveryId);
                     removed++;
                 }
@@ -1334,6 +1355,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             RecordOperationId(!string.IsNullOrWhiteSpace(q.OperationId) ? q.OperationId : q.CollabTaskId);
             QueuedPrompts.RemoveAt(i);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             queueChanged = true;
         }
 
@@ -1814,6 +1836,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [ObservableProperty] public partial string? ContextCostCurrency { get; private set; }
     [ObservableProperty] public partial bool IsCommandPopupOpen { get; set; }
     [ObservableProperty] public partial bool IsFilePopupOpen { get; set; }
+    [ObservableProperty] public partial bool IsComposerImeComposing { get; set; }
     [ObservableProperty] public partial int SelectedPickerIndex { get; set; }
     [ObservableProperty] public partial bool ShowDiagnostics { get; set; }
     [ObservableProperty] public partial string DiagnosticsText { get; private set; } = "";
@@ -2094,6 +2117,63 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
+    public string? PromptSuggestion => _promptSuggestion.Suggestion;
+    public bool ShowPromptSuggestion => !IsEditingTurn
+        && !IsComposerImeComposing
+        && _promptSuggestion.IsVisible(
+            InputText,
+            IsCommandPopupOpen || IsFilePopupOpen,
+            IsTurnActive,
+            HasQueuedPrompts,
+            HasLiveSession);
+    public string EffectiveComposerPlaceholder => ShowPromptSuggestion ? PromptSuggestion! : ComposerPlaceholder;
+
+    public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
+    {
+        if (IsEditingTurn) return false;
+        if (!_promptSuggestion.TryAccept(
+                InputText,
+                IsCommandPopupOpen || IsFilePopupOpen,
+                IsTurnActive,
+                HasQueuedPrompts,
+                HasLiveSession,
+                hasImePreedit || IsComposerImeComposing,
+                out var acceptedText))
+        {
+            return false;
+        }
+        InputText = acceptedText;
+        ComposerCaretIndex = acceptedText.Length;
+        NotifyPromptSuggestionPresentationChanged();
+        return true;
+    }
+
+    [RelayCommand]
+    private void AcceptPromptSuggestion()
+    {
+        if (TryAcceptPromptSuggestion(hasImePreedit: IsComposerImeComposing))
+        {
+            FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void NotifyPromptSuggestionPresentationChanged()
+    {
+        OnPropertyChanged(nameof(ShowPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    private void ClearPromptSuggestion()
+    {
+        Interlocked.Increment(ref _promptSuggestionEpoch);
+        SetUi(() =>
+        {
+            if (!_promptSuggestion.Clear()) return;
+            OnPropertyChanged(nameof(PromptSuggestion));
+            NotifyPromptSuggestionPresentationChanged();
+        });
+    }
+
     public string ContextUsageText
     {
         get
@@ -2168,6 +2248,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(CanForkSession));
         OnPropertyChanged(nameof(CanListSessions));
         NotifyComposerActionStateChanged();
+        NotifyPromptSuggestionPresentationChanged();
         CancelTurnCommand.NotifyCanExecuteChanged();
         ResumeQueueCommand.NotifyCanExecuteChanged();
         ForkSessionCommand.NotifyCanExecuteChanged();
@@ -2216,6 +2297,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             AbandonDraftCollabTurn("The edited collaboration prompt was cleared.");
         }
         NotifyComposerActionStateChanged();
+        NotifyPromptSuggestionPresentationChanged();
         // The TextBox moves its caret right after changing the text; until that arrives, assume the edit happened at
         // the caret (true for typing, deleting and IME commits) so the @ picker does not flicker.
         var delta = value.Length - _lastInputLength;
@@ -2230,6 +2312,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _caretForPickers = Math.Clamp(value, 0, InputText.Length);
         UpdateInlinePickers(InputText);
     }
+
+    partial void OnIsCommandPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+
+    partial void OnIsFilePopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+
+    partial void OnIsComposerImeComposingChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
 
     /// <summary>
     /// True once the session was started (by a view coming on screen or by a device asking for it). Kept here, not on
@@ -2277,6 +2365,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         HasStarted = true;
+        ClearPromptSuggestion();
         SetUi(() =>
         {
             State = AgentGuiState.Connecting;
@@ -2950,9 +3039,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? operationId = null,
         IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
+        ClearPromptSuggestion();
         QueuedPrompts.Add(CreateQueuedPrompt(text, attachments, collabThreadId, collabTaskId, collabDeliveryId,
             collabExpectReply, collabCallerLabel: collabCallerLabel, collabCallerDevice: collabCallerDevice,
             permissionOverride: permissionOverride, operationId: operationId, independentJudgeWriteAuthority: independentJudgeWriteAuthority));
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
     }
 
@@ -2961,6 +3052,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var text = InputText.Trim();
         if (text.Length == 0 && Attachments.Count == 0 && Quotes.Count == 0) return null;
 
+        ClearPromptSuggestion();
         var attached = CurrentDraftAttachments();
         var prompt = QuoteText.Compose(Quotes.Select(static q => q.Text), text);
         var draftCollab = _draftCollabTurn;
@@ -3071,6 +3163,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_session is null)
         {
             QueuedPrompts.Add(prompt);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             RefreshQueueState();
             return;
         }
@@ -3079,6 +3172,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_isTurnActive || IsTurnActive)
         {
             QueuedPrompts.Add(prompt);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             RefreshQueueState();
             return;
         }
@@ -3133,6 +3227,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed || _session is null) return;
         if (!QueuedPrompts.Remove(item)) return;
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
 
         if (_isTurnActive || IsTurnActive)
@@ -3150,6 +3245,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var idx = QueuedPrompts.IndexOf(item);
         if (idx < 0) return;
         QueuedPrompts.RemoveAt(idx);
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
 
         var existingText = QuoteText.Compose(Quotes.Select(static q => q.Text), InputText.Trim());
         var existingAttachments = CurrentDraftAttachments();
@@ -3166,6 +3262,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 existingDraftCollab?.TaskId,
                 existingDraftCollab?.DeliveryId,
                 existingDraftExpectReply));
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         }
         else if (existingDraftCollab is { HasIdentity: true })
         {
@@ -3216,6 +3313,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var idx = QueuedPrompts.IndexOf(item);
         if (idx <= 0) return;
         QueuedPrompts.Move(idx, idx - 1);
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
     }
 
@@ -3224,12 +3322,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var idx = QueuedPrompts.IndexOf(item);
         if (idx < 0 || idx >= QueuedPrompts.Count - 1) return;
         QueuedPrompts.Move(idx, idx + 1);
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
     }
 
     public void RemoveQueuedPrompt(QueuedPrompt item)
     {
         if (!QueuedPrompts.Remove(item)) return;
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         if (item.CollabTurn is { HasIdentity: true } removedTurn)
         {
             ReleaseOwnedCollabDelivery(removedTurn.DeliveryId);
@@ -3284,6 +3384,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_urgentPrompt is { } previousUrgent)
         {
             QueuedPrompts.Insert(0, previousUrgent);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             RefreshQueueState();
         }
         _urgentPrompt = urgent;
@@ -3319,6 +3420,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (!IsQueuePaused)
                 {
                     QueuedPrompts.Insert(0, initialPrompt);
+                    Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
                     RefreshQueueState();
                 }
                 else
@@ -3371,6 +3473,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     next = QueuedPrompts[0];
                     QueuedPrompts.RemoveAt(0);
+                    Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
                     RefreshQueueState();
                 }
                 else if (!_manualStopRequested && State == AgentGuiState.Ready && _internalCollabQueue.Count > 0)
@@ -3581,6 +3684,29 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? operationIdOverride = null,
         IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
     {
+        Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhasePreparing);
+        try
+        {
+            await ExecutePromptCoreAsync(session, text, attached, collabTurn, collabExpectReply, contextPreamble, permissionOverride, operationIdOverride, independentJudgeWriteAuthority);
+        }
+        finally
+        {
+            Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseIdle);
+        }
+    }
+
+    private async Task ExecutePromptCoreAsync(
+        IAcpSession session,
+        string text,
+        IReadOnlyList<AcpPromptAttachment> attached,
+        CollabTurnRef? collabTurn = null,
+        bool collabExpectReply = false,
+        string? contextPreamble = null,
+        string? permissionOverride = null,
+        string? operationIdOverride = null,
+        IndependentJudgeWriteAuthority? independentJudgeWriteAuthority = null)
+    {
+        ClearPromptSuggestion();
         string? previousPermissionId = null;
         var hasPermissionOverride = !string.IsNullOrWhiteSpace(permissionOverride);
         if (hasPermissionOverride)
@@ -3721,6 +3847,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 promptWritten = () =>
                     _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
             }
+            Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseSubmitted);
             var promptResult = await session.PromptWithSubmissionCallbackAsync(promptToSend, acpAttachments, promptWritten, turnCts.Token);
             var turnElapsedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
             var stopNotice = FormatStopReasonNotice(promptResult.StopReason);
@@ -4042,6 +4169,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void RefreshQueueState()
     {
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         for (var i = 0; i < QueuedPrompts.Count; i++)
         {
             var entry = QueuedPrompts[i];
@@ -4059,18 +4187,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(FirstQueuedPreview));
         OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
         OnPropertyChanged(nameof(ShowResumeQueueButton));
+        NotifyPromptSuggestionPresentationChanged();
         ResumeQueueCommand.NotifyCanExecuteChanged();
     }
 
     [RelayCommand]
     private void ClearQueuedPrompts()
     {
+        Interlocked.Increment(ref _promptSuggestionEpoch);
         List<QueuedPrompt>? removedCollab = null;
         foreach (var q in QueuedPrompts)
         {
             if (q.HasCollabIdentity) (removedCollab ??= []).Add(q);
         }
         QueuedPrompts.Clear();
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         IsQueuePaused = false;
         RefreshQueueState();
         if (removedCollab is not null)
@@ -4439,7 +4570,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _urgentPrompt = null;
         _cancellingTurn = null;
         _manualStopRequested = false;
+        Interlocked.Increment(ref _promptSuggestionEpoch);
         QueuedPrompts.Clear();
+        Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         IsQueuePaused = false;
         IsQueueExpanded = true;
         DisposeAndClearTimeline();
@@ -4511,6 +4644,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         InputText = turn.PromptText;
         OnPropertyChanged(nameof(IsEditingTurn));
         OnPropertyChanged(nameof(EditingTurnPreview));
+        NotifyPromptSuggestionPresentationChanged();
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -4529,6 +4663,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             previous.IsBeingEdited = false;
             OnPropertyChanged(nameof(IsEditingTurn));
             OnPropertyChanged(nameof(EditingTurnPreview));
+            NotifyPromptSuggestionPresentationChanged();
         }
         if (restoreDraft && previous is not null)
         {
@@ -4885,6 +5020,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 _urgentPrompt = null;
                 QueuedPrompts.Insert(0, pendingUrgent);
+                Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
                 RefreshQueueState();
             }
         }
@@ -5056,6 +5192,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return true;
             }
             QueuedPrompts.Add(prompt);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             RefreshQueueState();
             return true;
         }
@@ -6002,6 +6139,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
+        if (evt is AcpPromptSuggestionsUpdatedEvent suggestionEvt)
+        {
+            if (sessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+            {
+                return;
+            }
+            var suggestionEpoch = Volatile.Read(ref _promptSuggestionEpoch);
+            var turnPhaseAtArrival = Volatile.Read(ref _promptSuggestionTurnPhase);
+            var busyAtArrival = Volatile.Read(ref _queuedPromptCount) > 0
+                || turnPhaseAtArrival == PromptSuggestionTurnPhasePreparing
+                || ((!suggestionEvt.AfterV2Idle || turnPhaseAtArrival != PromptSuggestionTurnPhaseSubmitted)
+                    && (Volatile.Read(ref _isTurnActive) || IsTurnActive));
+            var hasNonEmpty = suggestionEvt.Suggestions.Count > 0
+                && suggestionEvt.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
+            if (hasNonEmpty && (busyAtArrival
+                || sessionGeneration != Volatile.Read(ref _credentialSessionGeneration)
+                || suggestionEpoch != Volatile.Read(ref _promptSuggestionEpoch)))
+            {
+                return;
+            }
+            EnqueueRuntimeEvent(evt, suggestionEpoch, sessionGeneration);
+            return;
+        }
+
         // Stamp turn-scoped events with the current turn epoch; immediately drop late zombie events
         // emitted by a cancelled turn so they can never spawn an orphan turn or bleed into the next turn.
         var turnScoped = IsTurnScopedEvent(evt);
@@ -6020,7 +6181,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
-        EnqueueRuntimeEvent(evt, epoch);
+        EnqueueRuntimeEvent(evt, epoch, sessionGeneration);
     }
 
     private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch)
@@ -6071,7 +6232,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch)
+    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration)
     {
         var shouldPostImmediate = false;
         lock (_streamGate)
@@ -6080,6 +6241,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 Kind = QueuedUiEventKind.RuntimeEvent,
                 TurnEpoch = turnEpoch,
+                SessionGeneration = sessionGeneration,
                 RuntimeEvent = evt,
             });
             if (!_immediateFlushPosted)
@@ -6154,7 +6316,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (_disposed) return;
                 var item = batch[i];
 
-                if (item.TurnEpoch > 0)
+                var isTurnEpochItem = item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.BarrierAction
+                    || (item.RuntimeEvent is not null && IsTurnScopedEvent(item.RuntimeEvent));
+                if (isTurnEpochItem && item.TurnEpoch > 0)
                 {
                     var cancelledEpoch = Volatile.Read(ref _cancelledTurnEpoch);
                     if (item.TurnEpoch == cancelledEpoch) continue;
@@ -6200,7 +6364,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
                     case QueuedUiEventKind.RuntimeEvent when item.RuntimeEvent is { } evt:
                     {
-                        if (ProcessRuntimeEventOnUi(evt))
+                        if (ProcessRuntimeEventOnUi(evt, item.TurnEpoch, item.SessionGeneration))
                         {
                             needsScroll = true;
                         }
@@ -6242,7 +6406,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private bool ProcessRuntimeEventOnUi(AcpRuntimeEvent evt)
+    private bool ProcessRuntimeEventOnUi(AcpRuntimeEvent evt, long queuedEpoch, long sessionGeneration)
     {
         switch (evt)
         {
@@ -6252,6 +6416,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpToolCallEvent tc:
                 HandleToolCallUpdate(tc.Update, tc.SessionId);
+                if (tc.IsTerminalOutput) return true;
                 var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
                 var activityKind = tc.Update.Kind ?? "tool";
                 TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);
@@ -6267,7 +6432,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return true;
 
             case AcpPlanRemovedEvent:
-                WorkflowTasks.Clear();
+                ClearWorkflowTasksState();
                 _activeTurn?.ClearPlan();
                 NotifyOrchestrationProperties();
                 return false;
@@ -6343,7 +6508,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
                 return false;
 
+            case AcpPromptSuggestionsUpdatedEvent suggestions:
+                if (sessionGeneration != Volatile.Read(ref _credentialSessionGeneration))
+                {
+                    return false;
+                }
+                var hasNonEmptySuggestion = suggestions.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
+                if (hasNonEmptySuggestion && queuedEpoch != Volatile.Read(ref _promptSuggestionEpoch))
+                {
+                    return false;
+                }
+                var turnPhase = Volatile.Read(ref _promptSuggestionTurnPhase);
+                if (_promptSuggestion.ApplyUpdate(
+                        suggestions.Suggestions,
+                        suggestions.IsReplay,
+                        acceptNonEmpty: !HasQueuedPrompts
+                            && turnPhase != PromptSuggestionTurnPhasePreparing
+                            && ((suggestions.AfterV2Idle && turnPhase == PromptSuggestionTurnPhaseSubmitted)
+                                || (!IsTurnActive && !Volatile.Read(ref _isTurnActive)))))
+                {
+                    OnPropertyChanged(nameof(PromptSuggestion));
+                    NotifyPromptSuggestionPresentationChanged();
+                }
+                return false;
+
             case AcpClosedEvent closed:
+                ClearPromptSuggestion();
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
                 _activeTurn = null;
                 _uiActiveTurnEpoch = 0;
@@ -6757,14 +6947,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             EnsureActiveTurn().SetPlan(update.WorkflowTasks, null);
             return;
         }
-        if (update.WorkflowAction == "task_create" && update.WorkflowTasks.Count > 0)
+        if (update.WorkflowAction == "task_create")
         {
-            UpsertWorkflowTasks(update.WorkflowTasks, replaceAll: false);
+            ApplyTaskCreateUpdate(update);
             return;
         }
-        if (update.WorkflowAction == "task_update" && update.WorkflowTasks.Count > 0)
+        if (update.WorkflowAction == "task_update")
         {
-            UpsertWorkflowTasks(update.WorkflowTasks, replaceAll: false);
+            ApplyTaskUpdate(update);
+            return;
+        }
+        // Fallback: if a follow-up tool_call_update for a tracked TaskCreate arrives without WorkflowAction
+        // (e.g., without session-level tool name inheritance), reconcile its real ID and keep it out of the timeline.
+        if (string.IsNullOrWhiteSpace(update.WorkflowAction)
+            && !string.IsNullOrWhiteSpace(update.ToolCallId)
+            && _workflowTasksByToolCallId.ContainsKey(update.ToolCallId))
+        {
+            ApplyTaskCreateUpdate(update);
             return;
         }
         if (update.WorkflowAction == "enter_plan")
@@ -6870,10 +7069,293 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void SyncWorkflowTasksFromEntries(IReadOnlyList<AcpPlanEntry> entries) => UpsertWorkflowTasks(entries, replaceAll: true);
 
+    private void ClearWorkflowTasksState()
+    {
+        WorkflowTasks.Clear();
+        _workflowTasksByToolCallId.Clear();
+        _pendingWorkflowTaskUpdatesById.Clear();
+        _highestAllocatedWorkflowTaskNumber = 0;
+    }
+
+    private void ApplyTaskCreateUpdate(AcpToolCallUpdate update)
+    {
+        var toolCallId = string.IsNullOrWhiteSpace(update.ToolCallId) ? null : update.ToolCallId.Trim();
+        var entries = update.WorkflowTasks;
+
+        // If a completion update arrived without WorkflowTasks (e.g. without inherited tool name),
+        // try extracting the server-assigned task ID directly from the tool output.
+        if (entries.Count == 0)
+        {
+            if (!string.Equals(update.Status, "failed", StringComparison.OrdinalIgnoreCase)
+                && AcpProtocolParser.TryExtractCreatedTaskInfo(update) is { } extracted
+                && (!string.IsNullOrWhiteSpace(extracted.Id) || !string.IsNullOrWhiteSpace(extracted.Subject)))
+            {
+                entries =
+                [
+                    new AcpPlanEntry
+                    {
+                        Id = extracted.Id,
+                        Content = extracted.Subject ?? "",
+                        Status = "",
+                    },
+                ];
+            }
+            else
+            {
+                return;
+            }
+        }
+
+        var changed = false;
+        foreach (var entry in entries)
+        {
+            var explicitId = AcpProtocolParser.NormalizeTaskId(entry.Id);
+            if (explicitId is not null
+                && toolCallId is not null
+                && string.Equals(explicitId, toolCallId, StringComparison.OrdinalIgnoreCase)
+                && WorkflowTaskViewModel.IsOpaqueGeneratedId(explicitId))
+            {
+                explicitId = null;
+            }
+
+            WorkflowTaskViewModel? target = null;
+            if (toolCallId is not null && _workflowTasksByToolCallId.TryGetValue(toolCallId, out var byToolCall))
+            {
+                target = byToolCall;
+            }
+            else if (explicitId is not null)
+            {
+                target = FindWorkflowTaskById(explicitId);
+            }
+
+            if (target is not null)
+            {
+                if (explicitId is not null)
+                {
+                    target = RekeyOrMergeWorkflowTask(target, explicitId);
+                }
+                target.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+                if (toolCallId is not null)
+                {
+                    _workflowTasksByToolCallId[toolCallId] = target;
+                }
+                ApplyBufferedTaskUpdateIfAny(target);
+                changed = true;
+                continue;
+            }
+
+            // Never insert a blank task row when neither Content nor ActiveForm is present.
+            if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+            {
+                continue;
+            }
+
+            var isProvisional = explicitId is null;
+            var assignedId = explicitId ?? AllocateNextWorkflowTaskId();
+            var created = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+            {
+                IsProvisionalId = isProvisional,
+            };
+            created.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+            WorkflowTasks.Add(created);
+            if (toolCallId is not null)
+            {
+                _workflowTasksByToolCallId[toolCallId] = created;
+            }
+            ApplyBufferedTaskUpdateIfAny(created);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            FinalizeWorkflowTasksMutation();
+        }
+    }
+
+    private void ApplyTaskUpdate(AcpToolCallUpdate update)
+    {
+        if (update.WorkflowTasks.Count == 0) return;
+
+        var changed = false;
+        foreach (var entry in update.WorkflowTasks)
+        {
+            var id = AcpProtocolParser.NormalizeTaskId(entry.Id);
+            var isDeleted = string.Equals(entry.Status, "deleted", StringComparison.OrdinalIgnoreCase);
+
+            WorkflowTaskViewModel? existing = null;
+            if (id is not null)
+            {
+                existing = FindWorkflowTaskById(id);
+                if (existing is null && _workflowTasksByToolCallId.TryGetValue(id, out var byToolCall))
+                {
+                    existing = byToolCall;
+                }
+            }
+
+            if (isDeleted)
+            {
+                if (existing is not null)
+                {
+                    RemoveWorkflowTask(existing);
+                    changed = true;
+                }
+                else if (id is not null)
+                {
+                    _pendingWorkflowTaskUpdatesById.Remove(id);
+                }
+                continue;
+            }
+
+            if (existing is not null)
+            {
+                existing.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+                changed = true;
+                continue;
+            }
+
+            // Never create a blank placeholder row from a status-only TaskUpdate whose target task does not exist.
+            if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+            {
+                if (id is not null)
+                {
+                    BufferPendingTaskUpdate(id, entry);
+                }
+                continue;
+            }
+
+            var assignedId = id ?? AllocateNextWorkflowTaskId();
+            var created = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+            {
+                IsProvisionalId = id is null,
+            };
+            created.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
+            WorkflowTasks.Add(created);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            FinalizeWorkflowTasksMutation();
+        }
+    }
+
+    private WorkflowTaskViewModel? FindWorkflowTaskById(string id) =>
+        WorkflowTasks.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+
+    private WorkflowTaskViewModel RekeyOrMergeWorkflowTask(WorkflowTaskViewModel target, string newId)
+    {
+        if (string.Equals(target.Id, newId, StringComparison.OrdinalIgnoreCase))
+        {
+            target.ReassignId(newId, isProvisional: false);
+            return target;
+        }
+
+        var collision = FindWorkflowTaskById(newId);
+        if (collision is not null && !ReferenceEquals(collision, target))
+        {
+            if (collision.IsProvisionalId)
+            {
+                // Bump the colliding provisional task to a fresh sequential ID before assigning the confirmed ID.
+                collision.ReassignId(AllocateNextWorkflowTaskId(), isProvisional: true);
+            }
+            else
+            {
+                // Merge target's details into the already-confirmed task and drop the duplicate provisional row.
+                collision.Apply(new AcpPlanEntry
+                {
+                    Id = newId,
+                    Content = string.IsNullOrWhiteSpace(collision.Title) ? target.Title : "",
+                    ActiveForm = string.IsNullOrWhiteSpace(collision.ActiveForm) ? target.ActiveForm : null,
+                    Owner = string.IsNullOrWhiteSpace(collision.Owner) ? target.Owner : null,
+                    BlockedBy = collision.BlockedBy.Count == 0 ? [.. target.BlockedBy] : [],
+                    Status = "",
+                }, MatchSubagentIdByOwner(target.Owner));
+                foreach (var kv in _workflowTasksByToolCallId.Where(kv => ReferenceEquals(kv.Value, target)).ToList())
+                {
+                    _workflowTasksByToolCallId[kv.Key] = collision;
+                }
+                WorkflowTasks.Remove(target);
+                return collision;
+            }
+        }
+
+        target.ReassignId(newId, isProvisional: false);
+        return target;
+    }
+
+    private void RemoveWorkflowTask(WorkflowTaskViewModel task)
+    {
+        WorkflowTasks.Remove(task);
+        foreach (var kv in _workflowTasksByToolCallId.Where(kv => ReferenceEquals(kv.Value, task)).ToList())
+        {
+            _workflowTasksByToolCallId.Remove(kv.Key);
+        }
+    }
+
+    private void BufferPendingTaskUpdate(string id, AcpPlanEntry entry)
+    {
+        if (_pendingWorkflowTaskUpdatesById.Count >= 64 && !_pendingWorkflowTaskUpdatesById.ContainsKey(id))
+        {
+            _pendingWorkflowTaskUpdatesById.Clear();
+        }
+        if (_pendingWorkflowTaskUpdatesById.TryGetValue(id, out var prior))
+        {
+            if (!string.IsNullOrWhiteSpace(entry.Content)) prior.Content = entry.Content;
+            if (!string.IsNullOrWhiteSpace(entry.ActiveForm)) prior.ActiveForm = entry.ActiveForm;
+            if (!string.IsNullOrWhiteSpace(entry.Status)) prior.Status = entry.Status;
+            if (!string.IsNullOrWhiteSpace(entry.Owner)) prior.Owner = entry.Owner;
+            if (entry.BlockedBy.Count > 0) prior.BlockedBy = [.. entry.BlockedBy];
+            return;
+        }
+        _pendingWorkflowTaskUpdatesById[id] = new AcpPlanEntry
+        {
+            Id = id,
+            Content = entry.Content,
+            ActiveForm = entry.ActiveForm,
+            Status = entry.Status,
+            Owner = entry.Owner,
+            BlockedBy = [.. entry.BlockedBy],
+        };
+    }
+
+    private void ApplyBufferedTaskUpdateIfAny(WorkflowTaskViewModel task)
+    {
+        if (_pendingWorkflowTaskUpdatesById.Remove(task.Id, out var pending))
+        {
+            if (string.Equals(pending.Status, "deleted", StringComparison.OrdinalIgnoreCase))
+            {
+                RemoveWorkflowTask(task);
+            }
+            else
+            {
+                task.Apply(pending, MatchSubagentIdByOwner(pending.Owner));
+            }
+        }
+    }
+
+    private string AllocateNextWorkflowTaskId()
+    {
+        var max = _highestAllocatedWorkflowTaskNumber;
+        foreach (var task in WorkflowTasks)
+        {
+            if (int.TryParse(task.Id, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var num) && num > max)
+            {
+                max = num;
+            }
+        }
+        var next = max + 1;
+        _highestAllocatedWorkflowTaskNumber = next;
+        return next.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
     private void UpsertWorkflowTasks(IReadOnlyList<AcpPlanEntry> entries, bool replaceAll)
     {
         if (replaceAll)
         {
+            _workflowTasksByToolCallId.Clear();
+            _pendingWorkflowTaskUpdatesById.Clear();
+            _highestAllocatedWorkflowTaskNumber = 0;
+
             // Reconcile tasks in place by Id to avoid tearing down active spinners and flickering the tray (#45).
             var existingById = new Dictionary<string, WorkflowTaskViewModel>(WorkflowTasks.Count, StringComparer.OrdinalIgnoreCase);
             foreach (var existing in WorkflowTasks)
@@ -6886,7 +7368,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var idx = 1;
             foreach (var entry in entries)
             {
-                var id = string.IsNullOrWhiteSpace(entry.Id) ? idx.ToString() : entry.Id!;
+                if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+                {
+                    continue;
+                }
+                var id = AcpProtocolParser.NormalizeTaskId(entry.Id) ?? idx.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 if (!existingById.TryGetValue(id, out var vm) || !desiredIds.Add(id))
                 {
                     vm = new WorkflowTaskViewModel(id, entry.Content, FocusSubagentById);
@@ -6929,17 +7415,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             foreach (var entry in entries)
             {
-                var id = string.IsNullOrWhiteSpace(entry.Id) ? (WorkflowTasks.Count + 1).ToString() : entry.Id!;
-                var existing = WorkflowTasks.FirstOrDefault(t => string.Equals(t.Id, id, StringComparison.OrdinalIgnoreCase));
+                var id = AcpProtocolParser.NormalizeTaskId(entry.Id);
+                var existing = id is not null ? FindWorkflowTaskById(id) : null;
                 if (existing is null)
                 {
-                    existing = new WorkflowTaskViewModel(id, entry.Content, FocusSubagentById);
+                    if (string.IsNullOrWhiteSpace(entry.Content) && string.IsNullOrWhiteSpace(entry.ActiveForm))
+                    {
+                        continue;
+                    }
+                    var assignedId = id ?? AllocateNextWorkflowTaskId();
+                    existing = new WorkflowTaskViewModel(assignedId, entry.Content, FocusSubagentById)
+                    {
+                        IsProvisionalId = id is null,
+                    };
                     WorkflowTasks.Add(existing);
                 }
                 existing.Apply(entry, MatchSubagentIdByOwner(entry.Owner));
             }
         }
 
+        FinalizeWorkflowTasksMutation();
+    }
+
+    private void FinalizeWorkflowTasksMutation()
+    {
         if (WorkflowTasks.Count > 0 && CurrentPhase != WorkflowPhase.PlanGate)
         {
             CurrentPhase = WorkflowTasks.All(t => t.IsCompleted)
@@ -7012,7 +7511,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void ResetOrchestrationState()
     {
         StopLiveTickTimer();
-        WorkflowTasks.Clear();
+        ClearWorkflowTasksState();
         Subagents.Clear();
         _subagentsById.Clear();
         _subagentsByChildSession.Clear();
@@ -7346,12 +7845,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (string.IsNullOrWhiteSpace(diff.Path)) continue;
                 var (key, full, rel) = NormalizeImpactedPath(diff.Path);
                 if (key.Length == 0) continue;
-                var (added, removed) = CountSimpleDiffLines(diff.OldText, diff.NewText);
-                var status = isDeleteTool
-                    ? "D"
-                    : string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move"
-                        ? "A"
-                        : "M";
+                var patch = diff.GitPatch is { } gitPatch ? GitDiffParser.Parse(gitPatch) : null;
+                var (added, removed) = patch is null ? CountSimpleDiffLines(diff.OldText, diff.NewText) : (patch.Added, patch.Removed);
+                var status = diff.Operation switch
+                {
+                    "add" => "A",
+                    "delete" => "D",
+                    "move" => "R",
+                    not null => "M",
+                    _ when isDeleteTool => "D",
+                    _ when string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText) && kind != "move" => "A",
+                    _ => "M",
+                };
                 // Never pin multi-hundred-KB file contents in _localFileImpactsByToolId across every edit;
                 // only keep small fallback snapshots (<= 64 KB) for non-git/untracked diff previews.
                 var origSnap = diff.OldText is { Length: <= MaxRetainedImpactTextChars } ? diff.OldText
@@ -7368,8 +7873,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     sourceAgentLabel,
                     sourceAgentId,
                     0,
-                    origSnap,
-                    modSnap));
+                    diff.Operation is null ? origSnap : null,
+                    diff.Operation is null ? modSnap : null));
             }
             return results;
         }
@@ -9213,6 +9718,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         pluginLease?.Dispose();
         ClearPendingTextDeltas();
         ClearReplayBuffer();
+        ClearPromptSuggestion();
         _activeTurn?.Complete();
         _activeTurn = null;
         _urgentPrompt = null;
@@ -9279,6 +9785,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _pluginAgents?.NotifySessionEnded(_item.Id, AgentId, "disconnected");
         ClearPendingTextDeltas();
         ClearReplayBuffer();
+        ClearPromptSuggestion();
         _activeTurn?.Complete();
         _activeTurn = null;
         _urgentPrompt = null;
@@ -9361,6 +9868,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _collab.UnregisterGuiSession(this, owned.Count > 0 ? owned : null);
         }
         WeakReferenceMessenger.Default.UnregisterAll(this);
+        ArcLanguage.Changed -= OnLanguageChanged;
         ScriptPreview.PropertyChanged -= OnScriptPreviewPropertyChanged;
         PlanPreview.PropertyChanged -= OnPlanPreviewPropertyChanged;
         StopLiveTickTimer();
@@ -9391,7 +9899,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             NotifyDiscardedTurnsFailed(disposedOps, $"{AgentName} session was closed.", cancelled: true);
             ClearEditingTurnState(restoreDraft: false);
             DisposeAndClearTimeline(backgroundSpillCleanup: false);
+            Interlocked.Increment(ref _promptSuggestionEpoch);
             QueuedPrompts.Clear();
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             Attachments.Clear();
             FilteredCommands.Clear();
             FilteredFiles.Clear();

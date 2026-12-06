@@ -19,6 +19,7 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
         _model = model;
         DataContext = model;
         _model.CopyShareLinkRequested += OnCopyShareLinkRequested;
+        _model.ErrorNoticeRequested += OnErrorNoticeRequested;
         DefaultAgentSheet.PropertyChanged += (_, e) =>
         {
             if (e.Property == Sheet.IsOpenProperty && !DefaultAgentSheet.IsOpen)
@@ -43,8 +44,17 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
         }
     }
 
+    private void OnErrorNoticeRequested(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            BotDetailToast.Show(message);
+        }
+    }
+
     private void OpenDefaultModelMenu(object? sender, RoutedEventArgs e)
     {
+        if (!_model.CanOpenDefaultModelPicker) return;
         DefaultModelMenu.PlacementTarget = DefaultModelButton;
         DefaultModelMenu.Width = DefaultModelButton.Bounds.Width;
         DefaultModelMenu.DataContext = DataContext;
@@ -75,6 +85,7 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
     public void OnClosed()
     {
         _model.CopyShareLinkRequested -= OnCopyShareLinkRequested;
+        _model.ErrorNoticeRequested -= OnErrorNoticeRequested;
         (DataContext as IDisposable)?.Dispose();
     }
 }

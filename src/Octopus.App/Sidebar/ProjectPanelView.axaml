@@ -6,7 +6,7 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectPanelView"
              x:DataType="vm:ProjectPanelViewModel">
-    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*" Background="Transparent">
+    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
         <StackPanel Grid.Row="0" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
             <Button x:Name="DeviceEchoButton" Classes="row" HorizontalAlignment="Left" Padding="6,3"
@@ -254,5 +254,63 @@
             </arc:ScrollArea>
         </Grid>
         </Panel>
+
+        <!-- Plugin-contributed sidebar sections (bounded height with internal scroll so the project/session list is never crushed) -->
+        <Border x:Name="PluginSectionsRoot" Grid.Row="3"
+                IsVisible="{Binding HasPluginSections}"
+                BorderThickness="0,1,0,0"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+            <ScrollViewer x:Name="PluginSectionsScrollViewer"
+                          MaxHeight="260"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Auto">
+                <ItemsControl x:Name="PluginSectionsList"
+                              ItemsSource="{Binding PluginSections}"
+                              Margin="8,6,8,8">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Spacing="6" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:PluginSidebarSectionViewModel">
+                            <StackPanel Spacing="2">
+                                <Button Classes="row" Padding="6,4" Command="{Binding ToggleCommand}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="5">
+                                        <lucide:LucideIcon Kind="{Binding IconKind}" Size="12"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                           VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Title}"
+                                                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                   FontWeight="Medium"
+                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <Border Grid.Column="2"
+                                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                CornerRadius="4" Padding="5,1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding PluginName}" FontSize="10"
+                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                        </Border>
+                                        <lucide:LucideIcon Grid.Column="3"
+                                                           Classes="disclosure-chevron"
+                                                           Classes.expanded="{Binding IsExpanded}"
+                                                           Kind="ChevronDown" Size="12"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                           VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <ContentControl IsVisible="{Binding IsExpanded}"
+                                                AttachedToVisualTree="OnPluginSectionAttached"
+                                                DetachedFromVisualTree="OnPluginSectionDetached"
+                                                DataContextChanged="OnPluginSectionDataContextChanged"
+                                                Margin="2,2,2,0" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
     </Grid>
 </UserControl>

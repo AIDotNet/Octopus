@@ -113,9 +113,39 @@ internal sealed class CollabTaskDocument
     [JsonPropertyName("source_snapshot_fingerprint")] public string? SourceSnapshotFingerprint { get; set; }
     [JsonPropertyName("source_snapshot_head")] public string? SourceSnapshotHead { get; set; }
     [JsonPropertyName("dedup_key")] public string? DedupKey { get; set; }
+    [JsonPropertyName("independent_judge_requested"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? IndependentJudgeRequested { get; set; }
+    [JsonPropertyName("independent_judge_confirmed"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? IndependentJudgeConfirmed { get; set; }
+    [JsonPropertyName("independent_judge_confirmation_event_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? IndependentJudgeConfirmationEventId { get; set; }
+    [JsonPropertyName("held_judge_report"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public CollabHeldJudgeReportDocument? HeldJudgeReport { get; set; }
     [JsonPropertyName("created")] public DateTimeOffset? Created { get; set; }
     [JsonPropertyName("completed")] public DateTimeOffset? Completed { get; set; }
     [JsonPropertyName("seq")] public long Seq { get; set; }
+}
+
+internal sealed class CollabHeldJudgeReportDocument
+{
+    [JsonPropertyName("responder")] public string Responder { get; set; } = "";
+    [JsonPropertyName("thread_id")] public string ThreadId { get; set; } = "";
+    [JsonPropertyName("message")] public string Message { get; set; } = "";
+    [JsonPropertyName("status")] public string Status { get; set; } = "";
+    [JsonPropertyName("implicit_fallback")] public bool? ImplicitFallback { get; set; }
+    [JsonPropertyName("outcome")] public string? Outcome { get; set; }
+    [JsonPropertyName("summary")] public string? Summary { get; set; }
+    [JsonPropertyName("artifacts")] public List<string>? Artifacts { get; set; }
+    [JsonPropertyName("modified_files")] public List<string>? ModifiedFiles { get; set; }
+    [JsonPropertyName("explicit_delivery_id")] public string? ExplicitDeliveryId { get; set; }
+    [JsonPropertyName("resolved_delivery_id")] public string? ResolvedDeliveryId { get; set; }
+    [JsonPropertyName("settlement_resolved")] public bool? SettlementResolved { get; set; }
+    [JsonPropertyName("linked_caller")] public string? LinkedCaller { get; set; }
+    [JsonPropertyName("linked_task_id")] public string? LinkedTaskId { get; set; }
+    [JsonPropertyName("recipient_override")] public string? RecipientOverride { get; set; }
+    [JsonPropertyName("exit_reason")] public string? ExitReason { get; set; }
+    [JsonPropertyName("from_turn_completion")] public bool? FromTurnCompletion { get; set; }
+    [JsonPropertyName("durable_event_id")] public string? DurableEventId { get; set; }
+    [JsonPropertyName("message_id")] public string? MessageId { get; set; }
+    [JsonPropertyName("reserved_round")] public int? ReservedRound { get; set; }
+    [JsonPropertyName("dispatch")] public bool? Dispatch { get; set; }
+    [JsonPropertyName("defer_durable_delivery_state")] public bool? DeferDurableDeliveryState { get; set; }
 }
 
 internal sealed class CollabThreadDocument

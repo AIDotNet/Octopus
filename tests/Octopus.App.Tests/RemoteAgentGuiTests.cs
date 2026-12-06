@@ -434,6 +434,72 @@ public class RemoteAgentGuiTests
         }));
     }
 
+    [AvaloniaFact]
+    public void Remote_gui_slash_commands_filter_insert_and_update_live()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/home/octo/workspace", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "item-1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Claude Code", Surface = AgentSurface.Gui };
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Composer = new AcpComposerMessage
+            {
+                Commands =
+                [
+                    new AcpSlashCommandMessage { Name = "review", Description = "Review the diff", InputHint = "[path]", IsSkill = true },
+                    new AcpSlashCommandMessage { Name = "compact", Description = "Compact context" },
+                ],
+            },
+        }));
+
+        Assert.True(vm.SupportsSlashCommands);
+        vm.IsMentionPopupOpen = true;
+        vm.InputText = "/";
+        Assert.True(vm.IsCommandPopupOpen);
+        Assert.False(vm.IsMentionPopupOpen);
+        Assert.Equal(2, vm.FilteredCommands.Count);
+        Assert.True(vm.FilteredCommands[0].IsSelected);
+        Assert.Contains(vm.FilteredCommands, c => c.Name == "review" && c.IsSkill && c.InputHint == "[path]");
+
+        vm.InputText = "/diff";
+        Assert.True(vm.IsCommandPopupOpen);
+        var review = Assert.Single(vm.FilteredCommands);
+        Assert.Equal("review", review.Name);
+        Assert.True(vm.MovePickerSelection(1));
+        Assert.True(vm.CommitSelectedPickerItem());
+        Assert.Equal("/review ", vm.InputText);
+        Assert.Equal(vm.InputText.Length, vm.ComposerCaretIndex);
+        Assert.False(vm.IsCommandPopupOpen);
+
+        vm.InputText = "check /review";
+        Assert.False(vm.IsCommandPopupOpen);
+
+        vm.InputText = "/";
+        Assert.True(vm.IsCommandPopupOpen);
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 2,
+            Composer = new AcpComposerMessage
+            {
+                Commands = [new AcpSlashCommandMessage { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true }],
+            },
+        }));
+        Assert.True(vm.IsCommandPopupOpen);
+        var releaseNotes = Assert.Single(vm.FilteredCommands);
+        Assert.Equal(("release-notes", "<version>", true), (releaseNotes.Name, releaseNotes.InputHint, releaseNotes.IsSkill));
+
+        vm.InsertSlashCommandCommand.Execute(releaseNotes);
+        Assert.Equal("/release-notes ", vm.InputText);
+        Assert.Equal(vm.InputText.Length, vm.ComposerCaretIndex);
+        Assert.False(vm.IsCommandPopupOpen);
+    }
+
     private sealed class DirectRemoteHostAdapter : ICollabRemoteHost
     {
         private readonly RemoteHostClient _client;

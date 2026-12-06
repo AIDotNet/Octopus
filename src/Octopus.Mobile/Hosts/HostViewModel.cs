@@ -39,8 +39,9 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, ProjectGroupFilterChipViewModel> _groupChipsByKey = new(StringComparer.Ordinal);
     private readonly List<RemoteProjectGroup> _watchedGroups = [];
     private readonly List<RemoteProject> _watchedProjectProps = [];
+    private bool _disposed;
 
-    public HostViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator)
+    public HostViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator, string? initialProjectGroupKey = null)
     {
         Host = host;
         _workspace = workspace;
@@ -53,6 +54,10 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         _workspace.Hosts.CollectionChanged += OnWorkspaceHostsChanged;
         WatchGroups();
         RebuildSwitcherDevices();
+        if (!string.IsNullOrWhiteSpace(initialProjectGroupKey))
+        {
+            SelectedProjectGroupKey = initialProjectGroupKey;
+        }
         Rebuild();
     }
 
@@ -62,6 +67,11 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     public Geometry HostIcon => Host.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
     public ObservableCollection<DeviceSwitcherRowViewModel> SwitcherDevices { get; } = [];
     [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
+    [ObservableProperty] public partial bool IsSwitchingHost { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHostSwitchError))]
+    public partial string? HostSwitchError { get; private set; }
+    public bool HasHostSwitchError => !string.IsNullOrWhiteSpace(HostSwitchError);
     public bool CanSwitchDevices => SwitcherDevices.Count > 1;
     /// <summary>All projects of this host in order.</summary>
     public ObservableCollection<ProjectSectionViewModel> Sections { get; } = [];
@@ -239,7 +249,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     private void SelectSwitcherHost(RemoteHost target)
     {
         IsDeviceSwitcherOpen = false;
-        if (ReferenceEquals(target, Host)) return;
+        if (_disposed || IsSwitchingHost || ReferenceEquals(target, Host)) return;
         if (!target.IsOnline && target.IsCloudHibernated)
         {
             _ = WakeAndReplaceHostAsync(target);
@@ -255,27 +265,80 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 
     private async Task WakeAndReplaceHostAsync(RemoteHost target)
     {
+        if (_disposed || IsSwitchingHost) return;
+        IsSwitchingHost = true;
+        HostSwitchError = null;
+        Actions.ShowNotice($"{target.Name} · {MobileLangResources.Get(MobileLangResourceKind.CloudStateStarting)}");
         try
         {
             var ready = await _workspace.WakeCloudAsync(target);
-            if (ready is not null) _navigator.ReplaceHost(ready);
+            if (_disposed) return;
+            if (ready is not null)
+            {
+                _navigator.ReplaceHost(ready);
+            }
+            else
+            {
+                SetHostSwitchError(MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, target.Name));
+            }
         }
         catch (Exception e) when (e is IOException or OperationCanceledException)
         {
+            if (!_disposed) SetHostSwitchError(FormatCloudSwitchError(e));
+        }
+        finally
+        {
+            IsSwitchingHost = false;
         }
     }
 
     private async Task ConnectAndReplaceHostAsync(RemoteHost target)
     {
+        if (_disposed || IsSwitchingHost) return;
+        IsSwitchingHost = true;
+        HostSwitchError = null;
+        Actions.ShowNotice($"{target.Name} · {MobileLangResources.Get(MobileLangResourceKind.CloudConnectAction)}");
         try
         {
             var ready = await _workspace.ConnectCloudHostAsync(target);
-            if (ready is not null && ready.IsPaired) _navigator.ReplaceHost(ready);
+            if (_disposed) return;
+            if (ready is not null && ready.IsPaired)
+            {
+                _navigator.ReplaceHost(ready);
+            }
+            else
+            {
+                SetHostSwitchError(MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, target.Name));
+            }
         }
-        catch (Exception e) when (e is IOException or OperationCanceledException or Octopus.Remote.Security.HandshakeException)
+        catch (Octopus.Remote.Security.HandshakeException)
         {
+            if (!_disposed)
+            {
+                if (target.AcceptsPassword) _navigator.ShowAccessPassword(target);
+                else _navigator.ShowPairing(target);
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            if (!_disposed) SetHostSwitchError(FormatCloudSwitchError(e));
+        }
+        finally
+        {
+            IsSwitchingHost = false;
         }
     }
+
+    private void SetHostSwitchError(string message)
+    {
+        HostSwitchError = message;
+        Actions.ShowNotice(message);
+    }
+
+    private static string FormatCloudSwitchError(Exception e) =>
+        e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+            ? MobileLangResources.Get(MobileLangResourceKind.CloudCoWorkRequired)
+            : MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
 
     private void OnWorkspaceHostsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildSwitcherDevices();
 
@@ -350,6 +413,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         Host.Projects.CollectionChanged -= OnProjectsChanged;
         Host.ProjectGroups.CollectionChanged -= OnProjectGroupsChanged;
         _workspace.Hosts.CollectionChanged -= OnWorkspaceHostsChanged;

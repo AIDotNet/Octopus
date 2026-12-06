@@ -10,6 +10,8 @@ using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
+using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.App.Settings;
@@ -22,9 +24,37 @@ using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Sandbox;
 using Octopus.Storage;
+using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
 
 namespace Octopus.App.Sidebar;
+
+/// <summary>One plugin-contributed sidebar section shown inside the Classic Sidebar (<see cref="ProjectPanelView"/>).</summary>
+public sealed partial class PluginSidebarSectionViewModel : ObservableObject
+{
+    public PluginSidebarSectionViewModel(
+        string id,
+        string title,
+        string pluginName,
+        LucideIconKind iconKind,
+        bool isExpanded,
+        Action<string> toggle)
+    {
+        Id = id;
+        Title = title;
+        PluginName = pluginName;
+        IconKind = iconKind;
+        IsExpanded = isExpanded;
+        ToggleCommand = new RelayCommand(() => toggle(Id));
+    }
+
+    public string Id { get; }
+    [ObservableProperty] public partial string Title { get; set; }
+    [ObservableProperty] public partial string PluginName { get; set; }
+    [ObservableProperty] public partial LucideIconKind IconKind { get; set; }
+    [ObservableProperty] public partial bool IsExpanded { get; set; }
+    public IRelayCommand ToggleCommand { get; }
+}
 
 /// <summary>The 230 px panel: project name and path, a filter, and the agents and terminals grouped by workspace when worktrees exist.</summary>
 public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient<RenameProjectRequested>, IRecipient<SubagentPanelClosed>, IDisposable
@@ -51,11 +81,14 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Remote.RemoteClientRuntime? _remoteRuntime;
     private readonly Remote.RemoteProjects? _remoteProjects;
     private readonly Windows.IDetachedWindowService? _detachedWindows;
+    private readonly PluginSidebarService? _pluginSidebar;
+    private readonly WorkbenchLayoutService? _layout;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
     private readonly Dictionary<string, bool> _defaultCollapsed = [];
     private readonly Dictionary<string, bool> _archiveCollapsed = [];
+    private readonly HashSet<string> _collapsedPluginSections = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (bool PathExists, bool IsGit, string? Branch)> _gitProbeCache =
         new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, string> _pendingRelocatePreviousPaths = new(StringComparer.Ordinal);
@@ -64,6 +97,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private bool _moving;
     private bool _isActive = true;
     private bool _dirty;
+    private bool _pluginSectionsDirty;
     private bool _collabRefreshQueued;
     private bool _disposed;
     private int _gitCheckVersion;
@@ -85,6 +119,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             {
                 _dirty = false;
                 Rebuild();
+            }
+            if (value && _pluginSectionsDirty)
+            {
+                _pluginSectionsDirty = false;
+                RebuildPluginSections();
             }
         }
     }
@@ -111,7 +150,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         IDialogService? dialogs = null,
         Remote.RemoteClientRuntime? remoteRuntime = null,
         Remote.RemoteProjects? remoteProjects = null,
-        Windows.IDetachedWindowService? detachedWindows = null)
+        Windows.IDetachedWindowService? detachedWindows = null,
+        PluginSidebarService? pluginSidebar = null,
+        WorkbenchLayoutService? layout = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -130,12 +171,16 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _remoteRuntime = remoteRuntime;
         _remoteProjects = remoteProjects;
         _detachedWindows = detachedWindows;
+        _pluginSidebar = pluginSidebar;
+        _layout = layout;
         _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
         _devices?.Changed += OnDevicesChanged;
         _accounts?.Changed += OnRebuildEvent;
         _providers?.Changed += OnRebuildEvent;
+        _pluginSidebar?.Changed += OnPluginSectionsChanged;
+        _layout?.Changed += OnPluginSectionsChanged;
         _agentProfileSignature = AgentProfileSignature();
         _settings?.Changed += OnSettingsChanged;
         if (_subagents is not null)
@@ -154,6 +199,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         WeakReferenceMessenger.Default.Register<RenameProjectRequested>(this);
         WeakReferenceMessenger.Default.Register<SubagentPanelClosed>(this);
         Rebuild();
+        RebuildPluginSections();
     }
 
     private string _agentProfileSignature = "";
@@ -216,7 +262,29 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
     private void OnActivityChanged(object? sender, string id) => UpdateActivityRecursive(id);
-    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(RequestRebuild);
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
+    {
+        RequestRebuild();
+        if (_isActive)
+        {
+            RebuildPluginSections();
+        }
+        else
+        {
+            _pluginSectionsDirty = true;
+        }
+    });
+
+    private void OnPluginSectionsChanged(object? sender, EventArgs e) => UiContext.Run(() =>
+    {
+        if (_disposed) return;
+        if (!_isActive)
+        {
+            _pluginSectionsDirty = true;
+            return;
+        }
+        RebuildPluginSections();
+    });
 
     private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e) => UiContext.Run(RequestRebuild);
 
@@ -224,6 +292,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     {
         _disposed = true;
         ArcLanguage.Changed -= OnLanguageChanged;
+        _pluginSidebar?.Changed -= OnPluginSectionsChanged;
+        _layout?.Changed -= OnPluginSectionsChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
         _collab?.Changed -= OnCollabChanged;
         _devices?.Changed -= OnDevicesChanged;
@@ -257,6 +327,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly BatchObservableCollection<ItemRowViewModel> _items = [];
     private readonly BatchObservableCollection<ItemRowViewModel> _flatItems = [];
     private readonly BatchObservableCollection<WorkspaceGroupViewModel> _workspaceGroups = [];
+    private readonly ObservableCollection<PluginSidebarSectionViewModel> _pluginSections = [];
 
     /// <summary>The project's terminals and agents in one list, in the order the user arranged them.</summary>
     public ObservableCollection<ItemRowViewModel> Items => _items;
@@ -266,6 +337,112 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     /// <summary>Workspace groups (default folder + git worktrees) shown when the project has branch workspaces.</summary>
     public ObservableCollection<WorkspaceGroupViewModel> WorkspaceGroups => _workspaceGroups;
+
+    /// <summary>Plugin-contributed sidebar sections shown in the Classic Sidebar.</summary>
+    public ObservableCollection<PluginSidebarSectionViewModel> PluginSections => _pluginSections;
+
+    public bool HasPluginSections => _pluginSections.Count > 0;
+
+    /// <summary>Toggles one plugin sidebar section's expanded state in place without recreating sibling hosts.</summary>
+    public void TogglePluginSection(string sectionId)
+    {
+        if (string.IsNullOrWhiteSpace(sectionId)) return;
+        var expanded = _collapsedPluginSections.Remove(sectionId);
+        if (!expanded)
+        {
+            _collapsedPluginSections.Add(sectionId);
+        }
+        foreach (var section in _pluginSections)
+        {
+            if (string.Equals(section.Id, sectionId, StringComparison.Ordinal))
+            {
+                section.IsExpanded = expanded;
+                break;
+            }
+        }
+    }
+
+    private void RebuildPluginSections()
+    {
+        _pluginSectionsDirty = false;
+        var desired = new List<(string Id, string Title, string PluginName, LucideIconKind Icon)>();
+        if (_layout is not null)
+        {
+            foreach (var desc in _layout.GetOrderedSections())
+            {
+                if (!desc.IsPlugin || !desc.IsVisible) continue;
+                desired.Add((
+                    desc.Id,
+                    desc.Title,
+                    desc.PluginName ?? "",
+                    UiIcons.Parse(desc.Icon) ?? LucideIconKind.Puzzle));
+            }
+        }
+        else if (_pluginSidebar is not null)
+        {
+            foreach (var sec in _pluginSidebar.Sections)
+            {
+                desired.Add((
+                    sec.Id,
+                    sec.DisplayTitle,
+                    sec.PluginName,
+                    UiIcons.Parse(sec.Icon) ?? LucideIconKind.Puzzle));
+            }
+        }
+
+        var hadSections = _pluginSections.Count > 0;
+        var desiredIds = desired.Select(d => d.Id).ToHashSet(StringComparer.Ordinal);
+        for (var i = _pluginSections.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(_pluginSections[i].Id))
+            {
+                _pluginSections.RemoveAt(i);
+            }
+        }
+
+        for (var targetIndex = 0; targetIndex < desired.Count; targetIndex++)
+        {
+            var entry = desired[targetIndex];
+            var isExpanded = !_collapsedPluginSections.Contains(entry.Id);
+            var existingIndex = -1;
+            for (var j = 0; j < _pluginSections.Count; j++)
+            {
+                if (string.Equals(_pluginSections[j].Id, entry.Id, StringComparison.Ordinal))
+                {
+                    existingIndex = j;
+                    break;
+                }
+            }
+
+            if (existingIndex >= 0)
+            {
+                var vm = _pluginSections[existingIndex];
+                vm.Title = entry.Title;
+                vm.PluginName = entry.PluginName;
+                vm.IconKind = entry.Icon;
+                vm.IsExpanded = isExpanded;
+                if (existingIndex != targetIndex)
+                {
+                    _pluginSections.Move(existingIndex, targetIndex);
+                }
+            }
+            else
+            {
+                _pluginSections.Insert(targetIndex, new PluginSidebarSectionViewModel(
+                    entry.Id,
+                    entry.Title,
+                    entry.PluginName,
+                    entry.Icon,
+                    isExpanded,
+                    TogglePluginSection));
+            }
+        }
+
+        if (hadSections != (_pluginSections.Count > 0))
+        {
+            OnPropertyChanged(nameof(HasPluginSections));
+        }
+    }
 
     [ObservableProperty] public partial bool HasProject { get; private set; }
     [ObservableProperty] public partial string? ProjectId { get; private set; }

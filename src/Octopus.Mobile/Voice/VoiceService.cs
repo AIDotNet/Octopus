@@ -1,3 +1,4 @@
+using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Remote;
 
@@ -64,6 +65,12 @@ public sealed class VoiceService
     /// <summary>Raised on the thread that saved the settings.</summary>
     public event Action? Changed;
 
+    /// <summary>Raised when persisting voice settings fails so callers/UI can surface the error.</summary>
+    public event Action<string>? PersistenceError;
+
+    /// <summary>Last persistence error from <see cref="SaveAsync"/>, or null when the last save succeeded.</summary>
+    public string? LastSaveError { get; private set; }
+
     public Task Loaded => _loaded;
 
     public DictationProblem Check() => Check(Settings.Engine);
@@ -119,10 +126,14 @@ public sealed class VoiceService
         try
         {
             await _store.SaveAsync(Settings).ConfigureAwait(false);
+            LastSaveError = null;
         }
-        catch (IOException)
+        catch (IOException e)
         {
-            // Not kept for the next start; this start still uses them.
+            LastSaveError = e.Message;
+            MobileDiagnostics.Error("VOICE", "Failed to save voice settings", e);
+            PersistenceError?.Invoke(e.Message);
+            throw;
         }
     }
 
@@ -142,8 +153,9 @@ public sealed class VoiceService
         {
             Settings = await _store.LoadAsync().ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (IOException e)
         {
+            MobileDiagnostics.Error("VOICE", "Failed to load voice settings", e);
             Settings = new VoiceSettings();
         }
         Changed?.Invoke();

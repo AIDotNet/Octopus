@@ -30,6 +30,7 @@ public partial class HostsPage : Page, IClosablePage
     private readonly MotionValue<double> _tabSlideX;
     private int _lastTabIndex = -1;
     private bool _attached;
+    private bool _closed;
 
     public HostsPage(HostsViewModel viewModel)
     {
@@ -125,6 +126,7 @@ public partial class HostsPage : Page, IClosablePage
 
     public void OnClosed()
     {
+        _closed = true;
         _attached = false;
         MobileHost.Backgrounded -= OnBackgrounded;
         MobileHost.Foregrounded -= OnForegrounded;
@@ -146,7 +148,7 @@ public partial class HostsPage : Page, IClosablePage
                 MountActiveTab(animate: true);
                 break;
             case nameof(HostsViewModel.IsAccountOpen):
-            case nameof(HostsViewModel.IsLocalOpen):
+            case nameof(HostsViewModel.IsDeleteAccountConfirmOpen):
             case nameof(HostsViewModel.IsStopCloudConfirmOpen):
             case nameof(HostsViewModel.IsDeviceSwitcherOpen):
             case nameof(HostsViewModel.IsCloudPreviewOpen):
@@ -239,7 +241,13 @@ public partial class HostsPage : Page, IClosablePage
             return;
         }
 
-        HomeFeedScroll.Offset = new Vector(0, _tabScrollOffsets[idx]);
+        var targetTab = idx;
+        var targetOffset = _tabScrollOffsets[idx];
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_closed || _lastTabIndex != targetTab) return;
+            HomeFeedScroll.Offset = new Vector(0, targetOffset);
+        }, DispatcherPriority.Loaded);
 
         var motionLevel = ArcMotion.GetEffectiveLevel(this);
         if (motionLevel == ArcMotionLevel.Full)

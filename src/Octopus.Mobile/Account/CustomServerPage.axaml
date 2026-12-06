@@ -33,6 +33,8 @@
                 <arcm:TextField Name="ServerInput"
                                 Text="{Binding Server, Mode=TwoWay}"
                                 IsEnabled="{Binding SignIn.IsIdle}"
+                                TextInputOptions.ContentType="Url"
+                                TextInputOptions.AutoCapitalization="False"
                                 PlaceholderText="octopus.example.com"
                                 AutomationProperties.Name="{l:MobileLangResource SignInServer}" />
             </StackPanel>

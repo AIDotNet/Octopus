@@ -123,6 +123,8 @@
                         <arcm:TextField Name="EmailInput"
                                         Text="{Binding Email, Mode=TwoWay}"
                                         IsEnabled="{Binding CanInteract}"
+                                        TextInputOptions.ContentType="Email"
+                                        TextInputOptions.AutoCapitalization="False"
                                         PlaceholderText="{l:MobileLangResource LoginEmailPlaceholder}"
                                         AutomationProperties.Name="{l:MobileLangResource LoginEmailLabel}" />
                     </StackPanel>
@@ -270,6 +272,7 @@
                                 MaxLength="6"
                                 Text="{Binding Code, Mode=TwoWay}"
                                 IsEnabled="{Binding CanInteract}"
+                                TextInputOptions.ContentType="Digits"
                                 PlaceholderText="{l:MobileLangResource LoginCodePlaceholder}"
                                 AutomationProperties.Name="{l:MobileLangResource LoginCodeTitle}" />
 
@@ -343,8 +346,9 @@
                            VerticalAlignment="Center" />
                 <Button Name="PrivacyPolicyButton"
                         Classes="inlineLinkBtn"
-                        Padding="2,2"
-                        MinHeight="28"
+                        Padding="8,4"
+                        MinWidth="44"
+                        MinHeight="44"
                         Content="{l:MobileLangResource LoginPrivacyLink}"
                         Command="{Binding OpenPrivacyCommand}" />
             </StackPanel>

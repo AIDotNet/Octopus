@@ -24,7 +24,7 @@
     <unit id="SignOut"><segment><source>Sign out</source><target state="translated">退出登录</target></segment></unit>
     <unit id="Cancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
     <unit id="Back"><segment><source>Back</source><target state="translated">返回</target></segment></unit>
-    <unit id="HostEmpty"><segment><source>This computer has no projects yet.</source><target state="translated">这台主机上还没有项目。</target></segment></unit>
+    <unit id="HostEmpty"><segment><source>This computer has no projects yet.</source><target state="translated">这台电脑上还没有项目。</target></segment></unit>
     <unit id="NewSession"><segment><source>New</source><target state="translated">新建</target></segment></unit>
     <unit id="NewSessionProject"><segment><source>Project</source><target state="translated">项目</target></segment></unit>
     <unit id="NewSessionKind"><segment><source>Run</source><target state="translated">运行</target></segment></unit>
@@ -49,8 +49,8 @@
     <unit id="SignInOpenBrowser"><segment><source>Open browser</source><target state="translated">打开浏览器</target></segment></unit>
     <unit id="SignInWaiting"><segment><source>Waiting for confirmation</source><target state="translated">等待确认</target></segment></unit>
     <unit id="PairingTitle"><segment><source>Pair</source><target state="translated">配对</target></segment></unit>
-    <unit id="PairingHint"><segment><source>Check that the computer shows the same number, then choose Allow on the computer.</source><target state="translated">确认主机上显示的是同一个数字，然后在主机上点“允许”。</target></segment></unit>
-    <unit id="PairingWaiting"><segment><source>Waiting for the computer</source><target state="translated">等待主机确认</target></segment></unit>
+    <unit id="PairingHint"><segment><source>Check that the computer shows the same number, then choose Allow on the computer.</source><target state="translated">确认电脑上显示的是同一个数字，然后在电脑上点“允许”。</target></segment></unit>
+    <unit id="PairingWaiting"><segment><source>Waiting for the computer</source><target state="translated">等待电脑确认</target></segment></unit>
     <unit id="PairingFailed"><segment><source>The computer did not allow this phone.</source><target state="translated">主机没有允许这台手机。</target></segment></unit>
     <unit id="SignInServer"><segment><source>Service address</source><target state="translated">服务地址</target></segment></unit>
     <unit id="SignInServerHint"><segment><source>Enter the address of the Octopus service your computers are signed in to.</source><target state="translated">填写你的电脑登录的那个 Octopus 服务的地址。</target></segment></unit>
@@ -61,7 +61,7 @@
     <unit id="SignInExpired"><segment><source>The code was not confirmed in time. Sign in again.</source><target state="translated">代码没有在有效期内确认，请重新登录。</target></segment></unit>
     <unit id="SignInLost"><segment><source>The service could not be reached any more. Sign in again.</source><target state="translated">联系不上服务了，请重新登录。</target></segment></unit>
     <unit id="SignInEnded"><segment><source>This phone is no longer signed in (it was removed from the account, or signed out elsewhere). Sign in again.</source><target state="translated">这台手机的登录已经失效（被从账号里移除，或在别处退出）。请重新登录。</target></segment></unit>
-    <unit id="PairingContacting"><segment><source>Reaching the computer</source><target state="translated">正在联系主机</target></segment></unit>
+    <unit id="PairingContacting"><segment><source>Reaching the computer</source><target state="translated">正在联系电脑</target></segment></unit>
     <unit id="PairingNotOpen"><segment><source>The computer is not accepting new devices. On it, open Settings → Remote access and choose "Start pairing", then try again.</source><target state="translated">那台电脑现在不接受新设备。在它上面打开 设置 → 远程访问，点“开始配对”，再试一次。</target></segment></unit>
     <unit id="PairingUnreachable"><segment><source>The computer could not be reached.</source><target state="translated">连不上那台电脑。</target></segment></unit>
     <unit id="WelcomeTagline"><segment><source>Work with the terminals and coding agents on your computers, from your phone</source><target state="translated">在手机上操作你电脑里的终端和编码智能体</target></segment></unit>
@@ -168,7 +168,7 @@
     <unit id="SessionDetails"><segment><source>Session details</source><target state="translated">会话详情</target></segment></unit>
     <unit id="SessionClose"><segment><source>Close session</source><target state="translated">关闭会话</target></segment></unit>
     <unit id="SessionCloseTitle"><segment><source>Close “{0}”?</source><target state="translated">关闭“{0}”？</target></segment></unit>
-    <unit id="SessionCloseMessage"><segment><source>Its program on the computer ends. This cannot be undone.</source><target state="translated">主机上的程序会结束，这一步不能撤销。</target></segment></unit>
+    <unit id="SessionCloseMessage"><segment><source>Its program on the computer ends. This cannot be undone.</source><target state="translated">电脑上的程序会结束，这一步不能撤销。</target></segment></unit>
     <unit id="SessionOpenTerminal"><segment><source>Open terminal</source><target state="translated">打开终端</target></segment></unit>
     <unit id="FontLarger"><segment><source>Larger text</source><target state="translated">放大字号</target></segment></unit>
     <unit id="FontSmaller"><segment><source>Smaller text</source><target state="translated">缩小字号</target></segment></unit>
@@ -256,7 +256,7 @@
     <unit id="ThisPhoneSummary"><segment><source>The phone you are using</source><target state="translated">正在使用的这台手机</target></segment></unit>
     <unit id="AccessPasswordLabel"><segment><source>Access password</source><target state="translated">访问密码</target></segment></unit>
     <unit id="AccessPasswordIntro"><segment><source>Type this computer's access password once. After that this phone connects to it by itself, until it is removed on the computer.</source><target state="translated">输入一次这台电脑的访问密码，之后这台手机就能直接连上它，直到在电脑上把它移除。</target></segment></unit>
-    <unit id="AccessPasswordHint"><segment><source>The access password is shown on this computer in Octopus Settings → Account and devices.</source><target state="translated">在这台电脑的 Octopus 设置 → 账号与设备 里可以看到访问密码</target></segment></unit>
+    <unit id="AccessPasswordHint"><segment><source>The access password is shown on this computer in Octopus Settings → Account and devices.</source><target state="translated">在这台电脑的 Octopus 设置 → 账号与设备 里可以看到访问密码。</target></segment></unit>
     <unit id="AccessPasswordSubmit"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
     <unit id="AccessPasswordVerifying"><segment><source>Verifying…</source><target state="translated">验证中…</target></segment></unit>
     <unit id="AccessPasswordWrong"><segment><source>That is not this computer's access password. Check it on the computer and try again.</source><target state="translated">密码不对。请对照电脑上显示的访问密码再试一次。</target></segment></unit>
@@ -608,7 +608,7 @@
     <unit id="ConversationQueueMoveDown"><segment><source>Move down</source><target state="translated">下移</target></segment></unit>
     <unit id="ConversationQueueEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
     <unit id="ConversationQueueRemove"><segment><source>Remove</source><target state="translated">删除</target></segment></unit>
-    <unit id="ConversationQueueLegacyHint"><segment><source>Update desktop host to inspect and manage queued messages.</source><target state="translated">更新电脑端后可查看和管理待发送列表</target></segment></unit>
+    <unit id="ConversationQueueLegacyHint"><segment><source>Update desktop host to inspect and manage queued messages.</source><target state="translated">更新电脑端后可查看和管理待发送列表。</target></segment></unit>
     <unit id="ConversationAttach"><segment><source>Attach photo or file</source><target state="translated">添加图片或文件</target></segment></unit>
     <unit id="ConversationAttachImage"><segment><source>Choose photo</source><target state="translated">选择图片</target></segment></unit>
     <unit id="ConversationAttachFile"><segment><source>Choose file</source><target state="translated">选择文件</target></segment></unit>
@@ -665,7 +665,7 @@
     <unit id="ProjectGroupMemberAdd"><segment><source>Add</source><target state="translated">加入</target></segment></unit>
     <unit id="ProjectGroupMemberOther"><segment><source>In "{0}"</source><target state="translated">当前在「{0}」</target></segment></unit>
     <unit id="ProjectGroupMemberNone"><segment><source>Ungrouped</source><target state="translated">未分组</target></segment></unit>
-    <unit id="ProjectGroupEmptyHint"><segment><source>No projects in this group yet. Tap Manage to add existing projects.</source><target state="translated">分组内暂无项目，点「管理」可移入已有项目</target></segment></unit>
+    <unit id="ProjectGroupEmptyHint"><segment><source>No projects in this group yet. Tap Manage to add existing projects.</source><target state="translated">分组内暂无项目，点「管理」可移入已有项目。</target></segment></unit>
     <unit id="ProjectGroupManageButton"><segment><source>Manage</source><target state="translated">管理</target></segment></unit>
     <unit id="ProjectGroupDissolve"><segment><source>Dissolve Group (Keep Projects)</source><target state="translated">解散分组（保留全部项目）</target></segment></unit>
     <unit id="ProjectGroupCreateConfirm"><segment><source>Create Group</source><target state="translated">创建分组</target></segment></unit>
@@ -741,19 +741,19 @@
     <unit id="DiagnosticsDisabledToast"><segment><source>Diagnostic logging turned off.</source><target state="translated">已关闭诊断日志收集。</target></segment></unit>
     <unit id="SessionLoadingConversationHint"><segment><source>Syncing conversation timeline…</source><target state="translated">正在同步对话时间线…</target></segment></unit>
     <unit id="SessionLoadingTerminalHint"><segment><source>Attaching to remote terminal…</source><target state="translated">正在接入远程终端…</target></segment></unit>
-    <unit id="SessionLoadingSlowHint"><segment><source>Taking longer than usual — you can retry.</source><target state="translated">连接耗时较长，可点击重试</target></segment></unit>
+    <unit id="SessionLoadingSlowHint"><segment><source>Taking longer than usual — you can retry.</source><target state="translated">连接耗时较长，可点击重试。</target></segment></unit>
     <unit id="SessionLoadingRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="ConversationLoadEarlierVisible"><segment><source>Show {0} earlier messages</source><target state="translated">展开更早的 {0} 条消息</target></segment></unit>
     <unit id="GlobalSearchTitle"><segment><source>Quick Search</source><target state="translated">全局快捷搜索</target></segment></unit>
     <unit id="GlobalSearchPlaceholder"><segment><source>Search hosts, groups, projects, sessions, bots…</source><target state="translated">搜索主机、分组、项目、会话或 Bot…</target></segment></unit>
     <unit id="GlobalSearchEmpty"><segment><source>No matching hosts, projects, sessions, or bots</source><target state="translated">未找到匹配的主机、项目、会话或 Bot</target></segment></unit>
-    <unit id="GlobalSearchHostsHeader"><segment><source>Computers</source><target state="translated">主机</target></segment></unit>
+    <unit id="GlobalSearchHostsHeader"><segment><source>Computers</source><target state="translated">电脑</target></segment></unit>
     <unit id="GlobalSearchGroupsHeader"><segment><source>Project Groups</source><target state="translated">项目分组</target></segment></unit>
     <unit id="GlobalSearchProjectsHeader"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
     <unit id="GlobalSearchSessionsHeader"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
     <unit id="GlobalSearchBotsHeader"><segment><source>Bots</source><target state="translated">Bots</target></segment></unit>
     <unit id="WorkspaceActiveHostHint"><segment><source>Active workspace · tap to switch device</source><target state="translated">当前工作台 · 点按切换设备</target></segment></unit>
-    <unit id="WorkspaceSwitchDevice"><segment><source>Switch Computer</source><target state="translated">切换工作台主机</target></segment></unit>
+    <unit id="WorkspaceSwitchDevice"><segment><source>Switch Computer</source><target state="translated">切换工作台电脑</target></segment></unit>
     <unit id="WorkspaceOpenHostAll"><segment><source>All Projects</source><target state="translated">全部项目</target></segment></unit>
     <unit id="WorkspaceQuickNewSession"><segment><source>New</source><target state="translated">新建</target></segment></unit>
     <unit id="InboxApprovalsHeader"><segment><source>Needs Approval · Act Directly</source><target state="translated">待审批 · 免进入直批</target></segment></unit>
@@ -777,14 +777,14 @@
     <unit id="ProjectHubOpenFullFiles"><segment><source>Open full file browser</source><target state="translated">打开完整文件浏览</target></segment></unit>
     <unit id="ProjectHubOpenFullChanges"><segment><source>Open full Git view</source><target state="translated">打开完整变更视图</target></segment></unit>
     <unit id="ProjectHubNoChanges"><segment><source>Working tree is clean</source><target state="translated">当前工作区干净，暂无未提交变更</target></segment></unit>
-    <unit id="ProjectHubNoWorkspaces"><segment><source>No branch worktrees yet. Create one to isolate a feature or issue.</source><target state="translated">暂无隔离分支工作区，可新建 Worktree 并行开发</target></segment></unit>
+    <unit id="ProjectHubNoWorkspaces"><segment><source>No branch worktrees yet. Create one to isolate a feature or issue.</source><target state="translated">暂无隔离分支工作区，可新建 Worktree 并行开发。</target></segment></unit>
     <unit id="ProjectHubNewSession"><segment><source>New Session</source><target state="translated">新建会话</target></segment></unit>
     <unit id="ProjectHubNewBranch"><segment><source>New Worktree</source><target state="translated">新建分支工作区</target></segment></unit>
     <unit id="ProjectHubManageTunnels"><segment><source>SSH Tunnels</source><target state="translated">管理 SSH 隧道</target></segment></unit>
     <unit id="UsageTitle"><segment><source>Usage &amp; Quota</source><target state="translated">多账户用量监控</target></segment></unit>
     <unit id="UsageRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
-    <unit id="UsageEmpty"><segment><source>No usage snapshots reported on this host yet.</source><target state="translated">当前主机暂无已上报的智能体用量快照</target></segment></unit>
-    <unit id="UsageNoHost"><segment><source>Connect an online Desktop host to view usage and quotas.</source><target state="translated">请先连接一台在线桌面主机以查看用量配额</target></segment></unit>
+    <unit id="UsageEmpty"><segment><source>No usage snapshots reported on this computer yet.</source><target state="translated">这台电脑暂无已上报的智能体用量快照。</target></segment></unit>
+    <unit id="UsageNoHost"><segment><source>Connect an online computer to view usage and quotas.</source><target state="translated">请先连接一台在线电脑以查看用量配额。</target></segment></unit>
     <unit id="UsageAccountsHeader"><segment><source>Configured Accounts</source><target state="translated">已配置智能体账号</target></segment></unit>
     <unit id="UsageActiveBadge"><segment><source>Active</source><target state="translated">当前使用</target></segment></unit>
     <unit id="UsageStaleBadge"><segment><source>Stale</source><target state="translated">已过期</target></segment></unit>
@@ -795,7 +795,7 @@
     <unit id="UsageWindowReset"><segment><source>Reset ready</source><target state="translated">窗口已重置</target></segment></unit>
     <unit id="TunnelsTitle"><segment><source>SSH Tunnels</source><target state="translated">SSH 隧道与主机</target></segment></unit>
     <unit id="TunnelsNew"><segment><source>New Tunnel</source><target state="translated">新建隧道</target></segment></unit>
-    <unit id="TunnelsEmpty"><segment><source>No SSH port forwards configured on this host yet.</source><target state="translated">该主机暂未配置 SSH 端口转发隧道</target></segment></unit>
+    <unit id="TunnelsEmpty"><segment><source>No SSH port forwards configured on this computer yet.</source><target state="translated">这台电脑暂未配置 SSH 端口转发隧道。</target></segment></unit>
     <unit id="TunnelsSshHostsHeader"><segment><source>SSH Hosts (~/.ssh/config)</source><target state="translated">SSH 主机（~/.ssh/config）</target></segment></unit>
     <unit id="TunnelsListHeader"><segment><source>Port Forwarding Tunnels</source><target state="translated">端口转发隧道</target></segment></unit>
     <unit id="TunnelsTestHost"><segment><source>Test</source><target state="translated">测速</target></segment></unit>
@@ -824,7 +824,7 @@
     <unit id="TunnelsStateStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
     <unit id="DesktopSettingsTitle"><segment><source>Desktop Config</source><target state="translated">远端桌面设置</target></segment></unit>
     <unit id="DesktopSettingsSearchPlaceholder"><segment><source>Filter Desktop settings…</source><target state="translated">筛选桌面端配置项…</target></segment></unit>
-    <unit id="DesktopSettingsNoHost"><segment><source>Connect an online Desktop host to manage its remote settings.</source><target state="translated">请先连接在线桌面主机以管理其配置</target></segment></unit>
+    <unit id="DesktopSettingsNoHost"><segment><source>Connect an online computer to manage its remote settings.</source><target state="translated">请先连接一台在线电脑以管理其配置。</target></segment></unit>
     <unit id="DesktopSettingsSavedToast"><segment><source>Synced to Desktop</source><target state="translated">已同步到桌面端</target></segment></unit>
     <unit id="DesktopSettingsSectionAgents"><segment><source>Agents &amp; Collaboration</source><target state="translated">智能体与多智能体协作</target></segment></unit>
     <unit id="DesktopSettingsDefaultSurface"><segment><source>Default agent surface</source><target state="translated">默认会话界面</target></segment></unit>
@@ -836,7 +836,7 @@
     <unit id="DesktopSettingsCollabRemote"><segment><source>Allow cross-host delegation</source><target state="translated">允许跨主机委派任务</target></segment></unit>
     <unit id="DesktopSettingsInstalledAgents"><segment><source>Installed Agents</source><target state="translated">桌面端智能体开关</target></segment></unit>
     <unit id="DesktopSettingsSectionProviders"><segment><source>Model Providers</source><target state="translated">模型提供商（API）</target></segment></unit>
-    <unit id="DesktopSettingsProvidersEmpty"><segment><source>No custom model providers configured on this Desktop host.</source><target state="translated">该桌面端尚未配置自定义模型提供商</target></segment></unit>
+    <unit id="DesktopSettingsProvidersEmpty"><segment><source>No custom model providers configured on this computer.</source><target state="translated">这台电脑尚未配置自定义模型提供商。</target></segment></unit>
     <unit id="DesktopSettingsSectionGeneral"><segment><source>Desktop General &amp; Terminal</source><target state="translated">桌面通用与终端</target></segment></unit>
     <unit id="DesktopSettingsLaunchAtLogin"><segment><source>Launch Desktop at login</source><target state="translated">桌面端开机自启</target></segment></unit>
     <unit id="DesktopSettingsCloseToTray"><segment><source>Minimize to system tray on close</source><target state="translated">关闭窗口最小化到托盘</target></segment></unit>
@@ -851,11 +851,11 @@
     <unit id="DesktopSettingsCleanupRunNow"><segment><source>Run auto-cleanup now</source><target state="translated">立即执行自动清理</target></segment></unit>
     <unit id="DesktopSettingsCleanupCandidates"><segment><source>{0} candidates recommended</source><target state="translated">建议清理 {0} 个工作区</target></segment></unit>
     <unit id="DesktopSettingsSectionPlugins"><segment><source>Installed Plugins</source><target state="translated">桌面端插件管理</target></segment></unit>
-    <unit id="DesktopSettingsPluginsEmpty"><segment><source>No plugins found on this Desktop host.</source><target state="translated">该桌面端未检测到插件</target></segment></unit>
+    <unit id="DesktopSettingsPluginsEmpty"><segment><source>No plugins found on this computer.</source><target state="translated">这台电脑未检测到插件。</target></segment></unit>
     <unit id="DesktopSettingsNotInstalled"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
     <unit id="DesktopSettingsSecretReady"><segment><source>API key set</source><target state="translated">已配密钥</target></segment></unit>
     <unit id="DesktopSettingsSecretMissing"><segment><source>No key</source><target state="translated">未配密钥</target></segment></unit>
-    <unit id="HostPickerLabel"><segment><source>Desktop Host</source><target state="translated">目标桌面主机</target></segment></unit>
+    <unit id="HostPickerLabel"><segment><source>Computer</source><target state="translated">目标电脑</target></segment></unit>
     <unit id="CloudBadge"><segment><source>Cloud</source><target state="translated">云主机</target></segment></unit>
     <unit id="CloudSectionTitle"><segment><source>Octopus Cloud</source><target state="translated">Octopus Cloud 云主机</target></segment></unit>
     <unit id="CloudFreeTitle"><segment><source>Free Cloud Computer</source><target state="translated">免费云主机</target></segment></unit>
@@ -925,7 +925,7 @@
     <unit id="DesktopSettingsCleanupConfirmBody"><segment><source>Delete {0} eligible merged, unchanged, or inactive worktrees on the remote host?</source><target state="translated">将删除远程主机上 {0} 个符合条件的已合并、未修改或长期不活跃的分支工作区。</target></segment></unit>
     <unit id="DesktopSettingsLoading"><segment><source>Loading desktop settings…</source><target state="translated">正在读取桌面端设置…</target></segment></unit>
     <unit id="DesktopSettingsModelCount"><segment><source>{0} models</source><target state="translated">{0} 个模型</target></segment></unit>
-    <unit id="TunnelsNoHost"><segment><source>Connect an online Desktop host to manage SSH tunnels.</source><target state="translated">请先连接一台在线桌面主机以管理 SSH 隧道。</target></segment></unit>
+    <unit id="TunnelsNoHost"><segment><source>Connect an online computer to manage SSH tunnels.</source><target state="translated">请先连接一台在线电脑以管理 SSH 隧道。</target></segment></unit>
     <unit id="TunnelsLoading"><segment><source>Loading tunnels…</source><target state="translated">正在读取 SSH 隧道…</target></segment></unit>
     <unit id="TunnelsDeleteConfirmTitle"><segment><source>Delete SSH tunnel?</source><target state="translated">删除 SSH 隧道？</target></segment></unit>
     <unit id="TunnelsDeleteConfirmBody"><segment><source>Stop and delete tunnel “{0}”?</source><target state="translated">确定停止并删除隧道「{0}」吗？</target></segment></unit>
@@ -1098,5 +1098,9 @@
     <unit id="CloudPortPreviewOpen"><segment><source>Open in browser</source><target state="translated">在浏览器打开</target></segment></unit>
     <unit id="CloudPortPreviewInvalid"><segment><source>Enter a valid port number (1–65535).</source><target state="translated">请输入有效端口号（1–65535）。</target></segment></unit>
     <unit id="CloudPortPreviewReady"><segment><source>Preview ready for port {0}</source><target state="translated">端口 {0} 预览链接已就绪</target></segment></unit>
+    <unit id="SettingsLanguage"><segment><source>Language</source><target state="translated">语言</target></segment></unit>
+    <unit id="SettingsLanguageSystem"><segment><source>System</source><target state="translated">跟随系统</target></segment></unit>
+    <unit id="UsageUpdatedAt"><segment><source>Updated {0}</source><target state="translated">更新于 {0}</target></segment></unit>
+    <unit id="UpdateInstallPermissionNeeded"><segment><source>Allow installing apps in Settings, then tap Install again.</source><target state="translated">请在系统设置中允许安装未知来源应用，返回后再次点击安装。</target></segment></unit>
   </file>
 </xliff>

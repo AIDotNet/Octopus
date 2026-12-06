@@ -11,6 +11,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
+using Octopus.App.Common;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Shell;
@@ -856,13 +857,17 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
 
     private PluginReply LaunchAgent(PluginCall call)
     {
+        var agentId = call.RequiredString("agentId");
+        var workingDirectory = PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(
+            Projects.Current,
+            call.String("workingDirectory"));
         var options = new AgentLaunchOptions
         {
             Model = call.String("model"),
             Effort = call.String("effort"),
             Prompt = call.String("prompt"),
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(call.RequiredString("agentId"), options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options, workingDirectory: workingDirectory)
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
     }
@@ -885,6 +890,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         return null;
     }
 
+    private ProjectWorkspace? ResolveLaunchWorkspace(Project project, string? workingDirectory)
+    {
+        if (!string.IsNullOrWhiteSpace(workingDirectory))
+        {
+            var comparer = services.GetService<PathComparer>() ?? new PathComparer(!OperatingSystem.IsLinux());
+            return project.Workspaces.FirstOrDefault(w => !w.IsOnOtherDevice() && comparer.Equals(w.Path, workingDirectory));
+        }
+        return ActiveLaunchWorkspace(project);
+    }
+
     private PluginReply LaunchAgentOnSurface(PluginCall call)
     {
         var agentId = call.RequiredString("agentId");
@@ -895,9 +910,12 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         {
             throw new PluginApiException("Unsupported", "Explicit agent surface launches are supported only in projects on this computer.");
         }
+        var workingDirectory = PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(
+            project,
+            call.String("workingDirectory"));
         var definition = services.GetRequiredService<IAgentCatalog>().Find(agentId)
             ?? throw new PluginApiException("NotFound", $"The agent \"{agentId}\" is not available.");
-        var workspace = ActiveLaunchWorkspace(project);
+        var workspace = ResolveLaunchWorkspace(project, workingDirectory);
         var sandboxes = services.GetService<ISandboxManager>();
         var sandboxed = sandboxes?.IsSandboxed(project, workspace) == true;
         var acpAvailable = !sandboxed || sandboxes!.SupportsAcpStdio(project, workspace);
@@ -914,7 +932,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Prompt = call.String("prompt"),
             Surface = surface,
         };
-        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options)
+        var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options, workingDirectory: workingDirectory)
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
     }

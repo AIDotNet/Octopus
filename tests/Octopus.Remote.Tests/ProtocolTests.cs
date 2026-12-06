@@ -230,6 +230,43 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void Slash_commands_round_trip_on_the_acp_composer()
+    {
+        var composer = new AcpComposerMessage
+        {
+            Commands =
+            [
+                new AcpSlashCommandMessage { Name = "review", Description = "Review the diff", InputHint = "[path]", IsSkill = true },
+                new AcpSlashCommandMessage { Name = "compact", Description = "Compact context" },
+            ],
+        };
+
+        var json = JsonSerializer.Serialize(composer, RemoteJsonContext.Default.AcpComposerMessage);
+        Assert.Contains("\"commands\":[", json);
+        Assert.Contains("\"name\":\"review\"", json);
+        Assert.Contains("\"inputHint\":\"[path]\"", json);
+        Assert.Contains("\"isSkill\":true", json);
+
+        var copy = JsonSerializer.Deserialize(json, RemoteJsonContext.Default.AcpComposerMessage)!;
+        Assert.NotNull(copy.Commands);
+        Assert.Equal(2, copy.Commands.Count);
+        Assert.Equal(("review", "Review the diff", "[path]", true), (copy.Commands[0].Name, copy.Commands[0].Description, copy.Commands[0].InputHint, copy.Commands[0].IsSkill));
+        Assert.Equal(("compact", "Compact context", null, false), (copy.Commands[1].Name, copy.Commands[1].Description, copy.Commands[1].InputHint, copy.Commands[1].IsSkill));
+    }
+
+    [Fact]
+    public void Slash_commands_stay_absent_for_older_hosts_and_empty_composers()
+    {
+        const string older = """{"models":[],"modes":[],"efforts":[]}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpComposerMessage)!;
+        Assert.Null(legacy.Commands);
+        Assert.DoesNotContain("commands", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpComposerMessage));
+
+        var empty = JsonSerializer.Serialize(new AcpComposerMessage(), RemoteJsonContext.Default.AcpComposerMessage);
+        Assert.DoesNotContain("commands", empty);
+    }
+
+    [Fact]
     public async Task Hello_tells_each_side_what_the_other_can_do_and_refuses_another_version()
     {
         var (device, host) = await Pair();

@@ -18,7 +18,10 @@
         <!-- Who it is: its square and its title (tap to rename). -->
         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="20,0">
             <Panel VerticalAlignment="Center">
-                <Border Classes="badge large" Background="{Binding Tint}" IsVisible="{Binding IsAgent}">
+                <Border Classes="badge large"
+                        Classes.tinted="{Binding Tint, Converter={x:Static ObjectConverters.IsNotNull}}"
+                        Background="{Binding Tint}"
+                        IsVisible="{Binding IsAgent}">
                     <TextBlock Text="{Binding Initial}" />
                 </Border>
                 <Border Classes="badge large" IsVisible="{Binding IsTerminal}">

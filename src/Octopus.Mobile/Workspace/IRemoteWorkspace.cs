@@ -45,6 +45,10 @@ public partial interface IRemoteWorkspace
     Task<RemoteBranchWorkspace> CreateWorkspaceAsync(RemoteProject project, CreateBranchWorkspaceRequest request, CancellationToken cancellationToken = default) =>
         throw new IOException("Branch workspaces are not supported.");
 
+    /// <summary>Reads live git and session safety status for a branch workspace, or returns null when unsupported by an older host.</summary>
+    Task<RemoteWorkspaceStatus?> GetWorkspaceStatusAsync(RemoteProject project, RemoteBranchWorkspace workspace, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RemoteWorkspaceStatus?>(null);
+
     /// <summary>Removes a branch worktree workspace on the host (and its remote counterpart when hosted on another device).</summary>
     Task RemoveWorkspaceAsync(RemoteProject project, RemoteBranchWorkspace workspace, bool force = false, bool deleteBranch = false, CancellationToken cancellationToken = default) =>
         throw new IOException("Removing branch workspaces is not supported.");

@@ -4,6 +4,22 @@
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
         xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
         xmlns:shell="using:Octopus.Mobile.Shell">
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="SessionPopoverBackdropBrush" Color="#2C000000" />
+                    <BoxShadows x:Key="SessionPopoverShadow">0 12 32 0 #38000000</BoxShadows>
+                    <BoxShadows x:Key="SessionCircleBtnShadow">0 1 6 0 #18000000</BoxShadows>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="SessionPopoverBackdropBrush" Color="#66000000" />
+                    <BoxShadows x:Key="SessionPopoverShadow">0 14 36 0 #99000000</BoxShadows>
+                    <BoxShadows x:Key="SessionCircleBtnShadow">0 2 10 0 #66000000</BoxShadows>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
     <Style Selector="Border.sessionTopBar">
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource Background}" />
         <Setter Property="BorderThickness" Value="0" />
@@ -14,7 +30,7 @@
         <Setter Property="Height" Value="42" />
         <Setter Property="CornerRadius" Value="21" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
         <Setter Property="Template">
@@ -23,7 +39,7 @@
                         BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}"
                         CornerRadius="{TemplateBinding CornerRadius}"
-                        BoxShadow="0 1 6 0 #12000000">
+                        BoxShadow="{DynamicResource SessionCircleBtnShadow}">
                     <ContentPresenter Content="{TemplateBinding Content}"
                                       HorizontalAlignment="Center"
                                       VerticalAlignment="Center" />
@@ -64,7 +80,7 @@
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
     </Style>
     <Style Selector="Button.popoverBackdrop">
-        <Setter Property="Background" Value="#28000000" />
+        <Setter Property="Background" Value="{DynamicResource SessionPopoverBackdropBrush}" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="VerticalAlignment" Value="Stretch" />
         <Setter Property="Template">
@@ -80,7 +96,7 @@
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
         <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderStrong}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BoxShadow" Value="0 12 32 0 #48000000" />
+        <Setter Property="BoxShadow" Value="{DynamicResource SessionPopoverShadow}" />
     </Style>
     <Style Selector="TextBlock.popoverSection">
         <Setter Property="FontSize" Value="10.5" />
@@ -121,7 +137,7 @@
     </Style>
     <Style Selector="Button.popoverMiniBtn">
         <Setter Property="MinWidth" Value="40" />
-        <Setter Property="Height" Value="36" />
+        <Setter Property="Height" Value="40" />
         <Setter Property="CornerRadius" Value="7" />
         <Setter Property="Padding" Value="8,0" />
         <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />

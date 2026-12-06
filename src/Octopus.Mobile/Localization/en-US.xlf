@@ -783,8 +783,8 @@
     <unit id="ProjectHubManageTunnels"><segment><source>SSH Tunnels</source></segment></unit>
     <unit id="UsageTitle"><segment><source>Usage &amp; Quota</source></segment></unit>
     <unit id="UsageRefresh"><segment><source>Refresh</source></segment></unit>
-    <unit id="UsageEmpty"><segment><source>No usage snapshots reported on this host yet.</source></segment></unit>
-    <unit id="UsageNoHost"><segment><source>Connect an online Desktop host to view usage and quotas.</source></segment></unit>
+    <unit id="UsageEmpty"><segment><source>No usage snapshots reported on this computer yet.</source></segment></unit>
+    <unit id="UsageNoHost"><segment><source>Connect an online computer to view usage and quotas.</source></segment></unit>
     <unit id="UsageAccountsHeader"><segment><source>Configured Accounts</source></segment></unit>
     <unit id="UsageActiveBadge"><segment><source>Active</source></segment></unit>
     <unit id="UsageStaleBadge"><segment><source>Stale</source></segment></unit>
@@ -795,7 +795,7 @@
     <unit id="UsageWindowReset"><segment><source>Reset ready</source></segment></unit>
     <unit id="TunnelsTitle"><segment><source>SSH Tunnels</source></segment></unit>
     <unit id="TunnelsNew"><segment><source>New Tunnel</source></segment></unit>
-    <unit id="TunnelsEmpty"><segment><source>No SSH port forwards configured on this host yet.</source></segment></unit>
+    <unit id="TunnelsEmpty"><segment><source>No SSH port forwards configured on this computer yet.</source></segment></unit>
     <unit id="TunnelsSshHostsHeader"><segment><source>SSH Hosts (~/.ssh/config)</source></segment></unit>
     <unit id="TunnelsListHeader"><segment><source>Port Forwarding Tunnels</source></segment></unit>
     <unit id="TunnelsTestHost"><segment><source>Test</source></segment></unit>
@@ -824,7 +824,7 @@
     <unit id="TunnelsStateStopped"><segment><source>Stopped</source></segment></unit>
     <unit id="DesktopSettingsTitle"><segment><source>Desktop Config</source></segment></unit>
     <unit id="DesktopSettingsSearchPlaceholder"><segment><source>Filter Desktop settings…</source></segment></unit>
-    <unit id="DesktopSettingsNoHost"><segment><source>Connect an online Desktop host to manage its remote settings.</source></segment></unit>
+    <unit id="DesktopSettingsNoHost"><segment><source>Connect an online computer to manage its remote settings.</source></segment></unit>
     <unit id="DesktopSettingsSavedToast"><segment><source>Synced to Desktop</source></segment></unit>
     <unit id="DesktopSettingsSectionAgents"><segment><source>Agents &amp; Collaboration</source></segment></unit>
     <unit id="DesktopSettingsDefaultSurface"><segment><source>Default agent surface</source></segment></unit>
@@ -836,7 +836,7 @@
     <unit id="DesktopSettingsCollabRemote"><segment><source>Allow cross-host delegation</source></segment></unit>
     <unit id="DesktopSettingsInstalledAgents"><segment><source>Installed Agents</source></segment></unit>
     <unit id="DesktopSettingsSectionProviders"><segment><source>Model Providers</source></segment></unit>
-    <unit id="DesktopSettingsProvidersEmpty"><segment><source>No custom model providers configured on this Desktop host.</source></segment></unit>
+    <unit id="DesktopSettingsProvidersEmpty"><segment><source>No custom model providers configured on this computer.</source></segment></unit>
     <unit id="DesktopSettingsSectionGeneral"><segment><source>Desktop General &amp; Terminal</source></segment></unit>
     <unit id="DesktopSettingsLaunchAtLogin"><segment><source>Launch Desktop at login</source></segment></unit>
     <unit id="DesktopSettingsCloseToTray"><segment><source>Minimize to system tray on close</source></segment></unit>
@@ -851,11 +851,11 @@
     <unit id="DesktopSettingsCleanupRunNow"><segment><source>Run auto-cleanup now</source></segment></unit>
     <unit id="DesktopSettingsCleanupCandidates"><segment><source>{0} candidates recommended</source></segment></unit>
     <unit id="DesktopSettingsSectionPlugins"><segment><source>Installed Plugins</source></segment></unit>
-    <unit id="DesktopSettingsPluginsEmpty"><segment><source>No plugins found on this Desktop host.</source></segment></unit>
+    <unit id="DesktopSettingsPluginsEmpty"><segment><source>No plugins found on this computer.</source></segment></unit>
     <unit id="DesktopSettingsNotInstalled"><segment><source>Not installed</source></segment></unit>
     <unit id="DesktopSettingsSecretReady"><segment><source>API key set</source></segment></unit>
     <unit id="DesktopSettingsSecretMissing"><segment><source>No key</source></segment></unit>
-    <unit id="HostPickerLabel"><segment><source>Desktop Host</source></segment></unit>
+    <unit id="HostPickerLabel"><segment><source>Computer</source></segment></unit>
     <unit id="CloudBadge"><segment><source>Cloud</source></segment></unit>
     <unit id="CloudSectionTitle"><segment><source>Octopus Cloud</source></segment></unit>
     <unit id="CloudFreeTitle"><segment><source>Free Cloud Computer</source></segment></unit>
@@ -925,7 +925,7 @@
     <unit id="DesktopSettingsCleanupConfirmBody"><segment><source>Delete {0} eligible merged, unchanged, or inactive worktrees on the remote host?</source></segment></unit>
     <unit id="DesktopSettingsLoading"><segment><source>Loading desktop settings…</source></segment></unit>
     <unit id="DesktopSettingsModelCount"><segment><source>{0} models</source></segment></unit>
-    <unit id="TunnelsNoHost"><segment><source>Connect an online Desktop host to manage SSH tunnels.</source></segment></unit>
+    <unit id="TunnelsNoHost"><segment><source>Connect an online computer to manage SSH tunnels.</source></segment></unit>
     <unit id="TunnelsLoading"><segment><source>Loading tunnels…</source></segment></unit>
     <unit id="TunnelsDeleteConfirmTitle"><segment><source>Delete SSH tunnel?</source></segment></unit>
     <unit id="TunnelsDeleteConfirmBody"><segment><source>Stop and delete tunnel “{0}”?</source></segment></unit>
@@ -1098,5 +1098,9 @@
     <unit id="CloudPortPreviewOpen"><segment><source>Open in browser</source></segment></unit>
     <unit id="CloudPortPreviewInvalid"><segment><source>Enter a valid port number (1–65535).</source></segment></unit>
     <unit id="CloudPortPreviewReady"><segment><source>Preview ready for port {0}</source></segment></unit>
+    <unit id="SettingsLanguage"><segment><source>Language</source></segment></unit>
+    <unit id="SettingsLanguageSystem"><segment><source>System</source></segment></unit>
+    <unit id="UsageUpdatedAt"><segment><source>Updated {0}</source></segment></unit>
+    <unit id="UpdateInstallPermissionNeeded"><segment><source>Allow installing apps in Settings, then tap Install again.</source></segment></unit>
   </file>
 </xliff>

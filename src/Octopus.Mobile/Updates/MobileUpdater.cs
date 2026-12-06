@@ -145,6 +145,11 @@ public sealed partial class MobileUpdater : ObservableObject
     [NotifyPropertyChangedFor(nameof(StatusText), nameof(BannerSubtitle))]
     public partial string? Error { get; private set; }
 
+    /// <summary>True when <see cref="IMobileUpdatePlatform.Install"/> opened system settings to grant install permission instead of launching the installer.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(StatusText), nameof(BannerSubtitle))]
+    public partial bool NeedsInstallPermission { get; private set; }
+
     /// <summary>True while the in-app Markdown release-notes sheet is open.</summary>
     [ObservableProperty]
     public partial bool IsNotesOpen { get; set; }
@@ -263,6 +268,7 @@ public sealed partial class MobileUpdater : ObservableObject
             ? MobileLangResources.Get(MobileLangResourceKind.UpdateBannerHintAvailable)
             : OfferedMetaText,
         MobileUpdateState.Downloading => ProgressDetailText,
+        MobileUpdateState.Ready when NeedsInstallPermission => MobileLangResources.Get(MobileLangResourceKind.UpdateInstallPermissionNeeded),
         MobileUpdateState.Ready => MobileLangResources.Get(MobileLangResourceKind.UpdateReadyHint),
         MobileUpdateState.Failed => Error ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
         _ => "",
@@ -277,6 +283,7 @@ public sealed partial class MobileUpdater : ObservableObject
         MobileUpdateState.UpToDate => MobileLangResources.Format(MobileLangResourceKind.UpdateUpToDate, InstalledVersionText),
         MobileUpdateState.Available => MobileLangResources.Format(MobileLangResourceKind.UpdateAvailable, OfferedVersion ?? ""),
         MobileUpdateState.Downloading => MobileLangResources.Format(MobileLangResourceKind.UpdateDownloading, (int)Math.Round(Progress * 100)),
+        MobileUpdateState.Ready when NeedsInstallPermission => MobileLangResources.Get(MobileLangResourceKind.UpdateInstallPermissionNeeded),
         MobileUpdateState.Ready => MobileLangResources.Format(MobileLangResourceKind.UpdateReady, OfferedVersion ?? ""),
         MobileUpdateState.Failed => Error ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
         _ => MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, InstalledVersionText),
@@ -383,6 +390,7 @@ public sealed partial class MobileUpdater : ObservableObject
         var before = State;
         State = MobileUpdateState.Checking;
         Error = null;
+        NeedsInstallPermission = false;
         try
         {
             // A preview install follows previews; a release install only releases.
@@ -421,6 +429,7 @@ public sealed partial class MobileUpdater : ObservableObject
         TotalBytes = asset.Size;
         BytesPerSecond = 0;
         Error = null;
+        NeedsInstallPermission = false;
         try
         {
             var progress = new UiProgress<DownloadProgress>(p =>
@@ -467,15 +476,18 @@ public sealed partial class MobileUpdater : ObservableObject
         if (_package is null || !File.Exists(_package))
         {
             // The cache was cleared meanwhile: fetch it again.
+            NeedsInstallPermission = false;
             State = MobileUpdateState.Available;
             return;
         }
         try
         {
-            _platform!.Install(_package);
+            var launched = _platform!.Install(_package);
+            NeedsInstallPermission = !launched;
         }
         catch (Exception e)
         {
+            NeedsInstallPermission = false;
             Error = MobileLangResources.Format(MobileLangResourceKind.UpdateFailedInstall, e.Message);
             State = MobileUpdateState.Failed;
         }

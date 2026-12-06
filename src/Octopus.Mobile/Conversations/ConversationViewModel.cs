@@ -75,6 +75,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private Task? _mentionFetch;
     private int _mentionCaret;
     private int _lastPromptLength;
+    private readonly Dictionary<string, ConversationAttachmentItem> _recentQueuedAttachments = new(StringComparer.Ordinal);
     private static readonly TimeSpan MentionTargetsLifetime = TimeSpan.FromSeconds(20);
 
     public ConversationViewModel(RemoteSession session, IRemoteWorkspace workspace, INavigator navigator, Action<Uri>? openBrowser = null)
@@ -168,6 +169,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(ShowComposerStop))]
     [NotifyPropertyChangedFor(nameof(ShowComposerSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
+    [NotifyPropertyChangedFor(nameof(ShowActiveTurnDraftActions))]
     [NotifyPropertyChangedFor(nameof(IsPromptMultiline))]
     public partial string PromptText { get; set; } = "";
 
@@ -262,8 +264,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>What the suggestion strip above the keyboard offers for the <c>@</c> query being typed.</summary>
     public ObservableCollection<ConversationMentionTarget> MentionSuggestions => _mentionSuggestions;
 
+    /// <summary>What the suggestion strip above the keyboard offers for the leading <c>/</c> query being typed.</summary>
+    public ObservableCollection<ConversationSlashCommand> CommandSuggestions { get; } = [];
+
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
+
+    /// <summary>The slash command strip shows: a leading <c>/</c> query is being typed and something matches it.</summary>
+    [ObservableProperty] public partial bool IsCommandStripOpen { get; private set; }
 
     /// <summary>The host takes @mentions: the <c>@</c> button shows.</summary>
     public bool SupportsMentions => _conversation?.SupportsMentions == true;
@@ -354,12 +362,14 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool IsPlusButtonEnabled => (CanAttach && !IsUploading) || Voice.IsSupported;
     public bool CanStop => IsLoaded && (IsWorking || IsWaiting);
     public bool CanSend => IsLoaded && !IsSending && !IsUploading && HasComposerInput;
-    /// <summary>Merged right-side primary action: shows Stop only when active and the composer has no draft text or attachments.</summary>
-    public bool ShowComposerStop => CanStop && !HasComposerInput;
+    /// <summary>Merged right-side primary action: shows Stop when active and either in voice mode or with no draft input.</summary>
+    public bool ShowComposerStop => CanStop && (Voice.IsVoiceMode || !HasComposerInput);
     /// <summary>Merged right-side primary action: shows Send whenever Stop is not shown.</summary>
     public bool ShowComposerSend => !ShowComposerStop;
     /// <summary>Shown alongside Send while a turn is active and the composer has input, to interrupt and send immediately.</summary>
     public bool CanSendNow => CanStop && CanSend;
+    /// <summary>Shown above the text composer while a turn is active and a draft exists, so Stop and Send Now remain reachable.</summary>
+    public bool ShowActiveTurnDraftActions => CanStop && HasComposerInput && !Voice.IsVoiceMode;
     public bool CanOpenFiles => _workspace.SupportsFiles(Session.Project.Host);
     public string WorkingDirectory => RemoteFolders.WorkspacePathOf(Session) ?? Session.Project.Path;
     public MobileMarkdownImageContext MarkdownImageContext => _markdownImageContext ??= new MobileMarkdownImageContext(_workspace, Session.Project, WorkingDirectory);
@@ -402,6 +412,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Raised when the view should force-pin and scroll to the very bottom (initial attach or sending a prompt).</summary>
     public event Action? ScrollToBottomRequested;
 
+    /// <summary>Raised right before earlier entries are prepended to <see cref="DisplayedEntries"/> so the view can preserve scroll anchor.</summary>
+    public event Action? LoadingEarlierVisible;
+
     /// <summary>Supplies the page-scoped photo and file pickers (using the page's <c>TopLevel</c>).</summary>
     internal void SetPickers(Func<Task<PickedImage?>> pickImage, Func<Task<PickedImage?>> pickFile)
     {
@@ -442,6 +455,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void LoadEarlierVisible()
     {
         if (!HasHiddenEarlier) return;
+        LoadingEarlierVisible?.Invoke();
         _visibleTailLimit += LoadMoreBatchSize;
         SyncDisplayedEntries();
     }
@@ -488,6 +502,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         IsSending = true;
         IsExpandedComposerOpen = false;
         IsPromptWrappedMultiline = false;
+        CloseCommandStrip();
         PromptText = "";
         PendingAttachments.Clear();
         Quotes.Clear();
@@ -495,6 +510,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         {
             if (immediate || mentions.Count > 0) await _conversation.SendAsync(prompt, attachments, mentions, immediate, _lifetime.Token);
             else await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
+            if (!immediate && CanStop && staged.Count > 0)
+            {
+                foreach (var item in staged)
+                {
+                    _recentQueuedAttachments[item.RemotePath] = item;
+                    var fileName = Path.GetFileName(item.RemotePath);
+                    if (!string.IsNullOrEmpty(fileName)) _recentQueuedAttachments[fileName] = item;
+                    if (!string.IsNullOrEmpty(item.Name)) _recentQueuedAttachments[item.Name] = item;
+                }
+            }
             // Kept until the prompt is out, so a failed send gives the text back with its tokens.
             if (PromptText.Length == 0) ClearMentions();
             ScrollToBottomRequested?.Invoke();
@@ -502,23 +527,37 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         catch (IOException e)
         {
             // Keep what the person typed and staged when sending failed so they do not lose it.
-            if (string.IsNullOrEmpty(PromptText)) PromptText = text;
-            if (PendingAttachments.Count == 0 && staged.Count > 0)
-            {
-                foreach (var item in staged) PendingAttachments.Add(item);
-            }
-            if (Quotes.Count == 0)
-            {
-                foreach (var item in quoted) Quotes.Add(item);
-            }
+            RestoreComposerDraft(text, staged, quoted);
             Actions.ShowNotice(e.Message);
         }
         catch (OperationCanceledException)
         {
+            if (!_disposed)
+            {
+                RestoreComposerDraft(text, staged, quoted);
+            }
         }
         finally
         {
             IsSending = false;
+        }
+    }
+
+    private void RestoreComposerDraft(string text, List<ConversationAttachmentItem> staged, List<ConversationQuoteItem> quoted)
+    {
+        if (string.IsNullOrEmpty(PromptText) && !string.IsNullOrEmpty(text)) PromptText = text;
+        RestoreAttachmentsAndQuotes(staged, quoted);
+    }
+
+    private void RestoreAttachmentsAndQuotes(List<ConversationAttachmentItem> staged, List<ConversationQuoteItem> quoted)
+    {
+        if (PendingAttachments.Count == 0 && staged.Count > 0)
+        {
+            foreach (var item in staged) PendingAttachments.Add(item);
+        }
+        if (Quotes.Count == 0 && quoted.Count > 0)
+        {
+            foreach (var item in quoted) Quotes.Add(item);
         }
     }
 
@@ -671,6 +710,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowComposerStop));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
+        OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
     }
 
     private void OnPendingAttachmentsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -681,6 +721,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowComposerStop));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
+        OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
     }
 
     /// <summary>
@@ -716,28 +757,50 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         static bool IsWordChar(char c) => char.IsAsciiLetterOrDigit(c);
     }
 
-    /// <summary>Dictated text released on "send": goes out as it is, the draft in the field stays.</summary>
-    private async Task SendDictationAsync(string text)
+    /// <summary>Dictated text released on "send": goes out together with any staged attachments and quotes.</summary>
+    internal async Task SendDictationAsync(string text)
     {
-        if (_conversation is null || IsSending)
+        if (_conversation is null || IsSending || IsUploading)
         {
             InsertDictation(text);
             return;
         }
+        var staged = PendingAttachments.ToList();
+        var quoted = Quotes.ToList();
+        var prompt = QuoteText.Compose(quoted.Select(static q => q.Text), text);
+        var attachments = staged.Count > 0 ? staged.Select(a => a.RemotePath).ToList() : null;
         IsSending = true;
+        PendingAttachments.Clear();
+        Quotes.Clear();
         try
         {
-            await _conversation.SendAsync(text, cancellationToken: _lifetime.Token);
+            await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
+            if (staged.Count > 0)
+            {
+                var removedAny = false;
+                foreach (var item in staged)
+                {
+                    if (!item.IsImage) continue;
+                    removedAny |= _draftMentions.RemoveAll(t => t.Kind == MentionText.ImageKind && t.TargetId == item.Name) > 0;
+                }
+                if (removedAny) PublishMentions();
+            }
             ScrollToBottomRequested?.Invoke();
         }
         catch (IOException e)
         {
-            // Not lost: it waits in the field.
+            // Not lost: it waits in the field along with any staged attachments and quotes.
             InsertDictation(text);
+            RestoreAttachmentsAndQuotes(staged, quoted);
             Actions.ShowNotice(e.Message);
         }
         catch (OperationCanceledException)
         {
+            if (!_disposed)
+            {
+                InsertDictation(text);
+                RestoreAttachmentsAndQuotes(staged, quoted);
+            }
         }
         finally
         {
@@ -753,13 +816,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         _lastPromptLength = value.Length;
         _mentionCaret = Math.Clamp(PromptCaretIndex + delta, 0, value.Length);
         _mentionSpans = MentionText.Scan(value, _draftMentions);
-        UpdateMentionStrip();
+        UpdateInlineStrips();
     }
 
     partial void OnPromptCaretIndexChanged(int value)
     {
         _mentionCaret = Math.Clamp(value, 0, PromptText.Length);
-        UpdateMentionStrip();
+        UpdateInlineStrips();
     }
 
     /// <summary>The <c>@</c> button: types an <c>@</c> at the caret (typing one on a phone keyboard takes a layer switch).</summary>
@@ -773,6 +836,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         PromptText = string.Concat(text.AsSpan(0, caret), lead + "@", text.AsSpan(caret));
         PromptCaretIndex = caret + lead.Length + 1;
         UpdateMentionStrip();
+    }
+
+    /// <summary>Writes the chosen slash command as the whole leading command token, ready for its arguments.</summary>
+    [RelayCommand]
+    private void InsertSlashCommand(ConversationSlashCommand? command)
+    {
+        if (command is null) return;
+        CloseCommandStrip();
+        PromptText = $"/{command.Name} ";
+        PromptCaretIndex = PromptText.Length;
     }
 
     /// <summary>Writes the chosen target's token in place of the <c>@</c> query.</summary>
@@ -793,6 +866,37 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         CloseMentionStrip();
         PromptText = inserted.Text;
         PromptCaretIndex = inserted.Caret;
+    }
+
+    private void UpdateInlineStrips()
+    {
+        if (Voice.IsVoiceMode)
+        {
+            CloseCommandStrip();
+            CloseMentionStrip();
+            return;
+        }
+        if (SlashCommandPicker.TryParseLeadingSlashQuery(PromptText, Composer.HasCommands, out var slashQuery))
+        {
+            CloseMentionStrip();
+            FilterCommandSuggestions(slashQuery);
+            return;
+        }
+        CloseCommandStrip();
+        UpdateMentionStrip();
+    }
+
+    private void FilterCommandSuggestions(string query)
+    {
+        CommandSuggestions.Clear();
+        foreach (var command in SlashCommandPicker.Filter(Composer.Commands, query)) CommandSuggestions.Add(command);
+        IsCommandStripOpen = CommandSuggestions.Count > 0;
+    }
+
+    private void CloseCommandStrip()
+    {
+        IsCommandStripOpen = false;
+        if (CommandSuggestions.Count > 0) CommandSuggestions.Clear();
     }
 
     private void UpdateMentionStrip()
@@ -916,6 +1020,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         choice?.IsSelected = !choice.IsSelected;
     }
 
+    /// <summary>True when at least one choice is selected or non-empty free text is entered on <paramref name="card"/>.</summary>
+    internal static bool HasQuestionAnswer(ConversationQuestionEntry? card)
+    {
+        if (card is null) return false;
+        foreach (var field in card.Fields)
+        {
+            if (field.Choices.Any(static choice => choice.IsSelected)) return true;
+            if (field.AllowFreeText && !string.IsNullOrWhiteSpace(field.FreeText)) return true;
+        }
+        return false;
+    }
+
     [RelayCommand]
     private async Task SubmitQuestionAsync(ConversationQuestionEntry? card)
     {
@@ -928,6 +1044,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             if (picked.Count > 0) answers[field.Id] = picked;
             if (field.AllowFreeText && !string.IsNullOrWhiteSpace(field.FreeText)) freeText[field.Id] = field.FreeText.Trim();
         }
+        if (answers.Count == 0 && freeText.Count == 0) return;
         card.IsAnswering = true;
         try
         {
@@ -1041,6 +1158,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         if (_conversation is null || item is null) return;
         var text = item.Text;
+        var attachments = item.Attachments.ToList();
         try
         {
             await _conversation.ManageQueueAsync(AcpQueueActions.Remove, item.Id, _lifetime.Token);
@@ -1048,6 +1166,22 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             {
                 PromptText = string.IsNullOrWhiteSpace(PromptText) ? text : $"{PromptText.TrimEnd()}\n{text}";
                 PromptCaretIndex = PromptText.Length;
+            }
+            foreach (var attachmentPath in attachments)
+            {
+                if (string.IsNullOrWhiteSpace(attachmentPath)) continue;
+                var restored = _recentQueuedAttachments.GetValueOrDefault(attachmentPath);
+                var remotePath = restored?.RemotePath ?? attachmentPath;
+                if (PendingAttachments.Any(a => string.Equals(a.RemotePath, remotePath, StringComparison.Ordinal))) continue;
+                if (restored is not null)
+                {
+                    PendingAttachments.Add(restored);
+                    continue;
+                }
+                var name = Path.GetFileName(attachmentPath);
+                if (string.IsNullOrWhiteSpace(name)) name = attachmentPath;
+                var isImage = MobileFileLinks.IsImageExtension(name) || ClipboardImages.ImageExtension(name) is not null;
+                PendingAttachments.Add(new ConversationAttachmentItem(name, remotePath, isImage));
             }
             IsQueueExpanded = false;
         }
@@ -1231,6 +1365,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         conversation.Tasks.CollectionChanged += OnTasksChanged;
         conversation.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
         conversation.Composer.PropertyChanged += OnComposerChanged;
+        UpdateInlineStrips();
         WatchTasks();
         OnPropertyChanged(nameof(Conversation));
         NotifyState();
@@ -1363,15 +1498,26 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(TaskTrayHeadline));
     }
 
-    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e) => SyncComposerSheetState();
+    private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncComposerSheetState();
+        if (e.PropertyName is null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands)) UpdateInlineStrips();
+    }
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(VoiceComposerViewModel.IsVoiceMode))
         {
-            if (Voice.IsVoiceMode) IsExpandedComposerOpen = false;
+            if (Voice.IsVoiceMode)
+            {
+                IsExpandedComposerOpen = false;
+                CloseCommandStrip();
+            }
             OnPropertyChanged(nameof(ShowInlineModelTrigger));
             OnPropertyChanged(nameof(IsPromptMultiline));
+            OnPropertyChanged(nameof(ShowComposerStop));
+            OnPropertyChanged(nameof(ShowComposerSend));
+            OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
         }
         else if (e.PropertyName == nameof(VoiceComposerViewModel.IsSupported))
         {
@@ -1534,6 +1680,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowComposerStop));
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
+        OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
         WorkspaceMenu.UpdateLiveStatus(IsWorking, IsWaiting, IsError, ShowSpinner, HasStatusPill ? StatusText : null);
         EnsureStatusPhraseTimer();
     }

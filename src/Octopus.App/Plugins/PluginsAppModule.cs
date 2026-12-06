@@ -99,7 +99,16 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, SystemMetricsModule>();
         services.AddSingleton<IPluginApiModule, GitModule>();
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
-        services.AddSingleton<IPluginApiModule, ProcessModule>();
+        services.AddSingleton(p => new ProcessModule(
+            p.GetRequiredService<IExecutableLocator>(),
+            p.GetRequiredService<ILoginEnvironment>(),
+            p.GetService<IPluginSystemService>(),
+            p.GetService<ManagedBinaryManager>())
+        {
+            WorkingDirectoryCheck = (_, cwd) =>
+                PluginWorkingDirectoryPolicy.IsWithinLocalProject(p.GetRequiredService<IPluginProjectContext>().Current, cwd),
+        });
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ProcessModule>());
         services.AddSingleton<IPluginApiModule, NetModule>();
         services.AddSingleton<ChannelsModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<ChannelsModule>());

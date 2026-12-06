@@ -21,9 +21,33 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
         </Style>
+        <Style Selector="TextBlock.voiceCheckResult">
+            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeSM}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="TextBlock.voiceCheckResult.error">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
     </arcm:Page.Styles>
 
     <StackPanel Spacing="18" Margin="0,12,0,36">
+            <Border Name="VoiceSaveErrorBanner"
+                    Classes="alertCard danger"
+                    Margin="16,0"
+                    IsVisible="{Binding HasSaveError}">
+                <StackPanel Spacing="8">
+                    <TextBlock Name="VoiceSaveErrorText"
+                               Text="{Binding SaveErrorText}"
+                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                               TextWrapping="Wrap" />
+                    <arcm:Button Name="VoiceRetrySaveButton"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Left"
+                                 Content="{l:MobileLangResource UpdateActionRetry}"
+                                 Command="{Binding RetrySaveCommand}" />
+                </StackPanel>
+            </Border>
             <!-- Which engine: the phone's own by default; a cloud one with the person's own key. -->
             <StackPanel Spacing="6">
                 <arcm:ListGroup Name="VoiceEngineGroup" Header="{l:MobileLangResource VoiceSectionEngine}">
@@ -84,7 +108,15 @@
             <!-- Through the Octopus account: no key here, the server's daily allowance -->
             <StackPanel Name="VoiceOctopusPanel" Spacing="8" Margin="16,0" IsVisible="{Binding IsOctopus}">
                 <TextBlock Classes="sectionHeader" Text="{l:MobileLangResource VoiceSectionOctopus}" />
-                <TextBlock Name="VoiceOctopusStatus" Text="{Binding OctopusStatusText}" TextWrapping="Wrap" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <TextBlock Name="VoiceOctopusStatus" Grid.Column="0" Text="{Binding OctopusStatusText}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <arcm:Button Name="VoiceOctopusRefreshButton"
+                                 Grid.Column="1"
+                                 Variant="Tinted"
+                                 Content="{l:MobileLangResource Refresh}"
+                                 Command="{Binding RefreshOctopusCommand}"
+                                 IsEnabled="{Binding !IsCheckingStatus}" />
+                </Grid>
                 <TextBlock Classes="hint" Text="{l:MobileLangResource VoiceOctopusHint}" />
             </StackPanel>
 
@@ -176,6 +208,26 @@
                                 PlaceholderText="gpt-transcribe"
                                 AutomationProperties.Name="{l:MobileLangResource VoiceModel}" />
                 <TextBlock Classes="hint" Text="{l:MobileLangResource VoiceOpenAiHint}" />
+            </StackPanel>
+
+            <!-- Configuration & connectivity self-check for the selected engine -->
+            <StackPanel Name="VoiceSelfCheckPanel" Spacing="8" Margin="16,0">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <arcm:Button Name="VoiceCheckConfigButton"
+                                 Variant="Tinted"
+                                 Content="{l:MobileLangResource Refresh}"
+                                 Command="{Binding CheckConfigurationCommand}"
+                                 IsEnabled="{Binding !IsCheckingStatus}" />
+                    <arc:ArcSpinner Width="16"
+                                    Height="16"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding IsCheckingStatus}" />
+                </StackPanel>
+                <TextBlock Name="VoiceCheckResultText"
+                           Classes="voiceCheckResult"
+                           Classes.error="{Binding IsCheckResultError}"
+                           Text="{Binding CheckResultText}"
+                           IsVisible="{Binding HasCheckResult}" />
             </StackPanel>
 
             <!-- How it recognizes and behaves -->

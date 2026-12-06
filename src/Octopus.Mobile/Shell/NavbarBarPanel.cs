@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 
 namespace Octopus.Mobile.Shell;
 
@@ -14,6 +15,17 @@ public sealed class NavbarBarPanel : Panel
 {
     private const double TitleGutter = 8.0;
 
+    private static double EffectiveSideWidth(Control side)
+    {
+        if (!side.IsVisible) return 0;
+        if (side is ContentPresenter presenter)
+        {
+            if (presenter.Content is null) return 0;
+            if (presenter.Content is Visual { IsVisible: false }) return 0;
+        }
+        return side.DesiredSize.Width;
+    }
+
     protected override Size MeasureOverride(Size availableSize)
     {
         if (Children.Count != 3) return base.MeasureOverride(availableSize);
@@ -22,8 +34,8 @@ public sealed class NavbarBarPanel : Panel
         var side = new Size(double.PositiveInfinity, availableSize.Height);
         leading.Measure(side);
         trailing.Measure(side);
-        var leadingWidth = leading.DesiredSize.Width;
-        var trailingWidth = trailing.DesiredSize.Width;
+        var leadingWidth = EffectiveSideWidth(leading);
+        var trailingWidth = EffectiveSideWidth(trailing);
 
         var gutter = (leadingWidth > 0 ? TitleGutter : 0) + (trailingWidth > 0 ? TitleGutter : 0);
         var gap = double.IsInfinity(availableSize.Width)
@@ -31,7 +43,9 @@ public sealed class NavbarBarPanel : Panel
             : Math.Max(0, availableSize.Width - leadingWidth - trailingWidth - gutter);
         title.Measure(new Size(gap, availableSize.Height));
 
-        var height = Math.Max(title.DesiredSize.Height, Math.Max(leading.DesiredSize.Height, trailing.DesiredSize.Height));
+        var height = Math.Max(
+            title.DesiredSize.Height,
+            Math.Max(leadingWidth > 0 ? leading.DesiredSize.Height : 0, trailingWidth > 0 ? trailing.DesiredSize.Height : 0));
         var width = double.IsInfinity(availableSize.Width)
             ? leadingWidth + title.DesiredSize.Width + trailingWidth + gutter
             : availableSize.Width;
@@ -43,8 +57,8 @@ public sealed class NavbarBarPanel : Panel
         if (Children.Count != 3) return base.ArrangeOverride(finalSize);
         var (leading, title, trailing) = (Children[0], Children[1], Children[2]);
 
-        var leadingWidth = Math.Min(leading.DesiredSize.Width, finalSize.Width);
-        var trailingWidth = Math.Min(trailing.DesiredSize.Width, Math.Max(0, finalSize.Width - leadingWidth));
+        var leadingWidth = Math.Min(EffectiveSideWidth(leading), finalSize.Width);
+        var trailingWidth = Math.Min(EffectiveSideWidth(trailing), Math.Max(0, finalSize.Width - leadingWidth));
 
         // Avalonia Panel automatically applies a horizontal mirror transform under FlowDirection.RightToLeft,
         // so arranging in logical start-to-end coordinates handles both LTR and RTL without double-mirroring.

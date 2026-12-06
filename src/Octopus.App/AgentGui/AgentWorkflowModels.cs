@@ -72,21 +72,34 @@ public sealed partial class WorkflowTaskViewModel : ObservableObject
 
     public WorkflowTaskViewModel(string id, string title, Action<string>? focusSubagent = null)
     {
-        Id = id;
+        Id = NormalizeId(id);
         Title = title;
         _focusSubagent = focusSubagent;
     }
 
-    public string Id { get; }
-    public string DisplayId => Id.StartsWith('#') ? Id : $"#{Id}";
+    public string Id { get; private set; }
+    /// <summary>True when <see cref="Id"/> was allocated locally as a sequential fallback awaiting an explicit/server-assigned task ID.</summary>
+    public bool IsProvisionalId { get; internal set; }
 
-    [ObservableProperty] public partial string Title { get; set; } = "";
-    [ObservableProperty] public partial string? ActiveForm { get; set; }
+    public string DisplayId => FormatDisplayId(Id);
+    public bool HasDisplayId => !string.IsNullOrEmpty(DisplayId);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayTitle), nameof(HasDisplayTitle), nameof(HasActiveForm))]
+    public partial string Title { get; set; } = "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayTitle), nameof(HasDisplayTitle), nameof(HasActiveForm))]
+    public partial string? ActiveForm { get; set; }
+
     [ObservableProperty] public partial string Status { get; set; } = "pending";
     [ObservableProperty] public partial string? Owner { get; set; }
     [ObservableProperty] public partial string? LinkedSubagentId { get; set; }
     [ObservableProperty] public partial string BlockedByText { get; set; } = "";
     public IReadOnlyList<string> BlockedBy { get; private set; } = [];
+
+    public string DisplayTitle => !string.IsNullOrWhiteSpace(Title) ? Title : ActiveForm ?? "";
+    public bool HasDisplayTitle => !string.IsNullOrWhiteSpace(DisplayTitle);
 
     public bool IsCompleted => Status == "completed";
     public bool IsInProgress => Status == "in_progress";
@@ -97,6 +110,7 @@ public sealed partial class WorkflowTaskViewModel : ObservableObject
     public bool HasBlockedBy => !string.IsNullOrWhiteSpace(BlockedByText);
     public bool HasActiveForm => IsInProgress
         && !string.IsNullOrWhiteSpace(ActiveForm)
+        && !string.IsNullOrWhiteSpace(Title)
         && !string.Equals(ActiveForm.Trim(), Title.Trim(), StringComparison.Ordinal);
 
     public LucideIconKind Icon => Status switch
@@ -106,6 +120,48 @@ public sealed partial class WorkflowTaskViewModel : ObservableObject
         "failed" => LucideIconKind.CircleAlert,
         _ => LucideIconKind.Circle,
     };
+
+    public void ReassignId(string newId, bool isProvisional = false)
+    {
+        var normalized = NormalizeId(newId);
+        if (string.IsNullOrWhiteSpace(normalized)) return;
+        IsProvisionalId = isProvisional;
+        if (string.Equals(Id, normalized, StringComparison.Ordinal)) return;
+        Id = normalized;
+        OnPropertyChanged(nameof(Id));
+        OnPropertyChanged(nameof(DisplayId));
+        OnPropertyChanged(nameof(HasDisplayId));
+    }
+
+    internal static string NormalizeId(string? id)
+    {
+        var trimmed = id?.Trim() ?? "";
+        return trimmed.Length > 1 && trimmed[0] == '#' ? trimmed[1..].Trim() : trimmed;
+    }
+
+    internal static bool IsOpaqueGeneratedId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return true;
+        var s = id.Trim().TrimStart('#');
+        if (s.Length == 0) return true;
+        if (s.StartsWith("chatcmpl-tool-", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("toolu_", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("call_", StringComparison.OrdinalIgnoreCase)
+            || s.StartsWith("fc_", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (Guid.TryParse(s, out _)) return true;
+        // Long opaque token/hash (16+ chars with no whitespace) is a generated call/UUID id, not a human task index.
+        return s.Length >= 16 && !s.Any(char.IsWhiteSpace);
+    }
+
+    internal static string FormatDisplayId(string? id)
+    {
+        if (IsOpaqueGeneratedId(id)) return "";
+        var trimmed = id!.Trim();
+        return trimmed.StartsWith('#') ? trimmed : $"#{trimmed}";
+    }
 
     [RelayCommand]
     private void FocusOwner()
@@ -130,6 +186,8 @@ public sealed partial class WorkflowTaskViewModel : ObservableObject
             BlockedByText = AppLangResources.Format(AppLangResourceKind.AgentGuiTaskBlockedBy, refs);
         }
 
+        OnPropertyChanged(nameof(DisplayTitle));
+        OnPropertyChanged(nameof(HasDisplayTitle));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(IsInProgress));
         OnPropertyChanged(nameof(IsFailed));

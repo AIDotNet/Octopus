@@ -19,7 +19,8 @@
                 <Border Classes="taskRow"
                         Classes.active="{Binding IsInProgress}"
                         Classes.done="{Binding IsCompleted}"
-                        Classes.failed="{Binding IsFailed}">
+                        Classes.failed="{Binding IsFailed}"
+                        IsVisible="{Binding HasDisplayTitle}">
                     <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" ColumnSpacing="7">
                         <Border Grid.Column="0" Classes="taskRail"
                                 Classes.active="{Binding IsInProgress}"
@@ -43,6 +44,7 @@
                         <TextBlock Grid.Column="2" Classes="taskIndex"
                                    Classes.active="{Binding IsInProgress}"
                                    Classes.done="{Binding IsCompleted}"
+                                   IsVisible="{Binding HasDisplayId}"
                                    Text="{Binding DisplayId}"
                                    VerticalAlignment="Center" />
                         <StackPanel Grid.Column="3" Spacing="1" VerticalAlignment="Center">
@@ -50,7 +52,7 @@
                                        Classes.active="{Binding IsInProgress}"
                                        Classes.done="{Binding IsCompleted}"
                                        Classes.failed="{Binding IsFailed}"
-                                       Text="{Binding Title}"
+                                       Text="{Binding DisplayTitle}"
                                        MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
                             <TextBlock Classes="hint"
                                        IsVisible="{Binding HasActiveForm}"

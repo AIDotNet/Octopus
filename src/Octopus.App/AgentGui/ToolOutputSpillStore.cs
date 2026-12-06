@@ -62,7 +62,7 @@ public sealed class ToolOutputSpillStore : IDisposable
     /// Queues incremental chunk appends to a spill payload on disk. When spilling for the first time,
     /// writes <paramref name="initialPrefix"/> before appending <paramref name="chunks"/>.
     /// </summary>
-    public string? AppendChunks(string key, string? initialPrefix, IReadOnlyList<string> chunks)
+    public string? AppendChunks(string key, string? initialPrefix, IReadOnlyList<string> chunks, bool separateWithNewline = true)
     {
         if (chunks.Count == 0 && string.IsNullOrEmpty(initialPrefix)) return null;
         string[]? copiedChunks = chunks.Count > 0 ? [.. chunks] : null;
@@ -75,7 +75,8 @@ public sealed class ToolOutputSpillStore : IDisposable
             PathOwners[path] = this;
             _enqueuedSeq++;
             EnsureWriterStartedLocked();
-            _ops.Writer.TryWrite(new SpillOp(SpillOpKind.Append, path, initialPrefix, copiedChunks, _enqueuedSeq));
+            _ops.Writer.TryWrite(new SpillOp(SpillOpKind.Append, path, initialPrefix, copiedChunks, _enqueuedSeq,
+                SeparateWithNewline: separateWithNewline));
         }
         return path;
     }
@@ -237,7 +238,7 @@ public sealed class ToolOutputSpillStore : IDisposable
                         {
                             for (var i = 0; i < chunks.Length; i++)
                             {
-                                if (hasPrior) writer.Write('\n');
+                                if (hasPrior && op.SeparateWithNewline) writer.Write('\n');
                                 writer.Write(chunks[i]);
                                 hasPrior = true;
                             }
@@ -334,5 +335,6 @@ public sealed class ToolOutputSpillStore : IDisposable
         string? InitialPrefix,
         string[]? Chunks,
         long Seq,
-        TaskCompletionSource? Fence = null);
+        TaskCompletionSource? Fence = null,
+        bool SeparateWithNewline = true);
 }

@@ -500,6 +500,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
         _ledger.Restore();
         var hasRestoredRemoteTasks = RestoreRemoteTaskExpectations();
+        var restoredHeldJudgeTaskIds = CollectRestoredHeldJudgeReportTasks();
 
         _server.AttachHandler(this);
         _projects.Changed += OnProjectsChanged;
@@ -508,6 +509,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         if (hasRestoredRemoteTasks)
         {
             ScheduleRemoteTaskRecovery(filterHostId: null);
+        }
+        if (restoredHeldJudgeTaskIds.Count > 0)
+        {
+            ScheduleHeldJudgeReportRecovery(restoredHeldJudgeTaskIds);
         }
     }
 
@@ -2013,6 +2018,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private enum JudgeConfirmationState { AwaitingWrite, Queued, Persisting, Failed }
     private static readonly TimeSpan JudgeConfirmationTimeout = TimeSpan.FromSeconds(30);
     private const string JudgeConfirmationTimeoutReason = "The independent-judge evidence did not reach the collaboration ledger within 30 seconds.";
+    private const int MaxHeldJudgeReportReplayAttempts = 3;
+    private static readonly TimeSpan HeldJudgeReportReplayRetryBaseDelay = TimeSpan.FromMilliseconds(150);
+    private const string HeldJudgeReportReplayFailedExitReason = "independent_judge_held_report_replay_failed";
+    private readonly HashSet<string> _activeJudgeReportReplays = new(StringComparer.Ordinal);
 
     private sealed class IndependentJudgeExpectation(
         string parentVendor,
@@ -2048,14 +2057,21 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         /// </summary>
         public long ConfirmationClaim { get; set; }
         public bool ConfirmationPublished { get; set; }
-        /// <summary>The exact ordinary report projection deferred until durable confirmation exists.</summary>
-        public Func<CancellationToken, Task<ReplyRecord>>? HeldSuccessfulReport { get; set; }
         public string? HeldDurableEventId { get; set; }
     }
 
-    private Action? IndependentJudgeLaunchInputsResolvedForTests { get; set; }
-    private Action? DedupAdmissionWaitingForTests { get; set; }
-    private Action? IndependentJudgeCommitStageForTests { get; set; }
+    internal sealed class IndependentJudgeTestHooks
+    {
+        public Action? OnLaunchInputsResolved { get; init; }
+        public Action? OnDedupAdmissionWaiting { get; init; }
+        public Action? OnCommitStage { get; init; }
+        public Action<string, int>? OnHeldReportReplayAttempt { get; init; }
+        public Func<string, bool>? ShouldStartHeldReportReplay { get; init; }
+        public TimeSpan? HeldReportReplayRetryDelay { get; init; }
+    }
+
+    internal IndependentJudgeTestHooks? IndependentJudgeHooksForTests { get; set; }
+    internal CollabLedger LedgerForTests => _ledger;
     private readonly SemaphoreSlim[] _dedupAdmissionStripes = [.. Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1))];
 
     private async Task<IDisposable> AcquireDedupAdmissionAsync(string callerItemId, string targetAgentId, string key, CancellationToken ct)
@@ -2064,7 +2080,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var stripeKey = callerItemId + "\u001f" + targetAgentId + "\u001f" + key;
         var index = (int)(uint)(stripeKey.GetHashCode() & int.MaxValue) % _dedupAdmissionStripes.Length;
         var stripe = _dedupAdmissionStripes[index];
-        DedupAdmissionWaitingForTests?.Invoke();
+        IndependentJudgeHooksForTests?.OnDedupAdmissionWaiting?.Invoke();
         await stripe.WaitAsync(ct).ConfigureAwait(false);
         return new DedupAdmissionRelease(stripe);
     }
@@ -3154,7 +3170,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 effectiveJudgeBackendRef,
                 isolation)
             : null;
-        IndependentJudgeLaunchInputsResolvedForTests?.Invoke();
+        IndependentJudgeHooksForTests?.OnLaunchInputsResolved?.Invoke();
 
         var taskIdNew = _ledger.NextId("task");
         var exactFeatureRetry = dedupKey is not null || sourceSnapshotId is not null || request.ExpectIndependentJudge;
@@ -4069,9 +4085,19 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    private bool HasDurableIndependentJudgeEvidenceLocked(string taskId, string itemId) =>
-        _ledger.Inbox.Any(e => e.Kind == "independent_judge_confirmed" && e.TaskId == taskId
+    private bool HasDurableIndependentJudgeEvidenceLocked(string taskId, string itemId)
+    {
+        if (_ledger.Tasks.TryGetValue(taskId, out var task)
+            && string.Equals(task.TargetItemId, itemId, StringComparison.Ordinal)
+            && task.IndependentJudgeConfirmed
+            && (string.IsNullOrWhiteSpace(task.IndependentJudgeConfirmationEventId)
+                || !_ledger.IsEventPublicationDeferred(task.IndependentJudgeConfirmationEventId)))
+        {
+            return true;
+        }
+        return _ledger.Inbox.Any(e => e.Kind == "independent_judge_confirmed" && e.TaskId == taskId
             && e.ActorItemId == itemId && !_ledger.IsEventPublicationDeferred(e.EventId));
+    }
 
     public IndependentJudgeWriteAuthority? CaptureIndependentJudgeWriteAuthority(string itemId, ICollabSessionBridge bridge)
     {
@@ -4303,7 +4329,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 lock (_snapshotAuthorityGate)
                 {
                     if (_disposed) return null;
-                    IndependentJudgeCommitStageForTests?.Invoke();
+                    IndependentJudgeHooksForTests?.OnCommitStage?.Invoke();
                     if (!_independentJudgeExpectations.TryGetValue(itemId, out var current)
                         || !ReferenceEquals(current, expectation)
                         || current.ConfirmationState != JudgeConfirmationState.Queued
@@ -4342,7 +4368,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     // The persistence gate serializes transitions, so any transaction that inserted it has fully
                     // committed and published (or rolled it back, in which case it would not be here). A replay must
                     // never defer, re-save or roll back that committed event on its own failure.
-                    if (_ledger.FindIdempotentEvent(itemId, "independent_judge_confirmation", idempotencyKey) is not null)
+                    if (HasDurableIndependentJudgeEvidenceLocked(expectation.TaskId, itemId)
+                        || _ledger.FindIdempotentEvent(itemId, "independent_judge_confirmation", idempotencyKey) is not null)
                     {
                         replayedExisting = true;
                         return null;
@@ -4361,6 +4388,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                             tool: "independent_judge_confirmation",
                             idempotencyKey: idempotencyKey);
                         _ledger.DeferEventPublication(appended.EventId);
+                        task.IndependentJudgeConfirmed = true;
+                        task.IndependentJudgeConfirmationEventId = appended.EventId;
                         return appended;
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
@@ -4374,12 +4403,21 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             rollbackLocked: eventId =>
             {
                 _ledger.RemoveEvent(eventId);
+                if (_ledger.Tasks.TryGetValue(expectation.TaskId, out var task)
+                    && string.Equals(task.IndependentJudgeConfirmationEventId, eventId, StringComparison.Ordinal))
+                {
+                    task.IndependentJudgeConfirmed = false;
+                    task.IndependentJudgeConfirmationEventId = null;
+                }
             },
             onCommittedLocked: eventId =>
             {
                 _ledger.ReleaseEventPublication(eventId);
             },
-            out var staged);
+            out var staged,
+            verifyDocumentLocked: (doc, _) => doc.Tasks.Any(t =>
+                string.Equals(t.TaskId, expectation.TaskId, StringComparison.Ordinal)
+                && t.IndependentJudgeConfirmed == true));
 
         if (_disposed) return;
         if (!staged && replayedExisting)
@@ -4519,22 +4557,46 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
+    private List<string> CollectRestoredHeldJudgeReportTasks()
+    {
+        List<string> taskIds = [];
+        lock (_ledger.Gate)
+        {
+            foreach (var task in _ledger.Tasks.Values)
+            {
+                if (!task.IsFinished
+                    && task.HeldJudgeReport is not null
+                    && HasDurableIndependentJudgeEvidenceLocked(task.TaskId, task.TargetItemId))
+                {
+                    taskIds.Add(task.TaskId);
+                }
+            }
+        }
+        return taskIds;
+    }
+
+    private void ScheduleHeldJudgeReportRecovery(IReadOnlyList<string> taskIds)
+    {
+        foreach (var taskId in taskIds)
+        {
+            ScheduleHeldJudgeReportReplay(taskId, isStartupRecovery: true);
+        }
+    }
+
     private void ReleaseJudgeHeldCompletion(string taskId, IndependentJudgeExpectation? expectation = null)
     {
-        if (expectation?.HeldSuccessfulReport is { } replay)
+        var hasHeldReport = false;
+        lock (_ledger.Gate)
         {
-            expectation.HeldSuccessfulReport = null;
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await replay(CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception ex)
-                {
-                    StartupTrace.LogException("collab:judge-held-report", ex);
-                }
-            });
+            hasHeldReport = _ledger.Tasks.TryGetValue(taskId, out var task)
+                && !task.IsFinished
+                && task.HeldJudgeReport is not null;
+        }
+        if (hasHeldReport)
+        {
+            // Ensure any held-report intent staged while confirmation was saving is persisted before releasing replay.
+            _ledger.Flush();
+            ScheduleHeldJudgeReportReplay(taskId, isStartupRecovery: false);
             return;
         }
         (string Label, string? Summary, string? ExitReason) held;
@@ -4548,7 +4610,276 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             _ledger.SetTaskStatus(task, CollabTaskStatus.Completed, held.Label, held.Summary, held.ExitReason);
             _ledger.Touch(task);
         }
+        _ledger.Flush();
         _ledger.SignalWaiters();
+    }
+
+    private void ScheduleHeldJudgeReportReplay(string taskId, bool isStartupRecovery)
+    {
+        if (_disposed) return;
+        if (!isStartupRecovery
+            && IndependentJudgeHooksForTests?.ShouldStartHeldReportReplay is { } shouldStart
+            && !shouldStart(taskId))
+        {
+            return;
+        }
+        CancellationToken lifecycleToken;
+        try
+        {
+            lifecycleToken = _lifecycleCts.Token;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        if (lifecycleToken.IsCancellationRequested) return;
+        lock (_snapshotAuthorityGate)
+        {
+            if (!_activeJudgeReportReplays.Add(taskId)) return;
+        }
+        _ = Task.Run(() => ReplayHeldJudgeReportAsync(taskId, isStartupRecovery, lifecycleToken));
+    }
+
+    private async Task ReplayHeldJudgeReportAsync(string taskId, bool isStartupRecovery, CancellationToken lifecycleToken)
+    {
+        try
+        {
+            if (!isStartupRecovery)
+            {
+                _ledger.Flush();
+            }
+
+            CollabHeldJudgeReport? lastHeld = null;
+            string? lastFailure = null;
+            for (var attempt = 1; attempt <= MaxHeldJudgeReportReplayAttempts; attempt++)
+            {
+                if (_disposed || lifecycleToken.IsCancellationRequested) return;
+
+                CollabHeldJudgeReport? held;
+                var hasEvidence = false;
+                var alreadyFinished = false;
+                string? finishedHeldDurableEventId = null;
+                lock (_ledger.Gate)
+                {
+                    if (!_ledger.Tasks.TryGetValue(taskId, out var task))
+                    {
+                        return;
+                    }
+                    held = task.HeldJudgeReport;
+                    if (task.IsFinished)
+                    {
+                        alreadyFinished = true;
+                        if (held is not null)
+                        {
+                            finishedHeldDurableEventId = held.DurableEventId;
+                            task.HeldJudgeReport = null;
+                            _ledger.MarkDirtyLocked();
+                        }
+                    }
+                    else if (held is not null)
+                    {
+                        hasEvidence = HasDurableIndependentJudgeEvidenceLocked(taskId, held.ResponderItemId);
+                    }
+                }
+                if (alreadyFinished)
+                {
+                    if (finishedHeldDurableEventId is not null) FinishDurableEventPublication(finishedHeldDurableEventId);
+                    if (held is not null) _ledger.Flush();
+                    return;
+                }
+                if (held is null) return;
+                lastHeld = held;
+
+                if (!hasEvidence)
+                {
+                    SettleFailedHeldJudgeReport(
+                        held,
+                        taskId,
+                        "No durable independent-judge confirmation exists for the held report.");
+                    return;
+                }
+
+                try
+                {
+                    IndependentJudgeHooksForTests?.OnHeldReportReplayAttempt?.Invoke(taskId, attempt);
+
+                    if (held.DurableEventId is not null)
+                    {
+                        lock (_ledger.Gate)
+                        {
+                            if (_ledger.FindEvent(held.DurableEventId) is { } heldEvent)
+                            {
+                                var payload = ParseEventPayload(heldEvent.Payload) ?? new JsonObject();
+                                payload["message"] = held.Message;
+                                payload["status"] = held.Status;
+                                payload["outcome"] = held.Outcome;
+                                payload["summary"] = held.Summary;
+                                payload["artifacts"] = ToJsonArray(held.Artifacts);
+                                payload["modified_files"] = ToJsonArray(held.ModifiedFiles);
+                                payload["exit_reason"] = held.ExitReason;
+                                payload.Remove("judge_evidence_held");
+                                _ledger.TrySetEventState(held.DurableEventId, "recorded", payload.ToJsonString());
+                            }
+                        }
+                    }
+
+                    var result = await RecordReplyAndWakeAsync(
+                        held.ResponderItemId,
+                        held.ThreadId,
+                        held.Message,
+                        held.Status,
+                        held.IsImplicitFallback,
+                        held.Outcome,
+                        held.Summary,
+                        held.Artifacts,
+                        held.ModifiedFiles,
+                        held.ExplicitDeliveryId,
+                        held.ResolvedDeliveryId,
+                        held.SettlementResolved,
+                        held.LinkedCallerItemId,
+                        held.LinkedTaskId,
+                        held.RecipientOverride,
+                        pureConversation: false,
+                        structuredResult: null,
+                        wireExitReason: held.ExitReason,
+                        fromTurnCompletion: held.FromTurnCompletion,
+                        taskProjectionBlocked: false,
+                        supersededDeliveryId: null,
+                        durableEventId: held.DurableEventId,
+                        messageId: held.MessageId,
+                        reservedRound: held.ReservedRound,
+                        dispatch: held.Dispatch,
+                        deferDurableDeliveryState: held.DeferDurableDeliveryState,
+                        ct: lifecycleToken).ConfigureAwait(false);
+
+                    if (result.Succeeded && !result.JudgeEvidenceHeld)
+                    {
+                        lock (_ledger.Gate)
+                        {
+                            if (_ledger.Tasks.TryGetValue(taskId, out var settledTask))
+                            {
+                                settledTask.HeldJudgeReport = null;
+                                _ledger.MarkDirtyLocked();
+                                if (isStartupRecovery && !settledTask.IsFinished)
+                                {
+                                    _ledger.SetTaskStatus(
+                                        settledTask,
+                                        CollabTaskStatus.Cancelled,
+                                        "Interrupted by restart",
+                                        "Octopus restarted before this task finished; the delegate's turn was not resumed. Delegate it again if it is still needed.");
+                                }
+                            }
+                        }
+                        if (held.DurableEventId is not null) FinishDurableEventPublication(held.DurableEventId);
+                        _ledger.Flush();
+                        return;
+                    }
+
+                    var taskClosedConcurrently = false;
+                    lock (_ledger.Gate)
+                    {
+                        if (!_ledger.Tasks.TryGetValue(taskId, out var currentTask) || currentTask.IsFinished)
+                        {
+                            if (currentTask is not null && currentTask.HeldJudgeReport is not null)
+                            {
+                                currentTask.HeldJudgeReport = null;
+                                _ledger.MarkDirtyLocked();
+                            }
+                            taskClosedConcurrently = true;
+                        }
+                    }
+                    if (taskClosedConcurrently)
+                    {
+                        if (held.DurableEventId is not null) FinishDurableEventPublication(held.DurableEventId);
+                        _ledger.Flush();
+                        return;
+                    }
+
+                    lastFailure = result.Error ?? "Held independent-judge report replay did not succeed.";
+                    StartupTrace.Log("collab:judge-held-report-retry", $"{taskId}:attempt={attempt}:{lastFailure}");
+                }
+                catch (OperationCanceledException) when (_disposed || lifecycleToken.IsCancellationRequested)
+                {
+                    // Process is shutting down: preserve the durable held-report intent so the next startup recovers it.
+                    return;
+                }
+                catch (ObjectDisposedException) when (_disposed)
+                {
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    lastFailure = ex.Message;
+                    StartupTrace.LogException("collab:judge-held-report", ex);
+                }
+
+                if (attempt < MaxHeldJudgeReportReplayAttempts)
+                {
+                    var delay = IndependentJudgeHooksForTests?.HeldReportReplayRetryDelay
+                        ?? TimeSpan.FromMilliseconds(HeldJudgeReportReplayRetryBaseDelay.TotalMilliseconds * attempt);
+                    if (delay > TimeSpan.Zero)
+                    {
+                        try
+                        {
+                            await Task.Delay(delay, lifecycleToken).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (_disposed || lifecycleToken.IsCancellationRequested)
+                        {
+                            return;
+                        }
+                    }
+                }
+            }
+
+            if (lastHeld is not null && !_disposed && !lifecycleToken.IsCancellationRequested)
+            {
+                var detail = string.IsNullOrWhiteSpace(lastFailure) ? "unknown replay error" : lastFailure;
+                SettleFailedHeldJudgeReport(
+                    lastHeld,
+                    taskId,
+                    $"Replaying the held independent-judge report failed after {MaxHeldJudgeReportReplayAttempts} attempts: {detail}");
+            }
+        }
+        finally
+        {
+            lock (_snapshotAuthorityGate)
+            {
+                _activeJudgeReportReplays.Remove(taskId);
+            }
+        }
+    }
+
+    private void SettleFailedHeldJudgeReport(CollabHeldJudgeReport held, string taskId, string reason)
+    {
+        string? taskDeliveryId = null;
+        lock (_ledger.Gate)
+        {
+            if (_ledger.Tasks.TryGetValue(taskId, out var task))
+            {
+                taskDeliveryId = task.DeliveryId;
+                if (task.HeldJudgeReport is not null)
+                {
+                    task.HeldJudgeReport = null;
+                    _ledger.MarkDirtyLocked();
+                }
+            }
+        }
+        if (held.DurableEventId is not null)
+        {
+            FinishDurableEventPublication(held.DurableEventId);
+        }
+        AbortTasksForTarget(
+            held.ResponderItemId,
+            reason,
+            failed: true,
+            allOpenTasks: false,
+            wakeCaller: true,
+            turn: new CollabTurnRef(held.ThreadId, taskId, held.ResolvedDeliveryId ?? held.ExplicitDeliveryId ?? taskDeliveryId),
+            exitReason: HeldJudgeReportReplayFailedExitReason,
+            exactTaskIds: new HashSet<string>(StringComparer.Ordinal) { taskId });
+        _ledger.Flush();
+        _ledger.SignalWaiters(held.ThreadId, [taskId]);
+        RaiseChangedForItems(CollabChangeKind.Topology, held.LinkedCallerItemId, held.ResponderItemId);
     }
 
     private void DiscardJudgeHeldCompletion(string taskId)
@@ -4556,6 +4887,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         lock (_snapshotAuthorityGate)
         {
             _judgeHeldCompletions.Remove(taskId);
+        }
+        lock (_ledger.Gate)
+        {
+            if (_ledger.Tasks.TryGetValue(taskId, out var task) && task.HeldJudgeReport is not null)
+            {
+                task.HeldJudgeReport = null;
+                _ledger.MarkDirtyLocked();
+            }
         }
     }
 
@@ -7900,6 +8239,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         CollabBatchRecord? reportBatch = null;
         string? replayRestoredTaskId = null;
         var suppressIndividualWake = false;
+        ReplyRecord? heldReply = null;
+        var flushHeldReport = false;
+        round = 0;
+        maxHops = 0;
+        threadTitle = "";
+        replySeq = 0;
 
         lock (_ledger.Gate)
         {
@@ -7962,9 +8307,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
 
             // Judge evidence gate: a successful final report is not merely a delayed task status. Until the
-            // admission-time confirmation is durable, hold the exact ordinary report invocation and project no
-            // reply/thread/batch/parent-readiness milestone as success. The durable keyed report reservation remains
-            // the report receipt; confirmation re-drives this same ordinary path once.
+            // admission-time confirmation is durable, persist a redacted/reserved recovery intent on the task and
+            // project no reply/thread/batch/parent-readiness milestone as success. Confirmation (or startup recovery
+            // after confirmation) re-drives this same ordinary path once.
             var heldJudgeTaskId = settledTaskId
                 ?? threadTasks.FirstOrDefault(t => t.IndependentJudgeRequested && !t.IsFinished)?.TaskId;
             var successfulFinalReport = !pureConversation
@@ -7973,87 +8318,68 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (successfulFinalReport && !string.IsNullOrWhiteSpace(heldJudgeTaskId))
             {
                 IndependentJudgeExpectation? unresolved = null;
+                var heldMessageId = messageId;
                 lock (_snapshotAuthorityGate)
                 {
                     unresolved = _independentJudgeExpectations.Values.FirstOrDefault(e =>
                         string.Equals(e.TaskId, heldJudgeTaskId, StringComparison.Ordinal)
                         && !e.ConfirmationPublished);
-                    if (unresolved is not null && unresolved.HeldSuccessfulReport is null)
+                    if (unresolved is not null
+                        && _ledger.Tasks.TryGetValue(heldJudgeTaskId, out var heldTask)
+                        && !heldTask.IsFinished)
                     {
-                        var replayArtifacts = recordArtifacts.ToArray();
-                        var replayModifiedFiles = recordModifiedFiles.ToArray();
-                        unresolved.HeldDurableEventId = durableEventId;
-                        unresolved.HeldSuccessfulReport = async replayCt =>
+                        if (heldTask.HeldJudgeReport is null)
                         {
-                            try
+                            heldMessageId = string.IsNullOrWhiteSpace(messageId) ? _ledger.NextId("msg") : messageId;
+                            var heldSettlementResolved = settlementResolved
+                                || (fromTurnCompletion && !isImplicitFallback && !string.IsNullOrWhiteSpace(explicitDeliveryId));
+                            var heldResolvedDeliveryId = resolvedDeliveryId
+                                ?? (heldSettlementResolved ? explicitDeliveryId : null);
+                            heldTask.HeldJudgeReport = new CollabHeldJudgeReport
                             {
-                                if (durableEventId is not null)
-                                {
-                                    lock (_ledger.Gate)
-                                    {
-                                        if (_ledger.FindEvent(durableEventId) is { } heldEvent)
-                                        {
-                                            var payload = ParseEventPayload(heldEvent.Payload) ?? new JsonObject();
-                                            payload["message"] = message;
-                                            payload["status"] = status;
-                                            payload["outcome"] = outcome;
-                                            payload["summary"] = summary;
-                                            payload["artifacts"] = ToJsonArray(replayArtifacts);
-                                            payload["modified_files"] = ToJsonArray(replayModifiedFiles);
-                                            payload["exit_reason"] = wireExitReason;
-                                            payload.Remove("judge_evidence_held");
-                                            _ledger.TrySetEventState(durableEventId, "recorded", payload.ToJsonString());
-                                        }
-                                    }
-                                }
-                                return await RecordReplyAndWakeAsync(
-                                    responderItemId,
-                                    threadId,
-                                    message,
-                                    status,
-                                    isImplicitFallback,
-                                    outcome,
-                                    summary,
-                                    replayArtifacts,
-                                    replayModifiedFiles,
-                                    explicitDeliveryId,
-                                    resolvedDeliveryId,
-                                    settlementResolved,
-                                    linkedCallerItemId,
-                                    linkedTaskId,
-                                    recipientOverride,
-                                    pureConversation,
-                                    structuredResult,
-                                    wireExitReason,
-                                    fromTurnCompletion,
-                                    taskProjectionBlocked,
-                                    supersededDeliveryId,
-                                    durableEventId,
-                                    messageId,
-                                    reservedRound,
-                                    dispatch,
-                                    deferDurableDeliveryState,
-                                    replayCt).ConfigureAwait(false);
-                            }
-                            finally
-                            {
-                                // A keyed report was persisted as a receipt before the hold. Its visibility is
-                                // deferred with the hold and released only after confirmation re-drives projection.
-                                if (durableEventId is not null) FinishDurableEventPublication(durableEventId);
-                            }
-                        };
+                                ResponderItemId = responderItemId,
+                                ThreadId = threadId,
+                                Message = message,
+                                Status = status,
+                                IsImplicitFallback = isImplicitFallback,
+                                Outcome = recordOutcome,
+                                Summary = recordSummary,
+                                Artifacts = [.. recordArtifacts],
+                                ModifiedFiles = [.. recordModifiedFiles],
+                                ExplicitDeliveryId = explicitDeliveryId,
+                                ResolvedDeliveryId = heldResolvedDeliveryId,
+                                SettlementResolved = heldSettlementResolved,
+                                LinkedCallerItemId = linkedCallerItemId,
+                                LinkedTaskId = linkedTaskId ?? heldJudgeTaskId,
+                                RecipientOverride = recipientOverride ?? (heldSettlementResolved ? linkedCallerItemId : null),
+                                ExitReason = exitReason,
+                                FromTurnCompletion = fromTurnCompletion,
+                                DurableEventId = durableEventId,
+                                MessageId = heldMessageId,
+                                ReservedRound = reservedRound,
+                                Dispatch = dispatch,
+                                DeferDurableDeliveryState = deferDurableDeliveryState,
+                            };
+                            _ledger.MarkDirtyLocked();
+                            flushHeldReport = true;
+                        }
+                        else
+                        {
+                            heldMessageId = heldTask.HeldJudgeReport.MessageId ?? heldMessageId;
+                        }
+                        unresolved.HeldDurableEventId ??= durableEventId;
                     }
                 }
                 if (unresolved is not null)
                 {
-                    return new ReplyRecord(
+                    heldReply = new ReplyRecord(
                         true,
                         null,
                         thread.Hops,
                         recipientOverride,
                         ReplyDeliveryOutcome.Skipped,
                         null,
-                        messageId,
+                        heldMessageId,
                         resolvedDeliveryId ?? explicitDeliveryId,
                         recordOutcome,
                         recordSummary,
@@ -8063,6 +8389,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         false,
                         false,
                         JudgeEvidenceHeld: true);
+                    goto finishHeldReply;
                 }
                 if (_ledger.Tasks.TryGetValue(heldJudgeTaskId, out var judge) && judge.IndependentJudgeRequested
                     && !HasDurableIndependentJudgeEvidenceLocked(judge.TaskId, responderItemId))
@@ -8553,6 +8880,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             // The reservation has done its job once the thread projection is decided; failed writes and failed
             // projections released it earlier.
             if (durableEventId is not null) _ledger.ReleaseDeliveryClaim(durableEventId);
+        }
+    finishHeldReply:
+        if (heldReply is not null)
+        {
+            if (flushHeldReport) _ledger.Flush();
+            return heldReply;
         }
         FlushReadyDeferredTurns();
 
@@ -9977,7 +10310,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
 
             var skipMutations = exactTaskIds is not { Count: > 0 } && drained.Count == 0 && !allOpenTasks && !string.IsNullOrWhiteSpace(turn?.DeliveryId);
-            if (!skipMutations && drained.Count == 0 && !allOpenTasks)
+            if (!skipMutations && exactTaskIds is not { Count: > 0 } && drained.Count == 0 && !allOpenTasks)
             {
                 // Still untrack any delivery IDs we drained from wakeups outside the lock.
                 if (removedDeliveryIds.Count == 0) return;

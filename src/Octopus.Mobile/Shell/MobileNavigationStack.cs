@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Styling;
+using Octopus.Mobile.Diagnostics;
 using TKCode.Arc.Gestures;
 using TKCode.Arc.Mobile;
 using TKCode.Arc.Motion;
@@ -44,6 +45,42 @@ public sealed class MobileNavigationStack : ContentControl
     public const double EdgeWidth = 24.0;
     private static readonly TimeSpan Projection = TimeSpan.FromSeconds(0.2);
     private const double FlickVelocity = 500.0;
+    private static readonly bool DetectedSystemBackGesturePlatform = DetectSystemBackGesturePlatform();
+    private static bool? s_usesSystemBackGestureOverride;
+
+    /// <summary>
+    /// True on platforms whose OS owns left-edge system back gestures (Android, HarmonyOS NEXT), disabling the in-app
+    /// left-edge swipe-back gesture so it does not conflict with system navigation. Platform heads and tests may set
+    /// this explicitly.
+    /// </summary>
+    public static bool UsesSystemBackGesture
+    {
+        get => s_usesSystemBackGestureOverride ?? DetectedSystemBackGesturePlatform;
+        set => s_usesSystemBackGestureOverride = value;
+    }
+
+    internal static void ResetUsesSystemBackGesture() => s_usesSystemBackGestureOverride = null;
+
+    private static bool DetectSystemBackGesturePlatform()
+    {
+        if (OperatingSystem.IsAndroid()) return true;
+        var platformEnv = Environment.GetEnvironmentVariable("OCTOPUS_MOBILE_PLATFORM");
+        if (string.Equals(platformEnv, "HarmonyOS", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(platformEnv, "OHOS", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies())
+        {
+            var name = assembly.GetName().Name;
+            if (string.Equals(name, "Avalonia.OpenHarmony", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Octopus.Mobile.Ohos", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
 
     public static readonly StyledProperty<Control?> RootProperty =
         AvaloniaProperty.Register<MobileNavigationStack, Control?>(nameof(Root));
@@ -107,7 +144,7 @@ public sealed class MobileNavigationStack : ContentControl
     /// <summary>Evaluates whether a left-edge swipe-back gesture starting at <paramref name="x"/> is currently permitted.</summary>
     internal bool CanStartSwipeAt(double x) =>
         IsSwipeBackEnabled
-        && !OperatingSystem.IsAndroid()
+        && !UsesSystemBackGesture
         && x is >= 0 and <= EdgeWidth
         && _stack.Count > 1
         && _transition == Transition.None
@@ -117,6 +154,9 @@ public sealed class MobileNavigationStack : ContentControl
 
     /// <summary>Raised when a Pop transition finishes settling and the revealed page underneath is fully at rest.</summary>
     public event Action<Control>? PageRevealed;
+
+    /// <summary>Raised after a popped page has been detached from the visual tree and is ready to be closed.</summary>
+    public event Action<Control>? PageClosed;
 
     private bool Reduced => ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full;
 
@@ -187,6 +227,7 @@ public sealed class MobileNavigationStack : ContentControl
         {
             _stack.RemoveAt(_stack.Count - 1);
             DetachPage(top);
+            NotifyPageClosed(top);
             under.IsVisible = true;
             ResetTransform(under);
             UpdateCanGoBack();
@@ -212,6 +253,7 @@ public sealed class MobileNavigationStack : ContentControl
             var middle = _stack[i];
             _stack.RemoveAt(i);
             DetachPage(middle);
+            NotifyPageClosed(middle);
         }
         return Pop();
     }
@@ -392,13 +434,26 @@ public sealed class MobileNavigationStack : ContentControl
         }
     }
 
-    private void Settle()
+    internal void Settle()
     {
         _transitionId++;
         if (_transition != Transition.None)
         {
             _x?.Stop();
             Complete();
+        }
+    }
+
+    private void NotifyPageClosed(Control page)
+    {
+        PageClosed?.Invoke(page);
+        if (page is IClosablePage closable)
+        {
+            try { closable.OnClosed(); }
+            catch (Exception ex)
+            {
+                MobileDiagnostics.RecordCrash($"MobileNavigationStack.Close({page.GetType().Name})", ex, isTerminating: false, isRecovered: true);
+            }
         }
     }
 
@@ -414,6 +469,7 @@ public sealed class MobileNavigationStack : ContentControl
         if (kind == Transition.Pop && sliding is not null)
         {
             DetachPage(sliding);
+            NotifyPageClosed(sliding);
         }
         else if (kind == Transition.Push && under is not null)
         {

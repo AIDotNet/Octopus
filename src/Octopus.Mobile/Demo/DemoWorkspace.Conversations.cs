@@ -53,6 +53,12 @@ public sealed partial class DemoWorkspace
                 Mode = "ask",
                 Efforts = [new() { Id = "low", Label = "低" }, new() { Id = "medium", Label = "中" }, new() { Id = "high", Label = "高" }],
                 Effort = "high",
+                Commands =
+                [
+                    new() { Name = "review", Description = "Review the current diff", InputHint = "[path]", IsSkill = true },
+                    new() { Name = "compact", Description = "Compact the conversation context" },
+                    new() { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true },
+                ],
             };
             _entries = session.Title == "接口文档整理" ? History() : [];
             _state = _entries.Any(entry => entry.Permission is { IsResolved: false }) ? AcpStates.Waiting : AcpStates.Ready;
@@ -451,6 +457,7 @@ public sealed partial class DemoWorkspace
                 Mode = composer.Mode,
                 Efforts = composer.Efforts,
                 Effort = composer.Effort,
+                Commands = composer.Commands is null ? null : [.. composer.Commands],
             } : null,
         };
 

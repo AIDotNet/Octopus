@@ -44,7 +44,7 @@ public sealed class OwnedDirectoryReader : IDisposable
     public static bool IsSupported => IntPtr.Size == 8
         && ((OperatingSystem.IsMacOS()
                 && RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.X64)
-            || (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64));
+            || (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64));
 
     public static bool TryOpen(string fullPath, out OwnedDirectoryReader? reader, out string error)
     {
@@ -232,7 +232,7 @@ public sealed class OwnedDirectoryReader : IDisposable
             }
             if (OperatingSystem.IsLinux())
             {
-                if (RuntimeInformation.ProcessArchitecture != Architecture.X64) return false;
+                if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64)) return false;
                 if (PosixStatx(handle.DangerousGetHandle().ToInt32(), [0], LinuxAtEmptyPath | LinuxAtSymlinkNoFollow, LinuxStatxBasicStats, buffer) != 0) return false;
                 var device = ((ulong)(uint)Marshal.ReadInt32(buffer, 136) << 32) | (uint)Marshal.ReadInt32(buffer, 140);
                 stat = new FileObjectStat(

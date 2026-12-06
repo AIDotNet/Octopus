@@ -8,27 +8,31 @@ namespace Octopus.Mobile.iOS;
 /// <summary>The app's audio session while voice input records, and the microphone permission.</summary>
 internal static class IosAudioSession
 {
-    public static async Task EnsureMicrophoneAsync()
+    public static async Task<bool> RequestMicrophoneAsync()
     {
-        bool granted;
         if (OperatingSystem.IsIOSVersionAtLeast(17))
         {
-            granted = AVAudioApplication.SharedInstance.RecordPermission switch
+            return AVAudioApplication.SharedInstance.RecordPermission switch
             {
                 AVAudioApplicationRecordPermission.Granted => true,
                 AVAudioApplicationRecordPermission.Denied => false,
                 _ => await AVAudioApplication.RequestRecordPermissionAsync().ConfigureAwait(false),
             };
         }
-        else
-        {
-            var asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 #pragma warning disable CA1422 // Replaced by AVAudioApplication on iOS 17; this branch is for iOS 15–16.
-            AVAudioSession.SharedInstance().RequestRecordPermission(asked.SetResult);
+        AVAudioSession.SharedInstance().RequestRecordPermission(asked.SetResult);
 #pragma warning restore CA1422
-            granted = await asked.Task.ConfigureAwait(false);
+        return await asked.Task.ConfigureAwait(false);
+    }
+
+    public static async Task EnsureMicrophoneAsync()
+    {
+        if (!await RequestMicrophoneAsync().ConfigureAwait(false))
+        {
+            throw new DictationException(DictationErrorKind.PermissionDenied, "microphone");
         }
-        if (!granted) throw new DictationException(DictationErrorKind.PermissionDenied, "microphone");
     }
 
     public static void Activate()
@@ -100,6 +104,14 @@ internal sealed class IosSpeechDictation : IDictationEngine
 {
     public DictationProblem Check(VoiceSettings settings) =>
         RecognizerFor(settings) is { Available: true } ? DictationProblem.None : DictationProblem.NoSystemRecognizer;
+
+    public async Task PrepareAsync(CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested) return;
+        if (!await AuthorizeAsync().ConfigureAwait(false)) return;
+        if (cancellationToken.IsCancellationRequested) return;
+        _ = await IosAudioSession.RequestMicrophoneAsync().ConfigureAwait(false);
+    }
 
     public async Task<IDictationSession> StartAsync(VoiceSettings settings, CancellationToken cancellationToken)
     {
@@ -301,6 +313,12 @@ internal sealed class IosAudioCapture : IAudioCapture
     private AVAudioFormat? _target;
 
     public event Action<byte[]>? Captured;
+
+    public async Task PrepareAsync(CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested) return;
+        _ = await IosAudioSession.RequestMicrophoneAsync().ConfigureAwait(false);
+    }
 
     public async Task StartAsync(CancellationToken cancellationToken)
     {

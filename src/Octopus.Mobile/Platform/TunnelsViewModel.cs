@@ -216,7 +216,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
     public bool ShowLoadingPlaceholder => IsLoading && Tunnels.Count == 0 && SshHosts.Count == 0;
     public bool HasTunnels => Tunnels.Count > 0;
     public bool HasSshHosts => SshHosts.Count > 0;
-    public bool IsTunnelsEmpty => HasHosts && !IsLoading && Tunnels.Count == 0;
+    public bool IsTunnelsEmpty => HasHosts && !IsLoading && !HasError && Tunnels.Count == 0;
     public string DeleteConfirmBody => MobileLangResources.Format(MobileLangResourceKind.TunnelsDeleteConfirmBody, _pendingDeleteTunnel?.Name ?? "");
 
     // New Tunnel Sheet state
@@ -396,7 +396,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         catch (IOException e)
         {
             ErrorMessage = e.Message;
-            OnPropertyChanged(nameof(HasError));
+            NotifyState();
         }
     }
 
@@ -415,7 +415,7 @@ public sealed partial class TunnelsViewModel : ObservableObject, IDisposable
         catch (IOException e)
         {
             ErrorMessage = e.Message;
-            OnPropertyChanged(nameof(HasError));
+            NotifyState();
         }
     }
 

@@ -182,6 +182,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         if (_model is not null)
         {
             _model.IsMentionPopupOpen = false;
+            _model.IsCommandPopupOpen = false;
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
@@ -241,6 +242,8 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             return;
         }
 
+        var pickerOpen = _model.IsCommandPopupOpen || _model.IsMentionPopupOpen;
+
         if (e.Key == Key.Escape)
         {
             if (_model.PlanPreview.IsOpen)
@@ -255,10 +258,11 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
                 _model.ScriptPreview.Close();
                 return;
             }
-            if (_model.IsMentionPopupOpen)
+            if (pickerOpen)
             {
                 e.Handled = true;
                 _model.IsMentionPopupOpen = false;
+                _model.IsCommandPopupOpen = false;
                 return;
             }
             if (_model.IsTurnActive)
@@ -269,7 +273,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             }
         }
 
-        if (_model.IsMentionPopupOpen)
+        if (pickerOpen)
         {
             if (e.Key == Key.Up && _model.MovePickerSelection(-1))
             {

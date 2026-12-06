@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Threading;
+using Octopus.App.Common;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
@@ -53,6 +54,9 @@ public sealed class PluginLayoutPresetItem(PluginHost host, LayoutPresetContribu
 /// </summary>
 public sealed class PluginSidebarService
 {
+    /// <summary>Maximum number of sidebar sections a single plugin may contribute.</summary>
+    public const int MaxSectionsPerPlugin = 3;
+
     private readonly PluginManager _manager;
     private List<PluginSidebarSectionItem> _sections = [];
     private List<PluginSidebarLayoutItem> _layouts = [];
@@ -89,7 +93,9 @@ public sealed class PluginSidebarService
             .ToList();
 
         var sections = activeHosts
-            .SelectMany(h => h.Manifest.Contributes.SidebarSections.Select(s => new PluginSidebarSectionItem(h, s)))
+            .SelectMany(h => h.Manifest.Contributes.SidebarSections
+                .Take(MaxSectionsPerPlugin)
+                .Select(s => new PluginSidebarSectionItem(h, s)))
             .OrderBy(i => i.Host.Id, StringComparer.Ordinal)
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();
@@ -106,7 +112,7 @@ public sealed class PluginSidebarService
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();
 
-        Dispatcher.UIThread.Post(() =>
+        UiContext.Run(() =>
         {
             _sections = sections;
             _layouts = layouts;
@@ -158,6 +164,7 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
     public string ProviderKind => _providerKind;
     public string ProviderId => _providerId;
     public string InstanceId => $"{_providerKind}:{_providerId}";
+    public bool IsSurfaceVisible => _surfaceVisible;
 
     public void SetSurfaceVisible(bool visible)
     {
@@ -212,6 +219,7 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
                 return;
             }
             var plugin = await _workbench.Manager.EnsureActiveAsync(ownerHost.Id).ConfigureAwait(true);
+            if (_disposed) return;
             if (plugin is null)
             {
                 ShowError(PluginText.Get($"插件 {PluginWorkbench.NameOf(ownerHost)} 没有运行。", $"The plugin {PluginWorkbench.NameOf(ownerHost)} is not running."), ownerHost.LastError);
@@ -221,6 +229,7 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
             for (var attempt = 0; attempt < 20 && !plugin.Providers.Contains((_providerKind, _providerId)); attempt++)
             {
                 await Task.Delay(10).ConfigureAwait(true);
+                if (_disposed) return;
             }
             if (!plugin.Providers.Contains((_providerKind, _providerId)))
             {
@@ -253,6 +262,12 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
                 ["size"] = SizeOf(Bounds.Size),
             };
             var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create(_providerKind), JsonValue.Create(_providerId), context), OpenTimeout);
+            if (_disposed)
+            {
+                _workbench.Detach(plugin.Id, InstanceId, this);
+                _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)));
+                return;
+            }
             var result = JsonNode.Parse(json) as JsonObject;
             _open = true;
             Render(result?["tree"]);

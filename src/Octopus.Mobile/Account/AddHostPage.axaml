@@ -34,6 +34,8 @@
             <arcm:TextField Name="TargetInput"
                             Text="{Binding Target, Mode=TwoWay}"
                             IsEnabled="{Binding !IsConnecting}"
+                            TextInputOptions.ContentType="Url"
+                            TextInputOptions.AutoCapitalization="False"
                             PlaceholderText="192.168.1.20:47600"
                             AutomationProperties.Name="{l:MobileLangResource AddHostTarget}" />
         </StackPanel>

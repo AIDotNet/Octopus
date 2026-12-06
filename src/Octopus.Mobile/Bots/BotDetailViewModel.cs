@@ -18,17 +18,27 @@ public enum BotDetailTab
     Settings = 3,
 }
 
-public sealed partial class BotWorkItemOptionViewModel(string label, Func<string, Task> choose) : ObservableObject
+public sealed partial class BotWorkItemOptionViewModel : ObservableObject
 {
-    public string Label { get; } = label;
+    private readonly Func<string, Task> _choose;
+
+    public BotWorkItemOptionViewModel(string label, Func<string, Task> choose, bool isBusy = false)
+    {
+        Label = label;
+        _choose = choose;
+        IsBusy = isBusy;
+    }
+
+    public string Label { get; }
+    [ObservableProperty] public partial bool IsBusy { get; set; }
 
     [RelayCommand]
-    private Task ChooseAsync() => choose(Label);
+    private Task ChooseAsync() => IsBusy ? Task.CompletedTask : _choose(Label);
 }
 
 public sealed class BotWorkItemRowViewModel
 {
-    public BotWorkItemRowViewModel(RemoteBotWorkItem item, Func<RemoteBotWorkItem, string?, Task> resolve)
+    public BotWorkItemRowViewModel(RemoteBotWorkItem item, Func<RemoteBotWorkItem, string?, Task> resolve, bool isBusy = false)
     {
         Item = item;
         NumberText = $"#{item.Number}";
@@ -47,7 +57,7 @@ public sealed class BotWorkItemRowViewModel
                     "offline" => MobileLangResources.Get(MobileLangResourceKind.BotsStatusOffline),
                     _ => MobileLangResources.Get(MobileLangResourceKind.StatusWaiting),
                 };
-        Options = [.. item.Options.Select(opt => new BotWorkItemOptionViewModel(opt, chosen => resolve(item, chosen)))];
+        Options = [.. item.Options.Select(opt => new BotWorkItemOptionViewModel(opt, chosen => resolve(item, chosen), isBusy))];
     }
 
     public RemoteBotWorkItem Item { get; }
@@ -59,6 +69,14 @@ public sealed class BotWorkItemRowViewModel
     public bool IsWorking { get; }
     public string StatusText { get; }
     public IReadOnlyList<BotWorkItemOptionViewModel> Options { get; }
+
+    public void SetBusy(bool busy)
+    {
+        foreach (var option in Options)
+        {
+            option.IsBusy = busy;
+        }
+    }
 }
 
 public sealed partial class BotChatItemViewModel : ObservableObject
@@ -105,6 +123,7 @@ public sealed partial class BotChatItemViewModel : ObservableObject
 
     private static (string Initial, IBrush Tint) ResolveChannelBadge(string title)
     {
+        var isZh = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
         if (title.Contains("Telegram", StringComparison.OrdinalIgnoreCase))
         {
             return ("TG", BotUiHelpers.ParseBrush("#2AABEE", "#2AABEE"));
@@ -113,23 +132,29 @@ public sealed partial class BotChatItemViewModel : ObservableObject
             || title.Contains("Feishu", StringComparison.OrdinalIgnoreCase)
             || title.Contains("Lark", StringComparison.OrdinalIgnoreCase))
         {
-            return ("飞", BotUiHelpers.ParseBrush("#3370FF", "#3370FF"));
+            var badge = isZh
+                ? "飞"
+                : title.Contains("Lark", StringComparison.OrdinalIgnoreCase)
+                  && !title.Contains("Feishu", StringComparison.OrdinalIgnoreCase)
+                    ? "LK"
+                    : "FS";
+            return (badge, BotUiHelpers.ParseBrush("#3370FF", "#3370FF"));
         }
         if (title.Contains("钉钉", StringComparison.OrdinalIgnoreCase)
             || title.Contains("DingTalk", StringComparison.OrdinalIgnoreCase))
         {
-            return ("钉", BotUiHelpers.ParseBrush("#007FFF", "#007FFF"));
+            return (isZh ? "钉" : "DT", BotUiHelpers.ParseBrush("#007FFF", "#007FFF"));
         }
         if (title.Contains("企业微信", StringComparison.OrdinalIgnoreCase)
             || title.Contains("企微", StringComparison.OrdinalIgnoreCase)
             || title.Contains("WeCom", StringComparison.OrdinalIgnoreCase))
         {
-            return ("企", BotUiHelpers.ParseBrush("#2B7CE9", "#2B7CE9"));
+            return (isZh ? "企" : "WC", BotUiHelpers.ParseBrush("#2B7CE9", "#2B7CE9"));
         }
         if (title.Contains("微信", StringComparison.OrdinalIgnoreCase)
             || title.Contains("WeChat", StringComparison.OrdinalIgnoreCase))
         {
-            return ("微", BotUiHelpers.ParseBrush("#07C160", "#07C160"));
+            return (isZh ? "微" : "WX", BotUiHelpers.ParseBrush("#07C160", "#07C160"));
         }
         return ("CH", BotUiHelpers.ParseBrush("#0EA5E9", "#0EA5E9"));
     }
@@ -163,6 +188,7 @@ public sealed partial class BotConnectorRowViewModel : ObservableObject
 {
     private readonly Func<RemoteBotConnector, bool, Task>? _toggle;
     private readonly Action<RemoteBotConnector>? _edit;
+    private bool _reverting;
 
     public BotConnectorRowViewModel(RemoteBotConnector connector, Func<RemoteBotConnector, bool, Task> toggle, Action<RemoteBotConnector>? edit = null)
     {
@@ -189,12 +215,27 @@ public sealed partial class BotConnectorRowViewModel : ObservableObject
     /// <summary>Tapping the row re-opens the token sheet for it; false for connectors the phone can't set up (OAuth, custom URLs).</summary>
     public bool CanEdit => _edit is not null;
 
+    /// <summary>Resynchronizes the toggle switch back to <see cref="Connector"/> state (e.g. after a failed toggle RPC).</summary>
+    public void SyncEnabledFromModel()
+    {
+        _reverting = true;
+        try
+        {
+            IsEnabled = Connector.Enabled;
+        }
+        finally
+        {
+            _reverting = false;
+        }
+    }
+
     // Do not disable via CanExecute: ListItem derives from Button and disabling it would disable its trailing Switch.
     [RelayCommand]
     private void Edit() => _edit?.Invoke(Connector);
 
     partial void OnIsEnabledChanged(bool value)
     {
+        if (_reverting) return;
         if (_toggle is not null && Connector.Enabled != value)
         {
             _ = _toggle(Connector, value);
@@ -275,8 +316,32 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     public bool ShowDefaultModels => _bot.CanEditDefaultModel;
     public bool CanSaveDefaultSettings => CanSelectDefaultAgent && !IsLoadingDefaultModels;
     public bool HasDefaultModelError => DefaultModelError is not null;
+    public bool CanOpenDefaultModelPicker => !IsLoadingDefaultModels && !HasDefaultModelError && DefaultModelNames.Count > 0;
+    public string DefaultModelButtonText
+    {
+        get
+        {
+            if (IsLoadingDefaultModels)
+            {
+                return MobileLangResources.Get(MobileLangResourceKind.BotsModelLoading);
+            }
+            if (HasDefaultModelError)
+            {
+                return DefaultModelError ?? MobileLangResources.Get(MobileLangResourceKind.BotsModelLoadFailed);
+            }
+            if (SelectedDefaultModelIndex >= 0 && SelectedDefaultModelIndex < DefaultModelNames.Count)
+            {
+                return DefaultModelNames[SelectedDefaultModelIndex];
+            }
+            return DefaultModelNames.Count > 0
+                ? DefaultModelNames[0]
+                : MobileLangResources.Get(MobileLangResourceKind.BotsModelFollowAgent);
+        }
+    }
     private bool _changingDefaultAgent;
     public bool CanSelectDefaultAgent => !_changingDefaultAgent && _bot.Host.IsOnline && _bot.Host.Agents.Count > 0;
+    [ObservableProperty] public partial bool IsOpeningChat { get; private set; }
+    [ObservableProperty] public partial bool IsResolvingWorkItem { get; private set; }
     [ObservableProperty] public partial string SoulSummary { get; private set; } = "";
     [ObservableProperty] public partial bool HasSoul { get; private set; }
     [ObservableProperty] public partial string ShareLinkText { get; private set; } = "";
@@ -453,8 +518,30 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         else CancelDefaultModelRequest();
     }
 
-    partial void OnIsLoadingDefaultModelsChanged(bool value) => OnPropertyChanged(nameof(CanSaveDefaultSettings));
-    partial void OnDefaultModelErrorChanged(string? value) => OnPropertyChanged(nameof(HasDefaultModelError));
+    partial void OnIsLoadingDefaultModelsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSaveDefaultSettings));
+        OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
+        OnPropertyChanged(nameof(DefaultModelButtonText));
+    }
+
+    partial void OnDefaultModelErrorChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasDefaultModelError));
+        OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
+        OnPropertyChanged(nameof(DefaultModelButtonText));
+    }
+
+    partial void OnDefaultModelNamesChanged(IReadOnlyList<string> value)
+    {
+        OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
+        OnPropertyChanged(nameof(DefaultModelButtonText));
+    }
+
+    partial void OnSelectedDefaultModelIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(DefaultModelButtonText));
+    }
 
     private void CancelDefaultModelRequest()
     {
@@ -547,19 +634,42 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     partial void OnIsBotEnabledChanged(bool value)
     {
         if (_hydrating) return;
-        _ = RunAsync(() => _workspace.UpdateBotAsync(_bot, isPaused: !value));
+        _ = UpdateToggleWithRollbackAsync(
+            () => _workspace.UpdateBotAsync(_bot, isPaused: !value),
+            () => IsBotEnabled = !_bot.IsPaused);
     }
 
     partial void OnLookAroundEnabledChanged(bool value)
     {
         if (_hydrating) return;
-        _ = RunAsync(() => _workspace.UpdateBotAsync(_bot, lookAroundEnabled: value));
+        _ = UpdateToggleWithRollbackAsync(
+            () => _workspace.UpdateBotAsync(_bot, lookAroundEnabled: value),
+            () => LookAroundEnabled = _bot.LookAroundEnabled);
     }
 
     partial void OnTidyUpMemoryEnabledChanged(bool value)
     {
         if (_hydrating) return;
-        _ = RunAsync(() => _workspace.UpdateBotAsync(_bot, tidyUpMemoryEnabled: value));
+        _ = UpdateToggleWithRollbackAsync(
+            () => _workspace.UpdateBotAsync(_bot, tidyUpMemoryEnabled: value),
+            () => TidyUpMemoryEnabled = _bot.TidyUpMemoryEnabled);
+    }
+
+    private async Task UpdateToggleWithRollbackAsync(Func<Task> action, Action revert)
+    {
+        var ok = await RunAsync(action);
+        if (!ok)
+        {
+            _hydrating = true;
+            try
+            {
+                revert();
+            }
+            finally
+            {
+                _hydrating = false;
+            }
+        }
     }
 
     [RelayCommand]
@@ -657,6 +767,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     public string DeleteChatConfirmBody => MobileLangResources.Format(MobileLangResourceKind.BotsDeleteChatConfirmBody, MenuChatTitle);
 
     public event Action<string>? CopyShareLinkRequested;
+    public event Action<string>? ErrorNoticeRequested;
 
     [RelayCommand]
     private void RequestDeleteMenuChat()
@@ -707,12 +818,21 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
 
     private async Task OpenChatAsync(RemoteBotChat chat)
     {
-        await RunAsync(async () =>
+        if (IsOpeningChat) return;
+        IsOpeningChat = true;
+        try
         {
-            var opened = chat.IsOpen ? chat : await _workspace.OpenBotChatAsync(chat);
-            RebuildChats();
-            _navigator.ShowSession(opened.ToRemoteSession());
-        });
+            await RunAsync(async () =>
+            {
+                var opened = chat.IsOpen ? chat : await _workspace.OpenBotChatAsync(chat);
+                RebuildChats();
+                _navigator.ShowSession(opened.ToRemoteSession());
+            });
+        }
+        finally
+        {
+            IsOpeningChat = false;
+        }
     }
 
     private Task ReopenChatAsync(RemoteBotChat chat) => OpenChatAsync(chat);
@@ -729,16 +849,47 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
 
     private async Task ResolveWorkItemAsync(RemoteBotWorkItem item, string? chosenOption)
     {
-        await RunAsync(async () =>
+        if (IsResolvingWorkItem) return;
+        IsResolvingWorkItem = true;
+        SyncWorkItemBusyState();
+        try
         {
-            await _workspace.ResolveBotWorkItemAsync(_bot, item, chosenOption);
-            RebuildWorkItems();
-            RebuildChats();
-        });
+            await RunAsync(async () =>
+            {
+                await _workspace.ResolveBotWorkItemAsync(_bot, item, chosenOption);
+                RebuildWorkItems();
+                RebuildChats();
+            });
+        }
+        finally
+        {
+            IsResolvingWorkItem = false;
+            SyncWorkItemBusyState();
+        }
     }
 
-    private Task ToggleConnectorAsync(RemoteBotConnector connector, bool enabled) =>
-        RunAsync(() => _workspace.ToggleBotConnectorAsync(_bot, connector, enabled));
+    private async Task ToggleConnectorAsync(RemoteBotConnector connector, bool enabled)
+    {
+        var ok = await RunAsync(() => _workspace.ToggleBotConnectorAsync(_bot, connector, enabled));
+        if (!ok)
+        {
+            foreach (var row in Connectors)
+            {
+                if (ReferenceEquals(row.Connector, connector))
+                {
+                    row.SyncEnabledFromModel();
+                }
+            }
+        }
+    }
+
+    private void SyncWorkItemBusyState()
+    {
+        foreach (var row in WorkItems)
+        {
+            row.SetBusy(IsResolvingWorkItem);
+        }
+    }
 
     private void RebuildAll()
     {
@@ -850,7 +1001,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         WorkItems.Clear();
         foreach (var item in _bot.Items.Where(i => !string.Equals(i.Status, "done", StringComparison.OrdinalIgnoreCase) && !string.Equals(i.Status, "canceled", StringComparison.OrdinalIgnoreCase)))
         {
-            WorkItems.Add(new BotWorkItemRowViewModel(item, ResolveWorkItemAsync));
+            WorkItems.Add(new BotWorkItemRowViewModel(item, ResolveWorkItemAsync, IsResolvingWorkItem));
         }
         HasWorkItems = WorkItems.Count > 0;
     }
@@ -866,16 +1017,19 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         HasConnectors = Connectors.Count > 0;
     }
 
-    private async Task RunAsync(Func<Task> action)
+    private async Task<bool> RunAsync(Func<Task> action)
     {
         ErrorMessage = null;
         try
         {
             await action();
+            return true;
         }
         catch (IOException e)
         {
             ErrorMessage = e.Message;
+            ErrorNoticeRequested?.Invoke(e.Message);
+            return false;
         }
     }
 

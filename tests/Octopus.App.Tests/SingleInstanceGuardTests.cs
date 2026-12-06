@@ -141,4 +141,64 @@ public sealed class SingleInstanceGuardTests : IDisposable
         Assert.Equal(0, process.ExitCode);
         await activated.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
     }
+
+    [Fact]
+    public void TryAcquireOrForward_detects_cli_daemon_role_and_honors_takeover_decision()
+    {
+        var dataDir = Directory.CreateDirectory(Path.Combine(_root, "daemon-data")).FullName;
+        var lockPath = Path.Combine(dataDir, SingleInstanceGuard.LockFileName);
+        var pipe = "oct-t-" + Guid.NewGuid().ToString("N")[..8];
+
+        // Simulate a running CLI daemon holding .lock and writing .lock.info with role=cli-daemon.
+        var daemonLock = new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var infoBytes = System.Text.Encoding.UTF8.GetBytes("pid=99999\nrole=cli-daemon\n");
+        daemonLock.Write(infoBytes);
+        daemonLock.Flush();
+        File.WriteAllBytes(lockPath + ".info", infoBytes);
+
+        try
+        {
+            CliDaemonTakeoverPrompt? seenPrompt = null;
+
+            // User declines takeover -> desktop exits cleanly without stealing the lock.
+            Assert.False(SingleInstanceGuard.TryAcquireOrForward(
+                [],
+                out var declinedGuard,
+                dataDirOverride: dataDir,
+                pipeNameOverride: pipe,
+                retryDuration: TimeSpan.Zero,
+                confirmDaemonTakeover: prompt =>
+                {
+                    seenPrompt = prompt;
+                    return false;
+                }));
+            Assert.Null(declinedGuard);
+            Assert.NotNull(seenPrompt);
+            Assert.Equal(99999, seenPrompt!.Pid);
+
+            // User confirms takeover -> release simulated daemon lock asynchronously and verify desktop acquires it.
+            Assert.True(SingleInstanceGuard.TryAcquireOrForward(
+                [],
+                out var acquiredGuard,
+                dataDirOverride: dataDir,
+                pipeNameOverride: pipe,
+                retryDuration: TimeSpan.Zero,
+                confirmDaemonTakeover: prompt =>
+                {
+                    Assert.Equal(99999, prompt.Pid);
+                    _ = Task.Run(async () =>
+                    {
+                        await Task.Delay(100);
+                        daemonLock.Dispose();
+                    });
+                    return true;
+                }));
+            Assert.NotNull(acquiredGuard);
+            acquiredGuard!.Dispose();
+        }
+        finally
+        {
+            daemonLock.Dispose();
+        }
+    }
 }

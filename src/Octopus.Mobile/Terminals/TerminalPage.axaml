@@ -23,18 +23,45 @@
         keyboard's height while the footer goes behind it (TKCode.Arc.Mobile.Page), so the bars stay right above the
         keyboard and the terminal gets what is left. While fitted the smaller grid goes to the host as the new size.
     -->
-    <Grid RowDefinitions="*,Auto">
-        <Panel Grid.Row="0">
+    <Grid RowDefinitions="Auto,*,Auto">
+        <Border Name="ConnectionBanner"
+                Grid.Row="0"
+                Classes="bar"
+                Padding="12,8"
+                IsVisible="{Binding HasConnectionBanner}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <arc:ArcGlyph Grid.Column="0"
+                              Data="{x:Static arc:ArcIcons.CircleAlert}"
+                              Size="16"
+                              Foreground="{arc:ArcDesignTokenResource Danger}"
+                              VerticalAlignment="Center" />
+                <TextBlock Name="ConnectionBannerText"
+                           Grid.Column="1"
+                           Classes="secondary"
+                           Text="{Binding ConnectionBannerMessage}"
+                           TextWrapping="Wrap"
+                           VerticalAlignment="Center" />
+                <arcm:Button Name="ReconnectButton"
+                             Grid.Column="2"
+                             Variant="Tinted"
+                             Content="{l:MobileLangResource SessionLoadingRetry}"
+                             Command="{Binding ReconnectCommand}"
+                             VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <Panel Grid.Row="1">
             <term:TerminalControl Name="Terminal" FontSize="{Binding FontSize}" />
             <common:SessionLoadingView Name="TerminalLoadingView"
                                        Mode="Terminal"
                                        Background="{arc:ArcDesignTokenResource Background}"
                                        StatusText="{Binding LoadingStatusText}"
                                        LocationText="{Binding Location}"
+                                       RetryCommand="{Binding ReconnectCommand}"
                                        IsVisible="{Binding IsInitialLoading}" />
         </Panel>
 
-        <StackPanel Name="InputBars" Grid.Row="1">
+        <StackPanel Name="InputBars" Grid.Row="2">
             <!-- A picture on its way to the host: how far it is. -->
             <Border Name="UploadBar" Classes="bar" Padding="12,6" IsVisible="{Binding IsUploading}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -184,6 +211,30 @@
                     </Grid>
                 </StackPanel>
             </arcm:Dialog>
+
+            <arcm:Sheet Name="SelectTextSheet"
+                        Title="{l:MobileLangResource ConversationSelectText}">
+                <StackPanel Spacing="12">
+                    <TextBox Name="SelectTextField"
+                             IsReadOnly="True"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             MaxHeight="320"
+                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                             FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                             Background="{arc:ArcDesignTokenResource Surface}"
+                             BorderThickness="1"
+                             BorderBrush="{arc:ArcDesignTokenResource Border}"
+                             CornerRadius="12"
+                             Padding="10" />
+                    <arcm:Button Name="SelectTextCopyAllButton"
+                                 Variant="Filled"
+                                 HorizontalAlignment="Stretch"
+                                 HorizontalContentAlignment="Center"
+                                 Content="{l:MobileLangResource ConversationCopyAll}"
+                                 Click="OnSelectTextCopyAllClick" />
+                </StackPanel>
+            </arcm:Sheet>
         </Panel>
     </arcm:Page.Overlay>
 </arcm:Page>

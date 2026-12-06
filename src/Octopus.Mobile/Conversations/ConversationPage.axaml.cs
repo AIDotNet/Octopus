@@ -27,6 +27,8 @@ public partial class ConversationPage : Page, IClosablePage
     private const double PromptMultilineHeightThreshold = 68;
     /// <summary>How far above the bar the finger must go to be over "cancel" or "send" (the targets sit about this high).</summary>
     private const double TargetRise = 72;
+    /// <summary>Half-width of the neutral vertical corridor around the screen midline so straight upward drags stay in <see cref="VoiceZone.Fill"/>.</summary>
+    internal const double CenterDeadZoneHalfWidth = 44;
 
     private readonly ConversationViewModel _viewModel;
     private readonly Control[] _overlayOrder;
@@ -36,8 +38,14 @@ public partial class ConversationPage : Page, IClosablePage
     private bool _scrollQueued;
     private bool _pointerPressedInTimeline;
     private bool _adjustingScroll;
+    private bool _syncingPromptCaret;
+    private (string Id, double Y)? _loadEarlierAnchor;
+    private double _loadEarlierExtentHeight;
+    private double _loadEarlierOffsetY;
+    private bool _pendingLoadEarlierAnchor;
     private Point _holdOrigin;
     private bool _holding;
+    private Control? _suggestionTapEditor;
 
     public ConversationPage(ConversationViewModel viewModel)
     {
@@ -45,7 +53,9 @@ public partial class ConversationPage : Page, IClosablePage
         InitializeComponent();
         // Detach hidden overlay sheets (preserving XAML NameScope for FindControl/tests) before DataContext
         // propagates so entering a conversation pays zero template/layout cost for closed sheets.
-        _overlayOrder = [VoiceOverlay, ComposerSettingsSheet, SelectTextSheet, ExpandedComposerSheet, OptionSheet, ClearQueueConfirmDialog];
+        // ComposerSettingsSheet and OptionSheet must stack above ExpandedComposerSheet so pickers opened
+        // from inside the expanded multiline editor appear in front of it.
+        _overlayOrder = [VoiceOverlay, SelectTextSheet, ExpandedComposerSheet, ComposerSettingsSheet, OptionSheet, ClearQueueConfirmDialog];
         OverlayStagingHost.Children.Clear();
         // Every Markdown image in the conversation (replies and tool images) shows as a thumbnail, decoded at that size;
         // tapping one opens StreamMark's viewer with the full picture.
@@ -59,6 +69,7 @@ public partial class ConversationPage : Page, IClosablePage
         viewModel.ComposerOptionsSynced += SyncEffortSliderMarks;
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
+        viewModel.LoadingEarlierVisible += OnLoadingEarlierVisible;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.Voice.PropertyChanged += OnVoicePropertyChanged;
         EffortSlider.ValueFormatter = FormatEffortSliderValue;
@@ -80,7 +91,13 @@ public partial class ConversationPage : Page, IClosablePage
         PromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
         PromptField.GotFocus += OnPromptGotFocus;
         PromptField.SizeChanged += OnPromptFieldSizeChanged;
+        PromptField.PropertyChanged += OnPromptFieldPropertyChanged;
         ExpandedPromptField.AddHandler(KeyDownEvent, OnPromptKeyDown, RoutingStrategies.Tunnel);
+        ExpandedPromptField.PropertyChanged += OnPromptFieldPropertyChanged;
+        CommandStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ExpandedCommandStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        MentionStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ExpandedMentionStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         BottomDockContent.SizeChanged += OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
         HoldToTalkBar.PointerMoved += OnHoldMoved;
@@ -119,19 +136,27 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.ComposerOptionsSynced -= SyncEffortSliderMarks;
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
+        _viewModel.LoadingEarlierVisible -= OnLoadingEarlierVisible;
         _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         _viewModel.Voice.PropertyChanged -= OnVoicePropertyChanged;
         ScrollToBottomButton.Click -= OnScrollToBottomClick;
         SelectTextCopyAllButton.Click -= OnSelectTextCopyAllClick;
         SelectTextQuoteButton.Click -= OnSelectTextQuoteClick;
         TimelineScroll.ScrollChanged -= OnTimelineScrollChanged;
+        TimelineScroll.LayoutUpdated -= OnLoadEarlierLayoutUpdated;
         TimelineScroll.RemoveHandler(PointerPressedEvent, OnTimelinePointerPressed);
         TimelineScroll.RemoveHandler(PointerReleasedEvent, OnTimelinePointerReleased);
         TimelineScroll.RemoveHandler(PointerCaptureLostEvent, OnTimelinePointerCaptureLost);
         PromptField.RemoveHandler(KeyDownEvent, OnPromptKeyDown);
         PromptField.GotFocus -= OnPromptGotFocus;
         PromptField.SizeChanged -= OnPromptFieldSizeChanged;
+        PromptField.PropertyChanged -= OnPromptFieldPropertyChanged;
         ExpandedPromptField.RemoveHandler(KeyDownEvent, OnPromptKeyDown);
+        ExpandedPromptField.PropertyChanged -= OnPromptFieldPropertyChanged;
+        CommandStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
+        ExpandedCommandStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
+        MentionStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
+        ExpandedMentionStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
         BottomDockContent.SizeChanged -= OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed -= OnHoldPressed;
         HoldToTalkBar.PointerMoved -= OnHoldMoved;
@@ -202,6 +227,32 @@ public partial class ConversationPage : Page, IClosablePage
         }
     }
 
+    private TextArea ActivePromptField => _viewModel.IsExpandedComposerOpen ? ExpandedPromptField : PromptField;
+
+    private void OnPromptFieldPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (_syncingPromptCaret || e.Property != TextBox.CaretIndexProperty) return;
+        if (!ReferenceEquals(sender, ActivePromptField)) return;
+        if (e.NewValue is int caret && _viewModel.PromptCaretIndex != caret)
+        {
+            _syncingPromptCaret = true;
+            try { _viewModel.PromptCaretIndex = caret; }
+            finally { _syncingPromptCaret = false; }
+        }
+    }
+
+    private void SyncActivePromptCaretFromViewModel()
+    {
+        if (_syncingPromptCaret) return;
+        var editor = ActivePromptField;
+        var length = editor.Text?.Length ?? 0;
+        var target = Math.Clamp(_viewModel.PromptCaretIndex, 0, length);
+        if (editor.CaretIndex == target) return;
+        _syncingPromptCaret = true;
+        try { editor.CaretIndex = target; }
+        finally { _syncingPromptCaret = false; }
+    }
+
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(ConversationViewModel.IsClearQueueConfirmOpen) && _viewModel.IsClearQueueConfirmOpen)
@@ -214,27 +265,86 @@ public partial class ConversationPage : Page, IClosablePage
             MountComposerSettingsSheet();
             return;
         }
-        if (e.PropertyName != nameof(ConversationViewModel.IsExpandedComposerOpen) || !_viewModel.IsExpandedComposerOpen) return;
+        if (e.PropertyName == nameof(ConversationViewModel.PromptCaretIndex))
+        {
+            SyncActivePromptCaretFromViewModel();
+            return;
+        }
+        if (e.PropertyName != nameof(ConversationViewModel.IsExpandedComposerOpen)) return;
 
-        // Flush any uncommitted text from the inline composer before mounting and focusing the expanded sheet.
+        if (!_viewModel.IsExpandedComposerOpen)
+        {
+            var expandedText = ExpandedPromptField.Text ?? _viewModel.PromptText;
+            if (!string.Equals(_viewModel.PromptText, expandedText, StringComparison.Ordinal))
+            {
+                _viewModel.PromptText = expandedText;
+            }
+            if (ExpandedPromptField.IsFocused)
+            {
+                _syncingPromptCaret = true;
+                try { _viewModel.PromptCaretIndex = Math.Clamp(ExpandedPromptField.CaretIndex, 0, expandedText.Length); }
+                finally { _syncingPromptCaret = false; }
+            }
+            SyncActivePromptCaretFromViewModel();
+            return;
+        }
+
+        // Flush any uncommitted text and caret from the inline composer before mounting and focusing the expanded sheet.
         var currentText = PromptField.Text ?? _viewModel.PromptText;
         if (!string.Equals(_viewModel.PromptText, currentText, StringComparison.Ordinal))
         {
             _viewModel.PromptText = currentText;
+        }
+        if (PromptField.IsFocused)
+        {
+            _syncingPromptCaret = true;
+            try { _viewModel.PromptCaretIndex = Math.Clamp(PromptField.CaretIndex, 0, currentText.Length); }
+            finally { _syncingPromptCaret = false; }
         }
         LazyOverlay.EnsureMounted(ActiveOverlayHost, ExpandedComposerSheet, _overlayOrder);
         if (!string.Equals(ExpandedPromptField.Text, _viewModel.PromptText, StringComparison.Ordinal))
         {
             ExpandedPromptField.Text = _viewModel.PromptText;
         }
+        SyncActivePromptCaretFromViewModel();
 
         Dispatcher.UIThread.Post(() =>
         {
             if (!_viewModel.IsExpandedComposerOpen) return;
             ExpandedPromptField.Focus();
-            var textLength = ExpandedPromptField.Text?.Length ?? 0;
-            ExpandedPromptField.CaretIndex = Math.Clamp(_viewModel.PromptCaretIndex, 0, textLength);
+            SyncActivePromptCaretFromViewModel();
         }, DispatcherPriority.Loaded);
+    }
+
+    private void OnSuggestionStripPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var editor = ReferenceEquals(sender, ExpandedCommandStrip) || ReferenceEquals(sender, ExpandedMentionStrip)
+            ? ExpandedPromptField
+            : PromptField;
+        _suggestionTapEditor = editor.IsFocused ? editor : null;
+    }
+
+    private void OnSlashCommandChipClick(object? sender, RoutedEventArgs e) => RestoreSuggestionChipFocus();
+
+    private void OnMentionChipClick(object? sender, RoutedEventArgs e) => RestoreSuggestionChipFocus();
+
+    private void RestoreSuggestionChipFocus()
+    {
+        var editor = _suggestionTapEditor;
+        _suggestionTapEditor = null;
+        if (editor is null) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (ReferenceEquals(editor, ExpandedPromptField))
+            {
+                if (_viewModel.IsExpandedComposerOpen && ExpandedComposerSheet.IsOpen) editor.Focus();
+            }
+            else if (!_viewModel.IsExpandedComposerOpen)
+            {
+                editor.Focus();
+            }
+            SyncActivePromptCaretFromViewModel();
+        }, DispatcherPriority.Input);
     }
 
     private void OnScrollToBottomClick(object? sender, RoutedEventArgs e) => ScrollToBottomOnEntry();
@@ -393,35 +503,112 @@ public partial class ConversationPage : Page, IClosablePage
         _ = CopyTextAsync(SelectTextField.Text);
     }
 
-    private string? ExtractCopyableText(StyledElement pressed)
+    internal string? ExtractCopyableText(StyledElement pressed)
     {
         for (var element = pressed; element is not null && !ReferenceEquals(element, TimelineScroll); element = element.Parent)
         {
-            switch (element.DataContext)
+            if (ExtractCopyableTextFromDataContext(element.DataContext) is { Length: > 0 } text)
             {
-                case ConversationMarkdownSegment segment when !string.IsNullOrWhiteSpace(segment.Text):
-                    return segment.Text;
-                case ConversationNoticeSegment notice when !string.IsNullOrWhiteSpace(notice.Text):
-                    return notice.Text;
-                case ConversationUserEntry user when !string.IsNullOrWhiteSpace(user.DisplayText):
-                    return user.DisplayText;
-                case ConversationAssistantEntry assistant:
-                {
-                    if (assistant.UsesInterleavedSegments)
-                    {
-                        var parts = assistant.Segments
-                            .OfType<ConversationMarkdownSegment>()
-                            .Select(s => s.Text)
-                            .Where(t => !string.IsNullOrWhiteSpace(t))
-                            .ToList();
-                        if (parts.Count > 0) return string.Join("\n\n", parts);
-                    }
-                    if (!string.IsNullOrWhiteSpace(assistant.Text)) return assistant.Text;
-                    return null;
-                }
+                return text;
             }
         }
         return null;
+    }
+
+    internal static string? ExtractCopyableTextFromDataContext(object? dataContext) => dataContext switch
+    {
+        ConversationMarkdownSegment segment when !string.IsNullOrWhiteSpace(segment.Text) => segment.Text,
+        ConversationNoticeSegment notice when !string.IsNullOrWhiteSpace(notice.Text) => notice.Text,
+        ConversationWorkStep step => ExtractWorkStepText(step),
+        ConversationPermissionEntry permission => ExtractPermissionText(permission),
+        ConversationQuestionEntry question => ExtractQuestionText(question),
+        ConversationAgentSwitchEntry agentSwitch => agentSwitch.CopyableText,
+        ConversationUserEntry user when !string.IsNullOrWhiteSpace(user.DisplayText) => user.DisplayText,
+        ConversationAssistantEntry assistant => ExtractAssistantText(assistant),
+        _ => null,
+    };
+
+    private static string? ExtractAssistantText(ConversationAssistantEntry assistant)
+    {
+        if (assistant.UsesInterleavedSegments)
+        {
+            var parts = assistant.Segments
+                .OfType<ConversationMarkdownSegment>()
+                .Select(s => s.Text)
+                .Where(t => !string.IsNullOrWhiteSpace(t))
+                .ToList();
+            if (parts.Count > 0) return string.Join("\n\n", parts);
+        }
+        if (!string.IsNullOrWhiteSpace(assistant.Text)) return assistant.Text;
+        if (!string.IsNullOrWhiteSpace(assistant.ErrorText)) return assistant.ErrorText;
+        return null;
+    }
+
+    private static string? ExtractWorkStepText(ConversationWorkStep step)
+    {
+        switch (step.StepKind)
+        {
+            case ConversationWorkStepKind.Thought:
+                return !string.IsNullOrWhiteSpace(step.ThoughtText) ? step.ThoughtText : null;
+            case ConversationWorkStepKind.Text:
+                return !string.IsNullOrWhiteSpace(step.NoteText) ? step.NoteText : null;
+            case ConversationWorkStepKind.Plan:
+            {
+                var lines = step.PlanItems
+                    .Select(static item => item.Content)
+                    .Where(static content => !string.IsNullOrWhiteSpace(content))
+                    .ToList();
+                return lines.Count > 0 ? string.Join("\n", lines) : null;
+            }
+            case ConversationWorkStepKind.Tool when step.Tool is { } tool:
+            {
+                List<string> parts = [];
+                var hasCommand = !string.IsNullOrWhiteSpace(tool.Command);
+                var diffText = tool.HasDiff ? string.Join("\n", tool.Diff.Select(static line => line.Text)) : null;
+                var hasDiff = !string.IsNullOrWhiteSpace(diffText);
+                var hasOutput = !string.IsNullOrWhiteSpace(tool.Output);
+                if (hasCommand)
+                {
+                    parts.Add(hasDiff || hasOutput ? $"$ {tool.Command}" : tool.Command!);
+                }
+                if (hasDiff) parts.Add(diffText!);
+                if (hasOutput) parts.Add(tool.Output!);
+                if (parts.Count > 0) return string.Join("\n", parts);
+                if (!string.IsNullOrWhiteSpace(tool.Path)) return tool.Path;
+                if (!string.IsNullOrWhiteSpace(tool.Title)) return tool.Title;
+                return null;
+            }
+            default:
+                return null;
+        }
+    }
+
+    private static string? ExtractPermissionText(ConversationPermissionEntry permission)
+    {
+        List<string> parts = [];
+        if (!string.IsNullOrWhiteSpace(permission.Title)) parts.Add(permission.Title);
+        if (!string.IsNullOrWhiteSpace(permission.Detail)) parts.Add(permission.Detail);
+        if (!string.IsNullOrWhiteSpace(permission.Warning)) parts.Add(permission.Warning);
+        if (permission.IsResolved && !string.IsNullOrWhiteSpace(permission.ResolvedSummary)) parts.Add(permission.ResolvedSummary);
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
+    }
+
+    private static string? ExtractQuestionText(ConversationQuestionEntry question)
+    {
+        List<string> parts = [];
+        if (!string.IsNullOrWhiteSpace(question.Title)) parts.Add(question.Title);
+        foreach (var field in question.Fields)
+        {
+            if (!string.IsNullOrWhiteSpace(field.Prompt)) parts.Add(field.Prompt);
+            foreach (var choice in field.Choices)
+            {
+                if (string.IsNullOrWhiteSpace(choice.Label)) continue;
+                parts.Add(string.IsNullOrWhiteSpace(choice.Detail) ? choice.Label : $"{choice.Label}: {choice.Detail}");
+            }
+            if (field.AllowFreeText && !string.IsNullOrWhiteSpace(field.FreeText)) parts.Add(field.FreeText.Trim());
+        }
+        if (question.IsResolved && !string.IsNullOrWhiteSpace(question.ResolvedSummary)) parts.Add(question.ResolvedSummary);
+        return parts.Count > 0 ? string.Join("\n", parts) : null;
     }
 
     private async Task CopyTextAsync(string text)
@@ -442,6 +629,65 @@ public partial class ConversationPage : Page, IClosablePage
         CopyToast.Show(MobileLangResources.Get(MobileLangResourceKind.DiagnosticsCopyUnavailable));
     }
 
+    private void OnLoadingEarlierVisible()
+    {
+        _pinnedToBottom = false;
+        UpdateScrollToBottomVisibility();
+        _loadEarlierAnchor = null;
+        _loadEarlierExtentHeight = TimelineScroll.Extent.Height;
+        _loadEarlierOffsetY = TimelineScroll.Offset.Y;
+        foreach (var row in Timeline.GetRealizedContainers())
+        {
+            if (row.DataContext is ConversationEntry entry &&
+                row.TranslatePoint(default, TimelineScroll) is { } p &&
+                p.Y + row.Bounds.Height > 0 && p.Y < TimelineScroll.Viewport.Height)
+            {
+                _loadEarlierAnchor = (entry.Id, p.Y);
+                break;
+            }
+        }
+        if (!_pendingLoadEarlierAnchor)
+        {
+            _pendingLoadEarlierAnchor = true;
+            TimelineScroll.LayoutUpdated += OnLoadEarlierLayoutUpdated;
+        }
+    }
+
+    private void OnLoadEarlierLayoutUpdated(object? sender, EventArgs e)
+    {
+        TimelineScroll.LayoutUpdated -= OnLoadEarlierLayoutUpdated;
+        _pendingLoadEarlierAnchor = false;
+        var anchor = _loadEarlierAnchor;
+        _loadEarlierAnchor = null;
+        _adjustingScroll = true;
+        try
+        {
+            var maxOffset = Math.Max(0.0, TimelineScroll.Extent.Height - TimelineScroll.Viewport.Height);
+            if (anchor is { } target
+                && _viewModel.DisplayedEntries.FirstOrDefault(entry => entry.Id == target.Id) is { } item
+                && Timeline.ContainerFromItem(item)?.TranslatePoint(default, TimelineScroll) is { } p)
+            {
+                var deltaY = p.Y - target.Y;
+                if (Math.Abs(deltaY) > 0.5)
+                {
+                    var nextY = Math.Clamp(TimelineScroll.Offset.Y + deltaY, 0.0, maxOffset);
+                    TimelineScroll.Offset = new Vector(TimelineScroll.Offset.X, nextY);
+                    return;
+                }
+            }
+            var extentDelta = TimelineScroll.Extent.Height - _loadEarlierExtentHeight;
+            if (extentDelta > 0.5)
+            {
+                var nextY = Math.Clamp(_loadEarlierOffsetY + extentDelta, 0.0, maxOffset);
+                TimelineScroll.Offset = new Vector(TimelineScroll.Offset.X, nextY);
+            }
+        }
+        finally
+        {
+            _adjustingScroll = false;
+        }
+    }
+
     private void OnTimelineChanged()
     {
         if (_pinnedToBottom && !_pointerPressedInTimeline) PostScrollToBottom();
@@ -449,7 +695,7 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void OnTimelineScrollChanged(object? sender, Avalonia.Controls.ScrollChangedEventArgs e)
     {
-        if (_adjustingScroll) return;
+        if (_adjustingScroll || _pendingLoadEarlierAnchor) return;
         var extentY = TimelineScroll.Extent.Height;
         var viewportY = TimelineScroll.Viewport.Height;
         if (extentY <= viewportY + 1)
@@ -546,11 +792,16 @@ public partial class ConversationPage : Page, IClosablePage
         _viewModel.Voice.Abort();
     }
 
-    /// <summary>Over the bar: fill the field. Dragged up: "cancel" on the left half, "send" on the right.</summary>
-    internal static VoiceZone ZoneAt(Point at, Point origin, double width) =>
-        origin.Y - at.Y < TargetRise ? VoiceZone.Fill
-        : at.X < width / 2 ? VoiceZone.Cancel
-        : VoiceZone.Send;
+    /// <summary>Over the bar or inside the center dead-zone corridor: fill the field. Dragged up and clearly left/right: "cancel" or "send".</summary>
+    internal static VoiceZone ZoneAt(Point at, Point origin, double width)
+    {
+        if (origin.Y - at.Y < TargetRise || width <= 0) return VoiceZone.Fill;
+        var center = width / 2;
+        var deadHalf = Math.Min(CenterDeadZoneHalfWidth, width * 0.14);
+        if (at.X <= center - deadHalf) return VoiceZone.Cancel;
+        if (at.X >= center + deadHalf) return VoiceZone.Send;
+        return VoiceZone.Fill;
+    }
 
     private void OnPromptGotFocus(object? sender, FocusChangedEventArgs e) => _viewModel.CollapseTaskList();
 
@@ -563,6 +814,129 @@ public partial class ConversationPage : Page, IClosablePage
         {
             _viewModel.SendCommand.Execute(null);
             e.Handled = true;
+        }
+    }
+}
+
+/// <summary>
+/// Keeps an <see cref="ConversationQuestionEntry"/> submit button enabled only while the card is open and
+/// at least one choice is selected or non-empty free text is provided.
+/// </summary>
+public static class QuestionSubmitGuard
+{
+    public static readonly AttachedProperty<ConversationQuestionEntry?> QuestionProperty =
+        AvaloniaProperty.RegisterAttached<Control, ConversationQuestionEntry?>("Question", typeof(QuestionSubmitGuard));
+
+    private static readonly AttachedProperty<Subscription?> StateProperty =
+        AvaloniaProperty.RegisterAttached<Control, Subscription?>("State", typeof(QuestionSubmitGuard));
+
+    static QuestionSubmitGuard()
+    {
+        QuestionProperty.Changed.AddClassHandler<Control>(static (control, e) =>
+        {
+            control.GetValue(StateProperty)?.Dispose();
+            if (e.NewValue is ConversationQuestionEntry card)
+            {
+                control.SetValue(StateProperty, new Subscription(control, card));
+            }
+            else
+            {
+                control.SetValue(StateProperty, null);
+            }
+        });
+    }
+
+    public static ConversationQuestionEntry? GetQuestion(Control control) => control.GetValue(QuestionProperty);
+
+    public static void SetQuestion(Control control, ConversationQuestionEntry? value) => control.SetValue(QuestionProperty, value);
+
+    private sealed class Subscription : IDisposable
+    {
+        private readonly Control _control;
+        private readonly ConversationQuestionEntry _card;
+        private readonly List<ConversationQuestionField> _fields = [];
+        private readonly List<ConversationChoice> _choices = [];
+        private bool _attached;
+        private bool _disposed;
+
+        public Subscription(Control control, ConversationQuestionEntry card)
+        {
+            _control = control;
+            _card = card;
+            _control.AttachedToVisualTree += OnAttached;
+            _control.DetachedFromVisualTree += OnDetached;
+            Attach();
+            UpdateEnabled();
+        }
+
+        private void OnAttached(object? sender, VisualTreeAttachmentEventArgs e)
+        {
+            if (_disposed) return;
+            Attach();
+            UpdateEnabled();
+        }
+
+        private void OnDetached(object? sender, VisualTreeAttachmentEventArgs e) => Detach();
+
+        private void Attach()
+        {
+            if (_attached) return;
+            _attached = true;
+            _card.PropertyChanged += OnCardChanged;
+            HookFields();
+        }
+
+        private void Detach()
+        {
+            if (!_attached) return;
+            _attached = false;
+            _card.PropertyChanged -= OnCardChanged;
+            UnhookFields();
+        }
+
+        private void HookFields()
+        {
+            UnhookFields();
+            foreach (var field in _card.Fields)
+            {
+                field.PropertyChanged += OnFieldOrChoiceChanged;
+                _fields.Add(field);
+                foreach (var choice in field.Choices)
+                {
+                    choice.PropertyChanged += OnFieldOrChoiceChanged;
+                    _choices.Add(choice);
+                }
+            }
+        }
+
+        private void UnhookFields()
+        {
+            foreach (var field in _fields) field.PropertyChanged -= OnFieldOrChoiceChanged;
+            foreach (var choice in _choices) choice.PropertyChanged -= OnFieldOrChoiceChanged;
+            _fields.Clear();
+            _choices.Clear();
+        }
+
+        private void OnCardChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is null or nameof(ConversationQuestionEntry.Fields)) HookFields();
+            UpdateEnabled();
+        }
+
+        private void OnFieldOrChoiceChanged(object? sender, PropertyChangedEventArgs e) => UpdateEnabled();
+
+        private void UpdateEnabled()
+        {
+            _control.IsEnabled = _card.IsOpen && ConversationViewModel.HasQuestionAnswer(_card);
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _control.AttachedToVisualTree -= OnAttached;
+            _control.DetachedFromVisualTree -= OnDetached;
+            Detach();
         }
     }
 }

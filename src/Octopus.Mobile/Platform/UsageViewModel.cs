@@ -103,9 +103,20 @@ public sealed partial class UsageViewModel : ObservableObject, IDisposable
     public ObservableCollection<UsageAccountRowViewModel> Accounts { get; } = [];
 
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public bool ShowLoadingPlaceholder => IsLoading && Agents.Count == 0 && Accounts.Count == 0;
     public bool HasAgents => Agents.Count > 0;
     public bool HasAccounts => Accounts.Count > 0;
+    public bool HasUpdatedAt => !string.IsNullOrWhiteSpace(UpdatedAtText);
+    public string UpdatedAtLabel => HasUpdatedAt
+        ? MobileLangResources.Format(MobileLangResourceKind.UsageUpdatedAt, UpdatedAtText)
+        : "";
     public bool IsEmpty => HasHosts && !IsLoading && !HasError && Agents.Count == 0 && Accounts.Count == 0;
+
+    partial void OnUpdatedAtTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasUpdatedAt));
+        OnPropertyChanged(nameof(UpdatedAtLabel));
+    }
 
     partial void OnSelectedHostIndexChanged(int value)
     {
@@ -170,8 +181,11 @@ public sealed partial class UsageViewModel : ObservableObject, IDisposable
     private void NotifyEmptyState()
     {
         OnPropertyChanged(nameof(HasError));
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
         OnPropertyChanged(nameof(HasAgents));
         OnPropertyChanged(nameof(HasAccounts));
+        OnPropertyChanged(nameof(HasUpdatedAt));
+        OnPropertyChanged(nameof(UpdatedAtLabel));
         OnPropertyChanged(nameof(IsEmpty));
     }
 

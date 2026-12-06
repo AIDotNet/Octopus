@@ -40,9 +40,17 @@ public interface ITerminalSurface
     void FocusTerminal();
     /// <summary>Lets the person choose a picture; null when nothing was chosen.</summary>
     Task<PickedImage?> PickImageAsync() => Task.FromResult<PickedImage?>(null);
+    /// <summary>Reads plain text from the system clipboard, or null when unavailable.</summary>
+    Task<string?> ReadClipboardTextAsync() => Task.FromResult<string?>(null);
+    /// <summary>Writes plain text to the system clipboard; returns true when written.</summary>
+    Task<bool> WriteClipboardTextAsync(string text) => Task.FromResult(false);
+    /// <summary>Re-establishes the terminal connection on the page.</summary>
+    void Reconnect() { }
+    /// <summary>Opens the selectable text sheet for copying terminal output.</summary>
+    void OpenSelectText() { }
 }
 
-/// <summary>A key of the row above the keyboard: a named key, a character, or the sticky Ctrl.</summary>
+/// <summary>A key of the row above the keyboard: a named key, a character, a sticky modifier, or a quick action.</summary>
 public sealed partial class KeyCapViewModel(
     string label,
     TerminalKey? key,
@@ -50,16 +58,22 @@ public sealed partial class KeyCapViewModel(
     bool isControl,
     Action<KeyCapViewModel> press,
     Geometry? icon = null,
-    string? accessibleName = null) : ObservableObject
+    string? accessibleName = null,
+    bool isAlt = false,
+    KeyMods fixedMods = KeyMods.None,
+    Action? customAction = null) : ObservableObject
 {
     public string Label { get; } = label;
     public TerminalKey? Key { get; } = key;
     public string? Text { get; } = text;
     public bool IsControl { get; } = isControl;
+    public bool IsAlt { get; } = isAlt;
+    public KeyMods FixedMods { get; } = fixedMods;
+    public Action? CustomAction { get; } = customAction;
     public Geometry? Icon { get; } = icon;
     public bool HasIcon => Icon is not null;
     public string AccessibleName { get; } = accessibleName ?? label;
-    /// <summary>Ctrl was tapped and waits for the key it applies to.</summary>
+    /// <summary>Sticky modifier (Ctrl or Alt) was tapped and waits for the key it applies to.</summary>
     [ObservableProperty] public partial bool IsArmed { get; set; }
 
     [RelayCommand]
@@ -72,7 +86,10 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly KeyCapViewModel _control;
+    private readonly KeyCapViewModel _alt;
+    private readonly CancellationTokenSource _lifetime = new();
     private ITerminalSurface? _surface;
+    private bool _disposed;
 
     public TerminalViewModel(RemoteSession session, IRemoteWorkspace workspace, INavigator navigator)
     {
@@ -82,17 +99,27 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
         Mode = TerminalInputMode.Viewing;
         ComposeText = "";
         _control = Cap("Ctrl", null, null, isControl: true);
+        _alt = Cap("Alt", null, null, isAlt: true);
         Keys =
         [
-            Cap("Esc", TerminalKey.Escape), Cap("Tab", TerminalKey.Tab), _control,
+            Cap("Esc", TerminalKey.Escape),
+            Cap("Tab", TerminalKey.Tab),
+            _control,
+            _alt,
+            Cap("Ctrl+C", TerminalKey.C, fixedMods: KeyMods.Ctrl),
+            Cap("Enter", TerminalKey.Enter),
             Cap("↑", TerminalKey.ArrowUp, icon: ArcIcons.ArrowUp, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowUp)),
             Cap("↓", TerminalKey.ArrowDown, icon: ArcIcons.ArrowDown, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowDown)),
             Cap("←", TerminalKey.ArrowLeft, icon: ArcIcons.ArrowLeft, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowLeft)),
             Cap("→", TerminalKey.ArrowRight, icon: ArcIcons.ArrowRight, accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyArrowRight)),
+            Cap("PgUp", TerminalKey.PageUp),
+            Cap("PgDn", TerminalKey.PageDown),
             Cap("/", null, "/", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeySlash)),
             Cap("~", null, "~", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyTilde)),
             Cap("|", null, "|", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyPipe)),
             Cap("-", null, "-", accessibleName: MobileLangResources.Get(MobileLangResourceKind.TerminalKeyHyphen)),
+            Cap("Paste", null, customAction: () => _ = PasteFromClipboardAsync()),
+            Cap("Copy", null, customAction: () => _ = CopyVisibleTextAsync(), accessibleName: MobileLangResources.Get(MobileLangResourceKind.ConversationCopyAll)),
         ];
         // Closed from its own menu: the page leaves (the program on the host has ended).
         Actions = new SessionActionsViewModel(workspace, navigator, session, _ => navigator.Back());
@@ -105,6 +132,11 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
         };
         SyncWorkspaceMenu();
         session.PropertyChanged += OnSessionChanged;
+        session.Project.Host.PropertyChanged += OnHostChanged;
+        if (session.Project.Host.Link == HostLink.Offline)
+        {
+            ConnectionBannerMessage = MobileLangResources.Get(MobileLangResourceKind.LinkOffline);
+        }
     }
 
     /// <summary>The terminal's text size on a phone, and the range "A−" and "A+" move it in.</summary>
@@ -137,15 +169,56 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
 
     public string LoadingStatusText => MobileLangResources.Get(MobileLangResourceKind.SessionLoadingTerminalHint);
 
+    /// <summary>Non-empty when the terminal connection dropped, failed to start, timed out, or the host went offline.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasConnectionBanner))]
+    public partial string? ConnectionBannerMessage { get; private set; }
+
+    public bool HasConnectionBanner => !string.IsNullOrWhiteSpace(ConnectionBannerMessage);
+
     /// <summary>Hides the initial entry skeleton once the terminal has started rendering content.</summary>
-    public void MarkTerminalReady() => IsInitialLoading = false;
+    public void MarkTerminalReady()
+    {
+        IsInitialLoading = false;
+        if (Session.Project.Host.Link != HostLink.Offline)
+        {
+            ConnectionBannerMessage = null;
+        }
+    }
+
+    /// <summary>Reports a disconnect, process exit, or start error in the non-blocking status banner.</summary>
+    public void ReportConnectionIssue(string? message)
+    {
+        if (_disposed) return;
+        IsInitialLoading = false;
+        ConnectionBannerMessage = string.IsNullOrWhiteSpace(message)
+            ? MobileLangResources.Get(MobileLangResourceKind.LinkOffline)
+            : message;
+    }
+
+    /// <summary>Reports that initial terminal attach timed out without output or an active link.</summary>
+    public void ReportLoadTimeout()
+    {
+        if (_disposed) return;
+        IsInitialLoading = false;
+        ConnectionBannerMessage = MobileLangResources.Get(MobileLangResourceKind.SessionLoadingSlowHint);
+    }
+
+    [RelayCommand]
+    private void Reconnect()
+    {
+        if (_disposed) return;
+        ConnectionBannerMessage = null;
+        IsInitialLoading = true;
+        _surface?.Reconnect();
+    }
 
     [ObservableProperty] public partial TerminalInputMode Mode { get; private set; }
     public bool IsViewing => Mode == TerminalInputMode.Viewing;
     public bool IsComposing => Mode == TerminalInputMode.Composing;
     public bool IsDirect => Mode == TerminalInputMode.Direct;
     /// <summary>This phone's view decides the size.</summary>
-    public bool IsFitted => Mode != TerminalInputMode.Viewing;
+    public bool IsFitted => Mode != TerminalInputMode.Viewing && string.IsNullOrEmpty(Session.SizeOwner);
 
     public string SizeText => IsFitted
         ? string.Format(MobileLangResources.Get(MobileLangResourceKind.SizeFitted), Session.Columns, Session.Rows)
@@ -168,6 +241,7 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string PendingPastePreview { get; private set; } = "";
     private string? _pendingPastePayload;
     private bool _clearComposerAfterPaste;
+    private TaskCompletionSource<bool>? _pendingDirectPasteTcs;
 
     /// <summary>The page hands over its terminal once it exists.</summary>
     public void Attach(ITerminalSurface surface)
@@ -190,10 +264,20 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     private void ViewChanges() => _navigator.ShowChanges(Session.Project, RemoteFolders.WorkspacePathOf(Session));
 
     [RelayCommand]
-    private void LargerText() => FontSize = Math.Min(MaxFontSize, FontSize + 1);
+    private void LargerText()
+    {
+        var next = Math.Min(MaxFontSize, FontSize + 1);
+        FontSize = next;
+        MobilePreferences.Current.TerminalFontSize = next;
+    }
 
     [RelayCommand]
-    private void SmallerText() => FontSize = Math.Max(MinFontSize, FontSize - 1);
+    private void SmallerText()
+    {
+        var next = Math.Max(MinFontSize, FontSize - 1);
+        FontSize = next;
+        MobilePreferences.Current.TerminalFontSize = next;
+    }
 
     [ObservableProperty] public partial bool IsChangingSize { get; private set; }
 
@@ -285,24 +369,99 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
         return true;
     }
 
+    /// <summary>
+    /// Confirms a multi-line paste coming directly through <see cref="TerminalControl.PasteConfirmer"/> (Direct mode
+    /// or hardware keyboard shortcut), respecting <see cref="MobilePreferences.TerminalPasteConfirm"/>.
+    /// </summary>
+    public Task<bool> ConfirmDirectPasteAsync(string text, PastePreview preview)
+    {
+        if (_disposed || !MobilePreferences.Current.TerminalPasteConfirm)
+        {
+            return Task.FromResult(true);
+        }
+
+        _pendingDirectPasteTcs?.TrySetResult(false);
+        _pendingPastePayload = null;
+        _clearComposerAfterPaste = false;
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _pendingDirectPasteTcs = tcs;
+        PasteConfirmBody = MobileLangResources.Format(MobileLangResourceKind.TerminalPasteConfirmBody, preview.LineCount);
+        PendingPastePreview = preview.MoreLines > 0
+            ? string.Join('\n', preview.Lines) + "\n…"
+            : string.Join('\n', preview.Lines);
+        IsPasteConfirmOpen = true;
+        return tcs.Task;
+    }
+
     [RelayCommand]
     private void ConfirmPaste()
     {
+        var direct = _pendingDirectPasteTcs;
+        _pendingDirectPasteTcs = null;
         var payload = _pendingPastePayload;
         var clearComposer = _clearComposerAfterPaste;
         _pendingPastePayload = null;
         _clearComposerAfterPaste = false;
         IsPasteConfirmOpen = false;
-        if (payload is not null) _surface?.SendText(payload);
+        if (direct is not null)
+        {
+            direct.TrySetResult(true);
+            return;
+        }
+        if (payload is not null && !_disposed) _surface?.SendText(payload);
         if (clearComposer) ComposeText = "";
     }
 
     [RelayCommand]
     private void CancelPaste()
     {
+        var direct = _pendingDirectPasteTcs;
+        _pendingDirectPasteTcs = null;
         _pendingPastePayload = null;
         _clearComposerAfterPaste = false;
         IsPasteConfirmOpen = false;
+        direct?.TrySetResult(false);
+    }
+
+    partial void OnIsPasteConfirmOpenChanged(bool value)
+    {
+        if (!value && _pendingDirectPasteTcs is { } pending)
+        {
+            _pendingDirectPasteTcs = null;
+            pending.TrySetResult(false);
+        }
+    }
+
+    /// <summary>Reads clipboard text and sends it to the terminal through the multi-line paste confirmation guard.</summary>
+    [RelayCommand]
+    private async Task PasteFromClipboardAsync()
+    {
+        if (_disposed || _surface is null) return;
+        var text = await _surface.ReadClipboardTextAsync();
+        if (_disposed || string.IsNullOrEmpty(text)) return;
+        TrySendOrConfirmPaste(text, appendEnter: false, clearComposer: false);
+    }
+
+    /// <summary>Copies the visible terminal viewport text to the clipboard (or shows unavailability notice).</summary>
+    [RelayCommand]
+    private async Task CopyVisibleTextAsync()
+    {
+        if (_disposed || _surface is null) return;
+        var text = _surface.ReadTailText(40);
+        if (string.IsNullOrWhiteSpace(text)) return;
+        var ok = await _surface.WriteClipboardTextAsync(text);
+        if (_disposed) return;
+        Actions.ShowNotice(MobileLangResources.Get(ok
+            ? MobileLangResourceKind.DiagnosticsCopiedShort
+            : MobileLangResourceKind.DiagnosticsCopyUnavailable));
+    }
+
+    [RelayCommand]
+    private void OpenSelectText()
+    {
+        if (_disposed) return;
+        _surface?.OpenSelectText();
     }
 
     private static bool IsMultiLine(string text) =>
@@ -316,15 +475,18 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task SendImageAsync()
     {
-        if (_surface is null || IsUploading) return;
+        if (_disposed || _surface is null || IsUploading) return;
+        var token = _lifetime.Token;
         try
         {
             var picked = await _surface.PickImageAsync();
-            if (picked is null) return;
+            if (_disposed || token.IsCancellationRequested || picked is null) return;
             IsUploading = true;
             ShowProgress(0);
-            var prepared = await Task.Run(() => UploadImages.Prepare(picked));
-            var path = await _workspace.UploadImageAsync(Session, prepared.Name, prepared.Data, new Progress<double>(ShowProgress));
+            var prepared = await Task.Run(() => UploadImages.Prepare(picked), token);
+            if (_disposed || token.IsCancellationRequested) return;
+            var path = await _workspace.UploadImageAsync(Session, prepared.Name, prepared.Data, new Progress<double>(ShowProgress), token);
+            if (_disposed || token.IsCancellationRequested || _surface is null) return;
             var typed = ClipboardImages.Quote(path);
             if (IsDirect)
             {
@@ -336,26 +498,33 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
                 Actions.ShowNotice(MobileLangResources.Get(MobileLangResourceKind.UploadDone));
             }
         }
+        catch (OperationCanceledException) when (_disposed || token.IsCancellationRequested)
+        {
+            // Page closed while picking/preparing/uploading an image: silently ignore.
+        }
         catch (ImageTooLargeException)
         {
-            Actions.ShowNotice(string.Format(MobileLangResources.Get(MobileLangResourceKind.UploadTooLarge), RemoteMethods.UploadMaxBytes / (1024 * 1024)));
+            if (!_disposed) Actions.ShowNotice(string.Format(MobileLangResources.Get(MobileLangResourceKind.UploadTooLarge), RemoteMethods.UploadMaxBytes / (1024 * 1024)));
         }
         catch (InvalidDataException)
         {
-            Actions.ShowNotice(MobileLangResources.Get(MobileLangResourceKind.UploadUnreadable));
+            if (!_disposed) Actions.ShowNotice(MobileLangResources.Get(MobileLangResourceKind.UploadUnreadable));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            Actions.ShowNotice(string.Format(MobileLangResources.Get(MobileLangResourceKind.UploadFailed), e.Message));
+            if (!_disposed) Actions.ShowNotice(string.Format(MobileLangResources.Get(MobileLangResourceKind.UploadFailed), e.Message));
         }
         finally
         {
-            IsUploading = false;
+            if (!_disposed) IsUploading = false;
         }
     }
 
-    private void ShowProgress(double share) =>
+    private void ShowProgress(double share)
+    {
+        if (_disposed) return;
         UploadText = string.Format(MobileLangResources.Get(MobileLangResourceKind.UploadProgress), (int)Math.Round(share * 100));
+    }
 
     [RelayCommand]
     private void Reply(QuickReply? reply)
@@ -366,15 +535,33 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
     }
 
     /// <summary>
-    /// Text typed on the keyboard while Ctrl is armed becomes the control character of its first letter (Ctrl then c is
-    /// the interrupt). True when the text was taken; false leaves it to the terminal.
+    /// Text typed on the keyboard while Ctrl or Alt is armed becomes the corresponding control/meta sequence when the
+    /// character is in the valid ASCII range. Non-ASCII (e.g. CJK IME) or unsupported characters are never mangled.
+    /// True when the text was taken; false leaves it to the terminal.
     /// </summary>
     public bool TryTakeTyped(string text)
     {
-        if (!_control.IsArmed || text.Length == 0) return false;
+        if (_disposed || text.Length == 0) return false;
+        var ctrlArmed = _control.IsArmed;
+        var altArmed = _alt.IsArmed;
+        if (!ctrlArmed && !altArmed) return false;
+
+        if (ctrlArmed)
+        {
+            var ctrl = TryControlOf(text[0]);
+            Disarm();
+            if (ctrl is null) return false;
+            _surface?.SendText(altArmed ? "\u001b" + ctrl : ctrl);
+            return true;
+        }
+
         Disarm();
-        _surface?.SendText(ControlOf(text[0]));
-        return true;
+        if (text.Length == 1 && text[0] is >= ' ' and <= '~')
+        {
+            _surface?.SendText("\u001b" + text);
+            return true;
+        }
+        return false;
     }
 
     /// <summary>Reads the choices of the agent's question from the screen while it waits; none otherwise.</summary>
@@ -395,31 +582,88 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        _surface = null;
+        var pending = _pendingDirectPasteTcs;
+        _pendingDirectPasteTcs = null;
+        pending?.TrySetResult(false);
+        _lifetime.Cancel();
+        _lifetime.Dispose();
         Session.PropertyChanged -= OnSessionChanged;
+        Session.Project.Host.PropertyChanged -= OnHostChanged;
         WorkspaceMenu.Dispose();
         _workspace.CloseTerminal(Session);
     }
 
-    private KeyCapViewModel Cap(string label, TerminalKey? key, string? text = null, bool isControl = false, Geometry? icon = null, string? accessibleName = null)
-        => new(label, key, text, isControl, Press, icon, accessibleName);
+    private KeyCapViewModel Cap(
+        string label,
+        TerminalKey? key,
+        string? text = null,
+        bool isControl = false,
+        Geometry? icon = null,
+        string? accessibleName = null,
+        bool isAlt = false,
+        KeyMods fixedMods = KeyMods.None,
+        Action? customAction = null)
+        => new(label, key, text, isControl, Press, icon, accessibleName, isAlt, fixedMods, customAction);
 
     private void Press(KeyCapViewModel cap)
     {
-        if (cap.IsControl)
+        if (_disposed) return;
+        if (cap.IsControl || cap.IsAlt)
         {
             cap.IsArmed = !cap.IsArmed;
             return;
         }
-        var armed = _control.IsArmed;
+        if (cap.CustomAction is { } action)
+        {
+            Disarm();
+            action();
+            return;
+        }
+        var mods = cap.FixedMods;
+        if (_control.IsArmed) mods |= KeyMods.Ctrl;
+        if (_alt.IsArmed) mods |= KeyMods.Alt;
+        var ctrlArmed = mods.HasFlag(KeyMods.Ctrl);
+        var altArmed = mods.HasFlag(KeyMods.Alt);
         Disarm();
-        if (cap.Key is { } key) _surface?.SendKey(key, armed ? KeyMods.Ctrl : KeyMods.None);
-        else if (cap.Text is { Length: > 0 } text) _surface?.SendText(armed ? ControlOf(text[0]) : text);
+        if (cap.Key is { } key)
+        {
+            _surface?.SendKey(key, mods);
+        }
+        else if (cap.Text is { Length: > 0 } text)
+        {
+            if (ctrlArmed && TryControlOf(text[0]) is { } ctrl)
+            {
+                _surface?.SendText(altArmed ? "\u001b" + ctrl : ctrl);
+            }
+            else if (altArmed && text.Length == 1 && text[0] is >= ' ' and <= '~')
+            {
+                _surface?.SendText("\u001b" + text);
+            }
+            else
+            {
+                _surface?.SendText(text);
+            }
+        }
     }
 
-    private void Disarm() => _control.IsArmed = false;
+    private void Disarm()
+    {
+        _control.IsArmed = false;
+        _alt.IsArmed = false;
+    }
 
-    // Ctrl with a character is that character's low five bits: Ctrl+C is 0x03, Ctrl+/ is 0x1F.
-    private static string ControlOf(char ch) => ((char)(char.ToUpperInvariant(ch) & 0x1F)).ToString();
+    // Valid ASCII control characters only: A-Z, a-z, [, \, ], ^, _, @, ?. Never mangle CJK, non-ASCII, or digits.
+    internal static string? TryControlOf(char ch) => ch switch
+    {
+        >= 'A' and <= 'Z' => ((char)(ch & 0x1F)).ToString(),
+        >= 'a' and <= 'z' => ((char)(char.ToUpperInvariant(ch) & 0x1F)).ToString(),
+        '@' or '[' or '\\' or ']' or '^' or '_' => ((char)(ch & 0x1F)).ToString(),
+        '?' => "\u007F",
+        _ => null,
+    };
 
     private static string LinkName(HostLink link) => MobileLangResources.Get(link switch
     {
@@ -469,7 +713,17 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
             case nameof(RemoteSession.WorkspaceBranch):
                 OnPropertyChanged(nameof(Location));
                 break;
-            case nameof(RemoteSession.Columns) or nameof(RemoteSession.Rows) or nameof(RemoteSession.SizeOwner):
+            case nameof(RemoteSession.SizeOwner):
+                if (!string.IsNullOrEmpty(Session.SizeOwner) && Mode != TerminalInputMode.Viewing && !IsChangingSize)
+                {
+                    Disarm();
+                    Mode = TerminalInputMode.Viewing;
+                }
+                OnPropertyChanged(nameof(IsFitted));
+                OnPropertyChanged(nameof(SizeText));
+                SyncWorkspaceMenu();
+                break;
+            case nameof(RemoteSession.Columns) or nameof(RemoteSession.Rows):
                 OnPropertyChanged(nameof(SizeText));
                 SyncWorkspaceMenu();
                 break;
@@ -477,6 +731,18 @@ public sealed partial class TerminalViewModel : ObservableObject, IDisposable
                 RefreshQuickReplies();
                 SyncWorkspaceMenu();
                 break;
+        }
+    }
+
+    private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(RemoteHost.Link) or nameof(RemoteHost.IsOnline) or nameof(RemoteHost.Name))
+        {
+            OnPropertyChanged(nameof(Location));
+            if (Session.Project.Host.Link == HostLink.Offline)
+            {
+                ReportConnectionIssue(MobileLangResources.Get(MobileLangResourceKind.LinkOffline));
+            }
         }
     }
 }

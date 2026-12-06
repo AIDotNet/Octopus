@@ -137,7 +137,7 @@ Download installers for your platform from [GitHub Releases](https://github.com/
 | --- | --- | --- |
 | **macOS** | `Octopus-<ver>-osx-arm64.dmg`<br>`Octopus-<ver>-osx-x64.dmg` | **macOS 13+** (Apple Silicon & Intel). Drag into Applications. Matching `.zip` packages are published for auto-updates. Before uninstalling, optionally run `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` to remove external agent hooks. |
 | **Windows** | `Octopus-<ver>-win-x64-setup.exe`<br>`Octopus-<ver>-win-x64.zip` | **Windows 10/11 (64-bit)**. Inno Setup installer supports custom install paths and per-user / all-users install, and automatically cleans up external agent hooks on uninstall. Portable `.zip` also provided. |
-| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` | **Linux x64**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and includes `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. |
+| **Linux** | `Octopus-<ver>-linux-x64.run`<br>`Octopus-<ver>-linux-arm64.run`<br>`Octopus-<ver>-linux-x64.tar.gz` / `Octopus-<ver>-linux-arm64.tar.gz` | **Linux x64 / ARM64**. `.run` supports interactive install or `--prefix DIR` (defaults to `/opt/octopus` for root, `~/.local/share/octopus` for user) and includes `uninstall.sh` with automatic hook cleanup. Portable `.tar.gz` also provided. |
 | **Android** | `Octopus-<ver>-android.apk` | **Android 7.0+ (API 24+)**. Official release APKs are release-signed, included in `update.json`, and support in-place upgrades and in-app updates. *(Custom/fork builds without signing secrets produce `*-android-debug.apk`.)* |
 
 > **iOS**: Source code for iPhone (`iOS 15+`, NativeAOT device builds) is included in [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx); App Store release is not yet published.
@@ -233,7 +233,7 @@ tools/                                        Packaging, icon generation, update
 ```bash
 # Local packaging scripts
 tools/package-macos.sh osx-arm64 1.0.0 dist
-tools/package-linux.sh 1.0.0 <linux-x64-publish-dir> dist
+tools/package-linux.sh 1.0.0 <linux-x64-publish-dir> dist linux-x64
 ```
 
 <details>

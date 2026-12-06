@@ -10,6 +10,7 @@ using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Projects;
 using Octopus.Mobile.Sessions;
@@ -38,6 +39,10 @@ public sealed class MobileShell : ContentControl, INavigator
     private MobileNavigationStack? _stack;
     private bool _accountSubscribed;
     private (bool IsSignedIn, bool IsLocalOnly, string SignedInServer) _lastAccountState;
+    private Uri? _pendingSignedInDeepLink;
+    private string? _wakingMirroredKey;
+
+    internal Task? PendingMirroredWakeTask { get; private set; }
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
@@ -123,19 +128,30 @@ public sealed class MobileShell : ContentControl, INavigator
     internal void HandleDeepLink(Uri uri)
     {
         if (!string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase)) return;
-        if (!_account.IsSignedIn) return;
-        if (string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(uri.Host, "relay", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Top is CustomServerPage) Back();
+            ShowCustomServer(uri.AbsoluteUri);
+            return;
+        }
+
+        var isPair = string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase);
+        var isBotImport = string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(uri.AbsolutePath.Trim('/'), "import", StringComparison.OrdinalIgnoreCase);
+        if (!isPair && !isBotImport) return;
+
+        if (!_account.IsSignedIn)
+        {
+            _pendingSignedInDeepLink = uri;
+            return;
+        }
+
+        if (isPair)
         {
             if (Top is AddHostPage) Back();
             ShowAddHost(uri.AbsoluteUri, autoConnect: true);
         }
-        else if (string.Equals(uri.Host, "relay", StringComparison.OrdinalIgnoreCase))
-        {
-            if (Top is CustomServerPage) Back();
-            ShowCustomServer(uri.AbsoluteUri);
-        }
-        else if (string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(uri.AbsolutePath.Trim('/'), "import", StringComparison.OrdinalIgnoreCase))
+        else if (isBotImport)
         {
             ShowFirst();
             if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
@@ -273,10 +289,16 @@ public sealed class MobileShell : ContentControl, INavigator
     /// <summary>True while the first page is the host list rather than the login page (mobile requires sign-in).</summary>
     private bool ShowsHosts => _account.IsSignedIn;
 
-    public void ShowHost(RemoteHost host)
+    public void ShowHost(RemoteHost host) => ShowHost(host, initialProjectGroupKey: null);
+
+    public void ShowHost(RemoteHost host, string? initialProjectGroupKey)
     {
-        if (Top is HostPage { DataContext: HostViewModel existing } && ReferenceEquals(existing.Host, host)) return;
-        Push(new HostPage(new HostViewModel(host, _workspace, this)));
+        if (Top is HostPage { DataContext: HostViewModel existing } && ReferenceEquals(existing.Host, host))
+        {
+            if (initialProjectGroupKey is not null) existing.SelectProjectGroup(initialProjectGroupKey);
+            return;
+        }
+        Push(new HostPage(new HostViewModel(host, _workspace, this, initialProjectGroupKey)));
     }
 
     public void ReplaceHost(RemoteHost host)
@@ -340,17 +362,31 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowSession(RemoteSession session)
     {
-        session = ResolveExecutableSession(session);
-        if (Top is ConversationPage { DataContext: ConversationViewModel cvm } && ReferenceEquals(cvm.Session, session)) return;
-        if (Top is TerminalPage { DataContext: TerminalViewModel tvm } && ReferenceEquals(tvm.Session, session)) return;
-        if (Top is SessionDetailPage { DataContext: SessionDetailViewModel svm } && ReferenceEquals(svm.Session, session)) return;
-        Push(CreateSessionPage(session));
+        if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: false)) return;
+        ShowResolvedSession(ResolveExecutableSession(session));
     }
 
     public void ReplaceSession(RemoteSession session)
     {
         if (_stack is null) return;
-        session = ResolveExecutableSession(session);
+        if (TryWakeMirroredCloudSession(session, replace: true, forceConversation: false)) return;
+        ReplaceResolvedSession(ResolveExecutableSession(session));
+    }
+
+    private bool IsShowingSession(RemoteSession session) =>
+        (Top is ConversationPage { DataContext: ConversationViewModel cvm } && ReferenceEquals(cvm.Session, session))
+        || (Top is TerminalPage { DataContext: TerminalViewModel tvm } && ReferenceEquals(tvm.Session, session))
+        || (Top is SessionDetailPage { DataContext: SessionDetailViewModel svm } && ReferenceEquals(svm.Session, session));
+
+    private void ShowResolvedSession(RemoteSession session)
+    {
+        if (IsShowingSession(session)) return;
+        Push(CreateSessionPage(session));
+    }
+
+    private void ReplaceResolvedSession(RemoteSession session)
+    {
+        if (_stack is null || IsShowingSession(session)) return;
         var next = CreateSessionPage(session);
         if (_stack.Depth <= 1)
         {
@@ -406,64 +442,265 @@ public sealed class MobileShell : ContentControl, INavigator
     {
         if (!session.IsExecutedRemotely || string.IsNullOrWhiteSpace(session.ExecutionHostId)) return session;
         var execHost = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, session.ExecutionHostId, StringComparison.Ordinal));
-        if (execHost is null) return session;
-        if (execHost.IsOnline)
+        if (execHost is null || !execHost.IsOnline) return session;
+        return FindSessionOnHost(execHost, session.Id) ?? session;
+    }
+
+    private static RemoteSession? FindSessionOnHost(RemoteHost host, string sessionId)
+    {
+        foreach (var project in host.Projects)
         {
-            foreach (var project in execHost.Projects)
+            var real = project.Sessions.FirstOrDefault(s => string.Equals(s.Id, sessionId, StringComparison.Ordinal));
+            if (real is not null) return real;
+        }
+        return null;
+    }
+
+    private bool TryWakeMirroredCloudSession(RemoteSession session, bool replace, bool forceConversation)
+    {
+        if (!session.IsExecutedRemotely || string.IsNullOrWhiteSpace(session.ExecutionHostId)) return false;
+        var execHost = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, session.ExecutionHostId, StringComparison.Ordinal));
+        if (execHost is not { IsCloud: true }) return false;
+        var needsWake = execHost.IsCloudHibernated || execHost.IsCloudTransitioning;
+        var needsConnect = execHost.IsOnline && !execHost.IsPaired;
+        if (!needsWake && !needsConnect) return false;
+
+        var key = $"{execHost.Id}\0{session.Id}";
+        if (string.Equals(_wakingMirroredKey, key, StringComparison.Ordinal)) return true;
+        _wakingMirroredKey = key;
+        var label = needsConnect
+            ? MobileLangResources.Get(MobileLangResourceKind.CloudConnectAction)
+            : MobileLangResources.Get(MobileLangResourceKind.CloudStateStarting);
+        NotifyCurrentPage($"{execHost.Name} · {label}", isError: false);
+
+        var wakeTask = WakeAndOpenMirroredCloudSessionAsync(session, execHost, key, needsConnect, replace, forceConversation);
+        PendingMirroredWakeTask = wakeTask;
+        wakeTask.SafeFireAndForget("CLOUD_MIRROR");
+        return true;
+    }
+
+    private async Task WakeAndOpenMirroredCloudSessionAsync(
+        RemoteSession session,
+        RemoteHost execHost,
+        string key,
+        bool needsConnect,
+        bool replace,
+        bool forceConversation)
+    {
+        try
+        {
+            var ready = needsConnect
+                ? await _workspace.ConnectCloudHostAsync(execHost).ConfigureAwait(false)
+                : await _workspace.WakeCloudAsync(execHost).ConfigureAwait(false);
+            if (ready is { IsOnline: true, IsPaired: true } && FindSessionOnHost(ready, session.Id) is null)
             {
-                var real = project.Sessions.FirstOrDefault(s => string.Equals(s.Id, session.Id, StringComparison.Ordinal));
-                if (real is not null) return real;
+                await _workspace.RefreshAsync().ConfigureAwait(false);
+            }
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_stack is null) return;
+                var resolved = (ready is not null ? FindSessionOnHost(ready, session.Id) : null)
+                    ?? FindSessionOnHost(execHost, session.Id);
+                if (resolved is not null)
+                {
+                    OpenResolvedSession(resolved, replace, forceConversation);
+                }
+                else if (ready is { IsOnline: true, IsPaired: true })
+                {
+                    ShowHost(ready);
+                }
+                else
+                {
+                    NotifyCurrentPage(MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, execHost.Name), isError: true);
+                }
+            });
+        }
+        catch (Octopus.Remote.Security.HandshakeException)
+        {
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_stack is null) return;
+                if (execHost.AcceptsPassword) ShowAccessPassword(execHost);
+                else ShowPairing(execHost);
+            });
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            var message = e.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
+                ? MobileLangResources.Get(MobileLangResourceKind.CloudCoWorkRequired)
+                : MobileLangResources.Format(MobileLangResourceKind.CloudActionFailed, e.Message);
+            await Dispatcher.UIThread.InvokeAsync(() =>
+            {
+                if (_stack is not null) NotifyCurrentPage(message, isError: true);
+            });
+        }
+        finally
+        {
+            if (string.Equals(_wakingMirroredKey, key, StringComparison.Ordinal))
+            {
+                _wakingMirroredKey = null;
             }
         }
-        return session;
+    }
+
+    private void OpenResolvedSession(RemoteSession session, bool replace, bool forceConversation)
+    {
+        if (replace)
+        {
+            ReplaceResolvedSession(session);
+        }
+        else if (forceConversation)
+        {
+            if (Top is ConversationPage { DataContext: ConversationViewModel existing } && ReferenceEquals(existing.Session, session)) return;
+            Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
+        }
+        else
+        {
+            ShowResolvedSession(session);
+        }
+    }
+
+    private void NotifyCurrentPage(string message, bool isError)
+    {
+        switch (Top)
+        {
+            case HostPage { DataContext: HostViewModel hostVm }:
+                hostVm.Actions.ShowNotice(message);
+                break;
+            case ConversationPage { DataContext: ConversationViewModel convVm }:
+                convVm.Actions.ShowNotice(message);
+                break;
+            case TerminalPage { DataContext: TerminalViewModel termVm }:
+                termVm.Actions.ShowNotice(message);
+                break;
+            case HostsPage { DataContext: HostsViewModel hostsVm } when isError:
+                hostsVm.ShowCloudError(message);
+                break;
+        }
     }
 
     public void ShowConversation(RemoteSession session)
     {
+        if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: true)) return;
         session = ResolveExecutableSession(session);
+        if (Top is ConversationPage { DataContext: ConversationViewModel existing } && ReferenceEquals(existing.Session, session)) return;
         Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
     }
 
-    public void ShowSessionDetails(RemoteSession session) => Push(new SessionDetailPage(new SessionDetailViewModel(session, _workspace, this)));
+    public void ShowSessionDetails(RemoteSession session)
+    {
+        if (Top is SessionDetailPage { DataContext: SessionDetailViewModel existing } && ReferenceEquals(existing.Session, session)) return;
+        Push(new SessionDetailPage(new SessionDetailViewModel(session, _workspace, this)));
+    }
 
-    public void ShowFolderPicker(RemoteHost host, Action<RemoteProject>? created = null) =>
+    public void ShowFolderPicker(RemoteHost host, Action<RemoteProject>? created = null)
+    {
+        if (Top is FolderPickerPage { DataContext: FolderPickerViewModel existing } && ReferenceEquals(existing.Host, host)) return;
         Push(new FolderPickerPage(new FolderPickerViewModel(host, _workspace, this, created)));
+    }
 
     // Files, changes and diffs (Files/).
-    public void ShowFiles(RemoteProject project, string? folder = null) =>
-        Push(new FilesPage(new FilesViewModel(project, folder ?? project.Path, _workspace, this)));
+    public void ShowFiles(RemoteProject project, string? folder = null)
+    {
+        var targetFolder = folder ?? project.Path;
+        if (Top is FilesPage { DataContext: FilesViewModel existing }
+            && ReferenceEquals(existing.Project, project)
+            && string.Equals(existing.Folder, targetFolder, StringComparison.Ordinal))
+        {
+            return;
+        }
+        Push(new FilesPage(new FilesViewModel(project, targetFolder, _workspace, this)));
+    }
 
-    public void ShowFile(RemoteProject project, string path, string? location = null) =>
+    public void ShowFile(RemoteProject project, string path, string? location = null)
+    {
+        if (Top is FileViewerPage { DataContext: FileViewerViewModel existing }
+            && ReferenceEquals(existing.Project, project)
+            && string.Equals(existing.Path, path, StringComparison.Ordinal))
+        {
+            return;
+        }
         Push(new FileViewerPage(new FileViewerViewModel(project, path, location, _workspace, this, _openBrowser)));
+    }
 
-    public void ShowChanges(RemoteProject project, string? workspacePath = null) =>
+    public void ShowChanges(RemoteProject project, string? workspacePath = null)
+    {
+        if (Top is ChangesPage { DataContext: ChangesViewModel existing }
+            && ReferenceEquals(existing.Project, project)
+            && string.Equals(existing.WorkspacePath ?? "", workspacePath ?? "", StringComparison.Ordinal))
+        {
+            return;
+        }
         Push(new ChangesPage(new ChangesViewModel(project, workspacePath, _workspace, this)));
+    }
 
-    public void ShowDiff(RemoteProject project, string? workspacePath, RemoteChange change) =>
+    public void ShowDiff(RemoteProject project, string? workspacePath, RemoteChange change)
+    {
+        if (Top is DiffPage { DataContext: DiffViewModel existing }
+            && ReferenceEquals(existing.Project, project)
+            && string.Equals(existing.WorkspacePath ?? "", workspacePath ?? "", StringComparison.Ordinal)
+            && string.Equals(existing.Change.Path, change.Path, StringComparison.Ordinal))
+        {
+            return;
+        }
         Push(new DiffPage(new DiffViewModel(project, workspacePath, change, _workspace, this)));
+    }
 
-    public void ShowPairing(RemoteHost host) => Push(new PairingPage(new PairingViewModel(host, _workspace, this)));
+    public void ShowPairing(RemoteHost host)
+    {
+        if (Top is PairingPage { DataContext: PairingViewModel existing }
+            && string.Equals(existing.HostName, host.Name, StringComparison.Ordinal))
+        {
+            return;
+        }
+        Push(new PairingPage(new PairingViewModel(host, _workspace, this)));
+    }
 
-    public void ShowAccessPassword(RemoteHost host) => Push(new AccessPasswordPage(new AccessPasswordViewModel(host, _workspace, this)));
+    public void ShowAccessPassword(RemoteHost host)
+    {
+        if (Top is AccessPasswordPage { DataContext: AccessPasswordViewModel existing } && ReferenceEquals(existing.Host, host)) return;
+        Push(new AccessPasswordPage(new AccessPasswordViewModel(host, _workspace, this)));
+    }
 
-    public void ShowPairing(string hostName, PairingAttempt attempt) => Push(new PairingPage(new PairingViewModel(hostName, attempt, this)));
+    public void ShowPairing(string hostName, PairingAttempt attempt)
+    {
+        if (Top is PairingPage { DataContext: PairingViewModel existing }
+            && string.Equals(existing.HostName, hostName, StringComparison.Ordinal))
+        {
+            return;
+        }
+        Push(new PairingPage(new PairingViewModel(hostName, attempt, this)));
+    }
 
     public void ShowAddHost() => ShowAddHost(null, autoConnect: false);
 
-    public void ShowAddHost(string? initialTarget, bool autoConnect = false) =>
+    public void ShowAddHost(string? initialTarget, bool autoConnect = false)
+    {
+        if (Top is AddHostPage) return;
         Push(new AddHostPage(new AddHostViewModel(_workspace, _account, this, initialTarget, autoConnect)));
+    }
 
     public void ShowSignIn()
     {
         // With an official service: the welcome page's "Sign in", on top of the list. Without one there is only the address to ask for.
-        if (_account.OfficialServer is null) ShowCustomServer();
-        else Push(new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser, isOnTop: true)));
+        if (_account.OfficialServer is null)
+        {
+            ShowCustomServer();
+        }
+        else
+        {
+            if (Top is WelcomePage) return;
+            Push(new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser, isOnTop: true)));
+        }
     }
 
     public void ShowCustomServer() => ShowCustomServer(null);
 
-    public void ShowCustomServer(string? initialLink) =>
+    public void ShowCustomServer(string? initialLink)
+    {
+        if (Top is CustomServerPage) return;
         Push(new CustomServerPage(new CustomServerViewModel(_account, this, _openBrowser, initialLink)));
+    }
 
     public void ShowVoiceSettings()
     {
@@ -554,22 +791,31 @@ public sealed class MobileShell : ContentControl, INavigator
         };
         _stack.Navigated += OnNavigated;
         _stack.PageRevealed += OnPageRevealed;
+        _stack.PageClosed += OnPageClosed;
         Content = _stack;
         MobileDiagnostics.NotePage(first.GetType().Name);
+        if (_account.IsSignedIn && _pendingSignedInDeepLink is { } pending)
+        {
+            _pendingSignedInDeepLink = null;
+            HandleDeepLink(pending);
+        }
     }
 
     private void CloseAll()
     {
-        foreach (var page in _pages) (page as IClosablePage)?.OnClosed();
-        _pages.Clear();
-        (_stack?.Root as IClosablePage)?.OnClosed();
         if (_stack is not null)
         {
+            _stack.Settle();
             _stack.CanBeginSwipeBack = null;
             _stack.Navigated -= OnNavigated;
             _stack.PageRevealed -= OnPageRevealed;
-            _stack = null;
+            _stack.PageClosed -= OnPageClosed;
         }
+        var pagesToClose = _pages.ToList();
+        _pages.Clear();
+        foreach (var page in pagesToClose) (page as IClosablePage)?.OnClosed();
+        (_stack?.Root as IClosablePage)?.OnClosed();
+        _stack = null;
     }
 
     private static void OnPageRevealed(Control page)
@@ -577,18 +823,10 @@ public sealed class MobileShell : ContentControl, INavigator
         if (page is HostsPage hosts) hosts.OnRevealed();
     }
 
-    // A pop (the back button, the back swipe or Back()) lets go of what the page held.
+    private void OnPageClosed(Control page) => _pages.Remove(page);
+
     private void OnNavigated(object? sender, MobileNavigationEventArgs e)
     {
-        if (e.Kind == NavigationKind.Pop && _stack is not null)
-        {
-            while (_pages.Count > _stack.Depth - 1)
-            {
-                var page = _pages[^1];
-                _pages.RemoveAt(_pages.Count - 1);
-                (page as IClosablePage)?.OnClosed();
-            }
-        }
         if (_stack?.Top is { } top)
         {
             MobileDiagnostics.NotePage(top.GetType().Name);

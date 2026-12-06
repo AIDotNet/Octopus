@@ -137,7 +137,7 @@
 | --- | --- | --- |
 | **macOS** | `Octopus-<版本>-osx-arm64.dmg`<br>`Octopus-<版本>-osx-x64.dmg` | **macOS 13+**（Apple 芯片 / Intel）。拖入应用程序目录即可；另提供 `.zip` 供自动更新。卸载前可运行 `/Applications/Octopus.app/Contents/MacOS/Octopus --cleanup-hooks` 清理外部智能体钩子。 |
 | **Windows** | `Octopus-<版本>-win-x64-setup.exe`<br>`Octopus-<版本>-win-x64.zip` | **Windows 10/11（64 位）**。Inno Setup 安装向导支持自定义目录与所有用户安装，卸载时自动清理外部智能体钩子；另提供免安装 `.zip` 便携包。 |
-| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` | **Linux x64**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时自动清理外部智能体钩子；另提供便携 `.tar.gz`。 |
+| **Linux** | `Octopus-<版本>-linux-x64.run`<br>`Octopus-<版本>-linux-arm64.run`<br>`Octopus-<版本>-linux-x64.tar.gz` / `Octopus-<版本>-linux-arm64.tar.gz` | **Linux x64 / ARM64**。`.run` 支持交互指定目录或 `--prefix DIR`（默认 root 装 `/opt/octopus`、普通用户装 `~/.local/share/octopus`），自带 `uninstall.sh` 并在卸载时自动清理外部智能体钩子；另提供便携 `.tar.gz`。 |
 | **Android** | `Octopus-<版本>-android.apk` | **Android 7.0+（API 24+）**。正式发布包由发布密钥签名并纳入 `update.json`，支持直接覆盖升级与应用内自动更新。*（未配置签名密钥的自定义构建会生成 `*-android-debug.apk`。）* |
 
 > **iOS**：iPhone 客户端源码（iOS 15+，真机采用 NativeAOT 编译）已包含在 [`Octopus.Mobile.slnx`](Octopus.Mobile.slnx) 中，暂未上架 App Store。
@@ -233,7 +233,7 @@ tools/                                        打包、图标生成、更新签�
 ```bash
 # 本地打包脚本
 tools/package-macos.sh osx-arm64 1.0.0 dist
-tools/package-linux.sh 1.0.0 <linux-x64 发布目录> dist
+tools/package-linux.sh 1.0.0 <linux-x64 发布目录> dist linux-x64
 ```
 
 <details>

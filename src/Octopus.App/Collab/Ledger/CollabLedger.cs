@@ -936,6 +936,7 @@ internal sealed class CollabLedger : IDisposable
         task.CompletedAt = task.IsFinished ? DateTimeOffset.UtcNow : null;
         if (task.IsFinished)
         {
+            task.HeldJudgeReport = null;
             var parentId = _parentTaskByChildTask.GetValueOrDefault(task.TaskId);
             PruneFinishedOwnershipLinks(task.TaskId);
             if (!string.IsNullOrWhiteSpace(parentId)
@@ -1269,6 +1270,8 @@ internal sealed class CollabLedger : IDisposable
         task.UpdatedSeq = AllocateSequenceLocked(allowSaturateInRestore: true);
         _dirtyVersion++;
     }
+
+    public void MarkDirtyLocked() => _dirtyVersion++;
 
     public void Touch(CollabThreadRecord thread)
     {
@@ -2419,7 +2422,8 @@ internal sealed class CollabLedger : IDisposable
         Func<CollabInboxEvent?> stageLocked,
         Action<string> rollbackLocked,
         Action<string>? onCommittedLocked,
-        out bool staged)
+        out bool staged,
+        Func<CollabLedgerDocument, string, bool>? verifyDocumentLocked = null)
     {
         staged = false;
         var recovered = false;
@@ -2462,10 +2466,11 @@ internal sealed class CollabLedger : IDisposable
                     rollbackLocked(eventId);
                     throw;
                 }
-                if (!doc.Inbox.Any(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal)))
+                if (!doc.Inbox.Any(e => string.Equals(e.EventId, eventId, StringComparison.Ordinal))
+                    || (verifyDocumentLocked is not null && !verifyDocumentLocked(doc, eventId)))
                 {
-                    // Publication requires the event in the persisted projection; an aged-out or otherwise
-                    // excluded event must never surface as durable evidence.
+                    // Publication requires the event (and any associated task-level evidence) in the persisted
+                    // projection; an aged-out or otherwise excluded record must never surface as durable evidence.
                     rollbackLocked(eventId);
                     return false;
                 }
@@ -2782,7 +2787,7 @@ internal sealed class CollabLedger : IDisposable
     private static bool HasOnlyKnownShape(JsonElement root)
     {
         if (!HasOnly(root, TopLevelFields)) return false;
-        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasOnly(tasks, TaskFields)) return false;
+        if (root.TryGetProperty("tasks", out var tasks) && !EveryTaskObjectHasOnly(tasks)) return false;
         if (root.TryGetProperty("threads", out var threads) && !EveryObjectHasOnly(threads, ThreadFields, "messages", MessageFields)) return false;
         if (root.TryGetProperty("inbox", out var inbox) && inbox.ValueKind != JsonValueKind.Null
             && !EveryObjectHasOnly(inbox, EventFields))
@@ -2797,6 +2802,23 @@ internal sealed class CollabLedger : IDisposable
         if (root.TryGetProperty("batches", out var batches) && !EveryBatchObjectHasOnly(batches))
         {
             return false;
+        }
+        return true;
+    }
+
+    private static bool EveryTaskObjectHasOnly(JsonElement value)
+    {
+        if (value.ValueKind != JsonValueKind.Array) return false;
+        foreach (var item in value.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !HasOnly(item, TaskFields)) return false;
+            if (item.TryGetProperty("held_judge_report", out var held) && held.ValueKind != JsonValueKind.Null)
+            {
+                if (held.ValueKind != JsonValueKind.Object || !HasOnly(held, HeldJudgeReportFields))
+                {
+                    return false;
+                }
+            }
         }
         return true;
     }
@@ -2827,7 +2849,9 @@ internal sealed class CollabLedger : IDisposable
     /// </summary>
     private static bool HasSafeValues(JsonElement root)
     {
-        if (root.TryGetProperty("tasks", out var tasks) && !EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent"))
+        if (root.TryGetProperty("tasks", out var tasks)
+            && (!EveryObjectHasStrings(tasks, "task_id", "caller", "target", "agent")
+                || !HasSafeTaskJudgeValues(tasks)))
         {
             return false;
         }
@@ -2882,6 +2906,62 @@ internal sealed class CollabLedger : IDisposable
             return false;
         }
         return true;
+    }
+
+    private static bool HasSafeTaskJudgeValues(JsonElement tasks)
+    {
+        if (tasks.ValueKind != JsonValueKind.Array) return false;
+        foreach (var task in tasks.EnumerateArray())
+        {
+            if (!IsOptionalBooleanOrNull(task, "independent_judge_requested")
+                || !IsOptionalBooleanOrNull(task, "independent_judge_confirmed")
+                || !IsOptionalString(task, "independent_judge_confirmation_event_id", allowNull: true))
+            {
+                return false;
+            }
+            if (task.TryGetProperty("held_judge_report", out var held) && held.ValueKind != JsonValueKind.Null)
+            {
+                if (held.ValueKind != JsonValueKind.Object
+                    || !IsNonBlankString(held, "responder")
+                    || !IsNonBlankString(held, "thread_id")
+                    || !IsString(held, "message")
+                    || !IsNonBlankString(held, "status")
+                    || !IsOptionalBooleanOrNull(held, "implicit_fallback")
+                    || !IsOptionalString(held, "outcome", allowNull: true)
+                    || !IsOptionalString(held, "summary", allowNull: true)
+                    || !IsOptionalStringArrayOrNull(held, "artifacts")
+                    || !IsOptionalStringArrayOrNull(held, "modified_files")
+                    || !IsOptionalString(held, "explicit_delivery_id", allowNull: true)
+                    || !IsOptionalString(held, "resolved_delivery_id", allowNull: true)
+                    || !IsOptionalBooleanOrNull(held, "settlement_resolved")
+                    || !IsOptionalString(held, "linked_caller", allowNull: true)
+                    || !IsOptionalString(held, "linked_task_id", allowNull: true)
+                    || !IsOptionalString(held, "recipient_override", allowNull: true)
+                    || !IsOptionalString(held, "exit_reason", allowNull: true)
+                    || !IsOptionalBooleanOrNull(held, "from_turn_completion")
+                    || !IsOptionalString(held, "durable_event_id", allowNull: true)
+                    || !IsOptionalString(held, "message_id", allowNull: true)
+                    || !IsOptionalInt32(held, "reserved_round", allowNull: true)
+                    || !IsOptionalBooleanOrNull(held, "dispatch")
+                    || !IsOptionalBooleanOrNull(held, "defer_durable_delivery_state"))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static bool IsOptionalBooleanOrNull(JsonElement value, string property)
+    {
+        if (!value.TryGetProperty(property, out var node) || node.ValueKind == JsonValueKind.Null) return true;
+        return node.ValueKind is JsonValueKind.True or JsonValueKind.False;
+    }
+
+    private static bool IsOptionalStringArrayOrNull(JsonElement value, string property)
+    {
+        if (!value.TryGetProperty(property, out var node) || node.ValueKind == JsonValueKind.Null) return true;
+        return IsOptionalStringArray(value, property);
     }
 
     private static bool HasSafeBatchValues(JsonElement batches)
@@ -3143,7 +3223,16 @@ internal sealed class CollabLedger : IDisposable
         "thread_id", "status", "activity", "result", "reported_summary", "delivery_id",
         "result_delivery_id", "outcome", "exit_reason", "artifacts", "modified_files", "account_id",
         "remote_host", "source_snapshot_id", "source_snapshot_fingerprint", "source_snapshot_head", "dedup_key",
-        "created", "completed", "seq",
+        "independent_judge_requested", "independent_judge_confirmed", "independent_judge_confirmation_event_id",
+        "held_judge_report", "created", "completed", "seq",
+    ];
+
+    private static readonly HashSet<string> HeldJudgeReportFields =
+    [
+        "responder", "thread_id", "message", "status", "implicit_fallback", "outcome", "summary",
+        "artifacts", "modified_files", "explicit_delivery_id", "resolved_delivery_id", "settlement_resolved",
+        "linked_caller", "linked_task_id", "recipient_override", "exit_reason", "from_turn_completion",
+        "durable_event_id", "message_id", "reserved_round", "dispatch", "defer_durable_delivery_state",
     ];
 
     private static readonly HashSet<string> ThreadFields =
@@ -3294,6 +3383,10 @@ internal sealed class CollabLedger : IDisposable
                 SourceSnapshotFingerprint = t.SourceSnapshotFingerprint,
                 SourceSnapshotHead = t.SourceSnapshotHead,
                 DedupKey = t.DedupKey,
+                IndependentJudgeRequested = t.IndependentJudgeRequested ? true : null,
+                IndependentJudgeConfirmed = t.IndependentJudgeConfirmed ? true : null,
+                IndependentJudgeConfirmationEventId = t.IndependentJudgeConfirmationEventId,
+                HeldJudgeReport = ExportHeldJudgeReport(t.HeldJudgeReport),
                 Created = t.CreatedAt,
                 Completed = t.CompletedAt,
                 Seq = t.UpdatedSeq,
@@ -3418,8 +3511,66 @@ internal sealed class CollabLedger : IDisposable
         };
     }
 
+    private static CollabHeldJudgeReportDocument? ExportHeldJudgeReport(CollabHeldJudgeReport? held) =>
+        held is null
+            ? null
+            : new CollabHeldJudgeReportDocument
+            {
+                Responder = held.ResponderItemId,
+                ThreadId = held.ThreadId,
+                Message = held.Message,
+                Status = held.Status,
+                ImplicitFallback = held.IsImplicitFallback ? true : null,
+                Outcome = held.Outcome,
+                Summary = held.Summary,
+                Artifacts = held.Artifacts.Count > 0 ? [.. held.Artifacts] : null,
+                ModifiedFiles = held.ModifiedFiles.Count > 0 ? [.. held.ModifiedFiles] : null,
+                ExplicitDeliveryId = held.ExplicitDeliveryId,
+                ResolvedDeliveryId = held.ResolvedDeliveryId,
+                SettlementResolved = held.SettlementResolved ? true : null,
+                LinkedCaller = held.LinkedCallerItemId,
+                LinkedTaskId = held.LinkedTaskId,
+                RecipientOverride = held.RecipientOverride,
+                ExitReason = held.ExitReason,
+                FromTurnCompletion = held.FromTurnCompletion ? true : null,
+                DurableEventId = held.DurableEventId,
+                MessageId = held.MessageId,
+                ReservedRound = held.ReservedRound,
+                Dispatch = held.Dispatch ? null : false,
+                DeferDurableDeliveryState = held.DeferDurableDeliveryState ? true : null,
+            };
+
+    private static CollabHeldJudgeReport? ImportHeldJudgeReport(CollabHeldJudgeReportDocument? held) =>
+        held is null || string.IsNullOrWhiteSpace(held.Responder) || string.IsNullOrWhiteSpace(held.ThreadId) || string.IsNullOrWhiteSpace(held.Status)
+            ? null
+            : new CollabHeldJudgeReport
+            {
+                ResponderItemId = held.Responder,
+                ThreadId = held.ThreadId,
+                Message = held.Message ?? "",
+                Status = held.Status,
+                IsImplicitFallback = held.ImplicitFallback == true,
+                Outcome = held.Outcome,
+                Summary = held.Summary,
+                Artifacts = held.Artifacts is { Count: > 0 } a ? [.. a] : [],
+                ModifiedFiles = held.ModifiedFiles is { Count: > 0 } m ? [.. m] : [],
+                ExplicitDeliveryId = held.ExplicitDeliveryId,
+                ResolvedDeliveryId = held.ResolvedDeliveryId,
+                SettlementResolved = held.SettlementResolved == true,
+                LinkedCallerItemId = held.LinkedCaller,
+                LinkedTaskId = held.LinkedTaskId,
+                RecipientOverride = held.RecipientOverride,
+                ExitReason = held.ExitReason,
+                FromTurnCompletion = held.FromTurnCompletion == true,
+                DurableEventId = held.DurableEventId,
+                MessageId = held.MessageId,
+                ReservedRound = held.ReservedRound,
+                Dispatch = held.Dispatch != false,
+                DeferDurableDeliveryState = held.DeferDurableDeliveryState == true,
+            };
     private int FromDocument(CollabLedgerDocument doc, long maxEventSeq)
     {
+        var recovered = 0;
         _idSeq = Math.Max(_idSeq, doc.IdSeq);
         var highWater = Math.Max(doc.EventSeq, maxEventSeq);
         foreach (var task in doc.Tasks)
@@ -3443,12 +3594,30 @@ internal sealed class CollabLedger : IDisposable
         }
         _eventSeq = Math.Max(_eventSeq, highWater);
 
-        HashSet<string> liveRemoteThreadIds = [with(StringComparer.Ordinal)];
+        Dictionary<(string TaskId, string Actor), string> confirmedJudgeEvents = [];
+        foreach (var e in doc.Inbox ?? [])
+        {
+            if (e.Kind == "independent_judge_confirmed"
+                && !string.IsNullOrWhiteSpace(e.TaskId)
+                && !string.IsNullOrWhiteSpace(e.Actor)
+                && !string.IsNullOrWhiteSpace(e.EventId))
+            {
+                confirmedJudgeEvents[(e.TaskId, e.Actor)] = e.EventId;
+            }
+        }
+
+        HashSet<string> liveThreadIds = [with(StringComparer.Ordinal)];
         List<CollabTaskRecord> restartInterrupted = [];
         foreach (var t in doc.Tasks)
         {
             if (t.TaskId.Length == 0) continue;
             var remoteHostId = string.IsNullOrWhiteSpace(t.RemoteHost) ? null : t.RemoteHost.Trim();
+            var confirmedFromInbox = !string.IsNullOrWhiteSpace(t.Target)
+                && confirmedJudgeEvents.TryGetValue((t.TaskId, t.Target), out var inboxConfirmEventId)
+                ? inboxConfirmEventId
+                : null;
+            var judgeConfirmed = t.IndependentJudgeConfirmed == true || confirmedFromInbox is not null;
+            var heldJudgeReport = ImportHeldJudgeReport(t.HeldJudgeReport);
             var task = new CollabTaskRecord
             {
                 TaskId = t.TaskId,
@@ -3485,6 +3654,10 @@ internal sealed class CollabLedger : IDisposable
                 SourceSnapshotFingerprint = t.SourceSnapshotFingerprint,
                 SourceSnapshotHead = t.SourceSnapshotHead,
                 DedupKey = t.DedupKey,
+                IndependentJudgeRequested = t.IndependentJudgeRequested == true,
+                IndependentJudgeConfirmed = judgeConfirmed,
+                IndependentJudgeConfirmationEventId = t.IndependentJudgeConfirmationEventId ?? confirmedFromInbox,
+                HeldJudgeReport = heldJudgeReport,
                 CreatedAt = t.Created ?? DateTimeOffset.UtcNow,
                 CompletedAt = t.Completed,
                 UpdatedSeq = t.Seq,
@@ -3498,14 +3671,34 @@ internal sealed class CollabLedger : IDisposable
                     // restarts; keep them open so CollabCoordinator can re-attach and resume tracking.
                     if (!string.IsNullOrWhiteSpace(task.ThreadId))
                     {
-                        liveRemoteThreadIds.Add(task.ThreadId);
+                        liveThreadIds.Add(task.ThreadId);
+                    }
+                }
+                else if (task.HeldJudgeReport is not null && task.IndependentJudgeConfirmed)
+                {
+                    // A confirmed independent-judge held report survived restart before replay completed;
+                    // keep the task and thread open so CollabCoordinator can replay and settle it cleanly.
+                    if (!string.IsNullOrWhiteSpace(task.ThreadId))
+                    {
+                        liveThreadIds.Add(task.ThreadId);
                     }
                 }
                 else
                 {
+                    if (task.HeldJudgeReport is not null)
+                    {
+                        task.HeldJudgeReport = null;
+                        recovered++;
+                    }
                     SetTaskStatus(task, CollabTaskStatus.Cancelled, RestartInterruptionActivity, RestartInterruptionResult);
                     restartInterrupted.Add(task);
                 }
+            }
+            else if (task.HeldJudgeReport is not null)
+            {
+                task.HeldJudgeReport = null;
+                _dirtyVersion++;
+                recovered++;
             }
         }
 
@@ -3551,7 +3744,7 @@ internal sealed class CollabLedger : IDisposable
             }
             Threads[thread.ThreadId] = thread;
             IndexThreadLocked(thread);
-            if (thread.Status == CollabThreadStatus.Active && !liveRemoteThreadIds.Contains(thread.ThreadId))
+            if (thread.Status == CollabThreadStatus.Active && !liveThreadIds.Contains(thread.ThreadId))
             {
                 SetThreadStatus(thread, CollabThreadStatus.Interrupted);
             }
@@ -3746,7 +3939,7 @@ internal sealed class CollabLedger : IDisposable
 
         // A crash between "dispatching" being written and the bridge confirming it is not evidence of delivery.
         // Restore marks it ambiguous so a later retry never silently turns it into a second prompt.
-        return recorded;
+        return recovered + recorded;
     }
 
     /// <summary>

@@ -32,19 +32,46 @@ public sealed class KeychainMobileStore : IMobileStore
 
     public Task SetSecretAsync(string name, string? value)
     {
-        var removed = SecKeyChain.Remove(Query(name));
-        if (removed is not (SecStatusCode.Success or SecStatusCode.ItemNotFound))
+        if (value is null)
         {
-            throw new IOException($"The keychain did not remove the secret {name}: {removed}.");
+            var removed = SecKeyChain.Remove(Query(name));
+            if (removed is not (SecStatusCode.Success or SecStatusCode.ItemNotFound))
+            {
+                throw new IOException($"The keychain did not remove the secret {name}: {removed}.");
+            }
+            return Task.CompletedTask;
         }
-        if (value is null) return Task.CompletedTask;
+
+        // Update in place first so a transient Keychain failure never leaves an existing secret deleted.
+        var data = NSData.FromString(value, NSStringEncoding.UTF8);
+        var updated = SecKeyChain.Update(Query(name), new SecRecord
+        {
+            ValueData = data,
+            Accessible = SecAccessible.AfterFirstUnlockThisDeviceOnly,
+        });
+        if (updated == SecStatusCode.Success) return Task.CompletedTask;
+        if (updated != SecStatusCode.ItemNotFound)
+        {
+            throw new IOException($"The keychain did not update the secret {name}: {updated}.");
+        }
+
         var added = SecKeyChain.Add(new SecRecord(SecKind.GenericPassword)
         {
             Service = Service,
             Account = name,
-            ValueData = NSData.FromString(value, NSStringEncoding.UTF8),
+            ValueData = data,
             Accessible = SecAccessible.AfterFirstUnlockThisDeviceOnly,
         });
+        if (added == SecStatusCode.DuplicateItem)
+        {
+            var retried = SecKeyChain.Update(Query(name), new SecRecord
+            {
+                ValueData = data,
+                Accessible = SecAccessible.AfterFirstUnlockThisDeviceOnly,
+            });
+            if (retried == SecStatusCode.Success) return Task.CompletedTask;
+            throw new IOException($"The keychain did not update the secret {name}: {retried}.");
+        }
         if (added != SecStatusCode.Success) throw new IOException($"The keychain did not keep the secret {name}: {added}.");
         return Task.CompletedTask;
     }

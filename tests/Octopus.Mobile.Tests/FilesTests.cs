@@ -114,7 +114,7 @@ public class FilesTests
         Assert.Equal(1.0, imageViewer.ZoomScale);
 
         phone.Shell.Back();
-        Assert.Null(imageViewer.ImageBitmap);
+        Assert.True(Phone.Until(() => imageViewer.ImageBitmap is null));
 
         // Non-image binary file shows a clear non-text notice.
         phone.Shell.ShowFile(project, project.Path + "/assets/data.bin", "assets");

@@ -43,17 +43,74 @@ public sealed partial class BotGroupTargetChipViewModel(
     private Task SelectAsync() => select(BotId);
 }
 
+public sealed partial class BotGroupMentionCandidateViewModel(
+    string botId,
+    string botName,
+    string botColor,
+    Action<string> select) : ObservableObject
+{
+    public string BotId { get; } = botId;
+    public string BotName { get; } = botName;
+    public string Initial { get; } = botName.Length > 0 ? botName[..1].ToUpperInvariant() : "B";
+    public IBrush AvatarBrush { get; } = BotUiHelpers.ParseBrush(botColor, "#5B5BD6");
+
+    [RelayCommand]
+    private void Select() => select(BotName);
+}
+
 public sealed partial class BotGroupTurnCardViewModel : ObservableObject
 {
     private readonly Action<string> _replyAt;
+    private string _botColor = "";
 
     public BotGroupTurnCardViewModel(RemoteBotGroupTurn turn, Action<string> replyAt)
     {
         Turn = turn;
         _replyAt = replyAt;
+        AvatarBrush = BotUiHelpers.ParseBrush(turn.BotColor, "#5B5BD6");
+        _botColor = turn.BotColor;
+        Apply(turn);
+    }
+
+    public RemoteBotGroupTurn Turn { get; private set; }
+    [ObservableProperty] public partial string BotName { get; private set; } = "";
+    [ObservableProperty] public partial string Initial { get; private set; } = "B";
+    [ObservableProperty] public partial IBrush AvatarBrush { get; private set; }
+    [ObservableProperty] public partial bool IsQueued { get; private set; }
+    [ObservableProperty] public partial bool IsRunning { get; private set; }
+    [ObservableProperty] public partial bool IsCompleted { get; private set; }
+    [ObservableProperty] public partial bool IsStopped { get; private set; }
+    [ObservableProperty] public partial bool IsFailed { get; private set; }
+    [ObservableProperty] public partial bool HasStatusPill { get; private set; }
+    [ObservableProperty] public partial string StatusText { get; private set; } = "";
+    [ObservableProperty] public partial string BodyText { get; private set; } = "";
+    [ObservableProperty] public partial bool HasBody { get; private set; }
+    [ObservableProperty] public partial string ErrorText { get; private set; } = "";
+    [ObservableProperty] public partial bool HasError { get; private set; }
+    [ObservableProperty] public partial string TimeText { get; private set; } = "";
+
+    /// <summary>Updates this turn card in-place so streaming refreshes do not tear down or rebuild the Markdown view.</summary>
+    public bool Update(RemoteBotGroupTurn turn)
+    {
+        if (Equals(Turn, turn))
+        {
+            Turn = turn;
+            return false;
+        }
+        Apply(turn);
+        return true;
+    }
+
+    private void Apply(RemoteBotGroupTurn turn)
+    {
+        Turn = turn;
         BotName = turn.BotName;
         Initial = turn.BotName.Length > 0 ? turn.BotName[..1].ToUpperInvariant() : "B";
-        AvatarBrush = BotUiHelpers.ParseBrush(turn.BotColor, "#5B5BD6");
+        if (!string.Equals(_botColor, turn.BotColor, StringComparison.Ordinal))
+        {
+            _botColor = turn.BotColor;
+            AvatarBrush = BotUiHelpers.ParseBrush(turn.BotColor, "#5B5BD6");
+        }
         IsQueued = turn.IsQueued;
         IsRunning = turn.IsRunning;
         IsCompleted = turn.IsCompleted;
@@ -68,33 +125,17 @@ public sealed partial class BotGroupTurnCardViewModel : ObservableObject
             "failed" => MobileLangResources.Get(MobileLangResourceKind.BotGroupsTurnFailed),
             _ => "",
         };
-        BodyText = !string.IsNullOrWhiteSpace(turn.Reply)
+        var body = !string.IsNullOrWhiteSpace(turn.Reply)
             ? turn.Reply!
             : !string.IsNullOrWhiteSpace(turn.StreamingPreview)
                 ? turn.StreamingPreview!
                 : "";
-        HasBody = BodyText.Length > 0;
+        BodyText = body;
+        HasBody = body.Length > 0;
         ErrorText = turn.Error ?? "";
         HasError = !string.IsNullOrWhiteSpace(turn.Error);
         TimeText = BotUiHelpers.FormatRelativeTime(turn.CompletedAt ?? turn.CreatedAt);
     }
-
-    public RemoteBotGroupTurn Turn { get; }
-    public string BotName { get; }
-    public string Initial { get; }
-    public IBrush AvatarBrush { get; }
-    public bool IsQueued { get; }
-    public bool IsRunning { get; }
-    public bool IsCompleted { get; }
-    public bool IsStopped { get; }
-    public bool IsFailed { get; }
-    public bool HasStatusPill { get; }
-    public string StatusText { get; }
-    public string BodyText { get; }
-    public bool HasBody { get; }
-    public string ErrorText { get; }
-    public bool HasError { get; }
-    public string TimeText { get; }
 
     [RelayCommand]
     private void ReplyAt() => _replyAt(BotName);
@@ -111,7 +152,34 @@ public sealed partial class BotGroupEntryItemViewModel : ObservableObject
     {
         Entry = entry;
         _continueHandoff = continueHandoff;
+        Apply(entry, replyAt);
+    }
 
+    public RemoteBotGroupEntry Entry { get; private set; }
+    [ObservableProperty] public partial bool IsOwner { get; private set; }
+    [ObservableProperty] public partial bool IsMentionHandoff { get; private set; }
+    [ObservableProperty] public partial bool IsHopLimitPause { get; private set; }
+    [ObservableProperty] public partial string AuthorLabel { get; private set; } = "";
+    [ObservableProperty] public partial string Text { get; private set; } = "";
+    [ObservableProperty] public partial string TimeText { get; private set; } = "";
+    public ObservableCollection<BotGroupTurnCardViewModel> Turns { get; } = [];
+    [ObservableProperty] public partial bool HasTurns { get; private set; }
+
+    /// <summary>Updates this entry and its turn cards in-place so streaming deltas preserve existing visual instances.</summary>
+    public bool Update(RemoteBotGroupEntry entry, Action<string> replyAt)
+    {
+        if (Entry.HasSameContent(entry))
+        {
+            Entry = entry;
+            return false;
+        }
+        Apply(entry, replyAt);
+        return true;
+    }
+
+    private void Apply(RemoteBotGroupEntry entry, Action<string> replyAt)
+    {
+        Entry = entry;
         IsOwner = entry.IsOwner;
         IsMentionHandoff = !entry.IsOwner && entry.IsMentionHandoff && !entry.PausedByHopLimit;
         IsHopLimitPause = entry.PausedByHopLimit;
@@ -120,46 +188,103 @@ public sealed partial class BotGroupEntryItemViewModel : ObservableObject
             : (entry.AuthorBotName ?? entry.RequesterBotName ?? MobileLangResources.Get(MobileLangResourceKind.BotFallbackName));
         Text = entry.Text;
         TimeText = BotUiHelpers.FormatRelativeTime(entry.CreatedAt);
-        Turns = [.. entry.Turns.Select(t => new BotGroupTurnCardViewModel(t, replyAt))];
+
+        var existingByOpId = new Dictionary<string, BotGroupTurnCardViewModel>(StringComparer.Ordinal);
+        var existingByBot = new Dictionary<string, Queue<BotGroupTurnCardViewModel>>(StringComparer.Ordinal);
+        foreach (var existing in Turns)
+        {
+            if (!string.IsNullOrWhiteSpace(existing.Turn.OperationId))
+            {
+                existingByOpId.TryAdd(existing.Turn.OperationId, existing);
+            }
+            if (!existingByBot.TryGetValue(existing.Turn.BotId, out var queue))
+            {
+                queue = new Queue<BotGroupTurnCardViewModel>();
+                existingByBot[existing.Turn.BotId] = queue;
+            }
+            queue.Enqueue(existing);
+        }
+
+        var used = new HashSet<BotGroupTurnCardViewModel>();
+        var nextTurns = new List<BotGroupTurnCardViewModel>(entry.Turns.Count);
+        foreach (var turn in entry.Turns)
+        {
+            BotGroupTurnCardViewModel? card = null;
+            if (!string.IsNullOrWhiteSpace(turn.OperationId)
+                && existingByOpId.TryGetValue(turn.OperationId, out var byOp)
+                && used.Add(byOp))
+            {
+                card = byOp;
+            }
+            else if (existingByBot.TryGetValue(turn.BotId, out var queue))
+            {
+                while (queue.Count > 0)
+                {
+                    var candidate = queue.Dequeue();
+                    if (used.Add(candidate))
+                    {
+                        card = candidate;
+                        break;
+                    }
+                }
+            }
+
+            if (card is not null)
+            {
+                card.Update(turn);
+            }
+            else
+            {
+                card = new BotGroupTurnCardViewModel(turn, replyAt);
+            }
+            nextTurns.Add(card);
+        }
+
+        MobileCollectionSync.SyncByReference(Turns, nextTurns);
         HasTurns = Turns.Count > 0;
     }
-
-    public RemoteBotGroupEntry Entry { get; }
-    public bool IsOwner { get; }
-    public bool IsMentionHandoff { get; }
-    public bool IsHopLimitPause { get; }
-    public string AuthorLabel { get; }
-    public string Text { get; }
-    public string TimeText { get; }
-    public IReadOnlyList<BotGroupTurnCardViewModel> Turns { get; }
-    public bool HasTurns { get; }
 
     [RelayCommand]
     private Task ContinueHandoffAsync() => _continueHandoff(Entry.Id);
 }
 
-public sealed partial class BotGroupApprovalOptionViewModel(
-    string optionId,
-    string label,
-    string? kind,
-    Func<string?, Task> choose) : ObservableObject
+public sealed partial class BotGroupApprovalOptionViewModel : ObservableObject
 {
-    public string OptionId { get; } = optionId;
-    public string Label { get; } = label;
-    public bool IsAllow { get; } = string.Equals(kind, "allow_once", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(kind, "allow_always", StringComparison.OrdinalIgnoreCase);
-    public bool IsReject { get; } = string.Equals(kind, "reject_once", StringComparison.OrdinalIgnoreCase)
-        || string.Equals(kind, "reject_always", StringComparison.OrdinalIgnoreCase);
+    private readonly Func<string?, Task> _choose;
+
+    public BotGroupApprovalOptionViewModel(
+        string optionId,
+        string label,
+        string? kind,
+        Func<string?, Task> choose,
+        bool isActionBusy = false)
+    {
+        OptionId = optionId;
+        Label = label;
+        IsAllow = string.Equals(kind, "allow_once", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "allow_always", StringComparison.OrdinalIgnoreCase);
+        IsReject = string.Equals(kind, "reject_once", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(kind, "reject_always", StringComparison.OrdinalIgnoreCase);
+        _choose = choose;
+        IsActionBusy = isActionBusy;
+    }
+
+    public string OptionId { get; }
+    public string Label { get; }
+    public bool IsAllow { get; }
+    public bool IsReject { get; }
+    [ObservableProperty] public partial bool IsActionBusy { get; set; }
 
     [RelayCommand]
-    private Task ChooseAsync() => choose(OptionId);
+    private Task ChooseAsync() => IsActionBusy ? Task.CompletedTask : _choose(OptionId);
 }
 
 public sealed class BotGroupApprovalCardViewModel
 {
     public BotGroupApprovalCardViewModel(
         RemoteBotGroupApproval approval,
-        Func<string, string?, Task> respond)
+        Func<string, string?, Task> respond,
+        bool isActionBusy = false)
     {
         Approval = approval;
         BotName = approval.BotName;
@@ -172,7 +297,8 @@ public sealed class BotGroupApprovalCardViewModel
             opt.Id,
             opt.Label,
             opt.Kind,
-            chosen => respond(approval.ApprovalId, chosen)))];
+            chosen => respond(approval.ApprovalId, chosen),
+            isActionBusy))];
     }
 
     public RemoteBotGroupApproval Approval { get; }
@@ -183,6 +309,14 @@ public sealed class BotGroupApprovalCardViewModel
     public string WarningMessage { get; }
     public bool HasWarning { get; }
     public IReadOnlyList<BotGroupApprovalOptionViewModel> Options { get; }
+
+    public void SetActionBusy(bool busy)
+    {
+        foreach (var option in Options)
+        {
+            option.IsActionBusy = busy;
+        }
+    }
 }
 
 public sealed partial class BotGroupMemberToggleViewModel : ObservableObject
@@ -208,7 +342,8 @@ public sealed partial class BotGroupMemberToggleViewModel : ObservableObject
 
 /// <summary>
 /// Full mobile Group Room view model: thread switcher, transcript (owner posts, bot handoffs, hop-limit pause card,
-/// bot turn cards with @Reply), pending approvals dock, ReplyMode switcher, composer with Send &amp; Stop, and member management sheet.
+/// bot turn cards with @Reply), pending approvals dock, ReplyMode switcher, composer with @mention autocomplete,
+/// Send &amp; Stop, and member management sheet.
 /// </summary>
 public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposable
 {
@@ -216,6 +351,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     private readonly RemoteBotGroup _group;
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly Action<Uri> _openBrowser;
     private bool _disposed;
     private CancellationTokenSource _roomLifetime = new();
     private TaskCompletionSource? _reading;
@@ -225,18 +361,22 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     private string? _readError;
     private readonly DispatcherTimer _streamTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private long? _expandedFloor;
+    private MobileMarkdownImageContext? _markdownImageContext;
 
     internal event Action? TranscriptChanging;
+    internal event Action? ScrollToBottomRequested;
 
     public BotGroupDetailViewModel(
         RemoteBotGroup group,
         IRemoteWorkspace workspace,
         INavigator navigator,
-        string? initialThreadId = null)
+        string? initialThreadId = null,
+        Action<Uri>? openBrowser = null)
     {
         _group = group;
         _workspace = workspace;
         _navigator = navigator;
+        _openBrowser = openBrowser ?? MobileHost.OpenBrowser;
         CurrentThreadId = initialThreadId;
 
         _group.PropertyChanged += OnGroupChanged;
@@ -254,6 +394,9 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
     public RemoteBotGroup Group => _group;
 
+    /// <summary>Host/project context enabling <see cref="MobileMarkdownView"/> to load host-side images referenced in group replies.</summary>
+    public MobileMarkdownImageContext MarkdownImageContext => _markdownImageContext ??= BuildMarkdownImageContext();
+
     internal void KeepVisibleHistory()
     {
         if (Entries.Count > 0) _expandedFloor = Entries[0].Entry.Sequence;
@@ -264,6 +407,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     public ObservableCollection<BotGroupApprovalCardViewModel> PendingApprovals { get; } = [];
     public ObservableCollection<BotGroupTargetChipViewModel> TargetBotChoices { get; } = [];
     public ObservableCollection<BotGroupMemberToggleViewModel> MemberChoices { get; } = [];
+    public ObservableCollection<BotGroupMentionCandidateViewModel> MentionSuggestions { get; } = [];
 
     [ObservableProperty] public partial string GroupName { get; private set; } = "";
     [ObservableProperty] public partial string GroupSubtitle { get; private set; } = "";
@@ -278,6 +422,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     [ObservableProperty] public partial bool HasEarlier { get; private set; }
     [ObservableProperty] public partial bool HasEntries { get; private set; }
     [ObservableProperty] public partial bool HasPendingApprovals { get; private set; }
+    [ObservableProperty] public partial bool IsApprovalsCollapsed { get; set; }
     [ObservableProperty] public partial string PendingApprovalsHeader { get; private set; } = "";
     [ObservableProperty] public partial bool CanStop { get; private set; }
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
@@ -295,10 +440,17 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     public bool IsTranscriptEmpty => !IsLoading && !HasEntries;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
     public bool CanSend => !IsSending && !string.IsNullOrWhiteSpace(ComposerText);
+    public bool HasMentionSuggestions => MentionSuggestions.Count > 0;
     public string DeleteConfirmTitle => MobileLangResources.Format(MobileLangResourceKind.BotGroupsDeleteConfirm, GroupName);
 
-    partial void OnComposerTextChanged(string value) => OnPropertyChanged(nameof(CanSend));
+    partial void OnComposerTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        UpdateMentionSuggestions();
+    }
+
     partial void OnIsSendingChanged(bool value) => OnPropertyChanged(nameof(CanSend));
+    partial void OnIsActionBusyChanged(bool value) => SyncApprovalBusyState();
     partial void OnIsLoadingChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowInitialLoading));
@@ -325,6 +477,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         HasEntries = false;
         PendingApprovals.Clear();
         HasPendingApprovals = false;
+        IsApprovalsCollapsed = false;
         ErrorMessage = null;
     }
     partial void OnReplyModeKindChanged(string value)
@@ -337,6 +490,34 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
     [RelayCommand]
     private void Back() => _navigator.Back();
+
+    [RelayCommand]
+    private void ToggleApprovalsCollapsed() => IsApprovalsCollapsed = !IsApprovalsCollapsed;
+
+    /// <summary>Opens a Markdown link target: web URLs in the system browser, host/project file paths in the in-app preview.</summary>
+    [RelayCommand]
+    private void OpenLink(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return;
+        if (MobileFileLinks.IsWebUrl(target) && Uri.TryCreate(target.Trim(), UriKind.Absolute, out var uri))
+        {
+            _openBrowser(uri);
+            return;
+        }
+        var context = MarkdownImageContext;
+        if (MobileFileLinks.ResolveRemotePath(target, context.BaseDirectory) is { } resolved)
+        {
+            _navigator.ShowFile(context.Project, resolved);
+        }
+    }
+
+    /// <summary>Opens an HTTP(S) <see cref="Uri"/> link from Markdown.</summary>
+    [RelayCommand]
+    private void OpenExternalLink(Uri? uri)
+    {
+        if (uri is null) return;
+        _openBrowser(uri);
+    }
 
     [RelayCommand]
     public Task RefreshAsync() => RequestReadAsync(before: null);
@@ -464,6 +645,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         {
             await _workspace.SendBotGroupMessageAsync(_group, text, CurrentThreadId);
             ComposerText = "";
+            ScrollToBottomRequested?.Invoke();
             await RefreshAsync();
         }
         catch (IOException e)
@@ -612,6 +794,70 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         }
     }
 
+    /// <summary>Replaces the trailing <c>@query</c> token in <see cref="ComposerText"/> with <c>@botName </c>.</summary>
+    public void ApplyMentionSuggestion(string botName)
+    {
+        if (TryFindActiveMentionQuery(ComposerText, out var atIndex, out _))
+        {
+            ComposerText = $"{ComposerText[..atIndex]}@{botName} ";
+            return;
+        }
+        InsertMention(botName);
+    }
+
+    internal static bool TryFindActiveMentionQuery(string? text, out int atIndex, out string query)
+    {
+        atIndex = -1;
+        query = "";
+        if (string.IsNullOrEmpty(text)) return false;
+        for (var i = text.Length - 1; i >= 0; i--)
+        {
+            var ch = text[i];
+            if (char.IsWhiteSpace(ch)) return false;
+            if (ch == '@')
+            {
+                if (i == 0 || char.IsWhiteSpace(text[i - 1]))
+                {
+                    atIndex = i;
+                    query = text[(i + 1)..];
+                    return true;
+                }
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private void UpdateMentionSuggestions()
+    {
+        if (!TryFindActiveMentionQuery(ComposerText, out _, out var query) || _group.Members.Count == 0)
+        {
+            if (MentionSuggestions.Count > 0)
+            {
+                MentionSuggestions.Clear();
+                OnPropertyChanged(nameof(HasMentionSuggestions));
+            }
+            return;
+        }
+
+        var matched = _group.Members
+            .Where(m => string.IsNullOrEmpty(query)
+                || m.BotName.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(m => string.IsNullOrEmpty(query) || m.BotName.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        MentionSuggestions.Clear();
+        foreach (var member in matched)
+        {
+            MentionSuggestions.Add(new BotGroupMentionCandidateViewModel(
+                member.BotId,
+                member.BotName,
+                member.BotColor,
+                ApplyMentionSuggestion));
+        }
+        OnPropertyChanged(nameof(HasMentionSuggestions));
+    }
+
     private async Task SelectThreadAsync(string? threadId)
     {
         if (string.Equals(CurrentThreadId ?? "", threadId ?? "", StringComparison.Ordinal))
@@ -687,12 +933,46 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         if (!prepend)
         {
             var previous = Entries.ToDictionary(e => e.Entry.Id, StringComparer.Ordinal);
-            var visible = snapshot.Messages.Select(entry =>
-                previous.TryGetValue(entry.Id, out var item) && item.Entry.HasSameContent(entry)
-                    ? item : new BotGroupEntryItemViewModel(entry, InsertMention, ContinueHandoffAsync)).ToList();
-            if (!Entries.SequenceEqual(visible))
+            var listWillChange = Entries.Count != snapshot.Messages.Count;
+            var anyContentWillChange = false;
+            for (var i = 0; i < snapshot.Messages.Count; i++)
+            {
+                var incoming = snapshot.Messages[i];
+                if (!listWillChange && !string.Equals(Entries[i].Entry.Id, incoming.Id, StringComparison.Ordinal))
+                {
+                    listWillChange = true;
+                }
+                if (previous.TryGetValue(incoming.Id, out var existing))
+                {
+                    if (!existing.Entry.HasSameContent(incoming)) anyContentWillChange = true;
+                }
+                else
+                {
+                    listWillChange = true;
+                }
+            }
+
+            if (listWillChange || anyContentWillChange)
             {
                 TranscriptChanging?.Invoke();
+            }
+
+            var visible = new List<BotGroupEntryItemViewModel>(snapshot.Messages.Count);
+            foreach (var entry in snapshot.Messages)
+            {
+                if (previous.TryGetValue(entry.Id, out var existing))
+                {
+                    existing.Update(entry, InsertMention);
+                    visible.Add(existing);
+                }
+                else
+                {
+                    visible.Add(new BotGroupEntryItemViewModel(entry, InsertMention, ContinueHandoffAsync));
+                }
+            }
+
+            if (listWillChange)
+            {
                 MobileCollectionSync.SyncByReference(Entries, visible);
             }
         }
@@ -715,13 +995,41 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
 
         var approvals = snapshot.Approvals.Select(approval =>
             PendingApprovals.FirstOrDefault(card => card.Approval.HasSameContent(approval))
-            ?? new BotGroupApprovalCardViewModel(approval, RespondApprovalAsync)).ToList();
+            ?? new BotGroupApprovalCardViewModel(approval, RespondApprovalAsync, IsActionBusy)).ToList();
         MobileCollectionSync.SyncByReference(PendingApprovals, approvals);
+        SyncApprovalBusyState();
         HasPendingApprovals = PendingApprovals.Count > 0;
+        if (!HasPendingApprovals) IsApprovalsCollapsed = false;
         PendingApprovalsHeader = MobileLangResources.Format(MobileLangResourceKind.BotGroupsApprovalsHeader, PendingApprovals.Count);
 
         CanStop = _group.IsWorking || Entries.Any(e => e.Entry.Turns.Any(t => t.IsActive));
         RebuildThreadTabs();
+    }
+
+    private void SyncApprovalBusyState()
+    {
+        foreach (var card in PendingApprovals)
+        {
+            card.SetActionBusy(IsActionBusy);
+        }
+    }
+
+    private MobileMarkdownImageContext BuildMarkdownImageContext()
+    {
+        RemoteProject? project = null;
+        foreach (var member in _group.Members)
+        {
+            var bot = _group.Host.Bots.FirstOrDefault(b => string.Equals(b.Id, member.BotId, StringComparison.Ordinal));
+            if (bot?.BackingProject is not null)
+            {
+                project = bot.BackingProject;
+                break;
+            }
+        }
+        project ??= _group.Host.Bots.FirstOrDefault()?.BackingProject
+            ?? _group.Host.Projects.FirstOrDefault()
+            ?? new RemoteProject(_group.Host, $"botgroup:{_group.Id}", _group.Name, "/");
+        return new MobileMarkdownImageContext(_workspace, project, project.Path);
     }
 
     private void SyncHeaderAndModes()
@@ -731,6 +1039,15 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
         ReplyModeKind = _group.ReplyModeKind;
         ReplyModeBotId = _group.ReplyModeBotId;
         OnPropertyChanged(nameof(DeleteConfirmTitle));
+
+        var nextContext = BuildMarkdownImageContext();
+        if (_markdownImageContext is null
+            || !ReferenceEquals(_markdownImageContext.Project, nextContext.Project)
+            || !string.Equals(_markdownImageContext.BaseDirectory, nextContext.BaseDirectory, StringComparison.Ordinal))
+        {
+            _markdownImageContext = nextContext;
+            OnPropertyChanged(nameof(MarkdownImageContext));
+        }
 
         TargetBotChoices.Clear();
         var effectiveBotId = string.IsNullOrWhiteSpace(_group.ReplyModeBotId)
@@ -747,6 +1064,7 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
                 botId => SetReplyModeAsync("bot", botId)));
         }
         OnPropertyChanged(nameof(ShowTargetBotBar));
+        UpdateMentionSuggestions();
     }
 
     private void RebuildThreadTabs()
@@ -814,14 +1132,14 @@ public sealed partial class BotGroupDetailViewModel : ObservableObject, IDisposa
     {
         if (_disposed) return;
         _disposed = true;
+        _roomLifetime.Cancel();
+        _roomLifetime.Dispose();
         _streamTimer.Stop();
         _streamTimer.Tick -= OnStreamTick;
         MobileHost.Backgrounded -= OnAppBackgrounded;
         MobileHost.Foregrounded -= OnAppForegrounded;
-        _roomLifetime.Cancel();
-        _roomLifetime.Dispose();
-        _group.RoomInvalidated -= OnRoomInvalidated;
         _group.PropertyChanged -= OnGroupChanged;
+        _group.RoomInvalidated -= OnRoomInvalidated;
         _group.Members.CollectionChanged -= OnGroupStructureChanged;
         _group.Threads.CollectionChanged -= OnGroupStructureChanged;
     }

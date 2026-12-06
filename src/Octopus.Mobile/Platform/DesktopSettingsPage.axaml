@@ -7,7 +7,8 @@
            xmlns:vm="using:Octopus.Mobile.Platform"
            x:Class="Octopus.Mobile.Platform.DesktopSettingsPage"
            x:DataType="vm:DesktopSettingsViewModel"
-           IsScrollable="True">
+           IsScrollable="True"
+           AvoidKeyboard="True">
     <arcm:Page.Header>
         <arcm:Navbar Title="{l:MobileLangResource DesktopSettingsTitle}"
                      ShowBack="True"

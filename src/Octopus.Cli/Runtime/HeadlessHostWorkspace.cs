@@ -1,0 +1,659 @@
+using System.Collections.Concurrent;
+using Octopus.Agents;
+using Octopus.Core.Agents;
+using Octopus.Core.Projects;
+using Octopus.Core.Terminals;
+using Octopus.FileSystem;
+using Octopus.Git;
+using Octopus.Remote.Host;
+using Octopus.Remote.Protocol;
+using Octopus.Storage;
+using Octopus.Terminal;
+
+namespace Octopus.Cli.Runtime;
+
+/// <summary>
+/// Pure .NET implementation of <see cref="IHostWorkspace"/> for the CLI daemon (design/cli/01 §1.2).
+/// Serves local projects, PTY terminal &amp; coding-agent sessions, files, folder browsing, and git operations
+/// without any Avalonia, Skia, or UI-thread dependency.
+/// </summary>
+internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
+{
+    private readonly IProjectStore _projectsStore;
+    private readonly ISettingsStore _settings;
+    private readonly IAgentCatalog _catalog;
+    private readonly IAgentScanner _scanner;
+    private readonly IAgentCommandCompiler _compiler;
+    private readonly ITerminalLaunchPlanner _planner;
+    private readonly ITerminalConnectionFactory _terminalFactory;
+    private readonly IFileTreeService _files;
+    private readonly IGitService _git;
+    private readonly HeadlessTerminalRegistry _sessions = new();
+    private readonly Lock _projectsGate = new();
+    private readonly ConcurrentDictionary<string, FileStream> _uploads = new(StringComparer.Ordinal);
+    private List<Project> _projects = [];
+    private AgentScanResult _scannedAgents = new();
+
+    public HeadlessHostWorkspace(
+        IProjectStore projectsStore,
+        ISettingsStore settings,
+        IAgentCatalog catalog,
+        IAgentScanner scanner,
+        IAgentCommandCompiler compiler,
+        ITerminalLaunchPlanner planner,
+        ITerminalConnectionFactory terminalFactory,
+        IFileTreeService files,
+        IGitService git)
+    {
+        _projectsStore = projectsStore;
+        _settings = settings;
+        _catalog = catalog;
+        _scanner = scanner;
+        _compiler = compiler;
+        _planner = planner;
+        _terminalFactory = terminalFactory;
+        _files = files;
+        _git = git;
+    }
+
+    public int SessionCount => _sessions.Count;
+    public int ActiveSessionCount => _sessions.ActiveCount;
+
+    public HostInfoMessage Info => new()
+    {
+        Name = ResolveDeviceName(),
+        Os = OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsWindows() ? "windows" : "linux",
+        AppVersion = CliBuildInfo.VersionString,
+        Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+    };
+
+    public event Action? Changed;
+    public event Action? AgentCatalogChanged;
+    public event Action<ItemMessage>? ItemChanged;
+
+    public async Task InitializeAsync(CancellationToken cancellationToken = default)
+    {
+        var loaded = await _projectsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+        lock (_projectsGate)
+        {
+            _projects = [.. loaded.Projects];
+        }
+
+        try
+        {
+            _scannedAgents = await _scanner.ScanAsync(cancellationToken).ConfigureAwait(false);
+            AgentCatalogChanged?.Invoke();
+        }
+        catch
+        {
+            _scannedAgents = new AgentScanResult();
+        }
+    }
+
+    public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync()
+    {
+        lock (_projectsGate)
+        {
+            IReadOnlyList<ProjectMessage> list = [.. _projects.Select(ToProjectMessage)];
+            return Task.FromResult(list);
+        }
+    }
+
+    public async Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Path))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "Project path is required.");
+        }
+
+        var fullPath = Path.GetFullPath(request.Path.Trim());
+        if (!Directory.Exists(fullPath))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"Directory does not exist: {fullPath}");
+        }
+
+        Project project;
+        var added = false;
+        lock (_projectsGate)
+        {
+            var existing = _projects.FirstOrDefault(p => PathsEqual(p.Path, fullPath));
+            if (existing is not null)
+            {
+                project = existing;
+            }
+            else
+            {
+                var name = string.IsNullOrWhiteSpace(request.Name)
+                    ? Path.GetFileName(fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                    : request.Name.Trim();
+                if (string.IsNullOrWhiteSpace(name)) name = fullPath;
+
+                project = new Project
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Name = name,
+                    Path = fullPath,
+                    Items = [],
+                };
+                _projects.Add(project);
+                added = true;
+            }
+        }
+
+        if (added)
+        {
+            await SaveProjectsAsync().ConfigureAwait(false);
+            Changed?.Invoke();
+        }
+
+        return ToProjectMessage(project);
+    }
+
+    public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId)
+    {
+        lock (_projectsGate)
+        {
+            var project = _projects.FirstOrDefault(p => p.Id == projectId)
+                ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {projectId}");
+            IReadOnlyList<ItemMessage> items = [.. project.Items.Select(ToItemMessage)];
+            return Task.FromResult(items);
+        }
+    }
+
+    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
+    {
+        ProjectItem item;
+        lock (_projectsGate)
+        {
+            var project = _projects.FirstOrDefault(p => p.Id == request.ProjectId)
+                ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
+
+            var isAgent = string.Equals(request.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(request.AgentId);
+
+            if (isAgent)
+            {
+                var agent = _catalog.Find(request.AgentId!);
+                item = new ProjectItem
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Kind = ProjectItemKind.Agent,
+                    Title = string.IsNullOrWhiteSpace(request.Title) ? (agent?.Name ?? request.AgentId!) : request.Title.Trim(),
+                    AgentId = request.AgentId,
+                    Launch = new AgentLaunchOptions
+                    {
+                        Model = request.Model,
+                        Effort = request.Effort,
+                    },
+                };
+            }
+            else
+            {
+                item = new ProjectItem
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Kind = ProjectItemKind.Terminal,
+                    Title = string.IsNullOrWhiteSpace(request.Title) ? "Terminal" : request.Title.Trim(),
+                };
+            }
+
+            project.Items.Add(item);
+        }
+
+        await SaveProjectsAsync().ConfigureAwait(false);
+        var message = ToItemMessage(item);
+        Changed?.Invoke();
+        ItemChanged?.Invoke(message);
+        return message;
+    }
+
+    public async Task RemoveItemAsync(string itemId)
+    {
+        var removed = false;
+        lock (_projectsGate)
+        {
+            foreach (var project in _projects)
+            {
+                if (project.Items.RemoveAll(i => i.Id == itemId) > 0)
+                {
+                    removed = true;
+                    break;
+                }
+            }
+        }
+
+        if (!removed)
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"Item not found: {itemId}");
+        }
+
+        await _sessions.CloseAsync(itemId).ConfigureAwait(false);
+        await SaveProjectsAsync().ConfigureAwait(false);
+        Changed?.Invoke();
+    }
+
+    public async Task RenameItemAsync(string itemId, string? title)
+    {
+        ItemMessage message;
+        lock (_projectsGate)
+        {
+            var (_, item) = FindItemLocked(itemId);
+            item.Title = string.IsNullOrWhiteSpace(title) ? item.Title : title.Trim();
+            message = ToItemMessage(item);
+        }
+
+        await SaveProjectsAsync().ConfigureAwait(false);
+        Changed?.Invoke();
+        ItemChanged?.Invoke(message);
+    }
+
+    public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => ListAgentsAsync(rescan: false);
+
+    public async Task<IReadOnlyList<AgentMessage>> ListAgentsAsync(bool rescan, CancellationToken cancellationToken = default)
+    {
+        if (rescan || _scannedAgents.Installations.Count == 0)
+        {
+            _scannedAgents = await _scanner.ScanAsync(cancellationToken).ConfigureAwait(false);
+            AgentCatalogChanged?.Invoke();
+        }
+
+        var defaultAgentId = _settings.Current.Agents.DefaultAgentId;
+        var result = new List<AgentMessage>();
+        foreach (var scan in _scannedAgents.Installations)
+        {
+            var def = _catalog.Find(scan.AgentId);
+            if (def is null)
+            {
+                continue;
+            }
+            result.Add(new AgentMessage
+            {
+                Id = def.Id,
+                Name = def.Name,
+                IsDefault = string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
+                SupportsAcp = false,
+                DefaultSurface = ItemSurfaces.Terminal,
+            });
+        }
+
+        return result;
+    }
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null);
+
+    public Task<ISessionAttachment> AttachAsync(
+        string itemId,
+        int columns,
+        int rows,
+        bool nativeSnapshot,
+        bool claimSize,
+        ISessionSink sink,
+        ulong? resumeFrom)
+    {
+        Project project;
+        ProjectItem item;
+        lock (_projectsGate)
+        {
+            (project, item) = FindItemLocked(itemId);
+        }
+
+        var session = _sessions.GetOrCreate(
+            itemId,
+            () => PlanItemLaunch(project, item),
+            _terminalFactory,
+            columns,
+            rows);
+
+        var attachment = session.Attach(columns, rows, claimSize, sink, resumeFrom);
+        ItemChanged?.Invoke(ToItemMessage(item));
+        return Task.FromResult(attachment);
+    }
+
+    public async Task RestartAsync(string itemId)
+    {
+        var session = _sessions.Find(itemId);
+        if (session is not null)
+        {
+            await session.RestartAsync().ConfigureAwait(false);
+        }
+    }
+
+    public Task<string> ResolveAsync(string path)
+    {
+        var resolved = EnsureAllowedPath(path);
+        return Task.FromResult(resolved);
+    }
+
+    public Task<IReadOnlyList<FileEntryMessage>> ListAsync(string directory)
+    {
+        var resolved = EnsureAllowedPath(directory);
+        var entries = _files.List(resolved);
+        IReadOnlyList<FileEntryMessage> list = [.. entries.Select(static e => new FileEntryMessage
+        {
+            Name = e.Name,
+            Path = e.FullPath,
+            IsDirectory = e.IsDirectory,
+            IsHidden = e.IsHidden,
+        })];
+        return Task.FromResult(list);
+    }
+
+    public Task<bool> ExistsAsync(string path)
+    {
+        var resolved = EnsureAllowedPath(path);
+        return Task.FromResult(File.Exists(resolved) || Directory.Exists(resolved));
+    }
+
+    public async Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length)
+    {
+        var resolved = EnsureAllowedPath(path);
+        if (!File.Exists(resolved))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"File not found: {path}");
+        }
+
+        var info = new FileInfo(resolved);
+        if (offset < 0 || offset >= info.Length || length <= 0)
+        {
+            return ([], info.Length);
+        }
+
+        var toRead = (int)Math.Min(length, info.Length - offset);
+        var buffer = new byte[toRead];
+        await using var stream = new FileStream(resolved, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        stream.Seek(offset, SeekOrigin.Begin);
+        var read = await stream.ReadAsync(buffer).ConfigureAwait(false);
+        if (read < toRead) Array.Resize(ref buffer, read);
+        return (buffer, info.Length);
+    }
+
+    public async Task WriteAsync(string path, string upload, byte[] data, bool last)
+    {
+        var resolved = EnsureAllowedPath(path);
+        var tempPath = resolved + ".octopus-upload-" + upload;
+        var stream = _uploads.GetOrAdd(tempPath, static p =>
+        {
+            var dir = Path.GetDirectoryName(p);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            return new FileStream(p, FileMode.Create, FileAccess.Write, FileShare.None);
+        });
+
+        await stream.WriteAsync(data).ConfigureAwait(false);
+        if (last && _uploads.TryRemove(tempPath, out var closing))
+        {
+            await closing.FlushAsync().ConfigureAwait(false);
+            await closing.DisposeAsync().ConfigureAwait(false);
+            File.Move(tempPath, resolved, overwrite: true);
+        }
+    }
+
+    public Task CreateFileAsync(string path)
+    {
+        var resolved = EnsureAllowedPath(path);
+        var dir = Path.GetDirectoryName(resolved);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        using var _ = File.Create(resolved);
+        return Task.CompletedTask;
+    }
+
+    public Task CreateDirectoryAsync(string path)
+    {
+        var resolved = EnsureAllowedPath(path);
+        Directory.CreateDirectory(resolved);
+        return Task.CompletedTask;
+    }
+
+    public Task RenameAsync(string path, string newPath)
+    {
+        var from = EnsureAllowedPath(path);
+        var to = EnsureAllowedPath(newPath);
+        if (Directory.Exists(from)) Directory.Move(from, to);
+        else if (File.Exists(from)) File.Move(from, to, overwrite: false);
+        else throw new RemoteException(RemoteMethods.NotFound, $"Path not found: {path}");
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteAsync(string path, bool isDirectory)
+    {
+        var resolved = EnsureAllowedPath(path);
+        if (isDirectory)
+        {
+            if (Directory.Exists(resolved)) Directory.Delete(resolved, recursive: true);
+        }
+        else if (File.Exists(resolved))
+        {
+            File.Delete(resolved);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<IDisposable> WatchAsync(string folder, Action changed)
+    {
+        var resolved = EnsureAllowedPath(folder);
+        if (!Directory.Exists(resolved))
+        {
+            return Task.FromResult<IDisposable>(NoopDisposable.Instance);
+        }
+
+        var watcher = new FileSystemWatcher(resolved)
+        {
+            IncludeSubdirectories = false,
+            EnableRaisingEvents = true,
+        };
+        FileSystemEventHandler handler = (_, _) => changed();
+        RenamedEventHandler renamed = (_, _) => changed();
+        watcher.Created += handler;
+        watcher.Deleted += handler;
+        watcher.Changed += handler;
+        watcher.Renamed += renamed;
+        return Task.FromResult<IDisposable>(watcher);
+    }
+
+    public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request)
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var sep = Path.DirectorySeparatorChar.ToString();
+        var roots = DriveInfo.GetDrives()
+            .Where(static d => d.IsReady)
+            .Select(static d => new BrowseEntryMessage { Name = d.Name, Path = d.RootDirectory.FullName })
+            .ToList();
+
+        if (request.ListRoots && OperatingSystem.IsWindows())
+        {
+            return Task.FromResult(new BrowseFolderResultMessage
+            {
+                Path = "",
+                Parent = null,
+                Separator = sep,
+                Home = home,
+                Roots = roots,
+                Entries = roots,
+            });
+        }
+
+        var target = string.IsNullOrWhiteSpace(request.Path) ? home : Path.GetFullPath(request.Path.Trim());
+        while (!Directory.Exists(target) && request.FallbackToParent)
+        {
+            var parent = Directory.GetParent(target);
+            if (parent is null)
+            {
+                target = home;
+                break;
+            }
+            target = parent.FullName;
+        }
+
+        if (!Directory.Exists(target))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"Directory not found: {target}");
+        }
+
+        var entries = new List<BrowseEntryMessage>();
+        try
+        {
+            foreach (var dir in Directory.EnumerateDirectories(target).OrderBy(static d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                var name = Path.GetFileName(dir);
+                entries.Add(new BrowseEntryMessage
+                {
+                    Name = name,
+                    Path = dir,
+                    IsHidden = name.StartsWith('.'),
+                });
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+
+        return Task.FromResult(new BrowseFolderResultMessage
+        {
+            Path = target,
+            Parent = Directory.GetParent(target)?.FullName,
+            Separator = sep,
+            Home = home,
+            Roots = roots,
+            Entries = entries,
+        });
+    }
+
+    public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request)
+    {
+        if (string.IsNullOrWhiteSpace(request.ParentPath) || string.IsNullOrWhiteSpace(request.Name))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "Parent path and folder name are required.");
+        }
+
+        var combined = Path.GetFullPath(Path.Combine(request.ParentPath, request.Name.Trim()));
+        Directory.CreateDirectory(combined);
+        return Task.FromResult(combined);
+    }
+
+    public Task<string> GitAsync(string method, string arguments)
+    {
+        _ = _git;
+        _ = method;
+        _ = arguments;
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote git RPC is not yet enabled on CLI daemon.");
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var (_, stream) in _uploads)
+        {
+            try { await stream.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        _uploads.Clear();
+        await _sessions.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private LaunchSpec PlanItemLaunch(Project project, ProjectItem item)
+    {
+        if (item.Kind == ProjectItemKind.Agent && !string.IsNullOrWhiteSpace(item.AgentId))
+        {
+            var agent = _catalog.Find(item.AgentId);
+            if (agent is not null)
+            {
+                var installation = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agent.Id, StringComparison.OrdinalIgnoreCase));
+                var command = _compiler.Compile(new AgentCompileRequest(
+                    Definition: agent,
+                    Profile: new AgentProfile(),
+                    Launch: item.Launch,
+                    GlobalPermission: "default",
+                    InstalledPath: installation?.Path));
+                return _planner.PlanAgent(command, project.Path, _settings.Current.Terminal.Shell);
+            }
+        }
+
+        return _planner.PlanShell(project.Path, _settings.Current.Terminal.Shell);
+    }
+
+    private (Project Project, ProjectItem Item) FindItemLocked(string itemId)
+    {
+        foreach (var project in _projects)
+        {
+            var item = project.Items.FirstOrDefault(i => i.Id == itemId);
+            if (item is not null) return (project, item);
+        }
+        throw new RemoteException(RemoteMethods.NotFound, $"Item not found: {itemId}");
+    }
+
+    private string EnsureAllowedPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "Empty path.");
+        }
+
+        var full = Path.GetFullPath(path);
+        lock (_projectsGate)
+        {
+            var allowed = _projects.Any(p => IsUnderDirectory(full, p.Path));
+            if (!allowed)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, $"Path is outside all registered projects: {path}");
+            }
+        }
+        return full;
+    }
+
+    private static bool IsUnderDirectory(string candidate, string root)
+    {
+        var fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (string.Equals(candidate, fullRoot, comparison)) return true;
+        return candidate.StartsWith(fullRoot + Path.DirectorySeparatorChar, comparison);
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return string.Equals(
+            Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            comparison);
+    }
+
+    private async Task SaveProjectsAsync()
+    {
+        List<Project> snapshot;
+        lock (_projectsGate)
+        {
+            snapshot = [.. _projects];
+        }
+        var existing = await _projectsStore.LoadAsync().ConfigureAwait(false);
+        existing.Projects = snapshot;
+        await _projectsStore.SaveAsync(existing).ConfigureAwait(false);
+    }
+
+    private ProjectMessage ToProjectMessage(Project project) => new()
+    {
+        Id = project.Id,
+        Name = project.Name,
+        Path = project.Path,
+    };
+
+    private ItemMessage ToItemMessage(ProjectItem item) => new()
+    {
+        Id = item.Id,
+        Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
+        Title = item.Title,
+        AgentId = item.AgentId,
+        Model = item.Launch?.Model,
+        Effort = item.Launch?.Effort,
+        IsRunning = _sessions.Find(item.Id)?.IsRunning == true,
+        Activity = _sessions.Find(item.Id)?.IsRunning == true ? ItemActivities.Working : ItemActivities.Idle,
+    };
+
+    private string ResolveDeviceName() =>
+        string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName)
+            ? $"{Environment.MachineName} (cli)"
+            : _settings.Current.Remote.DeviceName!.Trim();
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+        public void Dispose() { }
+    }
+}

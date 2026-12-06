@@ -8,6 +8,7 @@ using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc.Localization;
 
 namespace Octopus.Mobile.Settings;
 
@@ -37,12 +38,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _workspace = workspace;
         _navigator = navigator;
 
-        ThemeLabels =
-        [
-            MobileLangResources.Get(MobileLangResourceKind.SettingsThemeSystem),
-            MobileLangResources.Get(MobileLangResourceKind.SettingsThemeDark),
-            MobileLangResources.Get(MobileLangResourceKind.SettingsThemeLight),
-        ];
+        ThemeLabels = BuildThemeLabels();
+        LanguageLabels = BuildLanguageLabels();
 
         CacheLimitLabels = [.. CacheLimitMbOptions.Select(mb => $"{mb} MB")];
         CacheUsageSummary = MobileLangResources.Get(MobileLangResourceKind.SettingsCacheUsageLoading);
@@ -50,15 +47,18 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SyncFromPreferences();
         MobilePreferences.Current.Changed += OnPreferencesChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         _ = RefreshCacheUsageAsync();
     }
 
     public event Action<string>? ToastRequested;
 
-    public IReadOnlyList<string> ThemeLabels { get; }
+    [ObservableProperty] public partial IReadOnlyList<string> ThemeLabels { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<string> LanguageLabels { get; private set; }
     public IReadOnlyList<string> CacheLimitLabels { get; }
 
     [ObservableProperty] public partial int SelectedThemeIndex { get; set; }
+    [ObservableProperty] public partial int SelectedLanguageIndex { get; set; }
     [ObservableProperty] public partial bool CompactDensity { get; set; }
     [ObservableProperty] public partial bool SuspendStreamInBackground { get; set; }
     [ObservableProperty] public partial bool SnapshotResyncOnResume { get; set; }
@@ -102,6 +102,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedThemeIndexChanged(int value)
     {
+        if (_syncingPrefs) return;
         var mode = value switch
         {
             1 => MobileThemeMode.Dark,
@@ -111,25 +112,45 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MobilePreferences.Current.ThemeMode = mode;
     }
 
-    partial void OnCompactDensityChanged(bool value) => MobilePreferences.Current.CompactDensity = value;
+    partial void OnSelectedLanguageIndexChanged(int value)
+    {
+        if (_syncingPrefs) return;
+        var mode = value switch
+        {
+            1 => MobileLanguageMode.ZhCN,
+            2 => MobileLanguageMode.EnUS,
+            _ => MobileLanguageMode.System,
+        };
+        MobilePreferences.Current.LanguageMode = mode;
+    }
+
+    partial void OnCompactDensityChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.CompactDensity = value;
+    }
 
     partial void OnSuspendStreamInBackgroundChanged(bool value)
     {
-        MobilePreferences.Current.SuspendStreamInBackground = value;
+        if (!_syncingPrefs) MobilePreferences.Current.SuspendStreamInBackground = value;
         OnPropertyChanged(nameof(BackgroundAntiFreezeProtection));
     }
 
     partial void OnSnapshotResyncOnResumeChanged(bool value)
     {
-        MobilePreferences.Current.SnapshotResyncOnResume = value;
+        if (!_syncingPrefs) MobilePreferences.Current.SnapshotResyncOnResume = value;
         OnPropertyChanged(nameof(BackgroundAntiFreezeProtection));
     }
 
-    partial void OnTerminalPasteConfirmChanged(bool value) => MobilePreferences.Current.TerminalPasteConfirm = value;
+    partial void OnTerminalPasteConfirmChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.TerminalPasteConfirm = value;
+    }
 
     partial void OnTerminalFontSizeChanged(double value)
     {
-        MobilePreferences.Current.TerminalFontSize = value;
+        if (!_syncingPrefs) MobilePreferences.Current.TerminalFontSize = value;
         OnPropertyChanged(nameof(TerminalFontSizeText));
         OnPropertyChanged(nameof(TerminalFontPreviewText));
         OnPropertyChanged(nameof(CanSmallerFont));
@@ -244,6 +265,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         IsResetConfirmOpen = false;
         MobilePreferences.Current.ThemeMode = MobileThemeMode.System;
+        MobilePreferences.Current.LanguageMode = MobileLanguageMode.System;
         MobilePreferences.Current.CompactDensity = true;
         MobilePreferences.Current.SuspendStreamInBackground = true;
         MobilePreferences.Current.SnapshotResyncOnResume = true;
@@ -280,6 +302,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             var prefs = MobilePreferences.Current;
             SelectedThemeIndex = (int)prefs.ThemeMode;
+            SelectedLanguageIndex = (int)prefs.LanguageMode;
             CompactDensity = prefs.CompactDensity;
             SuspendStreamInBackground = prefs.SuspendStreamInBackground;
             SnapshotResyncOnResume = prefs.SnapshotResyncOnResume;
@@ -323,9 +346,51 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void OnPreferencesChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(SyncFromPreferences);
     private void OnVoiceChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(VoiceEngineName)));
 
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        void RefreshLabels()
+        {
+            _syncingPrefs = true;
+            try
+            {
+                var prefs = MobilePreferences.Current;
+                ThemeLabels = BuildThemeLabels();
+                LanguageLabels = BuildLanguageLabels();
+                SelectedThemeIndex = (int)prefs.ThemeMode;
+                SelectedLanguageIndex = (int)prefs.LanguageMode;
+                OnPropertyChanged(nameof(SelectedThemeIndex));
+                OnPropertyChanged(nameof(SelectedLanguageIndex));
+            }
+            finally
+            {
+                _syncingPrefs = false;
+            }
+            OnPropertyChanged(nameof(TerminalFontPreviewText));
+            OnPropertyChanged(nameof(VoiceEngineName));
+            _ = RefreshCacheUsageAsync();
+        }
+        if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) RefreshLabels();
+        else Avalonia.Threading.Dispatcher.UIThread.Post(RefreshLabels);
+    }
+
+    private static IReadOnlyList<string> BuildThemeLabels() =>
+    [
+        MobileLangResources.Get(MobileLangResourceKind.SettingsThemeSystem),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsThemeDark),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsThemeLight),
+    ];
+
+    private static IReadOnlyList<string> BuildLanguageLabels() =>
+    [
+        MobileLangResources.Get(MobileLangResourceKind.SettingsLanguageSystem),
+        "简体中文",
+        "English",
+    ];
+
     public void Dispose()
     {
         MobilePreferences.Current.Changed -= OnPreferencesChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
     }
 }

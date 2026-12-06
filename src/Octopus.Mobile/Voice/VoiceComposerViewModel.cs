@@ -36,7 +36,9 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
     private readonly Action<string> _notice;
     private readonly Func<IReadOnlyList<string>> _hotwords;
     private IDictationSession? _session;
+    private IDictationSession? _finishingSession;
     private CancellationTokenSource? _start;
+    private CancellationTokenSource? _finishCts;
     private DispatcherTimer? _clock;
     private DateTime _startedAt;
     private bool _held;
@@ -202,6 +204,7 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
         }
         catch (OperationCanceledException)
         {
+            if (generation == _generation) Reset();
             return;
         }
         catch (Exception e)
@@ -250,9 +253,31 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
         if (!_held) return;
         _held = false;
         _releasedIn = Zone;
-        // Still starting: Press finishes once the engine is there.
-        if (_session is null) return;
+        // Still starting: cancel the start handshake immediately so cancellation-aware engines settle at once
+        // instead of hanging the overlay; engines that ignore the start token still finish once started.
+        if (_session is null)
+        {
+            _start?.Cancel();
+            if (_releasedIn == VoiceZone.Cancel)
+            {
+                Reset();
+                Haptic(HapticKind.Light);
+                return;
+            }
+            StopClock();
+            IsFinishing = true;
+            return;
+        }
         _ = FinishAsync(_generation, _releasedIn);
+    }
+
+    /// <summary>Cancels an in-progress dictation or finishing wait immediately (for example when the provider stalls).</summary>
+    [RelayCommand]
+    private void CancelFinishing()
+    {
+        if (!IsRecording) return;
+        Abort();
+        Haptic(HapticKind.Light);
     }
 
     /// <summary>Taken away from under the finger (the page left, the app went to the background, a call came in): thrown away.</summary>
@@ -261,9 +286,12 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
         if (!IsRecording) return;
         _held = false;
         _start?.Cancel();
+        _finishCts?.Cancel();
         var session = _session;
+        var finishing = _finishingSession;
         Reset();
         if (session is not null) _ = DropAsync(session);
+        if (finishing is not null && !ReferenceEquals(finishing, session)) finishing.Cancel();
     }
 
     public void Dispose()
@@ -291,9 +319,11 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
         // From here on this method owns the session and disposes of it.
         _session = null;
         string text;
+        using var timeout = new CancellationTokenSource(FinishTimeout);
+        _finishCts = timeout;
+        _finishingSession = session;
         try
         {
-            using var timeout = new CancellationTokenSource(FinishTimeout);
             text = await session.StopAsync(timeout.Token);
         }
         catch (DictationException e)
@@ -313,6 +343,8 @@ public sealed partial class VoiceComposerViewModel : ObservableObject, IDisposab
         }
         finally
         {
+            if (ReferenceEquals(_finishCts, timeout)) _finishCts = null;
+            if (ReferenceEquals(_finishingSession, session)) _finishingSession = null;
             await session.DisposeAsync();
         }
 
