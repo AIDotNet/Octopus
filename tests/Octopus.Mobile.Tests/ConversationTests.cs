@@ -1383,7 +1383,7 @@ public class ConversationTests
         var inlineTrigger = page.FindControl<Control>("ModelEffortTrigger");
         var toolbarRow = page.FindControl<Control>("ComposerToolbarRow");
         var expandButton = page.FindControl<Control>("ExpandComposerButton");
-        var effortSlider = page.FindControl<TKCode.Arc.ElasticSlider>("EffortSlider");
+        var effortSlider = page.FindControl<Octopus.App.Common.SteppedPillSlider>("EffortSlider");
         var bottomDock = page.FindControl<Control>("BottomDockContent");
 
         Assert.NotNull(composerBar);
@@ -1444,59 +1444,54 @@ public class ConversationTests
         Assert.False(page.IsExpandedComposerOpen);
         Assert.Equal("第一行需求背景\n第二行具体改动\n第三行边界条件\n第四行验收标准\n第五行补充说明", promptField.Text);
 
-        // Opening the unified sheet populates Codex-style ElasticSlider marks and updates Effort when slid.
+        // Opening the unified sheet populates the shared desktop SteppedPillSlider labels and updates Effort when slid.
         vm.OpenComposerSettingsCommand.Execute(null);
         Phone.Pump();
         Assert.True(page.IsComposerSettingsOpen);
-        Assert.Equal(vm.Composer.Efforts.Count, effortSlider!.Marks.Count);
+        Assert.Equal(vm.Composer.Efforts.Select(e => e.Label), effortSlider!.Labels);
         Assert.True(vm.FilteredModelItems.Count > 0);
 
         vm.EffortSliderIndex = 0;
         Assert.True(Phone.Until(() => vm.Composer.Effort == vm.Composer.Efforts[0].Id));
+        Assert.Equal(0, effortSlider.SelectedIndex);
         Assert.Equal(vm.Composer.Efforts[0].Label, vm.CompactEffortLabel);
+
+        // Sliding to Max engages the afterburner while the sheet is open and pauses it once the sheet closes.
+        var maxIdx = vm.Composer.Efforts.Count - 1;
+        vm.EffortSliderIndex = maxIdx;
+        Phone.Pump();
+        Assert.Equal(maxIdx, effortSlider.SelectedIndex);
+        Assert.True(effortSlider.IsAtMaxStep);
+
+        vm.IsComposerSettingsOpen = false;
+        Phone.Pump();
+        Assert.False(effortSlider.IsAfterburnerTimerRunning);
     }
 
     [AvaloniaFact]
-    public void Home_uses_floating_LiquidTabBar_with_gliding_lens_badges_directional_slide_and_contextual_FAB()
+    public void SchemeA_Devices_and_Account_replace_legacy_4tab_dock_and_keep_navigation_intact()
     {
         using var phone = new Phone();
         var hostsPage = phone.Top<Hosts.HostsPage>();
         var hostsVm = (Hosts.HostsViewModel)hostsPage.DataContext!;
 
-        var tabBar = hostsPage.FindControl<TKCode.Arc.LiquidTabBar>("MainTabbar");
-        var activityTab = hostsPage.FindControl<TKCode.Arc.LiquidTabBarItem>("ActivityTab");
-        var botsTab = hostsPage.FindControl<TKCode.Arc.LiquidTabBarItem>("BotsTab");
-        var fab = hostsPage.FindControl<Avalonia.Controls.Button>("HomeContextFab");
-        Assert.NotNull(tabBar);
-        Assert.NotNull(activityTab);
-        Assert.NotNull(botsTab);
-        Assert.NotNull(fab);
-        Assert.Equal(TKCode.Arc.LiquidTabBarLabels.Active, tabBar!.Labels);
-        Assert.Equal(4, tabBar.Items.Count);
-        Assert.Equal(2, hostsVm.ActivityTabBadgeCount);
-        Assert.Equal("2", hostsVm.ActivityTabBadge);
-        Assert.True(activityTab!.Bounds.Width > botsTab!.Bounds.Width,
-            $"Expected active LiquidTabBarItem ('Activity') to widen for its label ({activityTab.Bounds.Width:0.0}px vs {botsTab.Bounds.Width:0.0}px).");
+        // Legacy 4-tab bottom dock and contextual FAB are completely removed.
+        Assert.Null(hostsPage.FindControl<Control>("HomeBottomDock"));
+        Assert.Null(hostsPage.FindControl<Control>("MainTabbar"));
+        Assert.Null(hostsPage.FindControl<Control>("HomeContextFab"));
 
-        // Switching forward (Activity -> Bots) expands BotsTab, shrinks ActivityTab, updates contextual FAB icon, and runs directional slide.
-        var activityIcon = hostsVm.HomeFabIcon;
-        hostsVm.SelectedTab = Hosts.HostsViewModel.TabBots;
-        Phone.Pump();
-        var botsIcon = hostsVm.HomeFabIcon;
-        Assert.NotSame(activityIcon, botsIcon);
-        Assert.True(Phone.Until(() => botsTab.Bounds.Width > activityTab.Bounds.Width),
-            "Expected BotsTab to expand and ActivityTab to collapse when switching tabs.");
-        Assert.True(Phone.Until(() => Math.Abs(hostsPage.ActiveTabSlideOffsetX) < 0.5),
-            "Expected tab content slide offset to settle back to 0.");
+        // Scheme A Devices hub displays cross-device collapsible attention card & online computers with 1-tap project chips.
+        Assert.True(hostsVm.HasAnyAttention);
+        Assert.NotNull(hostsPage.FindControl<Control>("DevicesAttentionCard"));
+        Assert.True(hostsVm.Online.First().HasProjectChips);
 
-        hostsVm.SelectedTab = Hosts.HostsViewModel.TabAccount;
-        Phone.Pump();
-        var meIcon = hostsVm.HomeFabIcon;
-        Assert.NotSame(botsIcon, meIcon);
-
-        // Tapping FAB on Me opens the Usage page.
-        hostsVm.RunHomeFabCommand.Execute(null);
-        Phone.Pump();
+        // Opening AccountPage from Shell exposes Usage tile cleanly.
+        phone.Shell.ShowAccount();
+        Phone.Settle();
+        var accountPage = phone.Top<Account.AccountPage>();
+        var accountVm = (Account.AccountPageViewModel)accountPage.DataContext!;
+        accountVm.OpenUsageCommand.Execute(null);
+        Phone.Settle();
         Assert.IsType<Platform.UsagePage>(phone.Shell.Top);
     }
 

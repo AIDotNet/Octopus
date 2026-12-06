@@ -129,6 +129,17 @@ internal static class Program
         // source ~/.bashrc (where manual CLI installers typically append PATH exports).
         EnsureShellProfileFiles();
 
+        // Cloud hosts default to GUI (ACP) conversations and full-access permissions for mobile & desktop Bots.
+        if (settings.Current.Agents.DefaultSurface != Octopus.Core.Agents.AgentSurface.Gui
+            || !string.Equals(settings.Current.Agents.DefaultPermission, Octopus.Core.Agents.PermissionModes.Full, StringComparison.OrdinalIgnoreCase))
+        {
+            settings.Update(s =>
+            {
+                s.Agents.DefaultSurface = Octopus.Core.Agents.AgentSurface.Gui;
+                s.Agents.DefaultPermission = Octopus.Core.Agents.PermissionModes.Full;
+            });
+        }
+
         // Ensure projects are loaded and provision a default ~/workspace project on brand-new cloud machines
         // so desktop & mobile clients can immediately open terminals and run agents without manual setup.
         await EnsureDefaultWorkspaceProjectAsync(projects).ConfigureAwait(false);

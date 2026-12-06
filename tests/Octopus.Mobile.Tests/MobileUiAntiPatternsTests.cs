@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
+using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Files;
@@ -54,6 +55,7 @@ public class MobileUiAntiPatternsTests
         var rawStatusMarks = new List<string>();
         var unlabeledIconButtons = new List<string>();
         var pseudoIcons = new List<string>();
+        var bareTextBoxes = new List<string>();
 
         foreach (var file in files)
         {
@@ -81,6 +83,12 @@ public class MobileUiAntiPatternsTests
                     }
                 }
 
+                if (elem.Name.LocalName == "TextBox"
+                    && elem.Name.NamespaceName.Contains("avaloniaui", StringComparison.OrdinalIgnoreCase))
+                {
+                    bareTextBoxes.Add($"{rel}:{elem.Attribute("Name")?.Value ?? "(unnamed)"}");
+                }
+
                 if (elem.Name.LocalName != "IconButton") continue;
                 var hasAutoName = elem.Attributes().Any(a =>
                     a.Name.LocalName == "AutomationProperties.Name"
@@ -96,6 +104,7 @@ public class MobileUiAntiPatternsTests
         Assert.Empty(rawStatusMarks);
         Assert.Empty(unlabeledIconButtons);
         Assert.Empty(pseudoIcons);
+        Assert.Empty(bareTextBoxes);
     }
 
     [Fact]
@@ -152,17 +161,19 @@ public class MobileUiAntiPatternsTests
         var hostsPage = phone.Top<HostsPage>();
         var hosts = (HostsViewModel)hostsPage.DataContext!;
 
-        // 1. Me tab SignOut button opens AccountSheet confirmation instead of signing out immediately.
-        hosts.SelectedTab = HostsViewModel.TabAccount;
-        Phone.Pump();
-        var signOutBtn = hostsPage.FindControl<TKCode.Arc.Mobile.Button>("MeSignOutButton")!;
-        Assert.Same(hosts.OpenAccountCommand, signOutBtn.Command);
+        // 1. AccountPage SignOut button opens AccountSheet confirmation instead of signing out immediately.
+        phone.Shell.ShowAccount();
+        Phone.Settle();
+        var accountPage = phone.Top<AccountPage>();
+        var accountVm = (AccountPageViewModel)accountPage.DataContext!;
+        var signOutBtn = accountPage.FindControl<TKCode.Arc.Mobile.Button>("MeSignOutButton")!;
+        Assert.Same(accountVm.OpenAccountCommand, signOutBtn.Command);
         signOutBtn.Command!.Execute(null);
-        Assert.True(hosts.IsAccountOpen);
+        Assert.True(accountVm.IsAccountOpen);
         Assert.True(phone.Account.IsSignedIn);
 
         // 2. SettingsPage ResetDefaults & ClearImageCache open confirmation dialogs first.
-        hosts.OpenSettingsCommand.Execute(null);
+        accountVm.OpenSettingsCommand.Execute(null);
         Phone.Settle();
         var settingsPage = phone.Top<SettingsPage>();
         var settings = (SettingsViewModel)settingsPage.DataContext!;

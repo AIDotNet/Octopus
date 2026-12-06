@@ -168,6 +168,12 @@ public partial interface IRemoteWorkspace
     /// <summary>Latest known snapshot of the account's primary Octopus Cloud machine, if provisioned.</summary>
     MobileCloudMachine? CloudMachine => null;
 
+    /// <summary>
+    /// Cached server-configured defaults for auto-creating the default Octopus Bot on a Cloud machine
+    /// (defaults to <c>claude</c> + <c>gui</c> + <c>deepseek-v4.1-flash</c>, editable by server admins).
+    /// </summary>
+    CloudDefaultBotConfigInfo CloudDefaultBotConfig => CloudDefaultBotConfigInfo.Default;
+
     /// <summary>Raised on the UI thread whenever <see cref="IsCloudEnabled"/> or <see cref="CloudMachine"/> changes.</summary>
     event Action? CloudChanged
     {

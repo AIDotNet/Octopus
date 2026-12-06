@@ -53,6 +53,7 @@ public sealed partial class SessionDetailViewModel : ObservableObject, IDisposab
     public string? OriginText => SessionRowViewModel.OriginOf(Session);
     public bool HasOrigin => !string.IsNullOrWhiteSpace(OriginText);
     public string ProjectText => Session.Project.Name + " · " + Session.Project.Path;
+    public string? AgentId => Session.AgentId;
     public string? AgentName { get; }
     public string KindText => IsAgent ? AgentName ?? "" : MobileLangResources.Get(MobileLangResourceKind.Terminal);
     public string ModelText => string.Join(" · ", new[] { Session.Model, Session.Effort }.Where(part => !string.IsNullOrEmpty(part))) is { Length: > 0 } text

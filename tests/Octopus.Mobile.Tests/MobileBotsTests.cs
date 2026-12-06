@@ -148,9 +148,132 @@ public sealed class MobileBotsTests
         row.EditCommand.Execute(null);
 
         Assert.True(vm.IsAddConnectorOpen);
+        Assert.True(vm.IsConnectorConfigStep);
+        Assert.False(vm.CanReturnToConnectorCatalog);
         Assert.True(vm.ShowConnectorToken);
         Assert.Contains("luckin", Octopus.Core.Bots.BotCatalog.ConnectorApps.Select(a => a.Id));
         Assert.False(vm.CanSaveConnector);
+    }
+
+    [AvaloniaFact]
+    public async Task BotConnectors_RewrittenTwoStepCatalog_SupportsSearchCategoryFilterApiKeyAndBrandIcons()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        phone.Shell.ShowBot(bot, BotDetailTab.Connectors);
+        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+
+        // Shared desktop brand icons load inside Octopus.Mobile.
+        Assert.True(Octopus.App.Common.ConnectorIconStore.Instance.Contains("github"));
+        Assert.True(Octopus.App.Common.ConnectorIconStore.Instance.Contains("amap"));
+        Assert.True(Octopus.App.Common.ConnectorIconStore.Instance.Contains("luckin"));
+        Assert.True(Octopus.App.Common.ConnectorIconStore.Instance.Contains("context7"));
+
+        // Step 1: opening Add Connector starts in the catalog view.
+        vm.OpenAddConnectorCommand.Execute(null);
+        Assert.True(vm.IsAddConnectorOpen);
+        Assert.True(vm.IsConnectorCatalogStep);
+        Assert.False(vm.IsConnectorConfigStep);
+        Assert.True(vm.ConnectorCategories.Count >= 4);
+        var totalApps = vm.FilteredConnectorApps.Count;
+        Assert.True(totalApps >= 9);
+
+        // Category filter narrows the catalog to map connectors.
+        var mapsCat = Assert.Single(vm.ConnectorCategories, c => c.Id == "maps");
+        mapsCat.SelectCommand.Execute(null);
+        Assert.Equal(3, vm.FilteredConnectorApps.Count);
+        Assert.All(vm.FilteredConnectorApps, item => Assert.Equal("maps", item.CategoryId));
+
+        // Search narrows further and handles no-match + clear filters cleanly.
+        vm.ConnectorSearchQuery = "amap";
+        var amapItem = Assert.Single(vm.FilteredConnectorApps);
+        Assert.Equal("amap", amapItem.AppId);
+        Assert.False(vm.HasNoConnectorResults);
+
+        vm.ConnectorSearchQuery = "__no_connector_matches__";
+        Assert.Empty(vm.FilteredConnectorApps);
+        Assert.True(vm.HasNoConnectorResults);
+        Assert.True(vm.HasActiveConnectorFilter);
+
+        vm.ClearConnectorFiltersCommand.Execute(null);
+        Assert.Equal(totalApps, vm.FilteredConnectorApps.Count);
+        Assert.False(vm.HasNoConnectorResults);
+        Assert.False(vm.HasActiveConnectorFilter);
+
+        // Step 2: selecting an API-key connector (AMap) asks ONLY for its API Key, not an extra Bearer token.
+        var amapCard = Assert.Single(vm.FilteredConnectorApps, a => a.AppId == "amap");
+        amapCard.SelectCommand.Execute(null);
+        Assert.True(vm.IsConnectorConfigStep);
+        Assert.False(vm.IsConnectorCatalogStep);
+        Assert.True(vm.CanReturnToConnectorCatalog);
+        Assert.True(vm.IsConnectorApiKeyMode);
+        Assert.True(vm.ShowConnectorVariable);
+        Assert.True(vm.ShowConnectorVariableAsSecret);
+        Assert.False(vm.ShowConnectorToken);
+        Assert.False(vm.CanSaveConnector);
+
+        // Official token/key console link raises OpenUrlRequested.
+        string? openedUrl = null;
+        vm.OpenUrlRequested += url => openedUrl = url;
+        Assert.True(vm.HasSelectedConnectorTokenUrl);
+        vm.OpenConnectorTokenUrlCommand.Execute(null);
+        Assert.Equal("https://console.amap.com/dev/key/app", openedUrl);
+
+        // Secret visibility toggle and endpoint masking work as expected.
+        Assert.Equal('•', vm.ConnectorSecretPasswordChar);
+        vm.ToggleConnectorSecretVisibilityCommand.Execute(null);
+        Assert.Equal('\0', vm.ConnectorSecretPasswordChar);
+
+        vm.ConnectorVariable = "amap-secret-key-999";
+        Assert.True(vm.CanSaveConnector);
+        Assert.DoesNotContain("amap-secret-key-999", vm.SelectedConnectorEndpointPreview, StringComparison.Ordinal);
+        Assert.Contains("••••••", vm.SelectedConnectorEndpointPreview, StringComparison.Ordinal);
+
+        // Returning to Step 1 clears entered secret state.
+        vm.BackToConnectorCatalogCommand.Execute(null);
+        Assert.True(vm.IsConnectorCatalogStep);
+        Assert.Equal("", vm.ConnectorVariable);
+        Assert.Equal('•', vm.ConnectorSecretPasswordChar);
+
+        // Re-select AMap, save, and verify masked URL in the list + secret cleared on close.
+        Assert.Single(vm.FilteredConnectorApps, a => a.AppId == "amap").SelectCommand.Execute(null);
+        vm.ConnectorVariable = "amap-secret-key-999";
+        await vm.SaveConnectorCommand.ExecuteAsync(null);
+
+        Assert.False(vm.IsAddConnectorOpen);
+        Assert.Equal("", vm.ConnectorVariable);
+        var saved = Assert.Single(bot.Connectors, c => c.AppId == "amap");
+        Assert.True(saved.Enabled);
+        var row = Assert.Single(vm.Connectors, r => r.AppId == "amap");
+        Assert.True(row.IsConfigured);
+        Assert.DoesNotContain("amap-secret-key-999", row.Url, StringComparison.Ordinal);
+        Assert.Contains("••••••", row.Url, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
+    public async Task BotConnectors_NoAuthConnector_CanBeEnabledInOneTap()
+    {
+        using var phone = new Phone();
+        var bot = phone.Workspace.Hosts.SelectMany(h => h.Bots).Single(b => b.Id == "bot-xigua");
+        phone.Shell.ShowBot(bot, BotDetailTab.Connectors);
+        var vm = Assert.IsType<BotDetailViewModel>(phone.Top<BotDetailPage>().DataContext);
+
+        vm.OpenAddConnectorCommand.Execute(null);
+        var context7 = Assert.Single(vm.FilteredConnectorApps, a => a.AppId == "context7");
+        Assert.True(context7.IsNoAuth);
+
+        context7.SelectCommand.Execute(null);
+        Assert.True(vm.IsConnectorConfigStep);
+        Assert.True(vm.IsConnectorNoAuth);
+        Assert.False(vm.ShowConnectorToken);
+        Assert.False(vm.ShowConnectorVariable);
+        Assert.False(vm.RequiresConnectorSecret);
+        Assert.True(vm.CanSaveConnector);
+
+        await vm.SaveConnectorCommand.ExecuteAsync(null);
+        Assert.False(vm.IsAddConnectorOpen);
+        var saved = Assert.Single(bot.Connectors, c => c.AppId == "context7");
+        Assert.True(saved.Enabled);
     }
 
     [AvaloniaFact]

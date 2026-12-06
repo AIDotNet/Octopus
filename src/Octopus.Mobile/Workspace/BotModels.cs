@@ -17,18 +17,38 @@ public sealed partial class RemoteBot : ObservableObject
         BackingProject = new RemoteProject(host, "bot:" + id, name, homePath);
     }
 
+    /// <summary>Canonical identity for the default Octopus Bot created automatically on first sign-in.</summary>
+    public const string DefaultOctopusName = "Octopus";
+    public const string DefaultOctopusSlug = "octopus";
+    public const string DefaultOctopusIcon = "app-logo";
+    public const string DefaultOctopusColor = "#F97316";
+    public const string DefaultOctopusTemplateId = "octopus-default";
+
     public RemoteHost Host { get; }
     public string Id { get; }
     /// <summary>Synthetic backing project pointing at the Bot's home directory so chats open in <c>ConversationPage</c>/<c>TerminalPage</c> and files open in <c>FilesPage</c>.</summary>
     public RemoteProject BackingProject { get; }
 
-    [ObservableProperty] public partial string Name { get; set; }
-    [ObservableProperty] public partial string Slug { get; set; } = "bot";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesAppLogo))]
+    public partial string Name { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesAppLogo))]
+    public partial string Slug { get; set; } = "bot";
     [ObservableProperty] public partial string AgentId { get; set; } = "claude";
     [ObservableProperty] public partial string? DefaultModelId { get; set; }
+    [ObservableProperty] public partial string? PermissionMode { get; set; }
     [ObservableProperty] public partial bool CanEditDefaultModel { get; set; }
     [ObservableProperty] public partial string Color { get; set; } = "#5b5bd6";
-    [ObservableProperty] public partial string? Icon { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UsesAppLogo))]
+    public partial string? Icon { get; set; }
+
+    /// <summary>True when this Bot should render the built-in Octopus app logo as its avatar.</summary>
+    public bool UsesAppLogo =>
+        string.Equals(Icon, DefaultOctopusIcon, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Slug, DefaultOctopusSlug, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Name, DefaultOctopusName, StringComparison.OrdinalIgnoreCase);
     [ObservableProperty] public partial string? SoulSummary { get; set; }
     [ObservableProperty] public partial string HomePath { get; set; }
     [ObservableProperty] public partial bool IsPaused { get; set; }
@@ -36,6 +56,12 @@ public sealed partial class RemoteBot : ObservableObject
     [ObservableProperty] public partial int LookAroundIntervalHours { get; set; } = 4;
     [ObservableProperty] public partial bool TidyUpMemoryEnabled { get; set; } = true;
     [ObservableProperty] public partial int StaleAfterDays { get; set; } = 5;
+    [ObservableProperty] public partial string WhoCanAsk { get; set; } = "only_you";
+    [ObservableProperty] public partial bool NotifyNeedsPermission { get; set; } = true;
+    [ObservableProperty] public partial bool NotifyTaskCompleted { get; set; } = true;
+    [ObservableProperty] public partial bool NotifyUnableToComplete { get; set; } = true;
+    [ObservableProperty] public partial int? MemoryFileCount { get; set; }
+    [ObservableProperty] public partial int? SkillCount { get; set; }
     [ObservableProperty] public partial string? HomeChatId { get; set; }
     [ObservableProperty] public partial string? ShareLink { get; set; }
 
@@ -161,8 +187,17 @@ public sealed record CreateRemoteBotRequest(
     string? AgentId = null,
     string? Color = null,
     string? TemplateId = null,
-    string? Soul = null);
+    string? Soul = null,
+    string? Model = null,
+    string? Surface = null);
 
 public sealed record CreateRemoteBotChatRequest(
     string? AgentId = null,
     string? Title = null);
+
+/// <summary>Snapshot of a user-owned Bot Markdown document (<c>SOUL.md</c> or <c>MEMORY.md</c>) with its original raw bytes for safe conditional writes.</summary>
+public sealed record BotDocumentContent(
+    string FileName,
+    string Content,
+    byte[] RawBytes,
+    bool CanSave);

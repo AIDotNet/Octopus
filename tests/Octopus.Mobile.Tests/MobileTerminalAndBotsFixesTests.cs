@@ -709,7 +709,8 @@ public sealed class MobileTerminalAndBotsFixesTests
             string? agentId = null,
             string? name = null,
             CancellationToken cancellationToken = default,
-            string? defaultModelId = null)
+            string? defaultModelId = null,
+            string? permissionMode = null)
             => Task.FromException<RemoteBot>(new IOException("update failed"));
 
         public Task ToggleBotConnectorAsync(RemoteBot bot, RemoteBotConnector connector, bool enabled, CancellationToken cancellationToken = default)

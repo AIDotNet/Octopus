@@ -1594,7 +1594,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             request.TemplateId,
             request.Soul,
             HostDeviceKey: "local",
-            Model: request.Model));
+            Model: request.Model,
+            Surface: request.Surface));
         return ToBotMessage(bot);
     });
 

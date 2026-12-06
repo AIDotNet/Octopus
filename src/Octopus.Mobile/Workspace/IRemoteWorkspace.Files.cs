@@ -24,6 +24,26 @@ public partial interface IRemoteWorkspace
     Task<RemoteFileContent> ReadTextFileAsync(RemoteProject project, string path, long maxBytes, CancellationToken cancellationToken = default) =>
         throw new IOException("Reading files is not supported.");
 
+    /// <summary>Replaces a text file of the project on the host atomically (UTF-8 without BOM).</summary>
+    Task WriteTextFileAsync(RemoteProject project, string path, string text, CancellationToken cancellationToken = default) =>
+        throw new IOException("Editing files is not supported.");
+
+    /// <summary>Creates a new file inside the project on the host, optionally writing initial UTF-8 text content.</summary>
+    Task CreateFileAsync(RemoteProject project, string path, string? initialContent = null, CancellationToken cancellationToken = default) =>
+        throw new IOException("Creating files is not supported.");
+
+    /// <summary>Creates a new directory inside the project on the host.</summary>
+    Task CreateDirectoryAsync(RemoteProject project, string path, CancellationToken cancellationToken = default) =>
+        throw new IOException("Creating folders is not supported.");
+
+    /// <summary>Renames or moves a file or folder inside the project on the host.</summary>
+    Task RenameFileAsync(RemoteProject project, string path, string newPath, CancellationToken cancellationToken = default) =>
+        throw new IOException("Renaming files is not supported.");
+
+    /// <summary>Deletes a file or folder inside the project on the host.</summary>
+    Task DeleteFileAsync(RemoteProject project, string path, bool isDirectory, CancellationToken cancellationToken = default) =>
+        throw new IOException("Deleting files is not supported.");
+
     /// <summary>
     /// Reads raw bytes of a file of the project (for image previews). A file of more than <paramref name="maxBytes"/>
     /// returns <see cref="RemoteFileBytesKind.TooLarge"/> with its reported size.

@@ -291,7 +291,6 @@ public static class MobileSetup
                        .UseEmptyState()
                        .UseCopyButton()
                        .UseSkeleton()
-                       .UseElasticSlider()
                        .UseUsageMeter())
                    .UseArcSpecial(static special => special
                        .UseGlassCard()

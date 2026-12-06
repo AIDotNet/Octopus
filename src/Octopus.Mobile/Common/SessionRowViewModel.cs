@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc;
@@ -33,6 +34,8 @@ public sealed partial class SessionRowViewModel : ObservableObject, IDisposable
         _toggleChildren = toggleChildren;
         var agent = session.AgentId is null ? null : session.Project.Host.Agents.FirstOrDefault(a => a.Id == session.AgentId);
         IsAgent = session.Kind == SessionKind.Agent;
+        AgentId = session.AgentId;
+        AgentName = agent?.Name ?? session.AgentId;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
         Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
         session.PropertyChanged += OnSessionChanged;
@@ -41,12 +44,19 @@ public sealed partial class SessionRowViewModel : ObservableObject, IDisposable
     public RemoteSession Session { get; }
     public bool IsAgent { get; }
     public bool IsTerminal => !IsAgent;
+    public string? AgentId { get; }
+    public string? AgentName { get; }
     public bool IsChildRow { get; }
     public int ChildCount { get; }
     public bool HasChildren => ChildCount > 0;
     public bool IsChildrenExpanded { get; }
     public string ChildrenBadgeText => ChildCount.ToString();
+    public string ChildrenCountLabel => MobileLangResources.Format(MobileLangResourceKind.DevicesSubAgentsCount, ChildCount);
     public Geometry ChildrenBadgeIcon => IsChildrenExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasInlineApproval))]
+    public partial InboxApprovalCardViewModel? InlineApproval { get; set; }
+    public bool HasInlineApproval => InlineApproval is not null;
     /// <summary>The letter in an agent's square.</summary>
     public string Initial { get; }
     /// <summary>The agent's color; null for a terminal or an agent the host did not describe.</summary>

@@ -34,6 +34,7 @@ public sealed class UsageWindowRowViewModel(RemoteUsageWindow window)
 
 public sealed class UsageAgentCardViewModel(RemoteAgentUsageCard card)
 {
+    public string AgentId => card.AgentId;
     public string AgentName => card.AgentName;
     public string Subtitle => string.Join(" · ", new[] { card.Account, card.Plan }.Where(s => !string.IsNullOrWhiteSpace(s)));
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);

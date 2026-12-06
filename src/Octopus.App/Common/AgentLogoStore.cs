@@ -19,17 +19,23 @@ internal sealed partial class AgentLogoStore
 
     public AgentLogo? Get(string? id)
     {
-        if (string.IsNullOrEmpty(id) || !IsSafeKey(id))
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return null;
+        }
+
+        var normalized = id.Trim().ToLowerInvariant();
+        if (!IsSafeKey(normalized))
         {
             return null;
         }
 
         lock (_cache)
         {
-            if (!_cache.TryGetValue(id, out var logo))
+            if (!_cache.TryGetValue(normalized, out var logo))
             {
-                logo = Load(id);
-                _cache[id] = logo;
+                logo = Load(normalized);
+                _cache[normalized] = logo;
             }
 
             return logo;
@@ -53,7 +59,8 @@ internal sealed partial class AgentLogoStore
     {
         try
         {
-            var uri = new Uri($"avares://Octopus/Assets/AgentLogos/{id}.json");
+            var assemblyName = typeof(AgentLogoStore).Assembly.GetName().Name ?? "Octopus";
+            var uri = new Uri($"avares://{assemblyName}/Assets/AgentLogos/{id}.json");
             if (!AssetLoader.Exists(uri))
             {
                 return null;

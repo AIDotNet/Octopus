@@ -78,7 +78,6 @@ public sealed class MobileThemeCornersTests
         Assert.True(runtime.Themes.Defines(typeof(EmptyState)));
         Assert.True(runtime.Themes.Defines(typeof(CopyButton)));
         Assert.True(runtime.Themes.Defines(typeof(Skeleton)));
-        Assert.True(runtime.Themes.Defines(typeof(ElasticSlider)));
         Assert.True(runtime.Themes.Defines(typeof(UsageMeter)));
 
         // Selected TKCode.Arc.Special controls (GlassPane tokens pulled in automatically as transitive dependency)
@@ -91,6 +90,7 @@ public sealed class MobileThemeCornersTests
         Assert.True(runtime.Themes.Defines(typeof(Markdown)));
 
         // Unused desktop / special controls must stay unregistered so R8 / NativeAOT can trim them
+        Assert.False(runtime.Themes.Defines(typeof(ElasticSlider)));
         Assert.False(runtime.Themes.Defines(typeof(TKCode.Arc.Calendar)));
         Assert.False(runtime.Themes.Defines(typeof(TKCode.Arc.TreeView)));
         Assert.False(runtime.Themes.Defines(typeof(EmojiPicker)));

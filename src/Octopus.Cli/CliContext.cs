@@ -1,5 +1,6 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp;
 using Octopus.Agents;
 using Octopus.Cli.Runtime;
 using Octopus.FileSystem;
@@ -67,6 +68,7 @@ internal sealed class CliContext : IAsyncDisposable
         services.AddSingleton<IFileTreeService, FileTreeService>();
         services.AddSingleton<IGitService, GitService>();
         services.AddOctopusAgents();
+        services.AddOctopusAcp();
         services.AddOctopusTerminal();
         services.AddMiniPtyTerminal();
 
@@ -78,6 +80,7 @@ internal sealed class CliContext : IAsyncDisposable
             sp.GetRequiredService<CliIdentityProvider>(),
             global.ServerUrl));
         services.AddSingleton<CliClientConnections>();
+        services.AddSingleton<HeadlessAcpManager>();
         services.AddSingleton<HeadlessHostWorkspace>();
         services.AddSingleton<HeadlessHostRuntime>();
 

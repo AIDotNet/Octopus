@@ -34,6 +34,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private readonly IAccountSession _account;
     private readonly Action<Uri> _openBrowser;
     private readonly MobileUpdater _updater;
+    private readonly bool _useBotHomeRoot;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Control> _pages = [];
     private MobileNavigationStack? _stack;
@@ -46,12 +47,13 @@ public sealed class MobileShell : ContentControl, INavigator
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
-    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null)
+    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, bool useBotHomeRoot = true)
     {
         _workspace = workspace;
         _account = account;
         _openBrowser = openBrowser ?? (_ => { });
         _updater = updater ?? MobileUpdater.Unsupported;
+        _useBotHomeRoot = useBotHomeRoot;
         // Each Page keeps clear of the status bar, the gesture bar and the keyboard itself (Page.SafeArea). Avalonia
         // would also pad the top level's content by the same safe area, and every page would sit twice as far from the
         // edges: on Android 15+ (edge to edge) about a status bar's height of empty space above every header.
@@ -154,7 +156,11 @@ public sealed class MobileShell : ContentControl, INavigator
         else if (isBotImport)
         {
             ShowFirst();
-            if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
+            if (_stack?.Root is BotHomePage botHome)
+            {
+                botHome.ViewModel.OpenBotImportLink(uri.AbsoluteUri);
+            }
+            else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
             {
                 hosts.SelectedTab = HostsViewModel.TabBots;
                 hosts.Bots.OpenImportBotCommand.Execute(null);
@@ -198,6 +204,17 @@ public sealed class MobileShell : ContentControl, INavigator
         {
             return true;
         }
+        if (top is BotHomePage botHome)
+        {
+            if (botHome.ViewModel.IsLeftDrawerOpen
+                || botHome.ViewModel.IsBotSettingsOpen
+                || botHome.ViewModel.IsSpaceOverflowOpen
+                || botHome.ViewModel.IsSystemFilesOpen)
+            {
+                return true;
+            }
+            if (botHome.EmbeddedConversation?.ViewModel.Voice.IsRecording == true) return true;
+        }
         foreach (var visual in top.GetVisualDescendants())
         {
             switch (visual)
@@ -230,11 +247,34 @@ public sealed class MobileShell : ContentControl, INavigator
             }
         }
 
-        // 2. Active hold-to-talk voice recording overlay on ConversationPage.
+        // 2. Active hold-to-talk voice recording overlay on ConversationPage (or embedded Bot Home conversation).
         if (top is ConversationPage { DataContext: ConversationViewModel { Voice.IsRecording: true } conv })
         {
             conv.Voice.Abort();
             return true;
+        }
+        if (top is BotHomePage botHome)
+        {
+            if (botHome.EmbeddedConversation?.ViewModel is { Voice.IsRecording: true } embeddedConv)
+            {
+                embeddedConv.Voice.Abort();
+                return true;
+            }
+            if (botHome.ViewModel.IsSpaceOverflowOpen)
+            {
+                botHome.ViewModel.IsSpaceOverflowOpen = false;
+                return true;
+            }
+            if (botHome.ViewModel.IsLeftDrawerOpen)
+            {
+                botHome.ViewModel.IsLeftDrawerOpen = false;
+                return true;
+            }
+            if (botHome.ViewModel.IsSystemFilesOpen)
+            {
+                botHome.ViewModel.NavigateSystemFilesBackCommand.Execute(null);
+                return true;
+            }
         }
 
         // 3. Walk in reverse visual order so nested overlays (e.g. an ActionSheet opened on top of a Sheet) close topmost-first.
@@ -289,16 +329,17 @@ public sealed class MobileShell : ContentControl, INavigator
     /// <summary>True while the first page is the host list rather than the login page (mobile requires sign-in).</summary>
     private bool ShowsHosts => _account.IsSignedIn;
 
-    public void ShowHost(RemoteHost host) => ShowHost(host, initialProjectGroupKey: null);
+    public void ShowHost(RemoteHost host) => ShowHost(host, initialProjectGroupKey: null, initialExpandedProjectId: null);
 
-    public void ShowHost(RemoteHost host, string? initialProjectGroupKey)
+    public void ShowHost(RemoteHost host, string? initialProjectGroupKey, string? initialExpandedProjectId = null)
     {
         if (Top is HostPage { DataContext: HostViewModel existing } && ReferenceEquals(existing.Host, host))
         {
             if (initialProjectGroupKey is not null) existing.SelectProjectGroup(initialProjectGroupKey);
+            if (!string.IsNullOrWhiteSpace(initialExpandedProjectId)) existing.FocusProject(initialExpandedProjectId);
             return;
         }
-        Push(new HostPage(new HostViewModel(host, _workspace, this, initialProjectGroupKey)));
+        Push(new HostPage(new HostViewModel(host, _workspace, this, initialProjectGroupKey, initialExpandedProjectId)));
     }
 
     public void ReplaceHost(RemoteHost host)
@@ -336,6 +377,28 @@ public sealed class MobileShell : ContentControl, INavigator
                 MobileDiagnostics.RecordCrash($"MobileShell.ReplaceHost.Close({replaced.GetType().Name})", ex, isTerminating: false, isRecovered: true);
             }
         }
+    }
+
+    public void ShowDevices()
+    {
+        if (Top is HostsPage) return;
+        Push(new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater, HostsViewModel.TabHosts, canGoBack: true)));
+    }
+
+    public void ShowAccount()
+    {
+        if (Top is AccountPage) return;
+        Push(new AccountPage(new AccountPageViewModel(_workspace, _account, this, _openBrowser, _updater)));
+    }
+
+    public void ShowDashboard(int initialTab = HostsViewModel.TabHosts)
+    {
+        if (initialTab == HostsViewModel.TabAccount)
+        {
+            ShowAccount();
+            return;
+        }
+        ShowDevices();
     }
 
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions)
@@ -612,15 +675,22 @@ public sealed class MobileShell : ContentControl, INavigator
         Push(new FilesPage(new FilesViewModel(project, targetFolder, _workspace, this)));
     }
 
-    public void ShowFile(RemoteProject project, string path, string? location = null)
+    public void ShowFile(RemoteProject project, string path, string? location = null) =>
+        ShowFileCore(project, path, location, openInEditMode: false);
+
+    public void ShowFileForEdit(RemoteProject project, string path, string? location = null) =>
+        ShowFileCore(project, path, location, openInEditMode: true);
+
+    private void ShowFileCore(RemoteProject project, string path, string? location, bool openInEditMode)
     {
         if (Top is FileViewerPage { DataContext: FileViewerViewModel existing }
             && ReferenceEquals(existing.Project, project)
             && string.Equals(existing.Path, path, StringComparison.Ordinal))
         {
+            if (openInEditMode) existing.EnterEditModeCommand.Execute(null);
             return;
         }
-        Push(new FileViewerPage(new FileViewerViewModel(project, path, location, _workspace, this, _openBrowser)));
+        Push(new FileViewerPage(new FileViewerViewModel(project, path, location, _workspace, this, _openBrowser, openInEditMode)));
     }
 
     public void ShowChanges(RemoteProject project, string? workspacePath = null)
@@ -782,7 +852,9 @@ public sealed class MobileShell : ContentControl, INavigator
         _lastAccountState = CurrentAccountState();
         CloseAll();
         Control first = ShowsHosts
-            ? new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater))
+            ? (_useBotHomeRoot
+                ? new BotHomePage(new BotHomeViewModel(_workspace, _account, this, _openBrowser), _workspace, this, _openBrowser)
+                : new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater)))
             : new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser));
         _stack = new MobileNavigationStack
         {
@@ -820,7 +892,10 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private static void OnPageRevealed(Control page)
     {
-        if (page is HostsPage hosts) hosts.OnRevealed();
+        if (page is BotHomePage botHome) botHome.OnRevealed();
+        else if (page is HostsPage hosts) hosts.OnRevealed();
+        else if (page is HostPage host) host.OnRevealed();
+        else if (page is FilesPage files) files.OnRevealed();
     }
 
     private void OnPageClosed(Control page) => _pages.Remove(page);

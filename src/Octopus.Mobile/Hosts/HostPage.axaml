@@ -6,14 +6,17 @@
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Hosts"
            xmlns:common="using:Octopus.Mobile.Common"
+           xmlns:appCommon="using:Octopus.App.Common"
            x:Class="Octopus.Mobile.Hosts.HostPage"
            x:DataType="vm:HostViewModel"
            IsScrollable="True">
     <arcm:Page.Styles>
         <shell:MobileCardStyles />
+        <shell:MobileBotHomeStyles />
+        <shell:MobileHostsExtrasStyles />
     </arcm:Page.Styles>
     <arcm:Page.Resources>
-        <!-- One session: its square, title, optional GUI/worktree/execution-device/children tags, detail, preview, and live state. -->
+        <!-- Scheme A session row: AgentIcon, GUI/worktree/execution-device tags, preview, inline 1-tap approval, and indented sub-agent tree. -->
         <DataTemplate x:Key="SessionRow" x:DataType="common:SessionRowViewModel">
             <arcm:ListItem Classes="cardSessionRow"
                            Classes.childRow="{Binding IsChildRow}"
@@ -21,44 +24,31 @@
                            Command="{Binding OpenCommand}">
                 <arcm:ListItem.Trailing>
                     <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                        <Button Classes="childrenToggleBtn"
-                                IsVisible="{Binding HasChildren}"
-                                Command="{Binding ToggleChildrenCommand}"
-                                AutomationProperties.Name="{Binding ChildrenBadgeText}">
-                            <StackPanel Orientation="Horizontal" Spacing="3" VerticalAlignment="Center">
-                                <arc:ArcGlyph Data="{Binding ChildrenBadgeIcon}" Size="10"
-                                              Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                              VerticalAlignment="Center" />
-                                <TextBlock Text="{Binding ChildrenBadgeText}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
-                        <Border Classes="pill"
+                        <Border Classes="pill compact"
                                 Classes.waiting="{Binding IsWaiting}"
                                 Classes.working="{Binding IsWorking}"
                                 Classes.error="{Binding IsError}"
                                 IsVisible="{Binding HasStatus}">
-                            <StackPanel Orientation="Horizontal" Spacing="5">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
                                 <arc:ArcSpinner IsVisible="{Binding IsWorking}" />
                                 <TextBlock Text="{Binding StatusText}" />
                             </StackPanel>
                         </Border>
                     </StackPanel>
                 </arcm:ListItem.Trailing>
-                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="11" Margin="0,3">
-                    <Panel Grid.Column="0">
-                        <Border Classes="badge"
-                                Classes.tinted="{Binding Tint, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                Background="{Binding Tint}"
-                                IsVisible="{Binding IsAgent}">
-                            <TextBlock Text="{Binding Initial}" />
-                        </Border>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,4">
+                    <Panel Grid.Column="0" VerticalAlignment="Top" Margin="0,2,0,0">
+                        <appCommon:AgentIcon AgentId="{Binding AgentId}"
+                                             AgentName="{Binding AgentName}"
+                                             Size="28"
+                                             IsVisible="{Binding IsAgent}" />
                         <Border Classes="badge" IsVisible="{Binding IsTerminal}">
                             <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}" Size="15"
                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                     </Panel>
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" HorizontalAlignment="Left">
                             <TextBlock Grid.Column="0" Classes="sessionTitle" Text="{Binding Title}" VerticalAlignment="Center" />
                             <Border Grid.Column="1" Classes="guiTag" IsVisible="{Binding IsGui}">
@@ -86,7 +76,64 @@
                         <TextBlock Classes="secondary" Text="{Binding Detail}" IsVisible="{Binding !!Detail}" />
                         <TextBlock Classes="secondary" Text="{Binding OriginText}" IsVisible="{Binding HasOrigin}"
                                    Foreground="{arc:ArcDesignTokenResource Accent}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="preview" Text="{Binding Preview}" IsVisible="{Binding HasPreview}" />
+                        <TextBlock Classes="preview"
+                                   Classes.waiting="{Binding IsWaiting}"
+                                   Classes.error="{Binding IsError}"
+                                   Text="{Binding Preview}"
+                                   IsVisible="{Binding HasPreview}" />
+
+                        <!-- Inline 1-tap ACP approval bar directly inside waiting session rows -->
+                        <Border Classes="sessionInlineApproval"
+                                DataContext="{Binding InlineApproval}"
+                                x:DataType="vm:InboxApprovalCardViewModel"
+                                IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <StackPanel Spacing="6">
+                                <Border Classes="approvalCodeBox" IsVisible="{Binding HasDetail}">
+                                    <TextBlock Text="{Binding Detail}"
+                                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                               FontSize="11"
+                                               MaxLines="2"
+                                               TextTrimming="CharacterEllipsis"
+                                               TextWrapping="Wrap" />
+                                </Border>
+                                <TextBlock Text="{Binding Warning}"
+                                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                                           FontSize="11"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding HasWarning}" />
+                                <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding !IsBusy}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:InboxApprovalOptionViewModel">
+                                            <Button Classes="approvalActionBtn"
+                                                    Classes.allow="{Binding IsAllow}"
+                                                    Classes.reject="{Binding IsReject}"
+                                                    Content="{Binding Label}"
+                                                    Command="{Binding ChooseCommand}" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Sub-agent children toggle pill -->
+                        <Button Classes="childrenToggleBtn"
+                                HorizontalAlignment="Left"
+                                MinHeight="30"
+                                IsVisible="{Binding HasChildren}"
+                                Command="{Binding ToggleChildrenCommand}"
+                                AutomationProperties.Name="{Binding ChildrenCountLabel}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <arc:ArcGlyph Data="{Binding ChildrenBadgeIcon}" Size="10"
+                                              Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                              VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding ChildrenCountLabel}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                 </Grid>
             </arcm:ListItem>
@@ -304,30 +351,93 @@
     </arcm:Page.Resources>
 
     <arcm:Page.Header>
-        <arcm:Navbar Title="{Binding Title}"
-                     ShowBack="True"
-                     BackText="{l:MobileLangResource Hosts}"
-                     BackCommand="{Binding BackCommand}">
-            <arcm:Navbar.Trailing>
-                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <arcm:IconButton Name="SwitchDeviceButton"
-                                     Icon="{Binding HostIcon}"
-                                     Command="{Binding OpenDeviceSwitcherCommand}"
-                                     IsVisible="{Binding CanSwitchDevices}"
-                                     AutomationProperties.Name="{l:MobileLangResource HostSwitchDevice}" />
-                    <arcm:IconButton Name="NewButton"
-                                     Icon="{x:Static arc:ArcIcons.Plus}"
-                                     Command="{Binding OpenAddMenuCommand}"
-                                     AutomationProperties.Name="{l:MobileLangResource NewSession}" />
-                </StackPanel>
-            </arcm:Navbar.Trailing>
-        </arcm:Navbar>
+        <!-- Scheme A Floating Liquid Glass Top Header with Centered Device Switcher Pill -->
+        <Grid ColumnDefinitions="Auto,*,Auto"
+              ColumnSpacing="8"
+              Margin="12,8,12,8">
+            <Button Name="HostBackButton"
+                    Grid.Column="0"
+                    Classes="glassCircleBtn sm"
+                    Command="{Binding BackCommand}"
+                    AutomationProperties.Name="{l:MobileLangResource Hosts}">
+                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.ChevronLeft}"
+                              Size="18"
+                              Foreground="{arc:ArcDesignTokenResource Foreground}" />
+            </Button>
+
+            <!-- Centered Floating Liquid Glass Device Switcher Pill (matches BotHomePage Scheme B) -->
+            <Button Name="SwitchDeviceButton"
+                    Grid.Column="1"
+                    Classes="glassBotPill"
+                    Command="{Binding OpenDeviceSwitcherCommand}"
+                    AutomationProperties.Name="{l:MobileLangResource HostSwitchDevice}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Panel Grid.Column="0" Width="28" Height="28" VerticalAlignment="Center">
+                        <Border Width="28" Height="28" CornerRadius="14"
+                                Background="{DynamicResource CloudIconBadgeBrush}"
+                                IsVisible="{Binding IsCloudHost}">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Cloud}" Size="14"
+                                          Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <Border Width="28" Height="28" CornerRadius="14"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                BorderBrush="{arc:ArcDesignTokenResource Border}"
+                                BorderThickness="1"
+                                IsVisible="{Binding !IsCloudHost}">
+                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Monitor}" Size="14"
+                                          Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Panel>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="0">
+                        <TextBlock Name="HostPillTitleText"
+                                   Text="{Binding Title}"
+                                   FontSize="13.5"
+                                   FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Name="HostPillSubtitleText"
+                                   Text="{Binding HostHeaderSubtitle}"
+                                   FontSize="10.5"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                   MaxLines="1"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <arc:ArcGlyph Grid.Column="2"
+                                  Data="{x:Static arc:ArcIcons.ChevronDown}"
+                                  Size="13"
+                                  Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                  VerticalAlignment="Center"
+                                  IsVisible="{Binding CanSwitchDevices}" />
+                </Grid>
+            </Button>
+
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                <Button Name="HostSearchToggleButton"
+                        Classes="glassCircleBtn sm"
+                        Command="{Binding ToggleSearchCommand}"
+                        AutomationProperties.Name="{l:MobileLangResource DevicesHostSearchToggle}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Search}"
+                                  Size="15"
+                                  Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                </Button>
+                <Button Name="NewButton"
+                        Classes="glassCircleBtn sm accent"
+                        Command="{Binding OpenAddMenuCommand}"
+                        AutomationProperties.Name="{l:MobileLangResource NewSession}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}"
+                                  Size="16"
+                                  Foreground="{DynamicResource BotHomeBrandBrush}" />
+                </Button>
+            </StackPanel>
+        </Grid>
     </arcm:Page.Header>
 
-    <Panel Margin="0,6,0,28">
-        <StackPanel Spacing="8" IsVisible="{Binding ShowControls}">
-            <!-- Search bar -->
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="16,0">
+    <Panel Margin="0,4,0,28">
+        <StackPanel Spacing="10" IsVisible="{Binding ShowControls}">
+            <!-- Collapsible Search Bar (hidden by default so project cards appear immediately at top) -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="16,0" IsVisible="{Binding ShowSearchBar}">
                 <arcm:TextField Name="SearchField"
                                 Classes="hostSearch"
                                 Grid.Column="0"
@@ -341,115 +451,93 @@
                                  AutomationProperties.Name="{l:MobileLangResource HostClearFilters}" />
             </Grid>
 
-            <!-- Horizontal quick filter chips -->
-            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Margin="16,0">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button Name="FilterAllChip"
-                            Classes="chipBtn"
-                            Classes.active="{Binding IsFilterAll}"
-                            Command="{Binding SelectFilterAllCommand}">
-                        <TextBlock Text="{Binding FilterAllText}" />
-                    </Button>
-                    <Button Name="FilterAttentionChip"
-                            Classes="chipBtn attention"
-                            Classes.active="{Binding IsFilterAttention}"
-                            Command="{Binding SelectFilterAttentionCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Border Classes="statusDot warning" />
-                            <TextBlock Text="{Binding FilterAttentionText}" />
-                        </StackPanel>
-                    </Button>
-                    <Button Name="FilterWorkingChip"
-                            Classes="chipBtn"
-                            Classes.active="{Binding IsFilterWorking}"
-                            Command="{Binding SelectFilterWorkingCommand}">
-                        <StackPanel Orientation="Horizontal" Spacing="5">
-                            <Border Classes="statusDot accent" />
-                            <TextBlock Text="{Binding FilterWorkingText}" />
-                        </StackPanel>
-                    </Button>
-                    <Button Name="FilterSessionsChip"
-                            Classes="chipBtn"
-                            Classes.active="{Binding IsFilterWithSessions}"
-                            Command="{Binding SelectFilterWithSessionsCommand}">
-                        <TextBlock Text="{Binding FilterWithSessionsText}" />
-                    </Button>
-                </StackPanel>
-            </ScrollViewer>
+            <!-- Unified Compact Filter + Project Groups + Expand/Collapse Strip (replaces 3 stacked legacy rows) -->
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="16,0">
+                <ScrollViewer Grid.Column="0" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Button Name="FilterAllChip"
+                                Classes="chipBtn"
+                                Classes.active="{Binding IsFilterAll}"
+                                Command="{Binding SelectFilterAllCommand}">
+                            <TextBlock Text="{Binding FilterAllText}" />
+                        </Button>
+                        <Button Name="FilterAttentionChip"
+                                Classes="chipBtn attention"
+                                Classes.active="{Binding IsFilterAttention}"
+                                Command="{Binding SelectFilterAttentionCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <Border Classes="statusDot warning" />
+                                <TextBlock Text="{Binding FilterAttentionText}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Name="FilterWorkingChip"
+                                Classes="chipBtn"
+                                Classes.active="{Binding IsFilterWorking}"
+                                Command="{Binding SelectFilterWorkingCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <Border Classes="statusDot accent" />
+                                <TextBlock Text="{Binding FilterWorkingText}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Name="FilterSessionsChip"
+                                Classes="chipBtn"
+                                Classes.active="{Binding IsFilterWithSessions}"
+                                Command="{Binding SelectFilterWithSessionsCommand}">
+                            <TextBlock Text="{Binding FilterWithSessionsText}" />
+                        </Button>
 
-            <!-- Desktop Project Groups quick filter strip (auto-hidden when Desktop has 0 groups) -->
-            <ScrollViewer Name="ProjectGroupsFilterBar"
-                          HorizontalScrollBarVisibility="Hidden"
-                          VerticalScrollBarVisibility="Disabled"
-                          Margin="16,0"
-                          IsVisible="{Binding HasProjectGroups}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <ItemsControl ItemsSource="{Binding GroupFilterChips}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate>
-                                <StackPanel Orientation="Horizontal" Spacing="6" />
-                            </ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="vm:ProjectGroupFilterChipViewModel">
-                                <Button Classes="chipBtn"
-                                        Classes.active="{Binding IsSelected}"
-                                        Command="{Binding SelectCommand}">
-                                    <StackPanel Orientation="Horizontal" Spacing="5">
-                                        <Border Width="7" Height="7" CornerRadius="3.5"
-                                                Background="{Binding ColorBrush}"
-                                                VerticalAlignment="Center"
-                                                IsVisible="{Binding HasColorDot}" />
-                                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
-                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="10"
-                                                      VerticalAlignment="Center"
-                                                      IsVisible="{Binding IsMerged}" />
-                                        <TextBlock Classes="monoCount" Text="{Binding CountText}" Opacity="0.72" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                    <Button Name="NewProjectGroupChip"
-                            Classes="chipBtn"
-                            Command="{Binding OpenNewProjectGroupCommand}"
-                            IsVisible="{Binding CanManageProjectGroups}">
-                        <StackPanel Orientation="Horizontal" Spacing="4">
-                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="11" VerticalAlignment="Center" />
-                            <TextBlock Text="{l:MobileLangResource ProjectGroupNewShort}" VerticalAlignment="Center" />
+                        <!-- Inline Desktop Project Group Chips -->
+                        <StackPanel Name="ProjectGroupsFilterBar"
+                                    Orientation="Horizontal"
+                                    Spacing="6"
+                                    IsVisible="{Binding HasProjectGroups}">
+                            <Border Width="1" Height="16" Background="{arc:ArcDesignTokenResource Border}" VerticalAlignment="Center" Margin="2,0" />
+                            <ItemsControl ItemsSource="{Binding GroupFilterChips}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ProjectGroupFilterChipViewModel">
+                                        <Button Classes="chipBtn"
+                                                Classes.active="{Binding IsSelected}"
+                                                Command="{Binding SelectCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                <Border Width="7" Height="7" CornerRadius="3.5"
+                                                        Background="{Binding ColorBrush}"
+                                                        VerticalAlignment="Center"
+                                                        IsVisible="{Binding HasColorDot}" />
+                                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Link}" Size="10"
+                                                              VerticalAlignment="Center"
+                                                              IsVisible="{Binding IsMerged}" />
+                                                <TextBlock Classes="monoCount" Text="{Binding CountText}" Opacity="0.72" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <Button Name="NewProjectGroupChip"
+                                    Classes="chipBtn"
+                                    Command="{Binding OpenNewProjectGroupCommand}"
+                                    IsVisible="{Binding CanManageProjectGroups}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Plus}" Size="11" VerticalAlignment="Center" />
+                                    <TextBlock Text="{l:MobileLangResource ProjectGroupNewShort}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
-                    </Button>
-                </StackPanel>
-            </ScrollViewer>
+                    </StackPanel>
+                </ScrollViewer>
 
-            <!-- Live host status summary + Expand/Collapse all toggle -->
-            <Border Classes="hostSummaryBar" Margin="16,0">
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="4" VerticalAlignment="Center" IsVisible="{Binding HasActiveSummary}">
-                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasWaiting}" VerticalAlignment="Center">
-                            <Border Classes="statusDot warning" />
-                            <TextBlock Classes="summaryStat warning" Text="{Binding WaitingSummaryText}" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasWorking}" VerticalAlignment="Center">
-                            <Border Classes="statusDot accent" />
-                            <TextBlock Classes="summaryStat accent" Text="{Binding WorkingSummaryText}" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasError}" VerticalAlignment="Center">
-                            <Border Classes="statusDot danger" />
-                            <TextBlock Classes="summaryStat danger" Text="{Binding ErrorSummaryText}" />
-                        </StackPanel>
-                    </WrapPanel>
-                    <TextBlock Classes="muted"
-                               Text="{Binding ProjectCountSummaryText}"
-                               VerticalAlignment="Center"
-                               IsVisible="{Binding !HasActiveSummary}" />
-                    <Button Name="ToggleAllButton"
-                            Grid.Column="1"
-                            Classes="inlineLinkBtn"
-                            Command="{Binding ToggleAllExpandedCommand}"
-                            Content="{Binding ToggleAllExpandedText}" />
-                </Grid>
-            </Border>
+                <Button Name="ToggleAllButton"
+                        Grid.Column="1"
+                        Classes="inlineLinkBtn"
+                        VerticalAlignment="Center"
+                        Command="{Binding ToggleAllExpandedCommand}"
+                        Content="{Binding ToggleAllExpandedText}" />
+            </Grid>
 
             <!-- Single-group focused banner (when a specific Desktop group chip is selected) -->
             <Border Name="SingleGroupBanner"
@@ -858,8 +946,25 @@
                         <ListBox Name="KindChoice"
                                  Classes="chipPicker"
                                  Margin="16,0"
-                                 ItemsSource="{Binding Kinds}"
-                                 SelectedIndex="{Binding SelectedKind, Mode=TwoWay}" />
+                                 ItemsSource="{Binding KindItems}"
+                                 SelectedIndex="{Binding SelectedKind, Mode=TwoWay}">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="vm:NewSessionKindItem">
+                                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <appCommon:AgentIcon AgentId="{Binding AgentId}"
+                                                             AgentName="{Binding Name}"
+                                                             Size="16"
+                                                             VerticalAlignment="Center"
+                                                             IsVisible="{Binding IsAgent}" />
+                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}"
+                                                      Size="14"
+                                                      VerticalAlignment="Center"
+                                                      IsVisible="{Binding IsTerminal}" />
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
 
                         <StackPanel Spacing="10" IsVisible="{Binding IsAgent}">
                             <arcm:ListGroup>

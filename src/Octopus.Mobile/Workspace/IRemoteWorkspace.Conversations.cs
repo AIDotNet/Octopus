@@ -16,4 +16,14 @@ public partial interface IRemoteWorkspace
     /// </summary>
     Task<RemoteConversation> OpenConversationAsync(RemoteSession session, CancellationToken cancellationToken = default) =>
         throw new IOException("GUI conversations are not supported.");
+
+    /// <summary>
+    /// Dispatches a prompt directly to an existing GUI session on its host without keeping a full timeline attached
+    /// (used for cross-device <c>@</c>-mention task assignment from mobile).
+    /// </summary>
+    async Task SendSessionPromptAsync(RemoteSession session, string text, CancellationToken cancellationToken = default)
+    {
+        using var conversation = await OpenConversationAsync(session, cancellationToken).ConfigureAwait(false);
+        await conversation.SendAsync(text, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
 }

@@ -31,7 +31,8 @@ public sealed record NewBotRequest(
     string? Image = null,
     string? Model = null,
     string? WorkingDirectory = null,
-    string? Group = null);
+    string? Group = null,
+    string? Surface = null);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.

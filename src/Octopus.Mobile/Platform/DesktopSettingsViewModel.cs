@@ -22,6 +22,7 @@ public sealed partial class DesktopAgentRowViewModel : ObservableObject
     }
 
     public RemoteHostAgentSetting Agent { get; }
+    public string Id => Agent.Id;
     public string Name => Agent.Name;
     public string Subtitle
     {

@@ -20,6 +20,8 @@ public sealed partial class DemoWorkspace
             LookAroundEnabled = true,
             LookAroundIntervalHours = 4,
             TidyUpMemoryEnabled = true,
+            MemoryFileCount = 4,
+            SkillCount = 2,
             HomeChatId = "bchat-xigua-home",
             ShareLink = "octopus://bot/import?data=demo-xigua",
         };
@@ -121,10 +123,13 @@ public sealed partial class DemoWorkspace
         var name = string.IsNullOrWhiteSpace(request.Name) ? "新 Bot" : request.Name.Trim();
         var id = "bot-" + _nextId++;
         var slug = name.ToLowerInvariant().Replace(' ', '-');
+        var isGui = !string.Equals(request.Surface, "terminal", StringComparison.OrdinalIgnoreCase);
         var bot = new RemoteBot(host, id, name, $"~/.octopus/bots/{slug}")
         {
             Slug = slug,
             AgentId = string.IsNullOrWhiteSpace(request.AgentId) ? (host.Agents.FirstOrDefault()?.Id ?? "claude") : request.AgentId,
+            DefaultModelId = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            CanEditDefaultModel = true,
             Color = string.IsNullOrWhiteSpace(request.Color) ? "#5B5BD6" : request.Color,
             SoulSummary = string.IsNullOrWhiteSpace(request.Soul) ? $"由移动端创建的 {name}" : request.Soul.Trim(),
             HomeChatId = "bchat-" + _nextId,
@@ -135,7 +140,7 @@ public sealed partial class DemoWorkspace
             AgentId = bot.AgentId,
             Subtitle = $"向 {name} 打个招呼",
             Activity = SessionActivity.Idle,
-            IsGui = true,
+            IsGui = isGui,
             IsOpen = true,
             LastActivityAt = DateTimeOffset.Now,
         });
@@ -161,12 +166,14 @@ public sealed partial class DemoWorkspace
         string? agentId = null,
         string? name = null,
         CancellationToken cancellationToken = default,
-        string? defaultModelId = null)
+        string? defaultModelId = null,
+        string? permissionMode = null)
     {
         if (!string.IsNullOrWhiteSpace(name)) bot.Name = name.Trim();
         if (isPaused.HasValue) bot.IsPaused = isPaused.Value;
         if (lookAroundEnabled.HasValue) bot.LookAroundEnabled = lookAroundEnabled.Value;
         if (tidyUpMemoryEnabled.HasValue) bot.TidyUpMemoryEnabled = tidyUpMemoryEnabled.Value;
+        if (!string.IsNullOrWhiteSpace(permissionMode)) bot.PermissionMode = permissionMode.Trim();
         if (!string.IsNullOrWhiteSpace(agentId) && !string.Equals(agentId, bot.AgentId, StringComparison.OrdinalIgnoreCase))
         {
             var oldHome = bot.Chats.FirstOrDefault(c => c.Id == bot.HomeChatId);
@@ -262,17 +269,20 @@ public sealed partial class DemoWorkspace
     {
         var existing = bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, appId, StringComparison.OrdinalIgnoreCase));
         var app = Octopus.Core.Bots.BotCatalog.FindConnectorApp(appId);
+        var resolvedUrl = app is not null ? Octopus.Core.Bots.BotCatalog.ResolveMcpUrl(app, variableValue) : null;
         if (existing is null && app is not null)
         {
             existing = new RemoteBotConnector(bot, Guid.NewGuid().ToString("N"), app.Id, app.DisplayName(isZh: true))
             {
-                Url = Octopus.Core.Bots.BotCatalog.ResolveMcpUrl(app, variableValue),
+                Url = resolvedUrl,
                 Transport = app.Transport,
+                AuthMode = app.AuthMode,
             };
             bot.Connectors.Add(existing);
         }
         if (existing is not null)
         {
+            if (!string.IsNullOrWhiteSpace(resolvedUrl)) existing.Url = resolvedUrl;
             if (!string.IsNullOrWhiteSpace(bearerToken)) { existing.HasSecret = true; existing.AuthMode = "bearer"; }
             existing.Enabled = true;
         }
@@ -282,6 +292,51 @@ public sealed partial class DemoWorkspace
     public Task ToggleBotConnectorAsync(RemoteBot bot, RemoteBotConnector connector, bool enabled, CancellationToken cancellationToken = default)
     {
         connector.Enabled = enabled;
+        return Task.CompletedTask;
+    }
+
+    private readonly Dictionary<(string BotId, string FileName), string> _demoBotDocuments = [];
+
+    public Task<RemoteBot> UpdateBotPreferencesAsync(
+        RemoteBot bot,
+        string? whoCanAsk = null,
+        bool? notifyNeedsPermission = null,
+        bool? notifyTaskCompleted = null,
+        bool? notifyUnableToComplete = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!string.IsNullOrWhiteSpace(whoCanAsk)) bot.WhoCanAsk = whoCanAsk.Trim();
+        if (notifyNeedsPermission.HasValue) bot.NotifyNeedsPermission = notifyNeedsPermission.Value;
+        if (notifyTaskCompleted.HasValue) bot.NotifyTaskCompleted = notifyTaskCompleted.Value;
+        if (notifyUnableToComplete.HasValue) bot.NotifyUnableToComplete = notifyUnableToComplete.Value;
+        return Task.FromResult(bot);
+    }
+
+    public Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default)
+    {
+        if (!_demoBotDocuments.TryGetValue((bot.Id, fileName), out var content))
+        {
+            content = string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase)
+                ? $"# {bot.Name} · Memory\n\n- 偏好简洁直接的中文回复。\n- 重要变更与合并操作前先发出确认选项。\n- 定时整理每日巡检摘要并沉淀关键上下文。\n"
+                : $"# {bot.Name}\n\n{(!string.IsNullOrWhiteSpace(bot.SoulSummary) ? bot.SoulSummary : "你的专属个人 AI 智能体。")}\n";
+        }
+        var raw = System.Text.Encoding.UTF8.GetBytes(content);
+        return Task.FromResult(new BotDocumentContent(fileName, content, raw, CanSave: true));
+    }
+
+    public Task WriteBotDocumentAsync(RemoteBot bot, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default)
+    {
+        _demoBotDocuments[(bot.Id, fileName)] = content ?? "";
+        if (string.Equals(fileName, "SOUL.md", StringComparison.OrdinalIgnoreCase))
+        {
+            var firstBodyLine = (content ?? "")
+                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .FirstOrDefault(l => !l.StartsWith('#'));
+            if (!string.IsNullOrWhiteSpace(firstBodyLine))
+            {
+                bot.SoulSummary = firstBodyLine;
+            }
+        }
         return Task.CompletedTask;
     }
 }

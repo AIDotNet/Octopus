@@ -17,7 +17,23 @@
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
     </Style>
     <Style Selector="arcm|ListItem.cardSessionRow.childRow">
-        <Setter Property="Margin" Value="22,0,0,0" />
+        <Setter Property="Margin" Value="24,0,0,0" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderStrong}" />
+        <Setter Property="BorderThickness" Value="2,0,0,0" />
+    </Style>
+    <Style Selector="Border.sessionInlineApproval">
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="9,8" />
+        <Setter Property="Margin" Value="0,4,0,2" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="TextBlock.preview.waiting">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+    </Style>
+    <Style Selector="TextBlock.preview.error">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
     </Style>
     <Style Selector="Button.childrenToggleBtn">
         <Setter Property="MinWidth" Value="44" />

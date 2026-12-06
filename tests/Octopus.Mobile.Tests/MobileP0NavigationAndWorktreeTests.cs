@@ -431,7 +431,7 @@ public sealed class MobileP0NavigationAndWorktreeTests
                 return Task.FromResult<RemoteHost?>(target);
             },
         };
-        var shell = new MobileShell(workspace, new DemoAccount());
+        var shell = new MobileShell(workspace, new DemoAccount(), useBotHomeRoot: false);
         var window = new Window { Width = 390, Height = 844, Content = shell };
         window.Show();
         try

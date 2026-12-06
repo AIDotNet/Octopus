@@ -66,6 +66,13 @@ public partial class HostPage : Page, IClosablePage
         }, DispatcherPriority.Background);
     }
 
+    /// <summary>Called when a Pop transition finishes revealing this host page: refreshes inline session approvals.</summary>
+    internal void OnRevealed()
+    {
+        if (_closed) return;
+        _ = _viewModel.RefreshPendingApprovalsAsync();
+    }
+
     public void OnClosed()
     {
         _closed = true;

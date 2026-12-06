@@ -17,13 +17,14 @@ namespace Octopus.Mobile.Files;
 public sealed record FileLine(string Number, string Text);
 
 /// <summary>
-/// A file of the host, read-only: previews images (with zoom), renders Markdown documents (with a source toggle), and
-/// shows source/text files with line numbers in the monospace face (design/ui/移动端功能扩展方案.html, ⑤ "文件查看").
-/// A file that is too large or non-previewable binary says so instead.
+/// Full mobile file viewer &amp; code/Markdown editor for a file on the host:
+/// previews images (with pinch/button zoom), renders Markdown (with live preview toggle),
+/// shows source/text files with line numbers, and supports full in-place editing with atomic save,
+/// quick coding accessory keys, rename, copy, download, and delete.
 /// </summary>
 public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 {
-    /// <summary>The largest text file read: the protocol carries it in 256 KB pieces, and a phone has no use for more.</summary>
+    /// <summary>The largest text file read/edited: the protocol carries it in 256 KB pieces, and a phone has no use for more.</summary>
     public const long MaxBytes = 1024 * 1024;
 
     /// <summary>The largest image file read for mobile preview (10 MB).</summary>
@@ -41,24 +42,42 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly Action<Uri> _openBrowser;
+    private readonly bool _openInEditMode;
     private CancellationTokenSource? _downloadCts;
+    private string _savedText = "";
+    private bool _hasLoadedText;
     private bool _disposed;
     private bool _loadFailed;
+    private bool _pendingExitAfterDiscard;
 
-    /// <summary>Supplies the page's <see cref="TopLevel"/> for platform save pickers; set by <see cref="FileViewerPage"/>.</summary>
+    /// <summary>Supplies the page's <see cref="TopLevel"/> for platform save pickers &amp; clipboard; set by <see cref="FileViewerPage"/>.</summary>
     public Func<TopLevel?>? TopLevelProvider { get; set; }
 
-    /// <summary>Raised with a short feedback line after a file download completes or fails.</summary>
+    /// <summary>Raised with a short feedback line after save, download, rename, copy, or failure.</summary>
     public event Action<string>? ToastRequested;
 
+    /// <summary>Raised when text should be copied to the device clipboard.</summary>
+    public event Action<string>? CopyTextRequested;
+
+    /// <summary>Raised when the quick-edit accessory toolbar wants to insert a snippet at the editor caret.</summary>
+    public event Action<string>? InsertSnippetRequested;
+
     /// <param name="location">Where the file is, for the line under its name ("src/Auth"); the folder of its path when null.</param>
-    public FileViewerViewModel(RemoteProject project, string path, string? location, IRemoteWorkspace workspace, INavigator navigator, Action<Uri>? openBrowser = null)
+    public FileViewerViewModel(
+        RemoteProject project,
+        string path,
+        string? location,
+        IRemoteWorkspace workspace,
+        INavigator navigator,
+        Action<Uri>? openBrowser = null,
+        bool openInEditMode = false)
     {
         Project = project;
         Path = path;
         _workspace = workspace;
         _navigator = navigator;
         _openBrowser = openBrowser ?? MobileHost.OpenBrowser;
+        _openInEditMode = openInEditMode;
         Title = FilesViewModel.NameOf(path);
         Location = location ?? FilesViewModel.NameOf(path[..Math.Max(0, path.Length - Title.Length)]);
         MarkdownImageContext = new MobileMarkdownImageContext(workspace, project, MobileFileLinks.ParentDirectoryOf(path) ?? project.Path);
@@ -66,8 +85,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     }
 
     public RemoteProject Project { get; }
-    public string Path { get; }
-    public string Title { get; }
+    [ObservableProperty] public partial string Path { get; private set; }
+    [ObservableProperty] public partial string Title { get; private set; }
     public string Location { get; }
     public MobileMarkdownImageContext MarkdownImageContext { get; }
 
@@ -78,6 +97,20 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string? CappedText { get; private set; }
     [ObservableProperty] public partial int LineCount { get; private set; }
     [ObservableProperty] public partial bool IsWrapped { get; set; }
+
+    // Full Editor state
+    [ObservableProperty] public partial bool IsEditing { get; private set; }
+    [ObservableProperty] public partial bool IsSaving { get; private set; }
+    [ObservableProperty] public partial string EditorText { get; set; } = "";
+    [ObservableProperty] public partial bool IsDiscardConfirmOpen { get; set; }
+
+    // File actions (Menu / Rename / Delete)
+    [ObservableProperty] public partial bool IsFileMenuOpen { get; set; }
+    [ObservableProperty] public partial bool IsRenameSheetOpen { get; set; }
+    [ObservableProperty] public partial string RenameNewName { get; set; } = "";
+    [ObservableProperty] public partial string? RenameError { get; set; }
+    [ObservableProperty] public partial bool IsDeleteConfirmOpen { get; set; }
+    [ObservableProperty] public partial bool IsMutating { get; private set; }
 
     // Image preview state
     [ObservableProperty] public partial Bitmap? ImageBitmap { get; private set; }
@@ -109,13 +142,36 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         ? MobileLangResources.Get(MobileLangResourceKind.FileImageZoomFit)
         : $"{(int)Math.Round(ZoomScale * 100)}%";
 
+    public bool CanEdit => !IsLoading && !IsImage && !HasMessage && _hasLoadedText && _workspace.SupportsFiles(Project.Host);
+    public bool ShowEditButton => CanEdit && !IsEditing;
+    public bool IsDirty => IsEditing && !string.Equals(EditorText, _savedText, StringComparison.Ordinal);
+    public bool CanSave => IsEditing && IsDirty && !IsSaving;
+    public bool ShowEditor => IsEditing && !ShowMarkdownPreview;
     public bool ShowMarkdownPreview => !IsImage && !HasMessage && IsMarkdownFile && IsMarkdownPreview;
-    public bool ShowCodeLines => !IsImage && !HasMessage && !ShowMarkdownPreview;
+    public bool ShowCodeLines => !IsImage && !HasMessage && !IsEditing && !ShowMarkdownPreview;
     public bool ShowWrapButton => !IsImage && !ShowMarkdownPreview;
     public bool ShowPreviewToggle => !IsImage && !HasMessage && IsMarkdownFile;
+    public bool ShowViewToolbar => !IsEditing;
+    public bool ShowEditToolbar => IsEditing;
     public bool CanDownload => !IsDownloading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
+    public bool CanCopyContent => _hasLoadedText && !IsImage && !HasMessage;
+    public bool CanManageFile => !IsLoading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
     public bool ShowMessageDownloadButton => HasMessage && !_loadFailed && _workspace.SupportsFiles(Project.Host);
     public bool ShowRetryButton => HasMessage && _loadFailed && !IsLoading;
+    public bool HasRenameError => !string.IsNullOrEmpty(RenameError);
+
+    public string EditorStatsText
+    {
+        get
+        {
+            var text = EditorText ?? "";
+            var lines = text.Length == 0 ? 0 : text.Count(c => c == '\n') + 1;
+            return MobileLangResources.Format(MobileLangResourceKind.FileEditorStats, lines, text.Length);
+        }
+    }
+
+    public string DiscardConfirmBody => MobileLangResources.Format(MobileLangResourceKind.FileDiscardConfirmBody, Title);
+    public string DeleteConfirmTitle => MobileLangResources.Format(MobileLangResourceKind.FilesDeleteConfirmTitle, Title);
 
     public string LocationText => Location;
 
@@ -132,6 +188,13 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
                     FileSizeBytes > 0 ? CodeLines.Size(FileSizeBytes) : null,
                 }.Where(part => !string.IsNullOrEmpty(part)));
             }
+            if (IsEditing)
+            {
+                var badge = IsDirty
+                    ? MobileLangResources.Get(MobileLangResourceKind.FileUnsavedBadge)
+                    : MobileLangResources.Get(MobileLangResourceKind.FileEditingBadge);
+                return $"{badge} · {EditorStatsText}";
+            }
             return string.Join(" · ", new[]
             {
                 MobileLangResources.Get(MobileLangResourceKind.FileReadOnly),
@@ -142,7 +205,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 
     public bool HasMetaText => !string.IsNullOrEmpty(MetaText);
 
-    /// <summary>Under the title: where the file is, read-only, and its dimensions/size or line count once read.</summary>
+    /// <summary>Under the title: where the file is, state, and its dimensions/size or line count once read.</summary>
     public string Subtitle => string.Join(" · ", new[] { LocationText, MetaText }.Where(part => !string.IsNullOrEmpty(part)));
 
     /// <summary>The width of the number column: as many digits as the last line number has.</summary>
@@ -183,9 +246,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         finally
         {
             IsLoading = false;
-            OnPropertyChanged(nameof(CanDownload));
-            OnPropertyChanged(nameof(ShowMessageDownloadButton));
-            OnPropertyChanged(nameof(ShowRetryButton));
+            NotifyViewProperties();
         }
     }
 
@@ -238,21 +299,35 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
                 Message = string.Format(MobileLangResources.Get(MobileLangResourceKind.FileTooLarge), CodeLines.Size(content.Size), CodeLines.Size(MaxBytes));
                 break;
             default:
-                var (lines, total) = CodeLines.Split(content.Text);
-                LineCount = total;
-                Lines = lines;
-                CappedText = total > lines.Count
-                    ? string.Format(MobileLangResources.Get(MobileLangResourceKind.LinesCapped), lines.Count, total)
-                    : null;
-                if (MobileFileLinks.IsMarkdownExtension(Path))
-                {
-                    MarkdownText = content.Text;
-                    IsMarkdownFile = true;
-                    IsMarkdownPreview = true;
-                }
-                NotifyViewProperties();
+                ApplyLoadedText(content.Text, openInEditMode: _openInEditMode);
                 break;
         }
+    }
+
+    private void ApplyLoadedText(string text, bool openInEditMode)
+    {
+        _savedText = text;
+        _hasLoadedText = true;
+        EditorText = text;
+        var (lines, total) = CodeLines.Split(text);
+        LineCount = total;
+        Lines = lines;
+        CappedText = total > lines.Count
+            ? string.Format(MobileLangResources.Get(MobileLangResourceKind.LinesCapped), lines.Count, total)
+            : null;
+        IsMarkdownFile = MobileFileLinks.IsMarkdownExtension(Path);
+        if (IsMarkdownFile)
+        {
+            MarkdownText = text;
+            IsMarkdownPreview = !openInEditMode;
+        }
+        if (openInEditMode)
+        {
+            IsEditing = true;
+            IsMarkdownPreview = false;
+            IsWrapped = true;
+        }
+        NotifyViewProperties();
     }
 
     private static (Bitmap Bitmap, int Width, int Height)? TryDecodeBitmap(byte[] bytes)
@@ -288,7 +363,217 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     }
 
     [RelayCommand]
-    private void Back() => _navigator.Back();
+    private void Back()
+    {
+        if (IsDirty)
+        {
+            _pendingExitAfterDiscard = true;
+            OnPropertyChanged(nameof(DiscardConfirmBody));
+            IsDiscardConfirmOpen = true;
+            return;
+        }
+        _navigator.Back();
+    }
+
+    [RelayCommand]
+    private void EnterEditMode()
+    {
+        if (!CanEdit) return;
+        EditorText = _savedText;
+        IsMarkdownPreview = false;
+        IsEditing = true;
+        NotifyViewProperties();
+    }
+
+    [RelayCommand]
+    private void CancelEdit()
+    {
+        if (!IsEditing) return;
+        if (IsDirty)
+        {
+            _pendingExitAfterDiscard = false;
+            OnPropertyChanged(nameof(DiscardConfirmBody));
+            IsDiscardConfirmOpen = true;
+            return;
+        }
+        ExitEditModeCore();
+    }
+
+    [RelayCommand]
+    private void ConfirmDiscard()
+    {
+        IsDiscardConfirmOpen = false;
+        var exitPage = _pendingExitAfterDiscard;
+        _pendingExitAfterDiscard = false;
+        ExitEditModeCore();
+        if (exitPage) _navigator.Back();
+    }
+
+    private void ExitEditModeCore()
+    {
+        EditorText = _savedText;
+        IsEditing = false;
+        if (IsMarkdownFile)
+        {
+            MarkdownText = _savedText;
+        }
+        NotifyViewProperties();
+    }
+
+    [RelayCommand]
+    private void RevertEdits()
+    {
+        if (!IsEditing) return;
+        EditorText = _savedText;
+        if (IsMarkdownFile) MarkdownText = _savedText;
+        NotifyViewProperties();
+    }
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        if (!CanSave || _disposed) return;
+        var textToSave = EditorText ?? "";
+        IsSaving = true;
+        NotifyViewProperties();
+        try
+        {
+            await _workspace.WriteTextFileAsync(Project, Path, textToSave);
+            if (_disposed) return;
+            _savedText = textToSave;
+            var (lines, total) = CodeLines.Split(textToSave);
+            LineCount = total;
+            Lines = lines;
+            CappedText = total > lines.Count
+                ? string.Format(MobileLangResources.Get(MobileLangResourceKind.LinesCapped), lines.Count, total)
+                : null;
+            if (IsMarkdownFile)
+            {
+                MarkdownText = textToSave;
+            }
+            ToastRequested?.Invoke(MobileLangResources.Format(MobileLangResourceKind.FileSavedToast, Title));
+        }
+        catch (IOException e)
+        {
+            if (!_disposed) ToastRequested?.Invoke(e.Message);
+        }
+        finally
+        {
+            IsSaving = false;
+            NotifyViewProperties();
+        }
+    }
+
+    [RelayCommand]
+    private void InsertSnippet(string? snippet)
+    {
+        if (!IsEditing || string.IsNullOrEmpty(snippet)) return;
+        InsertSnippetRequested?.Invoke(snippet);
+    }
+
+    [RelayCommand]
+    private void OpenFileMenu() => IsFileMenuOpen = true;
+
+    [RelayCommand]
+    private void CopyContent()
+    {
+        IsFileMenuOpen = false;
+        if (!CanCopyContent) return;
+        CopyTextRequested?.Invoke(IsEditing ? EditorText : _savedText);
+        ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.FilesContentCopiedToast));
+    }
+
+    [RelayCommand]
+    private void CopyPath()
+    {
+        IsFileMenuOpen = false;
+        CopyTextRequested?.Invoke(Path);
+        ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.FilesPathCopiedToast));
+    }
+
+    [RelayCommand]
+    private void OpenRenameSheet()
+    {
+        IsFileMenuOpen = false;
+        RenameNewName = Title;
+        RenameError = null;
+        IsRenameSheetOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmRenameAsync()
+    {
+        if (IsMutating || _disposed) return;
+        var nextName = RenameNewName.Trim();
+        if (!FilesViewModel.IsValidEntryName(nextName))
+        {
+            RenameError = MobileLangResources.Get(MobileLangResourceKind.FilesInvalidName);
+            return;
+        }
+        if (string.Equals(nextName, Title, StringComparison.Ordinal))
+        {
+            IsRenameSheetOpen = false;
+            return;
+        }
+
+        var parentDir = MobileFileLinks.ParentDirectoryOf(Path) ?? Project.Path;
+        var nextPath = FilesViewModel.CombineHostPath(parentDir, nextName);
+        RenameError = null;
+        IsMutating = true;
+        try
+        {
+            await _workspace.RenameFileAsync(Project, Path, nextPath);
+            if (_disposed) return;
+            Path = nextPath;
+            Title = nextName;
+            IsMarkdownFile = MobileFileLinks.IsMarkdownExtension(nextPath);
+            if (IsMarkdownFile && _hasLoadedText)
+            {
+                MarkdownText = IsEditing ? EditorText : _savedText;
+            }
+            IsRenameSheetOpen = false;
+            NotifyViewProperties();
+            ToastRequested?.Invoke(MobileLangResources.Format(MobileLangResourceKind.FilesRenamedToast, nextName));
+        }
+        catch (IOException e)
+        {
+            RenameError = e.Message;
+        }
+        finally
+        {
+            IsMutating = false;
+        }
+    }
+
+    [RelayCommand]
+    private void RequestDeleteFile()
+    {
+        IsFileMenuOpen = false;
+        OnPropertyChanged(nameof(DeleteConfirmTitle));
+        IsDeleteConfirmOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmDeleteFileAsync()
+    {
+        IsDeleteConfirmOpen = false;
+        if (IsMutating || _disposed) return;
+        IsMutating = true;
+        try
+        {
+            await _workspace.DeleteFileAsync(Project, Path, isDirectory: false);
+            if (_disposed) return;
+            _navigator.Back();
+        }
+        catch (IOException e)
+        {
+            if (!_disposed) ToastRequested?.Invoke(e.Message);
+        }
+        finally
+        {
+            IsMutating = false;
+        }
+    }
 
     [RelayCommand]
     private void ToggleWrap() => IsWrapped = !IsWrapped;
@@ -297,6 +582,10 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     private void TogglePreview()
     {
         if (!IsMarkdownFile) return;
+        if (!IsMarkdownPreview && IsEditing)
+        {
+            MarkdownText = EditorText;
+        }
         IsMarkdownPreview = !IsMarkdownPreview;
     }
 
@@ -324,6 +613,7 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private async Task DownloadAsync()
     {
+        IsFileMenuOpen = false;
         if (!CanDownload || _disposed) return;
         using var cts = new CancellationTokenSource();
         _downloadCts = cts;
@@ -433,9 +723,19 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowImage));
         OnPropertyChanged(nameof(ShowMarkdownPreview));
         OnPropertyChanged(nameof(ShowCodeLines));
+        OnPropertyChanged(nameof(ShowEditor));
+        OnPropertyChanged(nameof(CanEdit));
+        OnPropertyChanged(nameof(ShowEditButton));
+        OnPropertyChanged(nameof(IsDirty));
+        OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(EditorStatsText));
         OnPropertyChanged(nameof(ShowWrapButton));
         OnPropertyChanged(nameof(ShowPreviewToggle));
+        OnPropertyChanged(nameof(ShowViewToolbar));
+        OnPropertyChanged(nameof(ShowEditToolbar));
         OnPropertyChanged(nameof(CanDownload));
+        OnPropertyChanged(nameof(CanCopyContent));
+        OnPropertyChanged(nameof(CanManageFile));
         OnPropertyChanged(nameof(ShowMessageDownloadButton));
         OnPropertyChanged(nameof(ShowRetryButton));
         OnPropertyChanged(nameof(IsCapped));
@@ -473,6 +773,24 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     }
 
     partial void OnIsMarkdownPreviewChanged(bool value) => NotifyViewProperties();
+
+    partial void OnEditorTextChanged(string value)
+    {
+        if (IsEditing)
+        {
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(CanSave));
+            OnPropertyChanged(nameof(EditorStatsText));
+            OnPropertyChanged(nameof(MetaText));
+            OnPropertyChanged(nameof(Subtitle));
+            if (IsMarkdownFile && IsMarkdownPreview)
+            {
+                MarkdownText = value;
+            }
+        }
+    }
+
+    partial void OnRenameErrorChanged(string? value) => OnPropertyChanged(nameof(HasRenameError));
 }
 
 /// <summary>What the file viewer and the diff page share: lines cut to size, numbers, sizes in words.</summary>

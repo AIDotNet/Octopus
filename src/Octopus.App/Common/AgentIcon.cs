@@ -1,10 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Media;
-using TKCode.Arc;
-using TKCode.Arc.DesignTokens;
 
 namespace Octopus.App.Common;
 
@@ -167,8 +166,8 @@ public sealed class AgentIcon : Border
             var path = new Avalonia.Controls.Shapes.Path { Data = shape.Geometry, IsHitTestVisible = false };
             if (shape.FillUsesForeground)
             {
-                // currentColor: the theme's foreground, so a black-and-white logo follows light/dark.
-                ArcTokens.Bind(path, Shape.FillProperty, ArcDesignTokenKind.Foreground);
+                // currentColor: follow inherited TextElement.Foreground so monochrome logos adapt to light/dark AND inverted pills.
+                path.Bind(Shape.FillProperty, this.GetObservable(TextElement.ForegroundProperty));
             }
             else if (shape.Fill is not null)
             {
@@ -177,7 +176,7 @@ public sealed class AgentIcon : Border
 
             if (shape.StrokeUsesForeground)
             {
-                ArcTokens.Bind(path, Shape.StrokeProperty, ArcDesignTokenKind.Foreground);
+                path.Bind(Shape.StrokeProperty, this.GetObservable(TextElement.ForegroundProperty));
                 path.StrokeThickness = shape.StrokeWidth;
                 path.StrokeLineCap = shape.StrokeLineCap;
                 path.StrokeJoin = shape.StrokeLineJoin;

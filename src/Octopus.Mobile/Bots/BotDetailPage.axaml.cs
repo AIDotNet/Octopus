@@ -20,6 +20,7 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
         DataContext = model;
         _model.CopyShareLinkRequested += OnCopyShareLinkRequested;
         _model.ErrorNoticeRequested += OnErrorNoticeRequested;
+        _model.OpenUrlRequested += OnOpenUrlRequested;
         DefaultAgentSheet.PropertyChanged += (_, e) =>
         {
             if (e.Property == Sheet.IsOpenProperty && !DefaultAgentSheet.IsOpen)
@@ -49,6 +50,23 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
         if (!string.IsNullOrWhiteSpace(message))
         {
             BotDetailToast.Show(message);
+        }
+    }
+
+    private async void OnOpenUrlRequested(string url)
+    {
+        try
+        {
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
+            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher is not null)
+            {
+                await launcher.LaunchUriAsync(uri);
+            }
+        }
+        catch
+        {
+            // Browser launcher unavailable on headless or restricted platforms.
         }
     }
 
@@ -86,6 +104,7 @@ public sealed partial class BotDetailPage : TKCode.Arc.Mobile.Page, IClosablePag
     {
         _model.CopyShareLinkRequested -= OnCopyShareLinkRequested;
         _model.ErrorNoticeRequested -= OnErrorNoticeRequested;
+        _model.OpenUrlRequested -= OnOpenUrlRequested;
         (DataContext as IDisposable)?.Dispose();
     }
 }

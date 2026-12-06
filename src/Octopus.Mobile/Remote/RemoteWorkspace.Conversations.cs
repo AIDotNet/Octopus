@@ -24,6 +24,9 @@ internal sealed partial class RemoteWorkspace
 
     public bool SupportsConversations(RemoteHost host) => _connections.ClientOf(host.Id)?.SupportsAcpGui == true;
 
+    public Task SendSessionPromptAsync(RemoteSession session, string text, CancellationToken cancellationToken = default) =>
+        WithClientAsync(session.Project.Host, client => client.SendPromptAsync(session.Id, text, attachments: null, cancellationToken));
+
     public async Task<RemoteConversation> OpenConversationAsync(RemoteSession session, CancellationToken cancellationToken = default)
     {
         var host = session.Project.Host;

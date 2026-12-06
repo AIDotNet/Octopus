@@ -5,6 +5,7 @@
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:common="using:Octopus.Mobile.Common"
+           xmlns:appCommon="using:Octopus.App.Common"
            xmlns:vm="using:Octopus.Mobile.Projects"
            x:Class="Octopus.Mobile.Projects.ProjectHubPage"
            x:DataType="vm:ProjectHubViewModel"
@@ -89,13 +90,11 @@
                                 </Border>
                             </arcm:ListItem.Trailing>
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,3">
-                                <Panel Grid.Column="0">
-                                    <Border Classes="badge"
-                                            Classes.tinted="{Binding Tint, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                            Background="{Binding Tint}"
-                                            IsVisible="{Binding IsAgent}">
-                                        <TextBlock Text="{Binding Initial}" />
-                                    </Border>
+                                <Panel Grid.Column="0" VerticalAlignment="Center">
+                                    <appCommon:AgentIcon AgentId="{Binding AgentId}"
+                                                         AgentName="{Binding AgentName}"
+                                                         Size="28"
+                                                         IsVisible="{Binding IsAgent}" />
                                     <Border Classes="badge" IsVisible="{Binding IsTerminal}">
                                         <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}" Size="15"
                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
