@@ -1053,6 +1053,7 @@
     <unit id="AgentGuiQuestionSubmit"><segment><source>Submit</source><target state="translated">提交</target></segment></unit>
     <unit id="AgentGuiQuestionCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
     <unit id="AgentGuiComposerPlaceholder"><segment><source>Message {0}… (Enter to send, Shift+Enter for newline)</source><target state="translated">向 {0} 发送消息…（Enter 发送，Shift+Enter 换行）</target></segment></unit>
+    <unit id="AgentGuiAcceptPromptSuggestion"><segment><source>Accept suggested prompt (Tab)</source><target state="translated">接受建议提示词 (Tab)</target></segment></unit>
     <unit id="AgentGuiAttachImage"><segment><source>Attach image</source><target state="translated">添加图片</target></segment></unit>
     <unit id="AgentGuiMentionFile"><segment><source>Mention file (@)</source><target state="translated">引用文件 (@)</target></segment></unit>
     <unit id="AgentGuiSlashCommands"><segment><source>Slash commands (/)</source><target state="translated">斜杠命令 (/)</target></segment></unit>

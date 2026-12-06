@@ -12,6 +12,37 @@
     <UserControl.Styles>
         <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
 
+        <Style Selector="Button.promptSuggestionBadge">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="Padding" Value="8,2" />
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate TargetType="Button">
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.promptSuggestionBadge:pointerover">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        </Style>
+
         <!-- Tahoe slim concentric glass capsule groups in the session header -->
         <Style Selector="Border.headerCapsule">
             <Setter Property="Height" Value="26" />
@@ -2082,14 +2113,28 @@
 
                         <!-- Frameless prompt input -->
                         <!-- Inline @session / @agent tokens stay plain text; MentionEditing highlights them and keeps them atomic. -->
-                        <TextBox x:Name="ComposerInput"
-                                 Classes="composerInput"
-                                 Text="{Binding InputText, Mode=TwoWay}"
-                                 CaretIndex="{Binding ComposerCaretIndex, Mode=TwoWay}"
-                                 mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
-                                 mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                                 PlaceholderText="{Binding ComposerPlaceholder}"
-                                 AutomationProperties.Name="{Binding ComposerPlaceholder}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <TextBox x:Name="ComposerInput"
+                                     Grid.Column="0"
+                                     Classes="composerInput"
+                                     Text="{Binding InputText, Mode=TwoWay}"
+                                     CaretIndex="{Binding ComposerCaretIndex, Mode=TwoWay}"
+                                     mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
+                                     mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                     PlaceholderText="{Binding EffectiveComposerPlaceholder}"
+                                     AutomationProperties.Name="{Binding ComposerPlaceholder}" />
+                            <Button x:Name="PromptSuggestionTabBadge"
+                                    Grid.Column="1"
+                                    Classes="promptSuggestionBadge"
+                                    Content="Tab"
+                                    Focusable="False"
+                                    VerticalAlignment="Top"
+                                    Margin="0,2,0,0"
+                                    IsVisible="{Binding ShowPromptSuggestion}"
+                                    Command="{Binding AcceptPromptSuggestionCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource AgentGuiAcceptPromptSuggestion}"
+                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiAcceptPromptSuggestion}" />
+                        </Grid>
 
                         <!-- Compact Dynamic Agent-Driven Toolbar -->
                         <Grid x:Name="ComposerToolbar"

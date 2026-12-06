@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
@@ -18,6 +20,7 @@ namespace Octopus.App.AgentGui;
 public partial class AgentGuiTabView : UserControl, ITabContent
 {
     private AgentGuiTabViewModel? _model;
+    private TextPresenter? _composerTextPresenter;
     private readonly ComposerRichPaste _richPaste;
     private bool _isAttached;
     private bool _isHostVisible = true;
@@ -30,6 +33,8 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         _richPaste = new ComposerRichPaste(ComposerInput);
         ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
+        ComposerInput.TemplateApplied += OnComposerTemplateApplied;
+        EnsureComposerImePreeditPresenter();
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
@@ -202,9 +207,11 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.CopyTextRequested -= OnCopyTextRequested;
             _model.PropertyChanged -= OnModelPropertyChanged;
         }
+        DetachComposerImePreeditPresenter();
         _model = DataContext as AgentGuiTabViewModel;
         if (_model is not null)
         {
+            EnsureComposerImePreeditPresenter();
             SyncWorkingDirectoryBase();
             _model.ScrollToBottomRequested += OnScrollToBottom;
             _model.FocusComposerRequested += OnFocusComposerRequested;
@@ -256,6 +263,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         base.OnAttachedToVisualTree(e);
         _isAttached = true;
+        EnsureComposerImePreeditPresenter();
         var visible = _isHostVisible && IsVisible;
         _model?.SetViewVisible(visible);
         // First time on screen: only now does the ACP process start (a restored tab that is never shown never runs).
@@ -271,6 +279,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         base.OnDetachedFromVisualTree(e);
         _isAttached = false;
+        DetachComposerImePreeditPresenter();
         HideTransientOverlays();
         _model?.SetViewVisible(false);
     }
@@ -338,6 +347,66 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     }
 
     private void OnScrollToBottom(object? sender, bool force) => TimelineView.QueueScrollToBottom(force);
+
+    private void OnComposerTemplateApplied(object? sender, TemplateAppliedEventArgs e)
+    {
+        DetachComposerImePreeditPresenter();
+        if (e.NameScope.Find<TextPresenter>("PART_TextPresenter") is { } presenter)
+        {
+            AttachComposerImePreeditPresenter(presenter);
+        }
+    }
+
+    private void EnsureComposerImePreeditPresenter()
+    {
+        if (_composerTextPresenter is not null)
+        {
+            SyncComposerImeComposing();
+            return;
+        }
+        var presenter = ComposerInput.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault(p => p.Name == "PART_TextPresenter");
+        if (presenter is not null)
+        {
+            AttachComposerImePreeditPresenter(presenter);
+        }
+    }
+
+    private void AttachComposerImePreeditPresenter(TextPresenter presenter)
+    {
+        if (ReferenceEquals(_composerTextPresenter, presenter))
+        {
+            SyncComposerImeComposing();
+            return;
+        }
+        DetachComposerImePreeditPresenter();
+        _composerTextPresenter = presenter;
+        _composerTextPresenter.PropertyChanged += OnComposerPreeditPropertyChanged;
+        SyncComposerImeComposing();
+    }
+
+    private void DetachComposerImePreeditPresenter()
+    {
+        _composerTextPresenter?.PropertyChanged -= OnComposerPreeditPropertyChanged;
+        _composerTextPresenter = null;
+        _model?.IsComposerImeComposing = false;
+    }
+
+    private void OnComposerPreeditPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == TextPresenter.PreeditTextProperty)
+        {
+            SyncComposerImeComposing();
+        }
+    }
+
+    private void SyncComposerImeComposing()
+    {
+        _model?.IsComposerImeComposing = !string.IsNullOrEmpty(_composerTextPresenter?.PreeditText);
+    }
+
+    private bool HasComposerImePreedit() =>
+        !string.IsNullOrEmpty(_composerTextPresenter?.PreeditText)
+        || !string.IsNullOrEmpty(ComposerInput.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault()?.PreeditText);
 
     private void OnComposerKeyDown(object? sender, KeyEventArgs e)
     {
@@ -422,6 +491,13 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         }
         else if (e.KeyModifiers == KeyModifiers.None)
         {
+            if (e.Key == Key.Tab && !HasComposerImePreedit() && _model.TryAcceptPromptSuggestion())
+            {
+                e.Handled = true;
+                ComposerInput.Focus();
+                ComposerInput.CaretIndex = ComposerInput.Text?.Length ?? 0;
+                return;
+            }
             if (e.Key == Key.Up && _model.NavigateHistoryUp())
             {
                 e.Handled = true;

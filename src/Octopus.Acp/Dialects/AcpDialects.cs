@@ -1064,9 +1064,16 @@ public sealed class CodexAdapterDialect : IAcpDialect
     public string Id => "codex-acp";
     public AcpSkillProfile SkillProfile { get; } = new('$', [".codex/skills", ".agents/skills"]);
     public bool AdvertiseFormElicitation => true;
+    public bool AdvertisePromptSuggestions => true;
+    public bool UsesV2InitializeSchema => true;
     public string FastConfigId => "fast-mode";
     public bool ReconnectOnCustomModelSwitch => true;
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout", "exit"];
+
+    public IReadOnlyDictionary<string, JsonNode> ExtraClientCapabilitiesMeta { get; } = new Dictionary<string, JsonNode>
+    {
+        ["jetbrains"] = new JsonObject { ["air"] = new JsonObject() },
+    };
 
     public string? SelectAuthMethod(IReadOnlyList<AcpAuthMethod> advertised, IReadOnlyDictionary<string, string> env)
     {
