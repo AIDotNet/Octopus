@@ -2751,14 +2751,16 @@ public class AcpRuntimeAndPermissionTests
             if (evt is AcpConfigOptionsUpdatedEvent c) configEvents.Enqueue(c);
         };
 
-        var observedMethods = new List<(string Method, string? ConfigId, string? Value)>();
+        var observedMethods = new List<(string? Method, string? ConfigId, string? Value)>();
         var serverTask = Task.Run(async () =>
         {
             using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
             await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
             async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+            async Task<JsonDocument> ReadJsonAsync() =>
+                JsonDocument.Parse(await reader.ReadLineAsync() ?? throw new EndOfStreamException());
 
-            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var initDoc = await ReadJsonAsync();
             await SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -2770,7 +2772,7 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
-            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var newDoc = await ReadJsonAsync();
             await SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -2797,9 +2799,9 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
-            using var setDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var setDoc = await ReadJsonAsync();
             var root = setDoc.RootElement;
-            var method = root.GetProperty("method").GetString()!;
+            var method = root.GetProperty("method").GetString();
             var p = root.GetProperty("params");
             var cfgId = p.TryGetProperty("configId", out var cEl) ? cEl.GetString() : null;
             var val = p.TryGetProperty("value", out var vEl) ? vEl.GetString() : null;
@@ -2850,8 +2852,10 @@ public class AcpRuntimeAndPermissionTests
             using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
             await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
             async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+            async Task<JsonDocument> ReadJsonAsync() =>
+                JsonDocument.Parse(await reader.ReadLineAsync() ?? throw new EndOfStreamException());
 
-            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var initDoc = await ReadJsonAsync();
             await SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -2863,7 +2867,7 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
-            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var newDoc = await ReadJsonAsync();
             await SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",
@@ -2890,7 +2894,7 @@ public class AcpRuntimeAndPermissionTests
                 },
             });
 
-            using var setDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            using var setDoc = await ReadJsonAsync();
             await SendAsync(new JsonObject
             {
                 ["jsonrpc"] = "2.0",

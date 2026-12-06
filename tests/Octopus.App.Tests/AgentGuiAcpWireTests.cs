@@ -311,7 +311,7 @@ public sealed class AgentGuiAcpWireTests
             {
                 _input = input;
                 _output = output;
-                _task = Task.Run(RunAsync);
+                _task = Task.Run(() => RunAsync(input, output));
             }
 
             public async Task EmitServerModeUpdateAsync(string newMode)
@@ -418,19 +418,18 @@ public sealed class AgentGuiAcpWireTests
                 ["options"] = options,
             };
 
-            private async Task RunAsync()
+            private async Task RunAsync(AnonymousPipeServerStream input, AnonymousPipeServerStream output)
             {
                 try
                 {
-                    using var reader = new StreamReader(_input!, Encoding.UTF8);
-                    await using var writer = new StreamWriter(_output!, new UTF8Encoding(false)) { AutoFlush = true };
+                    using var reader = new StreamReader(input, Encoding.UTF8);
+                    await using var writer = new StreamWriter(output, new UTF8Encoding(false)) { AutoFlush = true };
                     _writer = writer;
                     while (await reader.ReadLineAsync() is { } line)
                     {
                         using var doc = JsonDocument.Parse(line);
                         var root = doc.RootElement;
-                        if (!root.TryGetProperty("method", out var methodEl)) continue;
-                        var method = methodEl.GetString()!;
+                        if (!root.TryGetProperty("method", out var methodEl) || methodEl.GetString() is not { } method) continue;
                         var id = root.GetProperty("id").GetInt32();
                         string? configId = null;
                         string? value = null;
@@ -1059,7 +1058,8 @@ public sealed class AgentGuiAcpWireTests
         var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
         {
             Surface = AgentSurface.Gui,
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1146,7 +1146,8 @@ public sealed class AgentGuiAcpWireTests
             Surface = AgentSurface.Gui,
             Permission = PermissionModes.Full,
             Prompt = "delegated task",
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1198,7 +1199,8 @@ public sealed class AgentGuiAcpWireTests
             Surface = AgentSurface.Gui,
             Permission = PermissionModes.Plan,
             Prompt = "must never run",
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1255,7 +1257,8 @@ public sealed class AgentGuiAcpWireTests
         var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
         {
             Surface = AgentSurface.Gui,
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1315,7 +1318,8 @@ public sealed class AgentGuiAcpWireTests
         var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions
         {
             Surface = AgentSurface.Gui,
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1383,7 +1387,8 @@ public sealed class AgentGuiAcpWireTests
         {
             Surface = AgentSurface.Gui,
             Prompt = "initial prompt",
-        })!;
+        });
+        Assert.NotNull(item);
         var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
         var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
         var window = new Window { Width = 1000, Height = 700, Content = view };
@@ -1415,12 +1420,17 @@ public sealed class AgentGuiAcpWireTests
             Assert.Equal("bypassPermissions", secondModeCall.ModeId);
             Assert.Equal(AgentGuiState.Connecting, vm.State);
 
+            Assert.True(await vm.DeliverCollabPromptAsync(
+                new CollabDeliveryRequest("queued on reconnect", ThreadId: "t-reconnect-1", ExpectReply: false)));
+            sessions[0].DispatchLateEventToAbandonedSubscribers(new AcpClosedEvent(new IOException("stale connecting close")));
+
             gate2.TrySetResult();
             await restartTask;
-            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, "Reconnected legacy session did not reach Ready.");
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && servers[1].Calls.Any(c => c.Method == "session/prompt"),
+                "Reconnected legacy session did not reach Ready and run queued delivery.");
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
 
-            // Simulate a late event dispatched by the abandoned first session's captured handler.
             sessions[0].DispatchLateEventToAbandonedSubscribers(new AcpModesUpdatedEvent(new AcpSessionModeState
             {
                 CurrentModeId = "plan",
@@ -1760,7 +1770,7 @@ public sealed class AgentGuiAcpWireTests
             {
                 _input = input;
                 _output = output;
-                _task = Task.Run(RunAsync);
+                _task = Task.Run(() => RunAsync(input, output));
             }
 
             private async Task SendAsync(JsonObject payload)
@@ -1779,19 +1789,18 @@ public sealed class AgentGuiAcpWireTests
                 }
             }
 
-            private async Task RunAsync()
+            private async Task RunAsync(AnonymousPipeServerStream input, AnonymousPipeServerStream output)
             {
                 try
                 {
-                    using var reader = new StreamReader(_input!, Encoding.UTF8);
-                    await using var writer = new StreamWriter(_output!, new UTF8Encoding(false)) { AutoFlush = true };
+                    using var reader = new StreamReader(input, Encoding.UTF8);
+                    await using var writer = new StreamWriter(output, new UTF8Encoding(false)) { AutoFlush = true };
                     _writer = writer;
                     while (await reader.ReadLineAsync() is { } line)
                     {
                         using var doc = JsonDocument.Parse(line);
                         var root = doc.RootElement;
-                        if (!root.TryGetProperty("method", out var methodEl)) continue;
-                        var method = methodEl.GetString()!;
+                        if (!root.TryGetProperty("method", out var methodEl) || methodEl.GetString() is not { } method) continue;
                         var id = root.GetProperty("id").GetInt32();
                         string? modeId = null;
                         if (method == "session/set_mode")
@@ -1912,11 +1921,11 @@ public sealed class AgentGuiAcpWireTests
             public async ValueTask DisposeAsync()
             {
                 _modeWriteGate?.TrySetResult();
-                try { _input?.Dispose(); } catch { }
-                try { _output?.Dispose(); } catch { }
+                try { _input?.Dispose(); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                try { _output?.Dispose(); } catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
                 if (_task is not null)
                 {
-                    try { await _task.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+                    try { await _task.WaitAsync(TimeSpan.FromSeconds(2)); } catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { }
                 }
             }
         }
