@@ -403,6 +403,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private readonly object _observerGate = new();
     private readonly Dictionary<string, List<Action<string?, CollabChangeKind>>> _itemObservers = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifecycleCts = new();
+    // Captured before any Dispose can run, so scheduling work after shutdown never reads a disposed source.
+    private readonly CancellationToken _lifecycleToken;
+    // Items whose restart recovery was aborted by a failed save; storage recovery re-drives them.
+    private readonly object _restartRecoveryGate = new();
+    private readonly HashSet<string> _restartRecoveryDeferred = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resumingRemoteTasks = new(StringComparer.Ordinal);
     private ICollabRemoteHosts? _subscribedRemoteHosts;
     private const int MaxStructuredReferences = 64;
@@ -459,11 +464,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _sourceSnapshots = sourceSnapshots;
         _modelProviders = modelProviders;
         _git = git;
+        _lifecycleToken = _lifecycleCts.Token;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
         // Subscribe before Restore: restart cancellation settles restored tasks while the ledger is being loaded.
         _ledger.TaskSettled += OnTaskSettled;
+        // A transient save failure can abort the deferred restore/recovery writes; re-drive them once storage returns.
+        _ledger.PersistenceRecovered += OnLedgerPersistenceRecovered;
 
         // Providers must exist before Restore so a deferred restart-recovery delivery can reach a GUI session that
         // reconnects after the ledger is loaded.
@@ -643,24 +651,26 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             _sessions.Register(bridge);
         }
         RaiseChanged(bridge.ItemId);
-        ScheduleRestartRecoveryWake(bridge.ItemId);
+        ScheduleRestartRecoveryWake(bridge);
     }
 
     /// <summary>
     /// A reconnected GUI session may be the owner of work interrupted by the previous run. Recovery runs off the UI
-    /// thread so registration never blocks on delivery; the lifecycle token and <see cref="_disposed"/> guard shutdown.
+    /// thread so registration never blocks on delivery; the captured lifecycle token and <see cref="_disposed"/> guard
+    /// shutdown. The exact bridge is carried through so a tab that closes again is never resurrected.
     /// </summary>
-    private void ScheduleRestartRecoveryWake(string itemId)
+    private void ScheduleRestartRecoveryWake(ICollabSessionBridge bridge)
     {
-        if (_disposed || _lifecycleCts.IsCancellationRequested) return;
-        var ct = _lifecycleCts.Token;
+        var ct = _lifecycleToken;
+        if (_disposed || ct.IsCancellationRequested) return;
+        if (!_settings.Current.Agents.Collab.Enabled) return;
         _ = Task.Run(async () =>
         {
             try
             {
-                await DispatchRestartRecoveryWakesAsync(itemId, ct).ConfigureAwait(false);
+                await DispatchRestartRecoveryWakesAsync(bridge, ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
             }
             catch (Exception e) when (e is not OperationCanceledException)
@@ -670,25 +680,108 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }, CancellationToken.None);
     }
 
-    private async Task DispatchRestartRecoveryWakesAsync(string itemId, CancellationToken ct)
+    private async Task DispatchRestartRecoveryWakesAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
         if (_disposed || ct.IsCancellationRequested) return;
-        await SettleRestartInterruptedBatchesAsync(itemId, ct).ConfigureAwait(false);
-        await WakeRestartInterruptedTasksAsync(itemId, ct).ConfigureAwait(false);
+        if (!_settings.Current.Agents.Collab.Enabled) return;
+        if (!IsCurrentBridge(bridge)) return;
+
+        ClearRestartRecoveryDeferred(bridge.ItemId);
+        var needsRetry = false;
+        // Isolation: one failed batch or task must never stop the remaining recovery work.
+        try
+        {
+            needsRetry |= await SettleRestartInterruptedBatchesAsync(bridge, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+        }
+
+        if (_disposed || ct.IsCancellationRequested) return;
+        try
+        {
+            needsRetry |= await WakeRestartInterruptedTasksAsync(bridge, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+        }
+
+        if (needsRetry) MarkRestartRecoveryDeferred(bridge.ItemId);
+    }
+
+    /// <summary>True while this exact registered instance, rather than a replacement or a closed tab, owns the item.</summary>
+    private bool IsCurrentBridge(ICollabSessionBridge bridge) =>
+        ReferenceEquals(_sessions.Find(bridge.ItemId), bridge);
+
+    private void MarkRestartRecoveryDeferred(string itemId)
+    {
+        lock (_restartRecoveryGate) _restartRecoveryDeferred.Add(itemId);
+    }
+
+    private void ClearRestartRecoveryDeferred(string itemId)
+    {
+        lock (_restartRecoveryGate) _restartRecoveryDeferred.Remove(itemId);
+    }
+
+    /// <summary>
+    /// Storage recovered after a failed save. Any recovery work that could not be persisted is re-driven for the
+    /// sessions that are still registered; an owner that re-registers schedules its own recovery.
+    /// </summary>
+    private void OnLedgerPersistenceRecovered()
+    {
+        if (_disposed) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await ResumeDeferredRestartRecoveryAsync(_lifecycleToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+            }
+        }, CancellationToken.None);
+    }
+
+    private async Task ResumeDeferredRestartRecoveryAsync(CancellationToken ct)
+    {
+        string[] itemIds;
+        lock (_restartRecoveryGate)
+        {
+            if (_restartRecoveryDeferred.Count == 0) return;
+            itemIds = [.. _restartRecoveryDeferred];
+        }
+        foreach (var itemId in itemIds)
+        {
+            if (_disposed || ct.IsCancellationRequested) return;
+            if (_sessions.Find(itemId) is not { } bridge) continue;
+            await DispatchRestartRecoveryWakesAsync(bridge, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>
     /// Sealed batches whose members are all terminal because the restart interrupted the still-running ones are settled
     /// now that their owner is reachable. A batch with an unconfirmed report is left for that report's retry.
+    /// Returns true when a save failure deferred the settlement until storage recovers.
     /// </summary>
-    private async Task SettleRestartInterruptedBatchesAsync(string itemId, CancellationToken ct)
+    private async Task<bool> SettleRestartInterruptedBatchesAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
         List<CollabBatchRecord> ready = [];
         lock (_ledger.Gate)
         {
             foreach (var batch in _ledger.Batches.Values)
             {
-                if (!string.Equals(batch.CallerItemId, itemId, StringComparison.Ordinal)) continue;
+                if (!string.Equals(batch.CallerItemId, bridge.ItemId, StringComparison.Ordinal)) continue;
                 if (batch.State != CollabBatchState.Sealed || batch.Paused || batch.Triggered) continue;
                 var interruptedMember = batch.Members.Any(m =>
                     _ledger.Tasks.TryGetValue(m.TaskId, out var task) && _ledger.WasInterruptedByRestart(task));
@@ -699,84 +792,103 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
         }
 
+        var needsRetry = false;
         foreach (var batch in ready)
         {
-            if (_disposed || ct.IsCancellationRequested) return;
-            await TrySettleBatchAsync(batch, durableReportEventId: null, ct).ConfigureAwait(false);
+            if (_disposed || ct.IsCancellationRequested) return needsRetry;
+            if (!IsCurrentBridge(bridge)) return needsRetry;
+            try
+            {
+                var settlement = await TrySettleBatchForExistingOwnerAsync(
+                    batch,
+                    durableReportEventId: null,
+                    ct,
+                    bridge).ConfigureAwait(false);
+                needsRetry |= settlement.SaveFailed;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                // One batch's failure must not stop the rest of the recovery.
+            }
         }
+        return needsRetry;
     }
 
     /// <summary>
     /// Standalone tasks interrupted by the restart get one deferred interruption wake when their owner reconnects.
-    /// The event moves recorded -> dispatching durably before delivery, so a crash becomes ambiguous on the next
-    /// restore and is never sent twice.
+    /// Each event is claimed, persisted, delivered and finalized on its own, so a crash or rejection never leaves a
+    /// later, never-attempted event looking ambiguous.
+    /// Returns true when a save failure deferred the claim until storage recovers.
     /// </summary>
-    private async Task WakeRestartInterruptedTasksAsync(string itemId, CancellationToken ct)
+    private async Task<bool> WakeRestartInterruptedTasksAsync(ICollabSessionBridge bridge, CancellationToken ct)
     {
-        if (!_policy.WakeCallerOnReply) return;
+        if (!_policy.WakeCallerOnReply) return false;
 
-        List<(CollabInboxEvent Event, CollabTaskRecord Task, CollabThreadRecord? Thread)> pending = [];
+        List<(CollabInboxEvent Event, CollabTaskRecord Task, CollabThreadRecord? Thread)> candidates = [];
         lock (_ledger.Gate)
         {
-            var seen = _ledger.Seen.GetValueOrDefault(itemId);
+            var seen = _ledger.Seen.GetValueOrDefault(bridge.ItemId);
             foreach (var e in _ledger.Inbox)
             {
-                if (!string.Equals(e.OwnerItemId, itemId, StringComparison.Ordinal)) continue;
+                if (!string.Equals(e.OwnerItemId, bridge.ItemId, StringComparison.Ordinal)) continue;
                 if (!string.Equals(e.Kind, "task_interrupted", StringComparison.Ordinal)) continue;
                 if (!string.Equals(e.State, "recorded", StringComparison.Ordinal)) continue;
                 if (string.IsNullOrWhiteSpace(e.TaskId)) continue;
                 if (_ledger.FindBatchForTask(e.TaskId) is not null) continue;
                 if (!_ledger.Tasks.TryGetValue(e.TaskId, out var task)) continue;
-                if (seen is not null
-                    && (seen.ContainsKey(task.TaskId)
-                        || (!string.IsNullOrWhiteSpace(task.ThreadId) && seen.ContainsKey(task.ThreadId))))
-                {
-                    continue;
-                }
+                var thread = !string.IsNullOrWhiteSpace(task.ThreadId)
+                    && _ledger.Threads.TryGetValue(task.ThreadId, out var found)
+                        ? found
+                        : null;
+                if (IsAlreadySeen(seen, task, thread)) continue;
                 if (_ledger.HasUnconfirmedReportForTask(task.TaskId)) continue;
-                if (!_ledger.TrySetEventState(e.EventId, "dispatching")) continue;
-                pending.Add((
-                    e,
-                    task,
-                    !string.IsNullOrWhiteSpace(task.ThreadId) && _ledger.Threads.TryGetValue(task.ThreadId, out var thread)
-                        ? thread
-                        : null));
+                candidates.Add((e, task, thread));
             }
         }
-        if (pending.Count == 0) return;
 
-        if (!_ledger.Flush())
+        var needsRetry = false;
+        foreach (var (evt, task, thread) in candidates)
         {
-            lock (_ledger.Gate)
+            if (_disposed || ct.IsCancellationRequested) return needsRetry;
+            if (!IsCurrentBridge(bridge)) return needsRetry;
+            switch (ClaimRestartWakeEvent(evt.EventId))
             {
-                foreach (var (evt, _, _) in pending) _ledger.TrySetEventState(evt.EventId, "recorded");
+                case RestartWakeClaim.NotEligible:
+                    continue;
+                case RestartWakeClaim.StorageFailed:
+                    needsRetry = true;
+                    continue;
             }
-            return;
-        }
 
-        foreach (var (evt, task, thread) in pending)
-        {
-            if (_disposed || ct.IsCancellationRequested) return;
-            var threadId = thread?.ThreadId ?? task.ThreadId!;
+            var threadId = thread?.ThreadId is { Length: > 0 } known
+                ? known
+                : string.IsNullOrWhiteSpace(task.ThreadId) ? null : task.ThreadId;
             var fromLabel = _index.FindItem(task.TargetItemId)?.DisplayTitle ?? task.TargetItemId;
-            var envelope = CollabEnvelope.Reply(
-                threadId,
-                thread?.Title ?? task.Title,
-                fromLabel,
-                thread?.Hops ?? 0,
-                thread?.MaxHops ?? CollabSettings.DefaultMaxNegotiationHops,
-                "blocked",
-                task.ResultSummary ?? RestartInterruptionText);
+            var body = task.ResultSummary ?? RestartInterruptionText;
+            var envelope = threadId is not null
+                ? CollabEnvelope.Reply(
+                    threadId,
+                    thread?.Title ?? task.Title,
+                    fromLabel,
+                    thread?.Hops ?? 0,
+                    thread?.MaxHops ?? CollabSettings.DefaultMaxNegotiationHops,
+                    "blocked",
+                    body)
+                : $"[Octopus Collab Reply · From @{fromLabel} · Task #{task.TaskId} · Status: blocked]\n{body}";
             var wakeup = new QueuedWakeup(
                 _ledger.NextId("wkp"),
-                threadId,
+                threadId ?? task.TaskId,
                 task.UpdatedSeq,
                 [(task.TaskId, task.UpdatedSeq)]);
             string finalState;
             try
             {
                 var delivered = await DeliverEnvelopeCoreAsync(
-                    itemId,
+                    bridge.ItemId,
                     envelope,
                     threadId,
                     taskId: null,
@@ -784,19 +896,90 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     callerItemId: task.TargetItemId,
                     wakeup: wakeup,
                     reopenCompletedTask: false,
-                    ct: ct).ConfigureAwait(false);
+                    ct: ct,
+                    requiredExistingBridge: bridge).ConfigureAwait(false);
+                if (!delivered && !IsCurrentBridge(bridge))
+                {
+                    // The owner closed before this delivery committed; leave the event eligible for its next session.
+                    ReleaseRestartWakeClaim(evt.EventId);
+                    continue;
+                }
                 finalState = delivered ? "delivered" : "failed";
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                finalState = "failed";
+                if (!IsCurrentBridge(bridge))
+                {
+                    ReleaseRestartWakeClaim(evt.EventId);
+                    continue;
+                }
+                finalState = "ambiguous";
             }
             catch (Exception e) when (e is not OperationCanceledException)
             {
+                if (!IsCurrentBridge(bridge))
+                {
+                    ReleaseRestartWakeClaim(evt.EventId);
+                    continue;
+                }
                 finalState = "ambiguous";
             }
             SetDurableEventState(evt.EventId, finalState);
         }
+        return needsRetry;
+    }
+
+    private enum RestartWakeClaim
+    {
+        NotEligible,
+        StorageFailed,
+        Claimed,
+    }
+
+    /// <summary>
+    /// Moves one recorded event to dispatching in a single atomic persistence transition. A save failure rolls the
+    /// marker back inside the persistence gate, so no concurrent flush ever observes an uncommitted dispatch.
+    /// </summary>
+    private RestartWakeClaim ClaimRestartWakeEvent(string eventId)
+    {
+        var committed = _ledger.TryCommitEventTransition(
+            () =>
+            {
+                var found = _ledger.FindEvent(eventId);
+                return found is { State: "recorded" } && _ledger.TrySetEventState(eventId, "dispatching") ? found : null;
+            },
+            id => _ledger.TrySetEventState(id, "recorded"),
+            onCommittedLocked: null,
+            out var staged);
+        if (!staged) return RestartWakeClaim.NotEligible;
+        return committed ? RestartWakeClaim.Claimed : RestartWakeClaim.StorageFailed;
+    }
+
+    /// <summary>Puts an undelivered claim back to recorded before another session can pick it up.</summary>
+    private void ReleaseRestartWakeClaim(string eventId)
+    {
+        _ledger.TryCommitEventTransition(
+            () =>
+            {
+                var found = _ledger.FindEvent(eventId);
+                return found is { State: "dispatching" } && _ledger.TrySetEventState(eventId, "recorded") ? found : null;
+            },
+            rollbackLocked: _ => { },
+            onCommittedLocked: null,
+            out _);
+    }
+
+    /// <summary>A task or thread is already seen only when its stored sequence covers the post-restart revision.</summary>
+    private static bool IsAlreadySeen(
+        Dictionary<string, long>? seen,
+        CollabTaskRecord task,
+        CollabThreadRecord? thread)
+    {
+        if (seen is null) return false;
+        if (seen.TryGetValue(task.TaskId, out var taskSeq) && taskSeq >= task.UpdatedSeq) return true;
+        return thread is not null
+            && seen.TryGetValue(thread.ThreadId, out var threadSeq)
+            && threadSeq >= thread.UpdatedSeq;
     }
 
     private const string RestartInterruptionText =
@@ -6655,6 +6838,22 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         string? wakeNote = null) =>
         TrySettleBatchCoreAsync(batch, durableReportEventId, ct, force, forcedReason, wakeNote, forceSilent: false);
 
+    /// <summary>Settles a batch only through the exact bridge its owner re-registered, never a resurrected tab.</summary>
+    private Task<BatchSettlementResult> TrySettleBatchForExistingOwnerAsync(
+        CollabBatchRecord batch,
+        string? durableReportEventId,
+        CancellationToken ct,
+        ICollabSessionBridge bridge) =>
+        TrySettleBatchCoreAsync(
+            batch,
+            durableReportEventId,
+            ct,
+            force: false,
+            forcedReason: null,
+            wakeNote: null,
+            forceSilent: false,
+            requiredExistingBridge: bridge);
+
     private async Task<BatchSettlementResult> TrySettleBatchCoreAsync(
         CollabBatchRecord batch,
         string? durableReportEventId,
@@ -6662,7 +6861,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         bool force = false,
         string? forcedReason = null,
         string? wakeNote = null,
-        bool forceSilent = false)
+        bool forceSilent = false,
+        ICollabSessionBridge? requiredExistingBridge = null)
     {
         BatchEvaluation evaluation = null!;
         string? wakeDeliveryId = null;
@@ -6684,6 +6884,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     return new BatchSettlementResult(batch.Triggered, false, false, false, batch.WakeDeliveryId, evaluation, false);
                 }
+            }
+            if (requiredExistingBridge is not null && !IsCurrentBridge(requiredExistingBridge))
+            {
+                // The owner closed before this settlement could start; leave the batch eligible for its next session.
+                return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
             }
 
             var committed = _ledger.TryCommitBatchTransition(
@@ -6765,7 +6970,33 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 SetBatchWakeState(batch, "skipped");
                 return new BatchSettlementResult(true, false, false, false, null, evaluation, true);
             }
-            var delivery = await DeliverBatchSettlementAsync(batch, evaluation, wakeDeliveryId!, ct, wakeNote).ConfigureAwait(false);
+            BatchDeliveryResult delivery;
+            try
+            {
+                delivery = await DeliverBatchSettlementAsync(
+                    batch,
+                    evaluation,
+                    wakeDeliveryId!,
+                    ct,
+                    wakeNote,
+                    requiredExistingBridge).ConfigureAwait(false);
+            }
+            catch (Exception e) when (requiredExistingBridge is not null
+                && e is not OperationCanceledException
+                && !IsCurrentBridge(requiredExistingBridge))
+            {
+                RollbackBatchTriggerForMissingOwner(batch, previousState);
+                return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
+            }
+            if (!delivery.Delivered && !delivery.Deferred
+                && requiredExistingBridge is not null
+                && !IsCurrentBridge(requiredExistingBridge))
+            {
+                // The tab closed before the aggregate was accepted. Nothing was delivered, so the batch must stay
+                // eligible for the next registration instead of permanently exhausting its one-shot wake.
+                RollbackBatchTriggerForMissingOwner(batch, previousState);
+                return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
+            }
             SetBatchWakeState(batch, delivery.Delivered ? "delivered" : delivery.Deferred ? "queued_for_idle" : "failed");
             return new BatchSettlementResult(true, delivery.Delivered, delivery.Deferred, false, wakeDeliveryId, evaluation, true);
         }
@@ -6776,6 +7007,22 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 lock (_ledger.Gate) _batchWakeAttemptsInFlight.Remove(batch.BatchId);
             }
         }
+    }
+
+    /// <summary>Returns a committed one-shot settlement to its prior state when its owner vanished before acceptance.</summary>
+    private void RollbackBatchTriggerForMissingOwner(CollabBatchRecord batch, CollabBatchState previousState)
+    {
+        lock (_ledger.Gate)
+        {
+            batch.Triggered = false;
+            batch.TriggeredReason = null;
+            batch.State = previousState;
+            batch.SettledAt = null;
+            batch.WakeDeliveryId = null;
+            batch.WakeDeliveryState = null;
+            _ledger.Touch(batch);
+        }
+        _ledger.Flush();
     }
 
     private BatchWakeReceipt CaptureBatchWakeReceipt(CollabBatchRecord batch)
@@ -6824,7 +7071,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         BatchEvaluation evaluation,
         string wakeDeliveryId,
         CancellationToken ct,
-        string? note = null)
+        string? note = null,
+        ICollabSessionBridge? requiredExistingBridge = null)
     {
         string title;
         string joinPolicy;
@@ -6877,7 +7125,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             reopenCompletedTask: false,
             ct: ct,
             reservedDeliveryId: wakeDeliveryId,
-            requireIdle: true).ConfigureAwait(false);
+            requireIdle: true,
+            requiredExistingBridge: requiredExistingBridge).ConfigureAwait(false);
         if (!delivered && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
         {
             return new BatchDeliveryResult(false, true);
@@ -8532,10 +8781,23 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         bool reopenCompletedTask,
         CancellationToken ct,
         string? reservedDeliveryId = null,
-        bool requireIdle = false)
+        bool requireIdle = false,
+        ICollabSessionBridge? requiredExistingBridge = null)
     {
         if (_index.FindItem(targetItemId) is not { } targetItem || _index.FindProjectOf(targetItemId) is not { } targetProject) return false;
-        if (await _sessions.EnsureAsync(targetProject, targetItem, ct).ConfigureAwait(false) is not { } bridge) return false;
+        ICollabSessionBridge? bridge;
+        if (requiredExistingBridge is not null)
+        {
+            // Never resurrect a closed tab for deferred recovery: use only the exact instance that is still registered.
+            bridge = ReferenceEquals(_sessions.Find(requiredExistingBridge.ItemId), requiredExistingBridge)
+                ? requiredExistingBridge
+                : null;
+        }
+        else
+        {
+            bridge = await _sessions.EnsureAsync(targetProject, targetItem, ct).ConfigureAwait(false);
+        }
+        if (bridge is null) return false;
 
         var deliveryId = wakeup?.DeliveryId ?? reservedDeliveryId ?? _ledger.NextId("dlv");
         var lifetime = _deliveryTracker.GetOrCreateLifetime(bridge);
@@ -11452,6 +11714,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _activity?.Changed -= OnActivityChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         _ledger.TaskSettled -= OnTaskSettled;
+        _ledger.PersistenceRecovered -= OnLedgerPersistenceRecovered;
         lock (_observerGate)
         {
             _itemObservers.Clear();

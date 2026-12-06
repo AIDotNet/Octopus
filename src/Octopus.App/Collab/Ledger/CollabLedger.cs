@@ -159,6 +159,13 @@ internal sealed class CollabLedger : IDisposable
     /// <summary>True while importing a document so restart recovery saturates instead of throwing or wrapping.</summary>
     private bool _restoring;
     /// <summary>
+    /// Restart-recovery events stay hidden until a save proves storage holds them. Maps event id to the dirty version
+    /// of its append; a later successful save releases the event. Hold <see cref="Gate"/> to read or mutate.
+    /// </summary>
+    private readonly Dictionary<string, long> _restoreDeferredPublications = new(StringComparer.Ordinal);
+    /// <summary>True after a save failed and before the next save succeeds, so recovery can be re-driven once storage returns.</summary>
+    private bool _persistFailureSinceLastSuccess;
+    /// <summary>
     /// The store held a shape this build cannot round-trip (a newer version or unknown fields). Its bytes are never
     /// written: the timer, explicit flush and dirty disposal all leave the original file untouched.
     /// </summary>
@@ -194,6 +201,13 @@ internal sealed class CollabLedger : IDisposable
     /// coordinator uses it to schedule a worktree audit off-thread.
     /// </summary>
     public event Action<CollabTaskRecord>? TaskSettled;
+
+    /// <summary>
+    /// Raised outside every ledger lock after a save succeeds following an earlier failure, or after a successful save
+    /// makes restore-deferred recovery events readable. Handlers must not block; they re-drive work that a transient
+    /// storage outage deferred.
+    /// </summary>
+    public event Action? PersistenceRecovered;
 
     private readonly Dictionary<string, string> _parentTaskByChildTask = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _batchByTask = new(StringComparer.Ordinal);
@@ -334,14 +348,84 @@ internal sealed class CollabLedger : IDisposable
         && string.Equals(task.LatestActivity, RestartInterruptionActivity, StringComparison.Ordinal);
 
     /// <summary>
-    /// True when a report for this task was recorded but its projection or dispatch is still unconfirmed. Settling the
-    /// task's batch or waking its owner now would race the retry that completes that report and lose its summary.
-    /// Hold <see cref="Gate"/>.
+    /// True when a terminal report for this task is recorded but its projection or dispatch is still unconfirmed.
+    /// Settling the task's batch or waking its owner now would race the retry that completes that report and lose its
+    /// summary. Progress receipts and already-projected terminal reports never block. Hold <see cref="Gate"/>.
     /// </summary>
-    public bool HasUnconfirmedReportForTask(string taskId) =>
-        Inbox.Any(e => string.Equals(e.Kind, "report", StringComparison.Ordinal)
-            && string.Equals(e.TaskId, taskId, StringComparison.Ordinal)
-            && e.State is "reserving" or "recorded" or "dispatching");
+    public bool HasUnconfirmedReportForTask(string taskId)
+    {
+        foreach (var e in Inbox)
+        {
+            if (!string.Equals(e.Kind, "report", StringComparison.Ordinal)
+                || !string.Equals(e.TaskId, taskId, StringComparison.Ordinal)
+                || e.State is not ("reserving" or "recorded" or "dispatching")
+                || !IsTerminalReportEvent(e)
+                || IsReportProjectedLocked(e))
+            {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>A report whose outcome already settles its task (agreed or blocked), as opposed to progress.</summary>
+    private static bool IsTerminalReportEvent(CollabInboxEvent report)
+    {
+        var payload = ParseEventPayload(report.Payload);
+        var outcome = payload?["outcome"]?.GetValue<string>();
+        if (!string.IsNullOrWhiteSpace(outcome)) return outcome is "agreed" or "blocked";
+        return payload?["status"]?.GetValue<string>() is "agreed" or "blocked";
+    }
+
+    private static JsonObject? ParseEventPayload(string? payload)
+    {
+        if (string.IsNullOrWhiteSpace(payload)) return null;
+        try
+        {
+            return JsonNode.Parse(payload) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>True when this report already produced its task's terminal state and result delivery. Hold <see cref="Gate"/>.</summary>
+    private bool IsReportProjectedLocked(CollabInboxEvent report)
+    {
+        if (string.IsNullOrWhiteSpace(report.TaskId) || !Tasks.TryGetValue(report.TaskId, out var task)) return false;
+        if (!task.IsFinished) return false;
+        return string.Equals(task.ResultDeliveryId, report.DeliveryId, StringComparison.Ordinal)
+            || (string.IsNullOrWhiteSpace(task.ResultDeliveryId) && string.IsNullOrWhiteSpace(report.DeliveryId));
+    }
+
+    /// <summary>
+    /// True when a terminal report for the interrupted delivery is recorded but not projected yet. Its own retry is the
+    /// durable record; adding an interruption beside it would duplicate the owner's view. Hold <see cref="Gate"/>.
+    /// </summary>
+    private bool HasUnprojectedTerminalReportLocked(CollabTaskRecord task)
+    {
+        foreach (var e in Inbox)
+        {
+            if (!string.Equals(e.Kind, "report", StringComparison.Ordinal)
+                || !string.Equals(e.TaskId, task.TaskId, StringComparison.Ordinal)
+                || e.State is not ("reserving" or "recorded" or "dispatching")
+                || !IsTerminalReportEvent(e)
+                || IsReportProjectedLocked(e))
+            {
+                continue;
+            }
+            if (!string.IsNullOrWhiteSpace(task.DeliveryId)
+                && !string.IsNullOrWhiteSpace(e.DeliveryId)
+                && !string.Equals(task.DeliveryId, e.DeliveryId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            return true;
+        }
+        return false;
+    }
 
     public CollabBatchRecord? FindBatch(string batchId) => Batches.GetValueOrDefault(batchId);
 
@@ -1189,7 +1273,8 @@ internal sealed class CollabLedger : IDisposable
         string state,
         string? payload,
         string? tool = null,
-        string? idempotencyKey = null)
+        string? idempotencyKey = null,
+        bool saturateSequence = false)
     {
         if (_preserveStoreDocument)
         {
@@ -1215,7 +1300,7 @@ internal sealed class CollabLedger : IDisposable
             }
         }
 
-        var seq = AllocateSequenceLocked();
+        var seq = AllocateSequenceLocked(allowSaturateInRestore: saturateSequence);
         var created = new CollabInboxEvent(
             $"evt_{seq}_{Guid.NewGuid().ToString("N")[..4]}",
             seq,
@@ -1250,6 +1335,7 @@ internal sealed class CollabLedger : IDisposable
         foreach (var key in keys) _idempotency.Remove(key);
         ReleaseDeliveryClaim(eventId);
         _publicationDeferredEventIds.Remove(eventId);
+        _restoreDeferredPublications.Remove(eventId);
         _dirtyVersion++;
         return true;
     }
@@ -1639,7 +1725,9 @@ internal sealed class CollabLedger : IDisposable
         {
             return false;
         }
-        if (observed.TryGetValue(wakeup.ThreadId, out var obsThreadSeq) && wakeup.ReplySeq <= obsThreadSeq)
+        if (wakeup.ThreadId is { } wakeThreadId
+            && observed.TryGetValue(wakeThreadId, out var obsThreadSeq)
+            && wakeup.ReplySeq <= obsThreadSeq)
         {
             return true;
         }
@@ -1684,7 +1772,8 @@ internal sealed class CollabLedger : IDisposable
                 {
                     continue;
                 }
-                var coveredByThread = observedThreadSeqs.TryGetValue(w.ThreadId, out var obsThreadSeq)
+                var coveredByThread = w.ThreadId is { } wakeThreadId
+                    && observedThreadSeqs.TryGetValue(wakeThreadId, out var obsThreadSeq)
                     && w.ReplySeq <= obsThreadSeq;
                 var coveredByTasks = w.MatchingTasks.Count > 0
                     && w.MatchingTasks.All(t => observedTaskSeqs.TryGetValue(t.TaskId, out var obsTaskSeq) && t.Seq <= obsTaskSeq);
@@ -2184,6 +2273,8 @@ internal sealed class CollabLedger : IDisposable
         out bool staged)
     {
         staged = false;
+        var recovered = false;
+        var committed = false;
         lock (_persistGate)
         {
             CollabLedgerDocument doc;
@@ -2225,16 +2316,20 @@ internal sealed class CollabLedger : IDisposable
             {
                 if (saved)
                 {
-                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
+                    recovered = RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
                     onCommittedLocked?.Invoke();
-                    return true;
+                    committed = true;
                 }
-
-                rollbackLocked();
-                RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
-                return false;
+                else
+                {
+                    rollbackLocked();
+                    RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
+                    committed = false;
+                }
             }
         }
+        if (recovered) NotifyPersistenceRecovered();
+        return committed;
     }
 
     /// <summary>
@@ -2255,6 +2350,8 @@ internal sealed class CollabLedger : IDisposable
         out bool staged)
     {
         staged = false;
+        var recovered = false;
+        var committed = false;
         lock (_persistGate)
         {
             CollabLedgerDocument doc;
@@ -2317,21 +2414,27 @@ internal sealed class CollabLedger : IDisposable
             {
                 if (saved)
                 {
-                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
+                    recovered = RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
                     onCommittedLocked?.Invoke(eventId);
-                    return true;
+                    committed = true;
                 }
-
-                rollbackLocked(eventId);
-                RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
-                return false;
+                else
+                {
+                    rollbackLocked(eventId);
+                    RecordPersistFailureLocked(snapshotVersion, isDisposing: false);
+                    committed = false;
+                }
             }
         }
+        if (recovered) NotifyPersistenceRecovered();
+        return committed;
     }
 
     private bool FlushCore(bool isDisposing, string? requiredBatchId = null)
     {
         if (_store is null) return true;
+        var recovered = false;
+        bool saved;
         lock (_persistGate)
         {
             CollabLedgerDocument doc;
@@ -2360,38 +2463,100 @@ internal sealed class CollabLedger : IDisposable
 
             // Serialize outside Gate so concurrent collab operations never stall behind multi-megabyte JSON formatting, and
             // straight into the file: a whole-ledger string plus its UTF-8 copy cost about three times the file per save.
-            var saved = _store.Save(stream => JsonSerializer.Serialize(stream, doc, Json.CollabLedgerDocument));
+            saved = _store.Save(stream => JsonSerializer.Serialize(stream, doc, Json.CollabLedgerDocument));
 
             lock (Gate)
             {
                 if (saved)
                 {
-                    RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
+                    recovered = RecordPersistSuccessLocked(snapshotVersion, snapshotBatchIds);
                 }
                 else
                 {
                     RecordPersistFailureLocked(snapshotVersion, isDisposing);
                 }
             }
-
-            return saved;
         }
+        if (recovered) NotifyPersistenceRecovered();
+        return saved;
     }
 
-    private void RecordPersistSuccessLocked(long snapshotVersion, HashSet<string> snapshotBatchIds)
+    /// <summary>
+    /// Records a successful save. Returns true when this save recovered from an earlier failure or made
+    /// restore-deferred recovery events readable, so the caller can raise <see cref="PersistenceRecovered"/> outside
+    /// every lock. Hold <see cref="Gate"/>.
+    /// </summary>
+    private bool RecordPersistSuccessLocked(long snapshotVersion, HashSet<string> snapshotBatchIds)
     {
         if (snapshotVersion > _persistedVersion) _persistedVersion = snapshotVersion;
         _persistedBatchIds = snapshotBatchIds;
+        var recovered = _persistFailureSinceLastSuccess;
+        _persistFailureSinceLastSuccess = false;
         _consecutivePersistFailures = 0;
         _failedRetryVersion = 0;
+        recovered |= ReleaseRestoreDeferredPublicationsLocked(snapshotVersion);
         if (!_disposed && _dirtyVersion <= _persistedVersion)
         {
             _persistTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        return recovered;
+    }
+
+    /// <summary>
+    /// Publishes restore-deferred events that were part of the saved snapshot. A pruned event is simply forgotten.
+    /// Hold <see cref="Gate"/>.
+    /// </summary>
+    private bool ReleaseRestoreDeferredPublicationsLocked(long snapshotVersion)
+    {
+        if (_restoreDeferredPublications.Count == 0) return false;
+        List<string>? release = null;
+        List<string>? forget = null;
+        foreach (var (eventId, version) in _restoreDeferredPublications)
+        {
+            if (!_eventById.ContainsKey(eventId))
+            {
+                (forget ??= []).Add(eventId);
+            }
+            else if (version <= snapshotVersion)
+            {
+                (release ??= []).Add(eventId);
+            }
+        }
+        if (forget is not null)
+        {
+            foreach (var eventId in forget)
+            {
+                _restoreDeferredPublications.Remove(eventId);
+                _publicationDeferredEventIds.Remove(eventId);
+            }
+        }
+        if (release is null) return false;
+        foreach (var eventId in release)
+        {
+            _restoreDeferredPublications.Remove(eventId);
+            _publicationDeferredEventIds.Remove(eventId);
+        }
+        return true;
+    }
+
+    /// <summary>Raises <see cref="PersistenceRecovered"/> after every ledger and persistence lock has been released.</summary>
+    private void NotifyPersistenceRecovered()
+    {
+        var handlers = PersistenceRecovered;
+        if (handlers is null) return;
+        try
+        {
+            handlers();
+        }
+        catch
+        {
+            // Recovery notification is best effort; a failing observer must not break persistence.
         }
     }
 
     private void RecordPersistFailureLocked(long snapshotVersion, bool isDisposing)
     {
+        _persistFailureSinceLastSuccess = true;
         if (_dirtyVersion > snapshotVersion)
         {
             _consecutivePersistFailures = 0;
@@ -2965,7 +3130,12 @@ internal sealed class CollabLedger : IDisposable
         var removeCount = Inbox.Count - MaxPersistedEvents;
         var removed = Inbox.GetRange(0, removeCount);
         Inbox.RemoveRange(0, removeCount);
-        foreach (var e in removed) _eventById.Remove(e.EventId);
+        foreach (var e in removed)
+        {
+            _eventById.Remove(e.EventId);
+            _restoreDeferredPublications.Remove(e.EventId);
+            _publicationDeferredEventIds.Remove(e.EventId);
+        }
 
         if (_idempotency.Count > 0)
         {
@@ -3440,9 +3610,10 @@ internal sealed class CollabLedger : IDisposable
         // and batch membership are known. A second restart loads the task as already Cancelled, so it is never
         // interrupted or recorded again.
         var recorded = 0;
+        var saturatedSequence = false;
         foreach (var task in restartInterrupted)
         {
-            if (_eventSeq == long.MaxValue) break;
+            if (saturatedSequence) continue; // A second event at long.MaxValue would make the file ambiguous next load.
             if (string.IsNullOrWhiteSpace(task.CallerItemId)
                 || string.Equals(task.CallerItemId, "user", StringComparison.Ordinal))
             {
@@ -3453,10 +3624,10 @@ internal sealed class CollabLedger : IDisposable
             {
                 continue;
             }
-            // A report already owned by this task is its durable record. Adding an interruption beside it would
-            // duplicate the owner's view and race the retry that projects that report.
-            if (Inbox.Any(e => string.Equals(e.Kind, "report", StringComparison.Ordinal)
-                && string.Equals(e.TaskId, task.TaskId, StringComparison.Ordinal)))
+            // Only an unprojected terminal report for this delivery is the authoritative record of the task's end.
+            // Progress (continue/needs_input) and reports from an earlier delivery keep the task running, so the
+            // interruption must still be published beside them.
+            if (HasUnprojectedTerminalReportLocked(task))
             {
                 continue;
             }
@@ -3471,7 +3642,7 @@ internal sealed class CollabLedger : IDisposable
             if (!string.IsNullOrWhiteSpace(task.ThreadId)) payload["thread_id"] = task.ThreadId;
             if (!string.IsNullOrWhiteSpace(task.DeliveryId)) payload["delivery_id"] = task.DeliveryId;
             if (FindBatchForTask(task.TaskId) is { } batch) payload["batch_id"] = batch.BatchId;
-            AppendEvent(
+            var created = AppendEvent(
                 task.CallerItemId,
                 task.TargetItemId,
                 "task_interrupted",
@@ -3479,7 +3650,16 @@ internal sealed class CollabLedger : IDisposable
                 task.TaskId,
                 task.DeliveryId,
                 "recorded",
-                payload.ToJsonString());
+                payload.ToJsonString(),
+                saturateSequence: true);
+            // The event is only readable once a save proves storage holds it; a crash before that would otherwise
+            // let a reader advance its cursor past a sequence this event never durably owned.
+            if (_store is not null)
+            {
+                DeferEventPublication(created.EventId);
+                _restoreDeferredPublications[created.EventId] = _dirtyVersion;
+            }
+            saturatedSequence = created.Seq == long.MaxValue;
             recorded++;
         }
 
