@@ -1198,7 +1198,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 tcs.TrySetResult(true);
                 return;
             }
-            if (_isTurnActive || IsTurnActive || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
+            if (_isTurnActive || IsTurnActive || _permissionRestoreBlocked || (_pumpTask is { IsCompleted: false } && request.IsInternalWakeup))
             {
                 EnqueueCollabDelivery(trimmed, request);
                 tcs.TrySetResult(true);
@@ -2734,10 +2734,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _hasSyncedInitialPreferences = true;
                 }
-                if (!string.IsNullOrEmpty(confirmedStartupPermission)
-                    && !string.Equals(Composer.SelectedPermissionId, confirmedStartupPermission, StringComparison.OrdinalIgnoreCase))
+                var finalStartupPermission = launchedWithFullArgs
+                    ? perm
+                    : (ResolveConfirmedUnifiedPermissionMode(session) ?? confirmedStartupPermission);
+                if (!string.IsNullOrEmpty(finalStartupPermission)
+                    && !string.Equals(Composer.SelectedPermissionId, finalStartupPermission, StringComparison.OrdinalIgnoreCase))
                 {
-                    Composer.SyncPermissionSelectionSilently(confirmedStartupPermission);
+                    Composer.SyncPermissionSelectionSilently(finalStartupPermission);
                 }
                 if (State == AgentGuiState.Waiting)
                 {
@@ -3209,6 +3212,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed
             || _session is null
+            || _permissionRestoreBlocked
             || !IsCurrentSessionReady()
             || State is not (AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting))
         {
@@ -3394,7 +3398,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private async Task StartPumpAsync(QueuedPrompt? initialPrompt = null)
     {
-        if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting)
+        if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting || _permissionRestoreBlocked)
         {
             if (initialPrompt is not null)
             {
@@ -3451,7 +3455,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var next = initialPrompt;
         while (!_disposed && _session is { } activeSession)
         {
-            if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting || !activeSession.IsConnected)
+            if (!IsCurrentSessionReady() || State == AgentGuiState.Connecting || _permissionRestoreBlocked || !activeSession.IsConnected)
             {
                 if (next is not null)
                 {
@@ -3462,7 +3466,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             if (next is null)
             {
-                if (_urgentPrompt is { } urgent)
+                if (!_permissionRestoreBlocked && _urgentPrompt is { } urgent)
                 {
                     _urgentPrompt = null;
                     next = urgent;
@@ -8941,6 +8945,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 : IsCurrentSessionReady()
                     ? AgentGuiState.Ready
                     : AgentGuiState.Connecting;
+            if (State == AgentGuiState.Ready
+                && !_disposed
+                && _session is not null
+                && HasAnyPendingPrompts
+                && !_isTurnActive
+                && !IsTurnActive
+                && !_permissionRestoreBlocked)
+            {
+                _ = StartPumpAsync();
+            }
         }
     }
 
