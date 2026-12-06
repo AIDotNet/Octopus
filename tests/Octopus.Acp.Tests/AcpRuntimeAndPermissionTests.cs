@@ -3420,4 +3420,134 @@ public class AcpRuntimeAndPermissionTests
         Assert.True(Assert.Single(updatedEvt.Options, c => c.Id == "fast").CurrentBoolValue);
     }
 
+    [Fact]
+    public async Task SetConfigOptionAsync_empty_result_does_not_overwrite_unchanged_mode_in_mixed_authoritative_notification()
+    {
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+            async Task<JsonDocument> ReadJsonAsync() =>
+                JsonDocument.Parse(await reader.ReadLineAsync() ?? throw new EndOfStreamException());
+
+            using var initDoc = await ReadJsonAsync();
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = await ReadJsonAsync();
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-mixed-notif",
+                    ["configOptions"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["id"] = "mode",
+                            ["name"] = "Mode",
+                            ["category"] = "mode",
+                            ["type"] = "select",
+                            ["currentValue"] = "bypass",
+                            ["options"] = new JsonArray
+                            {
+                                new JsonObject { ["value"] = "ask", ["name"] = "Ask" },
+                                new JsonObject { ["value"] = "bypass", ["name"] = "Bypass" },
+                            },
+                        },
+                        new JsonObject
+                        {
+                            ["id"] = "thought_level",
+                            ["name"] = "Thought level",
+                            ["category"] = "thought_level",
+                            ["type"] = "select",
+                            ["currentValue"] = "low",
+                            ["options"] = new JsonArray
+                            {
+                                new JsonObject { ["value"] = "low", ["name"] = "Low" },
+                                new JsonObject { ["value"] = "high", ["name"] = "High" },
+                            },
+                        },
+                    },
+                },
+            });
+
+            using var setDoc = await ReadJsonAsync();
+            // Mixed authoritative notification: thought_level changed (low -> high), mode explicitly re-asserted as bypass.
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-mixed-notif",
+                    ["update"] = new JsonObject
+                    {
+                        ["sessionUpdate"] = "config_option_update",
+                        ["configOptions"] = new JsonArray
+                        {
+                            new JsonObject
+                            {
+                                ["id"] = "mode",
+                                ["name"] = "Mode",
+                                ["category"] = "mode",
+                                ["type"] = "select",
+                                ["currentValue"] = "bypass",
+                                ["options"] = new JsonArray
+                                {
+                                    new JsonObject { ["value"] = "ask", ["name"] = "Ask" },
+                                    new JsonObject { ["value"] = "bypass", ["name"] = "Bypass" },
+                                },
+                            },
+                            new JsonObject
+                            {
+                                ["id"] = "thought_level",
+                                ["name"] = "Thought level",
+                                ["category"] = "thought_level",
+                                ["type"] = "select",
+                                ["currentValue"] = "high",
+                                ["options"] = new JsonArray
+                                {
+                                    new JsonObject { ["value"] = "low", ["name"] = "Low" },
+                                    new JsonObject { ["value"] = "high", ["name"] = "High" },
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = setDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject(),
+            });
+        });
+
+        await runtime.StartSessionAsync("/tmp/workspace");
+        await runtime.SetConfigOptionAsync("mode", "ask");
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // Explicit mode="bypass" in config_option_update must survive the subsequent empty ack for "ask".
+        Assert.Equal("bypass", Assert.Single(runtime.ConfigOptions, c => c.Id == "mode").CurrentValue);
+        Assert.Equal("high", Assert.Single(runtime.ConfigOptions, c => c.Id == "thought_level").CurrentValue);
+    }
+
 }

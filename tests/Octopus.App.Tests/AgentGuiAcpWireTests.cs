@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
@@ -2947,6 +2948,461 @@ public sealed class AgentGuiAcpWireTests
             Assert.NotNull(createdSession);
             Assert.Empty(createdSession!.SentPrompts);
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Failed_bot_override_after_pre_response_mode_notification_and_disconnect_restores_previous_permission()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-f1-prenotif-drop-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Default;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) =>
+        {
+            var fake = new FakeAcpSession(plan, new AcpDialectRegistry().Resolve(plan.DialectId), callbacks)
+            {
+                Modes = new AcpSessionModeState
+                {
+                    CurrentModeId = "ask",
+                    AvailableModes =
+                    [
+                        new AcpSessionMode { Id = "ask", Name = "Ask" },
+                        new AcpSessionMode { Id = "bypass", Name = "Bypass" },
+                    ],
+                },
+            };
+            fake.SetModeHandler = (sess, val, _) =>
+            {
+                if (val == "bypass")
+                {
+                    // Agent emits pre-response mode=bypass notification then drops transport before ack.
+                    sess.Modes!.CurrentModeId = "bypass";
+                    sess.Emit(new AcpModesUpdatedEvent(sess.Modes));
+                    sess.IsConnected = false;
+                    sess.Emit(new AcpClosedEvent(new IOException("transport dropped mid-override")));
+                    return Task.FromException(new AcpConnectionClosedException("transport dropped mid-override"));
+                }
+                return Task.CompletedTask;
+            };
+            return fake;
+        };
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "f1-prenotif-drop");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var turnFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.TurnFinished += (_, opId, _, _, _) =>
+        {
+            if (opId == "op-f1") turnFinished.TrySetResult(true);
+        };
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && vm.Composer.SelectedPermissionId == PermissionModes.Default,
+                "Tab did not reach Ready in Default mode.");
+
+            Assert.True(await vm.DeliverPromptAsync("elevated bot turn", opId: "op-f1", permissionOverride: PermissionModes.Full));
+            await WaitUntilAsync(() => turnFinished.Task.IsCompleted && vm.State == AgentGuiState.Disconnected, "Turn did not fail on disconnect.");
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+
+            // Must preserve Default, NOT stay pinned to the temporary Full override!
+            Assert.Equal(PermissionModes.Default, vm.Composer.SelectedPermissionId);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Restore_blocked_recovery_requires_reported_mode_and_ignores_superseded_picker_write()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-f2-f3-recovery-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Default;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        var promptObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstWriteGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var firstWriteObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondWriteGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondWriteObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modeAttempt = 0;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) =>
+        {
+            var fake = new FakeAcpSession(plan, new AcpDialectRegistry().Resolve(plan.DialectId), callbacks)
+            {
+                Modes = new AcpSessionModeState
+                {
+                    CurrentModeId = "ask",
+                    AvailableModes =
+                    [
+                        new AcpSessionMode { Id = "ask", Name = "Ask" },
+                        new AcpSessionMode { Id = "accept-edits", Name = "Code" },
+                        new AcpSessionMode { Id = "plan", Name = "Plan" },
+                        new AcpSessionMode { Id = "bypass", Name = "Bypass" },
+                    ],
+                },
+                PromptHandler = async (_, _, _, _) =>
+                {
+                    promptObserved.TrySetResult();
+                    await promptGate.Task.ConfigureAwait(false);
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                },
+            };
+            fake.SetModeHandler = async (sess, val, _) =>
+            {
+                var n = Interlocked.Increment(ref modeAttempt);
+                // 1: startup ask (ok)
+                // 2: bot override bypass (ok)
+                // 3: bot restore ask (reject -> _permissionRestoreBlocked = true)
+                if (n == 3)
+                {
+                    throw new InvalidOperationException("restore rejected");
+                }
+                // 4: user clicks AcceptEdits -> provider omits mode reporting (Modes = null) while staying blocked (F2)
+                if (n == 4)
+                {
+                    sess.Modes = null;
+                    return;
+                }
+                // 5: user clicks Full -> gated, then superseded by user clicking Plan (6) (F3)
+                if (n == 5)
+                {
+                    sess.Modes = new AcpSessionModeState
+                    {
+                        CurrentModeId = "bypass",
+                        AvailableModes =
+                        [
+                            new AcpSessionMode { Id = "ask", Name = "Ask" },
+                            new AcpSessionMode { Id = "accept-edits", Name = "Code" },
+                            new AcpSessionMode { Id = "plan", Name = "Plan" },
+                            new AcpSessionMode { Id = "bypass", Name = "Bypass" },
+                        ],
+                    };
+                    firstWriteObserved.TrySetResult();
+                    await firstWriteGate.Task.ConfigureAwait(false);
+                    return;
+                }
+                if (n == 6)
+                {
+                    secondWriteObserved.TrySetResult();
+                    await secondWriteGate.Task.ConfigureAwait(false);
+                }
+            };
+            return fake;
+        };
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "f2-f3-recovery");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && vm.Composer.SelectedPermissionId == PermissionModes.Default,
+                "Tab did not reach Ready in Default mode.");
+
+            Assert.True(await vm.DeliverPromptAsync("elevated bot turn", opId: "op-f2", permissionOverride: PermissionModes.Full));
+            await WaitUntilAsync(() => promptObserved.Task.IsCompleted, "Bot prompt did not start.");
+            vm.InputText = "queued-after-block";
+            await vm.SendPromptAsync();
+            Assert.Single(vm.QueuedPrompts);
+            promptGate.TrySetResult();
+
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && vm.IsQueuePaused && vm.HasErrorBanner, "Failed restore did not block queue.");
+            Assert.False(vm.ShowResumeQueueButton);
+
+            // F2: provider omits reported mode (null) -> must stay blocked!
+            vm.Composer.SelectedPermissionId = PermissionModes.AcceptEdits;
+            await WaitUntilAsync(() => Volatile.Read(ref modeAttempt) >= 4, "Attempt 4 did not run.");
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Assert.False(vm.ShowResumeQueueButton);
+
+            // F3: user clicks Full (5), then immediately clicks Plan (6) while Full is in flight.
+            vm.Composer.SelectedPermissionId = PermissionModes.Full;
+            await WaitUntilAsync(() => firstWriteObserved.Task.IsCompleted, "Attempt 5 (Full) did not start.");
+            vm.Composer.SelectedPermissionId = PermissionModes.Plan;
+            firstWriteGate.TrySetResult();
+            await WaitUntilAsync(() => secondWriteObserved.Task.IsCompleted, "Attempt 6 (Plan) did not start.");
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            // Superseded Full completion must NOT have unblocked ShowResumeQueueButton while Plan is still pending!
+            Assert.False(vm.ShowResumeQueueButton);
+
+            // Once Plan (the latest write) completes and confirms, ShowResumeQueueButton becomes true!
+            secondWriteGate.TrySetResult();
+            await WaitUntilAsync(() => vm.ShowResumeQueueButton, "Latest confirmed Plan write did not unblock ShowResumeQueueButton.");
+        }
+        finally
+        {
+            promptGate.TrySetResult();
+            firstWriteGate.TrySetResult();
+            secondWriteGate.TrySetResult();
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Ordinary_send_during_pending_bot_override_restore_preserves_fifo_queue_order()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-f4-restore-fifo-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Full;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        var restoreObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var restoreGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var promptObserved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var modeAttempt = 0;
+        var promptAttempt = 0;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) =>
+        {
+            var fake = new FakeAcpSession(plan, new AcpDialectRegistry().Resolve(plan.DialectId), callbacks)
+            {
+                Modes = new AcpSessionModeState
+                {
+                    CurrentModeId = "accept-edits",
+                    AvailableModes =
+                    [
+                        new AcpSessionMode { Id = "ask", Name = "Ask" },
+                        new AcpSessionMode { Id = "accept-edits", Name = "Code" },
+                        new AcpSessionMode { Id = "bypass", Name = "Bypass" },
+                    ],
+                },
+            };
+            fake.SetModeHandler = async (_, _, _) =>
+            {
+                var n = Interlocked.Increment(ref modeAttempt);
+                if (n == 3)
+                {
+                    restoreObserved.TrySetResult();
+                    await restoreGate.Task.ConfigureAwait(false);
+                }
+            };
+            fake.PromptHandler = async (_, _, _, _) =>
+            {
+                if (Interlocked.Increment(ref promptAttempt) == 1)
+                {
+                    promptObserved.TrySetResult();
+                    await promptGate.Task.ConfigureAwait(false);
+                }
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+            return fake;
+        };
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "f4-restore-fifo");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && vm.Composer.SelectedPermissionId == PermissionModes.Full,
+                "Tab did not reach Ready in Full mode.");
+
+            Assert.True(await vm.DeliverPromptAsync("bot-turn", opId: "op-f4", permissionOverride: PermissionModes.Default));
+            await WaitUntilAsync(() => promptObserved.Task.IsCompleted, "Bot prompt did not start.");
+
+            // Queue follow-up #1 while bot turn is active.
+            vm.InputText = "older-follow-up";
+            await vm.SendPromptAsync();
+            Assert.Single(vm.QueuedPrompts);
+
+            // Finish prompt so outer finally enters the restore RPC (3rd mode write).
+            promptGate.TrySetResult();
+            await WaitUntilAsync(() => restoreObserved.Task.IsCompleted, "Restore RPC did not start.");
+
+            // Send follow-up #2 while restore RPC is pending — must append AFTER "older-follow-up", not jump ahead!
+            vm.InputText = "newer-during-restore";
+            var send2Task = vm.SendPromptAsync();
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Assert.Equal(["older-follow-up", "newer-during-restore"], vm.QueuedPrompts.Select(q => q.Text).ToArray());
+
+            restoreGate.TrySetResult();
+            await send2Task;
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && !vm.HasQueuedPrompts && Volatile.Read(ref promptAttempt) == 3,
+                "Queued prompts did not drain after restore.");
+            Assert.Equal(
+                ["bot-turn", "older-follow-up", "newer-during-restore"],
+                vm.Timeline.OfType<UserTurnItem>().Select(t => t.PromptText).ToArray());
+        }
+        finally
+        {
+            promptGate.TrySetResult();
+            restoreGate.TrySetResult();
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("devin").Permission = prevDevinProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Auth_required_during_bot_override_skips_restore_rpc_and_keeps_disconnected_permission_change()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-f5-auth-override-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevDevinProfilePerm = settings.Current.Agents.ProfileOf("devin").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Full;
+            s.Agents.ProfileOf("devin").Permission = null;
+        });
+
+        FakeAcpSession? fakeSession = null;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) =>
+        {
+            var fake = new FakeAcpSession(plan, new AcpDialectRegistry().Resolve(plan.DialectId), callbacks)
+            {
+                Modes = new AcpSessionModeState
+                {
+                    CurrentModeId = "accept-edits",
+                    AvailableModes =
+                    [
+                        new AcpSessionMode { Id = "ask", Name = "Ask" },
+                        new AcpSessionMode { Id = "accept-edits", Name = "Code" },
+                        new AcpSessionMode { Id = "plan", Name = "Plan" },
+                        new AcpSessionMode { Id = "bypass", Name = "Bypass" },
+                    ],
+                },
+                PromptHandler = (_, _, _, _) => Task.FromException<AcpPromptResult>(new AcpAuthRequiredException("authentication required", [])),
+            };
+            fakeSession = fake;
+            return fake;
+        };
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "devin", Path = "/usr/local/bin/devin" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "f5-auth-override");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("devin", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var turnFinished = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.TurnFinished += (_, opId, _, _, _) =>
+        {
+            if (opId == "op-f5") turnFinished.TrySetResult(true);
+        };
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && vm.Composer.SelectedPermissionId == PermissionModes.Full,
+                "Tab did not reach Ready in Full mode.");
+
+            Assert.True(await vm.DeliverPromptAsync("auth expired override turn", opId: "op-f5", permissionOverride: PermissionModes.Default));
+            await WaitUntilAsync(() => turnFinished.Task.IsCompleted && vm.State == AgentGuiState.Disconnected && vm.IsAuthRequired, "Turn did not enter AuthRequired/Disconnected.");
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+
+            // Must skip restore RPC on the auth-expired session (only startup "bypass" + override "ask" = 2 calls).
+            Assert.NotNull(fakeSession);
+            Assert.Equal(2, fakeSession!.SetModes.Count);
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+
+            // And user changing permission while AuthRequired/Disconnected must persist!
+            vm.Composer.SelectedPermissionId = PermissionModes.Plan;
+            for (var i = 0; i < 6; i++)
+            {
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(10);
+            }
+            Assert.Equal(PermissionModes.Plan, vm.Composer.SelectedPermissionId);
         }
         finally
         {
