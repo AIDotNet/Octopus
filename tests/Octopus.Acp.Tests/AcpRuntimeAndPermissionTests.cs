@@ -2736,4 +2736,180 @@ public class AcpRuntimeAndPermissionTests
         Assert.Contains(diagnostics, d => d.Contains("stale/missing session", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task SetModeAsync_matches_mode_category_case_insensitively_and_empty_config_result_updates_cache_and_emits_event()
+    {
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var configEvents = new System.Collections.Concurrent.ConcurrentQueue<AcpConfigOptionsUpdatedEvent>();
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpConfigOptionsUpdatedEvent c) configEvents.Enqueue(c);
+        };
+
+        var observedMethods = new List<(string Method, string? ConfigId, string? Value)>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-mode-empty",
+                    ["configOptions"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["id"] = "permission_mode",
+                            ["name"] = "Mode",
+                            ["category"] = "Mode",
+                            ["type"] = "select",
+                            ["currentValue"] = "accept-edits",
+                            ["options"] = new JsonArray
+                            {
+                                new JsonObject { ["value"] = "accept-edits", ["name"] = "Accept edits" },
+                                new JsonObject { ["value"] = "bypass", ["name"] = "Bypass" },
+                            },
+                        },
+                    },
+                },
+            });
+
+            using var setDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            var root = setDoc.RootElement;
+            var method = root.GetProperty("method").GetString()!;
+            var p = root.GetProperty("params");
+            var cfgId = p.TryGetProperty("configId", out var cEl) ? cEl.GetString() : null;
+            var val = p.TryGetProperty("value", out var vEl) ? vEl.GetString() : null;
+            observedMethods.Add((method, cfgId, val));
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = root.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject(),
+            });
+        });
+
+        await runtime.StartSessionAsync("/tmp/workspace");
+        while (configEvents.TryDequeue(out _)) { }
+
+        await runtime.SetModeAsync("bypass");
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var call = Assert.Single(observedMethods);
+        Assert.Equal("session/set_config_option", call.Method);
+        Assert.Equal("permission_mode", call.ConfigId);
+        Assert.Equal("bypass", call.Value);
+
+        var cached = Assert.Single(runtime.ConfigOptions, c => c.Id == "permission_mode");
+        Assert.Equal("bypass", cached.CurrentValue);
+
+        var updatedEvt = Assert.Single(configEvents);
+        Assert.Equal("bypass", Assert.Single(updatedEvt.Options, c => c.Id == "permission_mode").CurrentValue);
+    }
+
+    [Fact]
+    public async Task SetConfigOptionAsync_empty_result_updates_cached_value_and_emits_event()
+    {
+        using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
+        using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
+        using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
+        using var agentToClientClient = new AnonymousPipeClientStream(PipeDirection.In, agentToClientServer.ClientSafePipeHandle);
+
+        var configEvents = new System.Collections.Concurrent.ConcurrentQueue<AcpConfigOptionsUpdatedEvent>();
+        await using var runtime = new AcpSessionRuntime(agentToClientClient, clientToAgentClient);
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpConfigOptionsUpdatedEvent c) configEvents.Enqueue(c);
+        };
+
+        var serverTask = Task.Run(async () =>
+        {
+            using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
+            await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
+            async Task SendAsync(JsonNode node) => await writer.WriteLineAsync(node.ToJsonString());
+
+            using var initDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = initDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["protocolVersion"] = 1,
+                    ["agentCapabilities"] = new JsonObject(),
+                },
+            });
+
+            using var newDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = newDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-cfg-empty",
+                    ["configOptions"] = new JsonArray
+                    {
+                        new JsonObject
+                        {
+                            ["id"] = "mode",
+                            ["name"] = "Mode",
+                            ["category"] = "mode",
+                            ["type"] = "select",
+                            ["currentValue"] = "accept-edits",
+                            ["options"] = new JsonArray
+                            {
+                                new JsonObject { ["value"] = "accept-edits", ["name"] = "Accept edits" },
+                                new JsonObject { ["value"] = "bypass", ["name"] = "Bypass" },
+                            },
+                        },
+                    },
+                },
+            });
+
+            using var setDoc = JsonDocument.Parse((await reader.ReadLineAsync())!);
+            await SendAsync(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = setDoc.RootElement.GetProperty("id").GetInt32(),
+                ["result"] = new JsonObject(),
+            });
+        });
+
+        await runtime.StartSessionAsync("/tmp/workspace");
+        while (configEvents.TryDequeue(out _)) { }
+
+        await runtime.SetConfigOptionAsync("mode", "bypass");
+        await serverTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        var cached = Assert.Single(runtime.ConfigOptions, c => c.Id == "mode");
+        Assert.Equal("bypass", cached.CurrentValue);
+
+        var updatedEvt = Assert.Single(configEvents);
+        Assert.Equal("bypass", Assert.Single(updatedEvt.Options, c => c.Id == "mode").CurrentValue);
+    }
+
 }
