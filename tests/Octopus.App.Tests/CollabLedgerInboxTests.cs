@@ -1238,7 +1238,19 @@ public sealed class CollabLedgerInboxTests
                     Assert.Equal("five", ledger.FindIdempotentEvent("W", "reply", "old")!.EventId);
                     Assert.Equal("five", ledger.AppendEvent(
                         "A", "W", "report", null, null, null, "recorded", "retry", "reply", "old").EventId);
-                    Assert.Equal(5L, Assert.Single(ledger.ReadEventsAfter("A", 4, 10)).Seq);
+                    var visible = ledger.ReadEventsAfter("A", 4, 10);
+                    if (active)
+                    {
+                        // The interrupted task publishes its recovery receipt at the saturated sequence.
+                        Assert.Equal(2, visible.Count);
+                        Assert.Equal(5L, visible[0].Seq);
+                        Assert.Equal("task_interrupted", visible[1].Kind);
+                        Assert.Equal(max, visible[1].Seq);
+                    }
+                    else
+                    {
+                        Assert.Equal(5L, Assert.Single(visible).Seq);
+                    }
                     Assert.Empty(ledger.ReadEventsAfter("A", max, 10));
 
                     Assert.Throws<InvalidOperationException>(() =>
