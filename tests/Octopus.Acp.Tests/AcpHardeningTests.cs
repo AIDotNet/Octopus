@@ -612,6 +612,37 @@ public class AcpHardeningTests
         Assert.True(peer.IsClosed);
     }
 
+    [Fact]
+    public async Task Close_during_eof_description_cancels_description_token()
+    {
+        await using var transport = new ScriptedAcpTransport();
+        var descriptionStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var descriptionCanceled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
+        {
+            EofDescriptionTimeout = TimeSpan.FromSeconds(10),
+            DescribeEofCloseAsync = async ct =>
+            {
+                descriptionStarted.TrySetResult();
+                try
+                {
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                }
+                catch (OperationCanceledException)
+                {
+                    descriptionCanceled.TrySetResult();
+                }
+                return null;
+            },
+        });
+        peer.Start();
+        transport.CompleteInput();
+
+        await descriptionStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        peer.Close();
+        await descriptionCanceled.Task.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
     private static string Json(JsonNode node) => node.ToJsonString();
 
     private static async Task<(bool CallbackRan, TimeSpan Elapsed, long ElapsedMilliseconds, string? CloseMessage)> RunEofCancellationCallbackRoundAsync()

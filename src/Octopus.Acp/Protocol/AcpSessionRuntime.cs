@@ -828,11 +828,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
         int cancelScope;
+        V2PromptTurn? v2Turn;
         CancellationTokenSource? activeTurnCancelSignal;
         lock (_terminalTrackingGate)
         {
             hasActiveTurn = _activeTurnEpochs.Count > 0;
             cancelScope = _cancelScope;
+            v2Turn = Volatile.Read(ref _v2PromptTurn);
             hasUnsettledPriorPrompt = _previousPromptServerSettled is { IsCompleted: false };
             foreach (var epoch in _activeTurnEpochs)
             {
@@ -860,7 +862,14 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             return Task.CompletedTask;
         }
-        var v2Turn = Volatile.Read(ref _v2PromptTurn);
+        lock (_terminalTrackingGate)
+        {
+            if (_cancelScope != cancelScope)
+            {
+                return Task.CompletedTask;
+            }
+            v2Turn ??= Volatile.Read(ref _v2PromptTurn);
+        }
         if (v2Turn is not null && Volatile.Read(ref v2Turn.CancelSent) != 0)
         {
             return Task.CompletedTask;

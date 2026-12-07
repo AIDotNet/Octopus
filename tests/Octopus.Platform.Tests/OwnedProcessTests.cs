@@ -248,8 +248,8 @@ public class OwnedProcessTests
         var childScript = Path.Combine(root, "child.ps1");
         var launcher = Path.Combine(root, "launcher.cmd");
         File.WriteAllText(childScript,
-            "$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','30','127.0.0.1'\r\n" +
-            "Write-Output $p.Id\r\n" +
+            "$p = Start-Process -PassThru -NoNewWindow powershell -ArgumentList '-NoProfile','-Command','Start-Sleep -Seconds 30'\r\n" +
+            "Write-Output ('PID=' + $p.Id)\r\n" +
             "Start-Sleep -Seconds 30\r\n",
             new UTF8Encoding(false));
         File.WriteAllText(launcher,
@@ -264,7 +264,16 @@ public class OwnedProcessTests
         try
         {
             using var stdout = new StreamReader(process.StandardOutput, Encoding.UTF8, leaveOpen: true);
-            var pidLine = await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            string? pidLine = null;
+            using var readCts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (await stdout.ReadLineAsync(readCts.Token) is { } line)
+            {
+                if (line.StartsWith("PID=", StringComparison.Ordinal))
+                {
+                    pidLine = line["PID=".Length..].Trim();
+                    break;
+                }
+            }
             Assert.True(int.TryParse(pidLine, out descendantPid), $"Expected descendant pid, got '{pidLine}'.");
             await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
             Assert.True(IsWindowsProcessAlive(descendantPid), $"Descendant {descendantPid} should survive its leader before cleanup.");

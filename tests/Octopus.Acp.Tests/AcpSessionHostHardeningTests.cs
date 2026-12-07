@@ -524,10 +524,10 @@ public sealed class AcpSessionHostHardeningTests
             var startTask = session.StartAsync("/tmp", cancellationToken: ct);
             await upgradeRequestSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
             await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct);
-            allowUpgrade.Set();
 
-            await Assert.ThrowsAsync<ObjectDisposedException>(() => startTask);
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
             Assert.False(session.IsConnected);
+            allowUpgrade.Set();
         }
         finally
         {

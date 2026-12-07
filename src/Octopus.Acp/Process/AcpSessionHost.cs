@@ -301,7 +301,14 @@ public sealed class AcpProcessSession : IAcpSession
         (OwnedProcess Process, Action OnExited, string WorkingDirectory) start;
         try
         {
-            start = await Task.Run(() => StartProcess(workingDirectory), cancellationToken).ConfigureAwait(false);
+            start = await Task.Run(() =>
+            {
+                lock (_processGate)
+                {
+                    ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+                }
+                return StartProcess(workingDirectory);
+            }, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -912,6 +919,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private Action<AcpRuntimeEvent>? _runtimeEventHandler;
     private Task? _disposeTask;
     private Task? _pendingRestartCleanupTask;
+    private CancellationTokenSource? _connectingCts;
     private readonly Lock _remoteGate = new();
 
     public AcpRemoteSession(AcpLaunchPlan plan, IAcpDialect dialect, AcpSessionCallbacks callbacks)
@@ -1038,15 +1046,39 @@ public sealed class AcpRemoteSession : IAcpSession
             if (string.Equals(_plan.Transport, "ws", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(_plan.Transport, "websocket", StringComparison.OrdinalIgnoreCase))
             {
+                CancellationTokenSource connectCts;
+                lock (_remoteGate)
+                {
+                    ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+                    connectCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    _connectingCts = connectCts;
+                }
                 var ws = new AcpWebSocketTransport(uri, _plan.Headers);
                 try
                 {
-                    await ws.ConnectAsync(cancellationToken).ConfigureAwait(false);
+                    await ws.ConnectAsync(connectCts.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    try { await ws.DisposeAsync().ConfigureAwait(false); } catch { }
+                    lock (_remoteGate)
+                    {
+                        ObjectDisposedException.ThrowIf(_lifecycleState == SessionLifecycleState.Disposed, this);
+                    }
+                    throw;
                 }
                 catch
                 {
                     try { await ws.DisposeAsync().ConfigureAwait(false); } catch { }
                     throw;
+                }
+                finally
+                {
+                    lock (_remoteGate)
+                    {
+                        if (ReferenceEquals(_connectingCts, connectCts)) _connectingCts = null;
+                    }
+                    connectCts.Dispose();
                 }
                 transport = ws;
             }
@@ -1370,12 +1402,19 @@ public sealed class AcpRemoteSession : IAcpSession
     private Task EnsureDisposeTask()
     {
         TaskCompletionSource completion;
+        CancellationTokenSource? connectingCts;
         lock (_remoteGate)
         {
             if (_disposeTask is not null) return _disposeTask;
             _lifecycleState = SessionLifecycleState.Disposed;
+            connectingCts = _connectingCts;
+            _connectingCts = null;
             completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             _disposeTask = completion.Task;
+        }
+        if (connectingCts is not null)
+        {
+            try { connectingCts.Cancel(); } catch (ObjectDisposedException) { }
         }
         _ = Task.Run(async () =>
         {
