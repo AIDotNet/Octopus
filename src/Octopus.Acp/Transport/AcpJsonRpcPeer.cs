@@ -430,10 +430,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         catch (TimeoutException)
         {
             Diagnose("ACP EOF description timed out; closing transport with the fallback reason.");
-            _ = Task.Run(() =>
-            {
-                try { eofCts.Cancel(); } catch { }
-            }, CancellationToken.None);
+            _ = Task.Factory.StartNew(
+                () =>
+                {
+                    try { eofCts.Cancel(); } catch { }
+                },
+                CancellationToken.None,
+                TaskCreationOptions.DenyChildAttach | TaskCreationOptions.LongRunning,
+                TaskScheduler.Default);
         }
         catch (OperationCanceledException)
         {
