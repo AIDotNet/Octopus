@@ -889,7 +889,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     {
         if (!_policy.WakeCallerOnReply) return;
 
-        List<(CollabInboxEvent Event, CollabTaskRecord Task, CollabThreadRecord? Thread)> candidates = [];
+        List<(string EventId, string TaskId, string TargetItemId, string TaskTitle, string? ThreadId, string? ThreadTitle, int ThreadHops, int ThreadMaxHops, string? ResultSummary, long UpdatedSeq)> candidates = [];
         lock (_ledger.Gate)
         {
             var seen = _ledger.Seen.GetValueOrDefault(bridge.ItemId);
@@ -907,11 +907,24 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         : null;
                 if (IsAlreadySeen(seen, task, thread)) continue;
                 if (_ledger.HasUnconfirmedReportForTask(task.TaskId)) continue;
-                candidates.Add((e, task, thread));
+                var threadId = thread?.ThreadId is { Length: > 0 } known
+                    ? known
+                    : string.IsNullOrWhiteSpace(task.ThreadId) ? null : task.ThreadId;
+                candidates.Add((
+                    e.EventId,
+                    task.TaskId,
+                    task.TargetItemId,
+                    task.Title,
+                    threadId,
+                    thread?.Title,
+                    thread?.Hops ?? 0,
+                    thread?.MaxHops ?? CollabSettings.DefaultMaxNegotiationHops,
+                    task.ResultSummary,
+                    task.UpdatedSeq));
             }
         }
 
-        foreach (var (evt, task, thread) in candidates)
+        foreach (var candidate in candidates)
         {
             if (_disposed || ct.IsCancellationRequested) return;
             if (!IsCurrentBridge(bridge))
@@ -920,7 +933,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 return;
             }
             var persistVersionBefore = _ledger.PersistSuccessVersion;
-            switch (ClaimRestartWakeEvent(evt.EventId))
+            switch (ClaimRestartWakeEvent(candidate.EventId))
             {
                 case RestartWakeClaim.NotEligible:
                     continue;
@@ -929,26 +942,24 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     continue;
             }
 
-            var threadId = thread?.ThreadId is { Length: > 0 } known
-                ? known
-                : string.IsNullOrWhiteSpace(task.ThreadId) ? null : task.ThreadId;
-            var fromLabel = _index.FindItem(task.TargetItemId)?.DisplayTitle ?? task.TargetItemId;
-            var body = task.ResultSummary ?? RestartInterruptionText;
+            var threadId = candidate.ThreadId;
+            var fromLabel = _index.FindItem(candidate.TargetItemId)?.DisplayTitle ?? candidate.TargetItemId;
+            var body = candidate.ResultSummary ?? RestartInterruptionText;
             var envelope = threadId is not null
                 ? CollabEnvelope.Reply(
                     threadId,
-                    thread?.Title ?? task.Title,
+                    candidate.ThreadTitle ?? candidate.TaskTitle,
                     fromLabel,
-                    thread?.Hops ?? 0,
-                    thread?.MaxHops ?? CollabSettings.DefaultMaxNegotiationHops,
+                    candidate.ThreadHops,
+                    candidate.ThreadMaxHops,
                     "blocked",
                     body)
-                : $"[Octopus Collab Reply · From @{fromLabel} · Task #{task.TaskId} · Status: blocked]\n{body}";
+                : $"[Octopus Collab Reply · From @{fromLabel} · Task #{candidate.TaskId} · Status: blocked]\n{body}";
             var wakeup = new QueuedWakeup(
                 _ledger.NextId("wkp"),
-                threadId ?? task.TaskId,
-                task.UpdatedSeq,
-                [(task.TaskId, task.UpdatedSeq)]);
+                threadId ?? candidate.TaskId,
+                candidate.UpdatedSeq,
+                [(candidate.TaskId, candidate.UpdatedSeq)]);
             var attempted = false;
             var uncertain = false;
             string finalState;
@@ -960,7 +971,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     threadId,
                     taskId: null,
                     expectReply: false,
-                    callerItemId: task.TargetItemId,
+                    callerItemId: candidate.TargetItemId,
                     wakeup: wakeup,
                     reopenCompletedTask: false,
                     ct: ct,
@@ -971,13 +982,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     // The owner closed after the prompt was handed to the bridge. Acceptance is uncertain, so the
                     // receipt must stay ambiguous; releasing it would let the next registration resend the wake.
-                    SetDurableEventState(evt.EventId, "ambiguous");
+                    SetDurableEventState(candidate.EventId, "ambiguous");
                     if (!IsCurrentBridge(bridge)) HandOffRestartRecovery(bridge);
                     continue;
                 }
                 if (!delivered && !attempted)
                 {
-                    ReleaseRestartWakeClaim(evt.EventId);
+                    ReleaseRestartWakeClaim(candidate.EventId);
                     if (!IsCurrentBridge(bridge))
                     {
                         HandOffRestartRecovery(bridge);
@@ -988,7 +999,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 if (!delivered && !IsCurrentBridge(bridge))
                 {
                     // The replaced bridge rejected the prompt before acceptance; leave it for the replacement.
-                    ReleaseRestartWakeClaim(evt.EventId);
+                    ReleaseRestartWakeClaim(candidate.EventId);
                     HandOffRestartRecovery(bridge);
                     return;
                 }
@@ -998,17 +1009,17 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 if (!attempted)
                 {
-                    ReleaseRestartWakeClaim(evt.EventId);
+                    ReleaseRestartWakeClaim(candidate.EventId);
                     return;
                 }
-                SetDurableEventState(evt.EventId, "ambiguous");
+                SetDurableEventState(candidate.EventId, "ambiguous");
                 return;
             }
             catch (Exception)
             {
                 if (!attempted)
                 {
-                    ReleaseRestartWakeClaim(evt.EventId);
+                    ReleaseRestartWakeClaim(candidate.EventId);
                     if (!IsCurrentBridge(bridge))
                     {
                         HandOffRestartRecovery(bridge);
@@ -1017,7 +1028,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     continue;
                 }
                 // Any post-attempt exception, including a bridge-local cancellation, leaves acceptance uncertain.
-                SetDurableEventState(evt.EventId, "ambiguous");
+                SetDurableEventState(candidate.EventId, "ambiguous");
                 if (!IsCurrentBridge(bridge))
                 {
                     HandOffRestartRecovery(bridge);
@@ -1025,7 +1036,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 }
                 continue;
             }
-            SetDurableEventState(evt.EventId, finalState);
+            SetDurableEventState(candidate.EventId, finalState);
         }
         return;
     }
@@ -5437,6 +5448,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             payload["note"] = "Reply recorded in thread, but the batch settlement could not be saved; no wake was sent. "
                 + "After storage recovers, call batch_seal again; it will settle the batch once.";
         }
+        else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Ambiguous)
+        {
+            payload["recipient_id"] = result.RecipientItemId;
+            payload["delivery_error"] = result.DeliveryError ?? "delivery_outcome_not_saved";
+            payload["note"] = "Reply recorded in thread, but the wakeup delivery outcome could not be durably confirmed; do not resend it as a new report. The parent can read the recorded thread state with await_events.";
+        }
         else if (result.DeliveryOutcome == ReplyDeliveryOutcome.Failed)
         {
             payload["recipient_id"] = result.RecipientItemId;
@@ -7058,12 +7075,17 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         else if (settlement.Triggered)
         {
-            payload["wake_delivery"] = settlement.Delivered || settlement.Deferred ? settlement.WakeDeliveryId : null;
+            payload["wake_delivery"] = settlement.Delivered || settlement.Deferred || settlement.Uncertain ? settlement.WakeDeliveryId : null;
             payload["wake_delivered"] = settlement.Delivered;
             payload["delivery"] = settlement.Delivered ? "delivered"
                 : settlement.Deferred ? "queued_for_idle"
+                : settlement.Uncertain ? "ambiguous"
                 : "failed";
-            if (settlement.Deferred)
+            if (settlement.Uncertain)
+            {
+                payload["note"] = "The batch settled, but its one wake outcome is unconfirmed and was not resent. Read the member threads or use await_events.";
+            }
+            else if (settlement.Deferred)
             {
                 payload["note"] = "The single aggregate wake is queued and will be sent when the owner's terminal is idle.";
             }
@@ -7174,11 +7196,16 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             : nonOwningOverlap ? wakeState ?? (wakeInFlight ? "in_flight" : "unknown")
             : settlement.Delivered ? "delivered"
             : settlement.Deferred ? "queued_for_idle"
+            : settlement.Uncertain ? "ambiguous"
             : batch.WakePolicy == CollabBatchWakePolicy.IdleOnly ? "failed"
             : "skipped";
         if (nonOwningOverlap)
         {
             payload["note"] = BatchSettledWakeNote(wakeState, wakeInFlight);
+        }
+        else if (settlement.Uncertain)
+        {
+            payload["note"] = "The batch settled, but its one wake outcome is unconfirmed and was not resent. Read the member threads or use await_events.";
         }
         else if (settlement.Deferred)
         {
@@ -7260,7 +7287,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         bool SaveFailed,
         string? WakeDeliveryId,
         BatchEvaluation Evaluation,
-        bool WakeAttemptedByThisCall);
+        bool WakeAttemptedByThisCall,
+        bool Uncertain = false);
 
     private sealed record BatchDeliveryResult(bool Delivered, bool Deferred, bool Uncertain = false);
 
@@ -7490,7 +7518,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 // The owner closed after the aggregate reached the bridge. Acceptance is uncertain, so the batch must
                 // keep its one-shot wake as ambiguous instead of rolling back for a duplicate resend.
                 SetBatchWakeState(batch, "ambiguous");
-                return new BatchSettlementResult(true, false, false, false, wakeDeliveryId, evaluation, true);
+                return new BatchSettlementResult(true, false, false, false, wakeDeliveryId, evaluation, true, Uncertain: true);
             }
             if (!delivery.Delivered && !delivery.Deferred
                 && requiredExistingBridge is not null
@@ -7498,7 +7526,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 // The tab closed before the aggregate was accepted. Nothing was delivered, so the batch must stay
                 // eligible for the next registration instead of permanently exhausting its one-shot wake.
-                RollbackBatchTriggerForMissingOwner(batch, previousState);
+                RollbackBatchTriggerForMissingOwner(batch, previousState, ref wakeAttemptInFlight);
                 HandOffRestartRecovery(requiredExistingBridge);
                 return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
             }
@@ -7514,7 +7542,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
-    private void RollbackBatchTriggerForMissingOwner(CollabBatchRecord batch, CollabBatchState previousState)
+    private void RollbackBatchTriggerForMissingOwner(
+        CollabBatchRecord batch,
+        CollabBatchState previousState,
+        ref bool wakeAttemptInFlight)
     {
         lock (_ledger.Gate)
         {
@@ -7524,6 +7555,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             batch.SettledAt = null;
             batch.WakeDeliveryId = null;
             batch.WakeDeliveryState = null;
+            _batchWakeAttemptsInFlight.Remove(batch.BatchId);
+            wakeAttemptInFlight = false;
             _ledger.Touch(batch);
         }
         _ledger.Flush();
@@ -7614,7 +7647,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 m.Tentative,
                 m.Result))],
             note);
-        if (TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
+        if (requiredExistingBridge is null && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
         {
             return new BatchDeliveryResult(false, true);
         }
@@ -7637,7 +7670,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             return new BatchDeliveryResult(false, false, Uncertain: true);
         }
-        if (!delivered && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
+        if (!delivered && requiredExistingBridge is null && TryDeferBatchWake(batch.CallerItemId, wakeDeliveryId, envelope))
         {
             return new BatchDeliveryResult(false, true);
         }
@@ -8281,6 +8314,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     : !string.IsNullOrWhiteSpace(resolvedDeliveryId)
                         && (string.Equals(task.ResultDeliveryId, resolvedDeliveryId, StringComparison.Ordinal)
                             || string.Equals(task.DeliveryId, resolvedDeliveryId, StringComparison.Ordinal));
+            bool CanRestoreInterruptedTask(CollabTaskRecord task) =>
+                durableEventId is not null
+                && !dispatch
+                && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
+                    || status is CollabResults.Agreed or CollabResults.Blocked)
+                && _ledger.WasInterruptedByRestart(task)
+                && MatchesSettledTask(task);
 
             // A retry of a durable report whose message already reached the thread (or aged out of the 40-message
             // persisted tail) must not append or settle again. The aged-out heuristic is only safe for an already
@@ -8293,12 +8333,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 && reservedRound is { } rr
                 && thread.Messages.Count > 0
                 && rr < thread.Messages[0].Round;
-            var replayRestoresInterruptedTask = agedOutOfRetainedTail
-                && durableEventId is not null
-                && !dispatch
-                && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
-                    || status is CollabResults.Agreed or CollabResults.Blocked)
-                && threadTasks.Any(t => _ledger.WasInterruptedByRestart(t) && MatchesSettledTask(t));
+            var replayRestoresInterruptedTask = agedOutOfRetainedTail && threadTasks.Any(CanRestoreInterruptedTask);
             alreadyProjected = projectedMessage is not null || (agedOutOfRetainedTail && !replayRestoresInterruptedTask);
 
             if (fromTurnCompletion && threadTasks.Count > 0 && threadTasks.All(t => t.IsFinished))
@@ -8773,27 +8808,18 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     // A durable replay of a terminal report may complete the task the restart cancelled before that
                     // report's projection was lost. Nothing else may reopen a finished task here.
-                    var restorableInterruptedTaskId = durableEventId is not null
-                        && !string.IsNullOrWhiteSpace(settledTaskId)
-                        && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
-                            || status is CollabResults.Agreed or CollabResults.Blocked)
-                            ? settledTaskId
-                            : null;
                     foreach (var task in _ledger.Tasks.Values)
                     {
                         if (task.ThreadId != threadId || task.TargetItemId != responderItemId) continue;
-                        if (task.IsFinished
-                            && !(string.Equals(task.TaskId, restorableInterruptedTaskId, StringComparison.Ordinal)
-                                && _ledger.WasInterruptedByRestart(task)))
-                        {
-                            continue;
-                        }
+                        var canRestoreInterruptedTask = CanRestoreInterruptedTask(task);
+                        if (task.IsFinished && !canRestoreInterruptedTask) continue;
                         if (!string.IsNullOrWhiteSpace(settledTaskId))
                         {
                             if (!string.Equals(task.TaskId, settledTaskId, StringComparison.Ordinal)) continue;
                         }
-                        else if (string.IsNullOrWhiteSpace(taskOwnerItemId)
-                            || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal))
+                        else if (!canRestoreInterruptedTask
+                            && (string.IsNullOrWhiteSpace(taskOwnerItemId)
+                                || !string.Equals(task.CallerItemId, taskOwnerItemId, StringComparison.Ordinal)))
                         {
                             continue;
                         }
@@ -8945,6 +8971,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
         var batchWakeDelivered = false;
         var batchWakeDeferred = false;
+        var batchWakeUncertain = false;
         var batchWakeFailed = false;
         var batchWakeSkipped = false;
         var batchWakeAlreadyTriggered = false;
@@ -8969,6 +8996,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 ?? await TrySettleBatchAsync(reportBatch, durableEventId, ct).ConfigureAwait(false);
             batchWakeDelivered = settlement.Delivered;
             batchWakeDeferred = settlement.Deferred;
+            batchWakeUncertain = settlement.Triggered && settlement.WakeAttemptedByThisCall && settlement.Uncertain;
             settlementSaveFailed = settlement.SaveFailed;
             batchWakeAlreadyTriggered = settlement.Triggered && !settlement.WakeAttemptedByThisCall;
             batchWakeSkipped = settlement.Triggered
@@ -8978,7 +9006,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 && settlement.WakeAttemptedByThisCall
                 && settlement.WakeDeliveryId is not null
                 && !settlement.Delivered
-                && !settlement.Deferred;
+                && !settlement.Deferred
+                && !settlement.Uncertain;
             persistedDispatchMarker = durableEventId is not null
                 && settlement.WakeAttemptedByThisCall
                 && settlement.WakeDeliveryId is not null;
@@ -9013,6 +9042,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 else if (batchWakeDeferred)
                 {
                     deliveryOutcome = ReplyDeliveryOutcome.QueuedForIdle;
+                }
+                else if (batchWakeUncertain)
+                {
+                    deliveryOutcome = ReplyDeliveryOutcome.Ambiguous;
+                    deliveryError = "batch_settlement_wake_uncertain";
                 }
                 else if (batchWakeFailed)
                 {
@@ -9099,6 +9133,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 ReplyDeliveryOutcome.Delivered or ReplyDeliveryOutcome.DeliveredViaAwait => "delivered",
                 ReplyDeliveryOutcome.Failed => "failed",
+                ReplyDeliveryOutcome.Ambiguous => "ambiguous",
                 ReplyDeliveryOutcome.BatchedPendingSeal or ReplyDeliveryOutcome.QueuedForIdle => "recorded",
                 _ => "skipped",
             };
@@ -9107,11 +9142,16 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 ReplyDeliveryOutcome.Delivered => "delivered",
                 ReplyDeliveryOutcome.DeliveredViaAwait => "delivered_via_await",
                 ReplyDeliveryOutcome.Failed => "failed",
+                ReplyDeliveryOutcome.Ambiguous => "ambiguous",
                 ReplyDeliveryOutcome.BatchedPendingSeal => "batched_pending_seal",
                 ReplyDeliveryOutcome.QueuedForIdle => "queued_for_idle",
                 _ => "skipped",
             };
-            var outcomePersisted = SetDurableEventState(durableEventId, finalState, finalDelivery);
+            var outcomePersisted = SetDurableEventState(
+                durableEventId,
+                finalState,
+                finalDelivery,
+                deliveryError: deliveryOutcome == ReplyDeliveryOutcome.Ambiguous ? deliveryError : null);
             if (!outcomePersisted && persistedDispatchMarker)
             {
                 deliveryOutcome = ReplyDeliveryOutcome.Ambiguous;

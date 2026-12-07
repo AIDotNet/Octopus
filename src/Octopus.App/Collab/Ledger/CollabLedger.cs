@@ -395,7 +395,7 @@ internal sealed class CollabLedger : IDisposable
         {
             return false;
         }
-        if (TryGetStringProperty(payload, "delivery", out var delivery) && delivery == "batched_pending_seal")
+        if (TryGetStringProperty(payload, "delivery", out var delivery) && delivery is "batched_pending_seal" or "queued_for_idle")
         {
             return false;
         }
