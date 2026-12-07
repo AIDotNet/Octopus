@@ -120,7 +120,7 @@ public sealed class ListPeersTool : ICollabTool
         {
             var array = new JsonArray();
             foreach (var bot in bots)
-                array.Add(new JsonObject { ["target"] = $"bot:{bot.Id}", ["name"] = bot.Name });
+                array.Add((JsonNode)new JsonObject { ["target"] = $"bot:{bot.Id}", ["name"] = bot.Name });
             payload["available_bots"] = array;
             payload["bot_hint"] = "Use the exact target from available_bots in delegate_task to open a new chat in that Bot.";
         }

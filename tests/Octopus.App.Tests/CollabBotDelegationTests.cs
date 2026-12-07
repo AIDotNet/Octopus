@@ -34,7 +34,9 @@ public sealed class CollabBotDelegationTests
             using var coordinator = new CollabCoordinator(AppHost.Get<IProjectService>(), catalog, scanner,
                 settings, new CollabMcpServer(), botsFactory: () => bots);
             var bridges = new Dictionary<string, RecordingBridge>();
-            foreach (var bot in new[] { social, manager, worker, other })
+            var socialBridge = new RecordingBridge(source, social.AgentId, home.FullName);
+            coordinator.RegisterGuiSession(socialBridge);
+            foreach (var bot in new[] { manager, worker, other })
                 coordinator.RegisterGuiSession(new RecordingBridge(bot.HomeChatId!, bot.AgentId, home.FullName));
             bots.Changed += (_, e) =>
             {
@@ -87,6 +89,11 @@ public sealed class CollabBotDelegationTests
                 { Status = "agreed", DeliveryId = second["delivery_id"]!.GetValue<string>() }, default);
             Assert.False(IsError(reply), reply.ToJsonString());
             Assert.Contains(bridges[managerSession].Prompts, prompt => prompt.Contains("research result", StringComparison.Ordinal));
+            var final = await coordinator.ReplyThreadAsync(managerSession,
+                new(first["thread_id"]!.GetValue<string>(), "consolidated result")
+                { Status = "agreed", DeliveryId = first["delivery_id"]!.GetValue<string>() }, default);
+            Assert.False(IsError(final), final.ToJsonString());
+            Assert.Contains("consolidated result", Assert.Single(socialBridge.Prompts), StringComparison.Ordinal);
             bots.CloseChat(manager.Id, managerSession);
             Assert.True(IsError(await coordinator.SendMessageAsync(source, new(managerSession, "closed"), default)));
         }
