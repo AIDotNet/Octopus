@@ -1654,6 +1654,7 @@
     <unit id="BotSettingsFileCount"><segment><source>{0} files</source><target state="translated">{0} 个文件</target></segment></unit>
     <unit id="BotSettingsSectionAccess"><segment><source>Access</source><target state="translated">访问权限</target></segment></unit>
     <unit id="BotSettingsWhoCanAsk"><segment><source>Who can ask</source><target state="translated">谁可以提问</target></segment></unit>
+    <unit id="BotSettingsAllowLocalBotDelegation"><segment><source>Allow other local Bots to start task chats</source><target state="translated">允许本机其他 Bot 新建任务会话</target></segment></unit>
     <unit id="BotSettingsWhoOnlyYou"><segment><source>Only you</source><target state="translated">仅你</target></segment></unit>
     <unit id="BotSettingsWhoMembers"><segment><source>Members</source><target state="translated">成员</target></segment></unit>
     <unit id="BotSettingsWhoAnyone"><segment><source>Anyone</source><target state="translated">所有人</target></segment></unit>

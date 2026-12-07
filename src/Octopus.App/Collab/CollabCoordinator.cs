@@ -434,7 +434,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         Func<IWorkspaceCleanupService?>? workspaceCleanupFactory = null,
         ICollabSourceSnapshotService? sourceSnapshots = null,
         Octopus.Agents.Providers.IModelProviderService? modelProviders = null,
-        IGitService? git = null)
+        IGitService? git = null,
+        Func<Octopus.App.Bots.IBotService?>? botsFactory = null)
     {
         _projects = projects;
         // Subscribed before this coordinator's own handler, so that handler already sees the new snapshot.
@@ -459,6 +460,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _sourceSnapshots = sourceSnapshots;
         _modelProviders = modelProviders;
         _git = git;
+        _botsFactory = botsFactory;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
         _ledger = new CollabLedger(store);
@@ -2311,7 +2313,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             return ToolError(permissionError);
         }
 
-        if (_budgetGuard is not null)
+        var isBotTarget = target.StartsWith(BotTargetPrefix, StringComparison.Ordinal);
+        if (!isBotTarget && _budgetGuard is not null)
         {
             var callerProjectPath = _index.FindProjectOf(callerItemId)?.Path;
             var budgetDecision = _budgetGuard.CheckLaunch(ResolveAgentAlias(target) ?? target, callerProjectPath, isBackground: true, consumeOneTimeBypass: false);
@@ -2347,6 +2350,15 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var callerActiveTurn = ReadCallerActiveTurn(callerItemId);
         var callerTerminal = _terminalSessions?.Find(callerItemId);
         var callerTerminalLinkId = callerTerminal?.CurrentLinkId;
+
+        string? delegatedBotId = null;
+        if (isBotTarget)
+        {
+            var prepared = await PrepareBotDelegationAsync(callerItemId, request, ct).ConfigureAwait(false);
+            if (prepared.Error is not null) return ToolError(prepared.Error);
+            target = prepared.SessionId!;
+            delegatedBotId = prepared.BotId;
+        }
 
         // An agent of another computer, in a new branch workspace of the caller's project there (design/27 §7.4).
         if (!string.IsNullOrWhiteSpace(request.Device))
@@ -2470,7 +2482,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 DeliveryId = reusedDeliveryId,
                 AccountId = existingAccount?.Id,
                 Status = CollabTaskStatus.Running,
-                LatestActivity = "Dispatched to existing session",
+                LatestActivity = delegatedBotId is null ? "Dispatched to existing session" : "Dispatched to a new Bot chat",
             };
             lock (_ledger.Gate)
             {
@@ -2571,7 +2583,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 ["session_id"] = existingItem.Id,
                 ["thread_id"] = sent.Thread?.ThreadId ?? threadId,
                 ["delivery_id"] = reusedDeliveryId,
-                ["reused_existing_session"] = true,
+                ["reused_existing_session"] = delegatedBotId is null,
                 ["status"] = currentStatus.ToString().ToLowerInvariant(),
                 // Strict confinement is never substantiated here; this receipt is a best-effort delegation.
                 ["isolation_enforced"] = false,
@@ -2589,6 +2601,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     .Distinct(StringComparer.Ordinal)
                     .Select(g => (JsonNode)JsonValue.Create(g))]);
             }
+            if (delegatedBotId is not null) existingResponse["bot_id"] = delegatedBotId;
             return ToolOk(existingResponse);
         }
 
@@ -10191,6 +10204,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private bool IsPeerVisible(string callerItemId, string targetItemId)
     {
+        if (_botDelegationCallers.TryGetValue(targetItemId, out var ownerId))
+            return string.Equals(ownerId, callerItemId, StringComparison.Ordinal);
         var visibleProjects = ResolveVisibleProjects(callerItemId, "group");
         // One lookup instead of scanning every visible project's items.
         return _index.FindProjectOf(targetItemId) is { } owner
@@ -11629,6 +11644,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             _itemObservers.Clear();
         }
+        _subscribedDelegationBots?.Changed -= OnDelegationBotsChanged;
         _index.Dispose();
         _ledger.SignalWaiters();
         _ledger.Dispose();

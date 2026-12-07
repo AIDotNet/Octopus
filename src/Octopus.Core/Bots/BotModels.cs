@@ -31,6 +31,8 @@ public sealed class BotDefinition
     /// <summary>Starter template id used to seed the bot (e.g. <c>blank</c>, <c>pr</c>, <c>ci</c>, <c>daily</c>).</summary>
     public string? TemplateId { get; set; }
     public bool IsPaused { get; set; }
+    /// <summary>Allows other local Bot chats to start dedicated tasks in this Bot. Off by default.</summary>
+    public bool AllowLocalBotDelegation { get; set; }
     /// <summary>Manual unread marker toggled from the Bot's right-click menu.</summary>
     public bool IsUnread { get; set; }
     /// <summary>Permission policy: <c>same_as_chat</c>, <c>ask</c>, <c>read_only</c>, <c>auto</c>.</summary>

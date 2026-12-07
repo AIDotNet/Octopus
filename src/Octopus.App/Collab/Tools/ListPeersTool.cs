@@ -23,7 +23,7 @@ public sealed class ListPeersTool : ICollabTool
         },
     };
 
-    public Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
+    public async Task<JsonObject> CallAsync(ICollabOperations ops, string callerItemId, CollabToolArgs args, CancellationToken ct)
     {
         var scope = args.Str("scope") ?? "group";
         var peersArr = new JsonArray();
@@ -115,6 +115,15 @@ public sealed class ListPeersTool : ICollabTool
             payload["devices"] = arr;
             payload["device_hint"] = "Pass device=<device_id> and target=<agent_id> to delegate_task to run that computer's agent in a new git worktree of your project there.";
         }
-        return Task.FromResult(CollabToolResult.Ok(payload));
+        var bots = await ops.ListDelegatableBotsAsync(callerItemId, ct).ConfigureAwait(false);
+        if (bots.Count > 0)
+        {
+            var array = new JsonArray();
+            foreach (var bot in bots)
+                array.Add(new JsonObject { ["target"] = $"bot:{bot.Id}", ["name"] = bot.Name });
+            payload["available_bots"] = array;
+            payload["bot_hint"] = "Use the exact target from available_bots in delegate_task to open a new chat in that Bot.";
+        }
+        return CollabToolResult.Ok(payload);
     }
 }

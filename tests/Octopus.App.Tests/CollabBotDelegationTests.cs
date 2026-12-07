@@ -1,0 +1,128 @@
+using Avalonia.Headless.XUnit;
+using Octopus.Agents;
+using Octopus.App.Bots;
+using Octopus.App.Collab;
+using Octopus.App.Common;
+using Octopus.App.Composition;
+using Octopus.App.Services;
+using Octopus.Core.Agents;
+using Octopus.Storage;
+using Xunit;
+
+namespace Octopus.App.Tests;
+
+public sealed class CollabBotDelegationTests
+{
+    [AvaloniaFact]
+    public async Task LocalBotDelegationCreatesSeparateChatsAndContinuesBySession()
+    {
+        var home = Directory.CreateTempSubdirectory("octopus-collab-bot-test-");
+        try
+        {
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var scanner = AppHost.Get<IAgentScanner>();
+            var settings = new InMemorySettingsStore();
+            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+            var bots = new BotService(new InMemoryBotStore(), catalog, scanner, settings, new PathComparer(false),
+                new BotHomeManager(new BotRootOptions(home.FullName)));
+            var social = bots.CreateBot(new NewBotRequest("Social", "codex", "#000000", null, "Social role"));
+            var manager = bots.CreateBot(new NewBotRequest("Manager", "codex", "#000000", null, "Manager role", Model: "manager-model"));
+            var worker = bots.CreateBot(new NewBotRequest("Research", "claude", "#000000", null, "Research role", Model: "research-model"));
+            var other = bots.CreateBot(new NewBotRequest("Unrelated", "codex", "#000000", null, null));
+            var source = social.HomeChatId!;
+            var active = bots.CurrentBot?.Id;
+            using var coordinator = new CollabCoordinator(AppHost.Get<IProjectService>(), catalog, scanner,
+                settings, new CollabMcpServer(), botsFactory: () => bots);
+            var bridges = new Dictionary<string, RecordingBridge>();
+            foreach (var bot in new[] { social, manager, worker, other })
+                coordinator.RegisterGuiSession(new RecordingBridge(bot.HomeChatId!, bot.AgentId, home.FullName));
+            bots.Changed += (_, e) =>
+            {
+                if (e is not { Kind: BotChangeKind.Chats, Chat: not null, Item: not null } || bridges.ContainsKey(e.Chat.Id)) return;
+                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!);
+                bridges.Add(e.Chat.Id, bridge);
+                coordinator.RegisterGuiSession(bridge);
+            };
+
+            Assert.Empty(await coordinator.ListDelegatableBotsAsync(source, default));
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "denied"), default)));
+            bots.UpdateBotSettings(social.Id, b => b.AllowLocalBotDelegation = true);
+            bots.UpdateBotSettings(manager.Id, b => b.AllowLocalBotDelegation = true);
+            bots.UpdateBotSettings(worker.Id, b => b.AllowLocalBotDelegation = true);
+            Assert.Equal(2, (await coordinator.ListDelegatableBotsAsync(source, default)).Count);
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(source,
+                new($"bot:{manager.Id}", "deny override") { Account = "different" }, default)));
+
+            var first = Payload(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "first assignment"), default));
+            var managerSession = first["session_id"]!.GetValue<string>();
+            Assert.Equal(manager.Id, first["bot_id"]!.GetValue<string>());
+            Assert.False(first["reused_existing_session"]!.GetValue<bool>());
+            Assert.NotEqual(manager.HomeChatId, managerSession);
+            Assert.Equal("manager-model", bots.FindItem(managerSession)!.Launch!.Model);
+            Assert.Equal(active, bots.CurrentBot?.Id);
+            Assert.Contains("first assignment", Assert.Single(bridges[managerSession].Prompts));
+
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{social.Id}", "cycle"), default)));
+            var second = Payload(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{worker.Id}", "research task"), default));
+            var workerSession = second["session_id"]!.GetValue<string>();
+            Assert.NotEqual(worker.HomeChatId, workerSession);
+            Assert.Equal("research-model", bots.FindItem(workerSession)!.Launch!.Model);
+            Assert.Contains("research task", Assert.Single(bridges[workerSession].Prompts));
+            bots.UpdateBotSettings(other.Id, b => b.AllowLocalBotDelegation = true);
+            var thirdHop = await coordinator.DelegateTaskAsync(workerSession, new($"bot:{other.Id}", "third hop"), default);
+            Assert.True(IsError(thirdHop));
+            Assert.Contains("depth limit", thirdHop.ToJsonString(), StringComparison.Ordinal);
+
+            Assert.True(IsError(await coordinator.SendMessageAsync(other.HomeChatId!, new(managerSession, "unrelated"), default)));
+            var followup = await coordinator.SendMessageAsync(source, new(managerSession, "amended requirements")
+            {
+                ThreadId = first["thread_id"]!.GetValue<string>(),
+            }, default);
+            Assert.False(IsError(followup), followup.ToJsonString());
+            Assert.Contains("amended requirements", bridges[managerSession].Prompts.Last());
+            Assert.Equal(2, bridges.Count);
+
+            var reply = await coordinator.ReplyThreadAsync(workerSession,
+                new(second["thread_id"]!.GetValue<string>(), "research result")
+                { Status = "agreed", DeliveryId = second["delivery_id"]!.GetValue<string>() }, default);
+            Assert.False(IsError(reply), reply.ToJsonString());
+            Assert.Contains(bridges[managerSession].Prompts, prompt => prompt.Contains("research result", StringComparison.Ordinal));
+            bots.CloseChat(manager.Id, managerSession);
+            Assert.True(IsError(await coordinator.SendMessageAsync(source, new(managerSession, "closed"), default)));
+        }
+        finally
+        {
+            home.Delete(recursive: true);
+        }
+    }
+
+    private static bool IsError(System.Text.Json.Nodes.JsonObject result) =>
+        result["isError"]?.GetValue<bool>() == true;
+
+    private static System.Text.Json.Nodes.JsonObject Payload(System.Text.Json.Nodes.JsonObject result)
+    {
+        Assert.False(IsError(result), result.ToJsonString());
+        return System.Text.Json.Nodes.JsonNode.Parse(result["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
+    }
+
+    private sealed class RecordingBridge(string itemId, string agentId, string cwd) : ICollabSessionBridge
+    {
+        public string ItemId => itemId;
+        public string AgentId => agentId;
+        public string DisplayTitle => agentId;
+        public string WorkingDirectory => cwd;
+        public bool IsBusy => false;
+        public bool IsConnected => true;
+        public string? CurrentStatusDetail => null;
+        public List<string> Prompts { get; } = [];
+        public Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
+        {
+            Prompts.Add(request.PromptText);
+            return Task.FromResult(true);
+        }
+        public Task<bool> DeliverCollabPromptAsync(string text, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
+            => DeliverCollabPromptAsync(new CollabDeliveryRequest(text, threadId, taskId), cancellationToken);
+        public int CancelQueuedCollabPrompts(string? threadId = null, string? taskId = null) => 0;
+        public string ReadRecentSummary(int maxTurns = 5) => "";
+    }
+}

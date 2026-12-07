@@ -834,6 +834,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial string SkillsCountSummary { get; private set; } = "";
     [ObservableProperty] public partial bool NotifyNeedsPermission { get; set; } = true;
     [ObservableProperty] public partial bool NotifyTaskCompleted { get; set; } = true;
+    [ObservableProperty] public partial bool AllowLocalBotDelegation { get; set; }
     [ObservableProperty] public partial bool NotifyUnableToComplete { get; set; } = true;
     [ObservableProperty] public partial string SoulSummary { get; private set; } = "";
     [ObservableProperty] public partial bool HasSoul { get; private set; }
@@ -973,6 +974,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         if (_hydrating || CurrentBot is not { } bot) return;
         UpdateSettings(bot, b => b.NotifyNeedsPermission = value);
+    }
+
+    partial void OnAllowLocalBotDelegationChanged(bool value)
+    {
+        if (_hydrating || !IsLocal || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.AllowLocalBotDelegation = value);
     }
 
     partial void OnNotifyTaskCompletedChanged(bool value)
@@ -1315,6 +1322,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             StaleAfterDaysKey = (bot.StaleAfterDays is 3 or 5 or 7 or 14 ? bot.StaleAfterDays : 5).ToString();
             NotifyNeedsPermission = bot.NotifyNeedsPermission;
             NotifyTaskCompleted = bot.NotifyTaskCompleted;
+            AllowLocalBotDelegation = bot.AllowLocalBotDelegation;
             NotifyUnableToComplete = bot.NotifyUnableToComplete;
 
             HomeEmptyItemsDescription = AppLangResources.Format(AppLangResourceKind.BotHomeEmptyItemsDescription, bot.Name);

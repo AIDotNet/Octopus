@@ -34,6 +34,8 @@ public interface ICollabOperations
     IReadOnlyList<CollabRemoteProjectInfo> ListRemoteProjects();
     /// <summary>Paired computers whose agents may be delegated to (their switch is on); empty when none.</summary>
     IReadOnlyList<CollabDeviceInfo> ListDevices() => [];
+    Task<IReadOnlyList<(string Id, string Name)>> ListDelegatableBotsAsync(string callerItemId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<(string Id, string Name)>>([]);
     CollabIsolationMode DefaultIsolation { get; }
 
     Task<JsonObject> ReadSessionAsync(string callerItemId, string targetSessionId, int maxTurns, CancellationToken ct);
