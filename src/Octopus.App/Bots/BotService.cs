@@ -163,6 +163,20 @@ public sealed class BotService : IBotService
         if (request.HostDeviceKey?.StartsWith("ssh:", StringComparison.Ordinal) == true)
             throw new InvalidOperationException("通过 Octopus 连接该主机后才能在其上创建 Bot。");
         EnsureLoaded();
+        var hostDeviceKey = string.IsNullOrWhiteSpace(request.HostDeviceKey) ? "local" : request.HostDeviceKey.Trim();
+        if (string.Equals(request.TemplateId, "octopus-default", StringComparison.OrdinalIgnoreCase))
+        {
+            var existingDefault = _store.Current.Bots.FirstOrDefault(b =>
+                string.Equals(b.HostDeviceKey, hostDeviceKey, StringComparison.OrdinalIgnoreCase)
+                && (string.Equals(b.TemplateId, "octopus-default", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(b.Slug, "octopus", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(b.Name, "Octopus", StringComparison.OrdinalIgnoreCase)));
+            if (existingDefault is not null)
+            {
+                EnsureBackingProject(existingDefault);
+                return existingDefault;
+            }
+        }
         var name = string.IsNullOrWhiteSpace(request.Name)
             ? AppLangResources.Get(AppLangResourceKind.BotDefaultName)
             : request.Name.Trim();
@@ -180,7 +194,7 @@ public sealed class BotService : IBotService
             Title = "Home Chat",
             AgentId = agentId,
             Subtitle = AppLangResources.Format(AppLangResourceKind.BotHomeChatSubtitle, name),
-            Surface = ResolveSurface(agentId),
+            Surface = ResolveRequestedSurface(request.Surface, agentId),
             Status = BotChatStatus.Idle,
             IsOpen = true,
             CreatedAt = now,
@@ -2188,6 +2202,15 @@ public sealed class BotService : IBotService
             .Select(i => i.AgentId)
             .FirstOrDefault(id => _catalog.Find(id) is not null);
         return installed ?? _catalog.Definitions.FirstOrDefault()?.Id ?? "claude";
+    }
+
+    private AgentSurface ResolveRequestedSurface(string? requestedSurface, string agentId)
+    {
+        if (string.Equals(requestedSurface?.Trim(), "gui", StringComparison.OrdinalIgnoreCase))
+            return AgentSurface.Gui;
+        if (string.Equals(requestedSurface?.Trim(), "terminal", StringComparison.OrdinalIgnoreCase))
+            return AgentSurface.Terminal;
+        return ResolveSurface(agentId);
     }
 
     private AgentSurface ResolveSurface(string agentId)

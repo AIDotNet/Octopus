@@ -66,6 +66,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         public int Loading;
         public int ReloadPending;
         public RemoteHostClient? PendingReloadClient;
+        public Task<bool>? InFlightBotsLoad;
     }
 
     public RemoteWorkspace(
@@ -250,6 +251,22 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             }
             else
             {
+                // Speculatively pre-dial the most recently used Cloud host (PairedVia.Account) in parallel with
+                // ListDevices + ListMachines so WebSocket/QUIC handshake + progressive ListBots overlap HTTPS discovery.
+                lock (_refreshAccessGate)
+                {
+                    if (CanApplyRefresh(accessVersion))
+                    {
+                        var recentCloudPeer = _connections.Hosts.Peers
+                            .Where(static p => string.Equals(p.Via, PairedVia.Account, StringComparison.Ordinal))
+                            .OrderByDescending(static p => p.LastSeenAt ?? p.PairedAt)
+                            .FirstOrDefault();
+                        if (recentCloudPeer is not null && _connections.ClientOf(recentCloudPeer.Id) is null)
+                        {
+                            _ = ConnectQuietlyAsync(recentCloudPeer.Id);
+                        }
+                    }
+                }
                 try
                 {
                     var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
@@ -288,6 +305,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 _cloudEnabled = cloudResult.Enabled;
                 _cloudMachine = cloudMachine;
+                if (cloudResult.DefaultBot is { } serverDefaultBot)
+                {
+                    _defaultBotConfig = serverDefaultBot;
+                }
             }
             else if (devices is not null && devices.Count == 0 && _session.Account is null)
             {
@@ -1268,21 +1289,26 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         // Only the latest reading is shown: an older one that arrives late is dropped.
         var load = Interlocked.Increment(ref state.Loads);
+        using var limit = new CancellationTokenSource(CallTimeout);
+        var ct = limit.Token;
+        // Agents, projects (+ Desktop groups), bots, and (when supported) bot groups are independent; fetch in parallel.
+        var agentsTask = client.ListAgentsAsync(ct);
+        var projectListTask = client.ListProjectsWithGroupsAsync(ct);
+        var botsTask = client.SupportsBots ? client.ListBotsAsync(ct) : Task.FromResult<IReadOnlyList<BotMessage>>([]);
+        var botGroupsTask = client.SupportsBotGroups ? client.ListBotGroupsAsync(ct) : Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([]);
+
+        // Apply Bots progressively the instant ListBotsAsync completes (without waiting on Projects + N * ListItemsAsync),
+        // and expose the in-flight task so BotHomeViewModel.RefreshBotsAsync joins it instead of issuing a duplicate RPC.
+        var botsApplyTask = ApplyBotsEarlyAsync(hostId, state, load, botsTask);
+        Volatile.Write(ref state.InFlightBotsLoad, botsApplyTask);
+
         try
         {
-            using var limit = new CancellationTokenSource(CallTimeout);
-            var ct = limit.Token;
-            // Agents, projects (+ Desktop groups), bots, and (when supported) bot groups are independent; fetch in parallel.
-            var agentsTask = client.ListAgentsAsync(ct);
-            var projectListTask = client.ListProjectsWithGroupsAsync(ct);
-            var botsTask = client.SupportsBots ? client.ListBotsAsync(ct) : Task.FromResult<IReadOnlyList<BotMessage>>([]);
-            var botGroupsTask = client.SupportsBotGroups ? client.ListBotGroupsAsync(ct) : Task.FromResult<IReadOnlyList<BotGroupMessageDto>>([]);
-            await Task.WhenAll(agentsTask, projectListTask, botsTask, botGroupsTask).ConfigureAwait(false);
+            await Task.WhenAll(agentsTask, projectListTask, botsApplyTask, botGroupsTask).ConfigureAwait(false);
             var agents = await agentsTask.ConfigureAwait(false);
             var projectList = await projectListTask.ConfigureAwait(false);
             if (projectList.Projects is not { } projects) return;
             var projectGroups = projectList.Groups ?? [];
-            var bots = await botsTask.ConfigureAwait(false);
             var botGroups = await botGroupsTask.ConfigureAwait(false);
             var itemPairs = await Task.WhenAll(projects.Select(async project =>
                 (project.Id, Items: await client.ListItemsAsync(project.Id, ct).ConfigureAwait(false)))).ConfigureAwait(false);
@@ -1293,12 +1319,33 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 ApplyAgents(state, agents);
                 ApplyProjectGroups(state.Host, projectGroups);
                 Apply(state, client, projects, items);
-                ApplyBots(state.Host, bots);
                 ApplyBotGroups(state.Host, botGroups);
             });
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
+        }
+        finally
+        {
+            _ = Interlocked.CompareExchange(ref state.InFlightBotsLoad, null, botsApplyTask);
+        }
+    }
+
+    private async Task<bool> ApplyBotsEarlyAsync(string hostId, HostState state, int load, Task<IReadOnlyList<BotMessage>> botsTask)
+    {
+        try
+        {
+            var bots = await botsTask.ConfigureAwait(false);
+            await UiAsync(() =>
+            {
+                if (load != Volatile.Read(ref state.Loads) || _states.GetValueOrDefault(hostId) != state) return;
+                ApplyBots(state.Host, bots);
+            }).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
         }
     }
 

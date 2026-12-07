@@ -27,6 +27,9 @@ public static class MentionEditing
     public static readonly AttachedProperty<IReadOnlyList<MentionToken>?> TokensProperty =
         AvaloniaProperty.RegisterAttached<TextBox, IReadOnlyList<MentionToken>?>("Tokens", typeof(MentionEditing));
 
+    public static readonly AttachedProperty<IReadOnlyList<MentionSpan>?> DraftSpansProperty =
+        AvaloniaProperty.RegisterAttached<TextBox, IReadOnlyList<MentionSpan>?>("DraftSpans", typeof(MentionEditing));
+
     /// <summary>Fill of the pill drawn behind each token.</summary>
     public static readonly AttachedProperty<IBrush?> HighlightBrushProperty =
         AvaloniaProperty.RegisterAttached<TextBox, IBrush?>("HighlightBrush", typeof(MentionEditing),
@@ -37,7 +40,8 @@ public static class MentionEditing
 
     static MentionEditing()
     {
-        TokensProperty.Changed.AddClassHandler<TextBox>(static (box, _) => EnsureState(box).OnTokensChanged());
+        TokensProperty.Changed.AddClassHandler<TextBox>(static (box, _) => EnsureState(box).OnMentionsChanged());
+        DraftSpansProperty.Changed.AddClassHandler<TextBox>(static (box, _) => EnsureState(box).OnMentionsChanged());
         HighlightBrushProperty.Changed.AddClassHandler<TextBox>(static (box, e) =>
         {
             if (box.GetValue(StateProperty) is { } state) state.SetBrush(e.NewValue as IBrush);
@@ -47,6 +51,10 @@ public static class MentionEditing
     public static IReadOnlyList<MentionToken>? GetTokens(TextBox box) => box.GetValue(TokensProperty);
 
     public static void SetTokens(TextBox box, IReadOnlyList<MentionToken>? value) => box.SetValue(TokensProperty, value);
+
+    public static IReadOnlyList<MentionSpan>? GetDraftSpans(TextBox box) => box.GetValue(DraftSpansProperty);
+
+    public static void SetDraftSpans(TextBox box, IReadOnlyList<MentionSpan>? value) => box.SetValue(DraftSpansProperty, value);
 
     public static IBrush? GetHighlightBrush(TextBox box) => box.GetValue(HighlightBrushProperty);
 
@@ -88,9 +96,16 @@ public static class MentionEditing
 
         private IReadOnlyList<MentionToken> Tokens => _box.GetValue(TokensProperty) ?? [];
 
-        public void OnTokensChanged()
+        public void OnMentionsChanged()
         {
-            Spans = MentionText.Scan(_box.Text, Tokens);
+            // The binding can publish the new draft before this control receives its text change.
+            // Preserve the old spans until the edit has been checked against them.
+            if (_text == (_box.Text ?? "")) UpdateSpans();
+        }
+
+        private void UpdateSpans()
+        {
+            Spans = _box.GetValue(DraftSpansProperty) ?? MentionText.Scan(_text, Tokens);
             _layer.Update(Spans);
         }
 
@@ -156,8 +171,7 @@ public static class MentionEditing
             var oldText = _text;
             var oldSpans = Spans;
             _text = text;
-            Spans = MentionText.Scan(text, Tokens);
-            _layer.Update(Spans);
+            UpdateSpans();
 
             if (IsComposing || _repairPending) return;
             if (MentionText.RepairEdit(oldText, oldSpans, text) is not { } repair) return;

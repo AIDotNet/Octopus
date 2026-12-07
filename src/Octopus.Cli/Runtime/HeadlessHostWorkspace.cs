@@ -19,6 +19,8 @@ namespace Octopus.Cli.Runtime;
 /// </summary>
 internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
 {
+    private const long MaxUploadBytes = 20 * 1024 * 1024;
+
     private readonly IProjectStore _projectsStore;
     private readonly ISettingsStore _settings;
     private readonly IAgentCatalog _catalog;
@@ -28,9 +30,12 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     private readonly ITerminalConnectionFactory _terminalFactory;
     private readonly IFileTreeService _files;
     private readonly IGitService _git;
+    private readonly HeadlessAcpManager _conversations;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
     private readonly ConcurrentDictionary<string, FileStream> _uploads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SessionUpload> _sessionUploads = new(StringComparer.Ordinal);
+    private readonly string _uploadRoot = Path.Combine(Path.GetTempPath(), "octopus-cli-uploads", Guid.NewGuid().ToString("N")[..8]);
     private List<Project> _projects = [];
     private AgentScanResult _scannedAgents = new();
 
@@ -43,7 +48,8 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ITerminalLaunchPlanner planner,
         ITerminalConnectionFactory terminalFactory,
         IFileTreeService files,
-        IGitService git)
+        IGitService git,
+        HeadlessAcpManager conversations)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -54,10 +60,13 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         _terminalFactory = terminalFactory;
         _files = files;
         _git = git;
+        _conversations = conversations;
+        _conversations.ActivityChanged += OnConversationActivityChanged;
+        _conversations.TitleChanged += OnConversationTitleChanged;
     }
 
-    public int SessionCount => _sessions.Count;
-    public int ActiveSessionCount => _sessions.ActiveCount;
+    public int SessionCount => _sessions.Count + _conversations.Count;
+    public int ActiveSessionCount => _sessions.ActiveCount + _conversations.ActiveCount;
 
     public HostInfoMessage Info => new()
     {
@@ -162,28 +171,50 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
 
     public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
     {
+        var isAgent = string.Equals(request.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(request.AgentId);
+
+        if (isAgent
+            && _catalog.Find(request.AgentId!) is { } requestedAgent
+            && !_scannedAgents.Installations.Any(i => string.Equals(i.AgentId, requestedAgent.Id, StringComparison.OrdinalIgnoreCase)))
+        {
+            try { _scannedAgents = await _scanner.ScanAsync().ConfigureAwait(false); }
+            catch { }
+        }
+
         ProjectItem item;
         lock (_projectsGate)
         {
             var project = _projects.FirstOrDefault(p => p.Id == request.ProjectId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
 
-            var isAgent = string.Equals(request.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(request.AgentId);
-
             if (isAgent)
             {
                 var agent = _catalog.Find(request.AgentId!);
+                AgentSurface? requestedSurface = request.Surface switch
+                {
+                    ItemSurfaces.Gui when agent is { SupportsAcp: true } => AgentSurface.Gui,
+                    ItemSurfaces.Gui => throw new RemoteException(
+                        RemoteMethods.NotAllowed,
+                        $"The agent '{agent?.Name ?? request.AgentId}' does not support GUI conversations."),
+                    ItemSurfaces.Terminal => AgentSurface.Terminal,
+                    _ => null,
+                };
+
                 item = new ProjectItem
                 {
                     Id = Guid.NewGuid().ToString("N")[..12],
                     Kind = ProjectItemKind.Agent,
                     Title = string.IsNullOrWhiteSpace(request.Title) ? (agent?.Name ?? request.AgentId!) : request.Title.Trim(),
                     AgentId = request.AgentId,
+                    Surface = requestedSurface,
                     Launch = new AgentLaunchOptions
                     {
                         Model = request.Model,
                         Effort = request.Effort,
+                        Permission = request.Permission,
+                        Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
+                        Surface = requestedSurface,
                     },
                 };
             }
@@ -228,6 +259,8 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         }
 
         await _sessions.CloseAsync(itemId).ConfigureAwait(false);
+        await _conversations.CloseAsync(itemId).ConfigureAwait(false);
+        CleanupItemUploads(itemId);
         await SaveProjectsAsync().ConfigureAwait(false);
         Changed?.Invoke();
     }
@@ -257,7 +290,8 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             AgentCatalogChanged?.Invoke();
         }
 
-        var defaultAgentId = _settings.Current.Agents.DefaultAgentId;
+        var agents = _settings.Current.Agents;
+        var defaultAgentId = agents.DefaultAgentId;
         var result = new List<AgentMessage>();
         foreach (var scan in _scannedAgents.Installations)
         {
@@ -266,13 +300,28 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             {
                 continue;
             }
+            var profile = agents.ProfileOf(def.Id);
+            if (!profile.Enabled)
+            {
+                continue;
+            }
+            var capabilities = def.Capabilities;
+            var models = capabilities.Model?.Options ?? [];
             result.Add(new AgentMessage
             {
                 Id = def.Id,
                 Name = def.Name,
+                Models = [.. models.Select(static option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                DefaultModel = profile.Model,
+                AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
+                EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
+                Efforts = [.. (capabilities.Effort?.Options ?? []).Select(static option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
+                TakesPrompt = capabilities.Prompt is not null,
                 IsDefault = string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
-                SupportsAcp = false,
-                DefaultSurface = ItemSurfaces.Terminal,
+                SupportsAcp = def.SupportsAcp,
+                DefaultSurface = def.SupportsAcp && AgentSurfaceResolver.Resolve(def, agents) == AgentSurface.Gui
+                    ? ItemSurfaces.Gui
+                    : ItemSurfaces.Terminal,
             });
         }
 
@@ -296,6 +345,10 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         lock (_projectsGate)
         {
             (project, item) = FindItemLocked(itemId);
+            if (IsGui(item))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "This item is a GUI conversation.");
+            }
         }
 
         var session = _sessions.GetOrCreate(
@@ -538,14 +591,134 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote git RPC is not yet enabled on CLI daemon.");
     }
 
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+    {
+        var conversation = GetOrCreateConversation(itemId);
+        return Task.FromResult(conversation.Attach(updated));
+    }
+
+    public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request)
+    {
+        var conversation = GetOrCreateConversation(request.ItemId);
+        return Task.FromResult(conversation.ReadHistory(request));
+    }
+
+    public Task PromptAsync(AcpPromptMessage prompt) => PromptAsync(prompt, sender: null);
+
+    public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
+    {
+        _ = sender;
+        var conversation = GetOrCreateConversation(prompt.ItemId);
+        return conversation.EnqueuePromptAsync(prompt);
+    }
+
+    public Task CancelTurnAsync(string itemId) =>
+        _conversations.Find(itemId)?.CancelTurnAsync() ?? Task.CompletedTask;
+
+    public Task CancelTurnAsync(AcpCancelMessage request) => CancelTurnAsync(request.ItemId);
+
+    public Task RespondAsync(AcpRespondMessage answer)
+    {
+        var conversation = GetOrCreateConversation(answer.ItemId);
+        return conversation.RespondAsync(answer);
+    }
+
+    public Task SetConversationOptionAsync(AcpSetOptionMessage option)
+    {
+        var conversation = GetOrCreateConversation(option.ItemId);
+        return conversation.SetOptionAsync(option);
+    }
+
+    public Task ManageQueueAsync(AcpQueueActionMessage action)
+    {
+        var conversation = GetOrCreateConversation(action.ItemId);
+        return conversation.ManageQueueAsync(action);
+    }
+
+    public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() =>
+        Task.FromResult(_conversations.ListPendingApprovals());
+
+    public async Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last)
+    {
+        lock (_projectsGate)
+        {
+            _ = FindItemLocked(itemId);
+        }
+
+        if (string.IsNullOrWhiteSpace(upload))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "Upload id is required.");
+        }
+
+        var safeName = SanitizeUploadFileName(name);
+        var key = $"{itemId}:{upload}";
+        var state = _sessionUploads.GetOrAdd(key, _ =>
+        {
+            var safeUpload = new string(upload.Where(static c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(32).ToArray());
+            if (string.IsNullOrEmpty(safeUpload)) safeUpload = Guid.NewGuid().ToString("N")[..8];
+            var uploadDir = Path.Combine(_uploadRoot, itemId, safeUpload);
+            Directory.CreateDirectory(uploadDir);
+            var path = Path.Combine(uploadDir, safeName);
+            return new SessionUpload(path, new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None));
+        });
+
+        try
+        {
+            if (state.WrittenBytes + data.Length > MaxUploadBytes)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "Uploaded file exceeds 20 MiB limit.");
+            }
+            if (data.Length > 0)
+            {
+                await state.Stream.WriteAsync(data).ConfigureAwait(false);
+                state.WrittenBytes += data.Length;
+            }
+        }
+        catch
+        {
+            if (_sessionUploads.TryRemove(key, out var failed))
+            {
+                try { await failed.Stream.DisposeAsync().ConfigureAwait(false); } catch { }
+                try { if (File.Exists(failed.Path)) File.Delete(failed.Path); } catch { }
+            }
+            throw;
+        }
+
+        if (!last)
+        {
+            return null;
+        }
+
+        if (_sessionUploads.TryRemove(key, out var completed))
+        {
+            await completed.Stream.FlushAsync().ConfigureAwait(false);
+            await completed.Stream.DisposeAsync().ConfigureAwait(false);
+            return completed.Path;
+        }
+
+        return state.Path;
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _conversations.ActivityChanged -= OnConversationActivityChanged;
+        _conversations.TitleChanged -= OnConversationTitleChanged;
+
         foreach (var (_, stream) in _uploads)
         {
             try { await stream.DisposeAsync().ConfigureAwait(false); } catch { }
         }
         _uploads.Clear();
+
+        foreach (var (_, upload) in _sessionUploads)
+        {
+            try { await upload.Stream.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        _sessionUploads.Clear();
+
+        await _conversations.DisposeAsync().ConfigureAwait(false);
         await _sessions.DisposeAsync().ConfigureAwait(false);
+        try { if (Directory.Exists(_uploadRoot)) Directory.Delete(_uploadRoot, recursive: true); } catch { }
     }
 
     private LaunchSpec PlanItemLaunch(Project project, ProjectItem item)
@@ -634,17 +807,135 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         Path = project.Path,
     };
 
-    private ItemMessage ToItemMessage(ProjectItem item) => new()
+    private ItemMessage ToItemMessage(ProjectItem item)
     {
-        Id = item.Id,
-        Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
-        Title = item.Title,
-        AgentId = item.AgentId,
-        Model = item.Launch?.Model,
-        Effort = item.Launch?.Effort,
-        IsRunning = _sessions.Find(item.Id)?.IsRunning == true,
-        Activity = _sessions.Find(item.Id)?.IsRunning == true ? ItemActivities.Working : ItemActivities.Idle,
-    };
+        var isGui = IsGui(item);
+        bool isRunning;
+        string activity;
+        if (isGui)
+        {
+            var conv = _conversations.Find(item.Id);
+            isRunning = conv?.IsRunning == true;
+            activity = conv?.Activity ?? ItemActivities.Idle;
+        }
+        else
+        {
+            isRunning = _sessions.Find(item.Id)?.IsRunning == true;
+            activity = isRunning ? ItemActivities.Working : ItemActivities.Idle;
+        }
+
+        return new ItemMessage
+        {
+            Id = item.Id,
+            Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
+            Title = item.Title,
+            AgentId = item.AgentId,
+            Model = item.Launch?.Model,
+            Effort = item.Launch?.Effort,
+            Surface = isGui ? ItemSurfaces.Gui : ItemSurfaces.Terminal,
+            IsRunning = isRunning,
+            Activity = activity,
+        };
+    }
+
+    private HeadlessAcpConversation GetOrCreateConversation(string itemId)
+    {
+        Project project;
+        ProjectItem item;
+        lock (_projectsGate)
+        {
+            (project, item) = FindItemLocked(itemId);
+            if (!IsGui(item))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "This item is not a GUI conversation.");
+            }
+        }
+
+        var installation = _scannedAgents.Installations.FirstOrDefault(i =>
+            string.Equals(i.AgentId, item.AgentId, StringComparison.OrdinalIgnoreCase));
+        var itemUploadDir = Path.Combine(_uploadRoot, item.Id);
+        return _conversations.GetOrCreate(
+            project,
+            item,
+            installation,
+            path => IsUnderDirectory(path, project.Path) || IsUnderDirectory(path, itemUploadDir));
+    }
+
+    private void OnConversationActivityChanged(string itemId)
+    {
+        ItemMessage? message = null;
+        lock (_projectsGate)
+        {
+            foreach (var project in _projects)
+            {
+                var item = project.Items.FirstOrDefault(i => i.Id == itemId);
+                if (item is not null)
+                {
+                    message = ToItemMessage(item);
+                    break;
+                }
+            }
+        }
+        if (message is not null)
+        {
+            ItemChanged?.Invoke(message);
+        }
+    }
+
+    private void OnConversationTitleChanged(string itemId, string title)
+    {
+        ItemMessage? message = null;
+        lock (_projectsGate)
+        {
+            foreach (var project in _projects)
+            {
+                var item = project.Items.FirstOrDefault(i => i.Id == itemId);
+                if (item is not null)
+                {
+                    item.Title = title;
+                    message = ToItemMessage(item);
+                    break;
+                }
+            }
+        }
+        if (message is not null)
+        {
+            ItemChanged?.Invoke(message);
+            _ = SaveProjectsAsync();
+        }
+    }
+
+    private void CleanupItemUploads(string itemId)
+    {
+        var prefix = itemId + ":";
+        foreach (var key in _sessionUploads.Keys)
+        {
+            if (key.StartsWith(prefix, StringComparison.Ordinal) && _sessionUploads.TryRemove(key, out var pending))
+            {
+                try { pending.Stream.Dispose(); } catch { }
+            }
+        }
+        var itemDir = Path.Combine(_uploadRoot, itemId);
+        try { if (Directory.Exists(itemDir)) Directory.Delete(itemDir, recursive: true); } catch { }
+    }
+
+    private static bool IsGui(ProjectItem item) =>
+        item.Kind == ProjectItemKind.Agent && item.Surface == AgentSurface.Gui;
+
+    private static string SanitizeUploadFileName(string? name)
+    {
+        var fileName = Path.GetFileName((name ?? "").Trim());
+        if (string.IsNullOrWhiteSpace(fileName)) return "attachment";
+        var cleaned = new string(fileName.Select(static c => Path.GetInvalidFileNameChars().Contains(c) || c is '/' or '\\' ? '_' : c).ToArray());
+        return string.IsNullOrWhiteSpace(cleaned) ? "attachment" : cleaned;
+    }
+
+    private sealed class SessionUpload(string path, FileStream stream)
+    {
+        public string Path { get; } = path;
+        public FileStream Stream { get; } = stream;
+        public long WrittenBytes { get; set; }
+    }
 
     private string ResolveDeviceName() =>
         string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName)

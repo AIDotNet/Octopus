@@ -26,7 +26,7 @@ internal sealed class Computer : IAsyncDisposable
     public RelayHostLink? Link { get; }
 
     private Computer(DeviceIdentity identity, string name, FakeRelay? relay = null, RelayTokens? tokens = null,
-        bool advertiseWorkspaces = true, bool advertiseFiles = true, bool advertiseGit = true, bool advertiseAcpGui = true)
+        bool advertiseWorkspaces = true, bool advertiseFiles = true, bool advertiseGit = true, bool advertiseAcpGui = true, bool advertiseAcpMentions = false)
     {
         Identity = identity;
         List<string> capabilities = advertiseWorkspaces
@@ -35,6 +35,7 @@ internal sealed class Computer : IAsyncDisposable
         if (advertiseFiles) capabilities.Add(RemoteMethods.CapabilityFiles);
         if (advertiseGit) capabilities.Add(RemoteMethods.CapabilityGit);
         if (advertiseAcpGui) capabilities.Add(RemoteMethods.CapabilityAcpGui);
+        if (advertiseAcpMentions) capabilities.Add(RemoteMethods.CapabilityAcpMentions);
         capabilities.Add(RemoteMethods.CapabilityProjectIcons);
         capabilities.Add(RemoteMethods.CapabilityProjectGroups);
         capabilities.Add(RemoteMethods.CapabilityAcpInbox);
@@ -69,14 +70,14 @@ internal sealed class Computer : IAsyncDisposable
 
     /// <summary>A computer of an account, reached through the relay.</summary>
     public static async Task<Computer> StartAsync(FakeRelay relay, string name = "Studio", string account = "ada",
-        bool advertiseWorkspaces = true, bool advertiseFiles = true, bool advertiseGit = true, bool advertiseAcpGui = true)
+        bool advertiseWorkspaces = true, bool advertiseFiles = true, bool advertiseGit = true, bool advertiseAcpGui = true, bool advertiseAcpMentions = false)
     {
         var identity = DeviceIdentity.Create();
         var url = new Uri(relay.Url);
         var login = await RelayAccountClient.StartLoginAsync(url, identity, name);
         Assert.True(relay.Approve(login.UserCode, account));
         var (_, tokens) = await RelayAccountClient.PollLoginAsync(url, login, identity);
-        var computer = new Computer(identity, name, relay, tokens!, advertiseWorkspaces, advertiseFiles, advertiseGit, advertiseAcpGui);
+        var computer = new Computer(identity, name, relay, tokens!, advertiseWorkspaces, advertiseFiles, advertiseGit, advertiseAcpGui, advertiseAcpMentions);
         Assert.True(Phone.Until(() => computer.Link!.State == RelayLinkState.Online), "the computer registers at the relay: " + computer.Link!.Error);
         return computer;
     }
@@ -101,13 +102,13 @@ internal sealed class Computer : IAsyncDisposable
 internal sealed class RealPhone : IDisposable
 {
     /// <param name="relay">The official service of this phone's build; null for a build that has none.</param>
-    public RealPhone(FakeRelay? relay, string? folder = null)
+    public RealPhone(FakeRelay? relay, string? folder = null, bool useBotHomeRoot = false)
     {
         Folder = folder ?? Directory.CreateTempSubdirectory("octopus-phone-").FullName;
         Remote = new MobileRemote(new FileMobileStore(Folder), "Ada 的 iPhone", relay?.Url ?? "");
         Remote.Session.PollInterval = TimeSpan.FromMilliseconds(30);
         Remote.Load();
-        Shell = new MobileShell(Remote.Workspace, Remote.Account, uri => Opened = uri);
+        Shell = new MobileShell(Remote.Workspace, Remote.Account, uri => Opened = uri, useBotHomeRoot: useBotHomeRoot);
         Window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = Shell };
         Window.Show();
         Phone.Pump();

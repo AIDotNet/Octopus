@@ -10,6 +10,8 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="Octopus.Mobile.Tests" />
+        <!-- Bound Lucide icons used dynamically in Bot Workspace templates & Space/System Files views. -->
+        <LucideIcon Include="Sparkles;Code;Clock;FileText;Brain;CircleDot;Folder;AudioLines;Image;Film" />
     </ItemGroup>
 
     <ItemGroup>
@@ -24,10 +26,23 @@
         <Compile Include="../Octopus.App/Common/ModelIcons.cs" Link="Common/ModelIcons.cs" />
         <Compile Include="../Octopus.App/Common/ModelIconStore.cs" Link="Common/ModelIconStore.cs" />
         <Compile Include="../Octopus.App/Common/ModelIconView.cs" Link="Common/ModelIconView.cs" />
+        <!-- Built-in Bot connector product logos shared with desktop so connector rows & catalog match desktop. -->
+        <AvaloniaResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json" Link="Assets/ConnectorIcons/connector-icons.json" />
+        <Compile Include="../Octopus.App/Common/ConnectorIconStore.cs" Link="Common/ConnectorIconStore.cs" />
+        <Compile Include="../Octopus.App/Common/ConnectorIconView.cs" Link="Common/ConnectorIconView.cs" />
+        <!-- Built-in AI agent/CLI brand logos shared with desktop so Claude/Codex/Antigravity/etc. show real logos. -->
+        <AvaloniaResource Include="../Octopus.App/Assets/AgentLogos/*.json" Link="Assets/AgentLogos/%(Filename)%(Extension)" />
+        <Compile Include="../Octopus.App/Common/AgentLogo.cs" Link="Common/AgentLogo.cs" />
+        <Compile Include="../Octopus.App/Common/AgentLogoShape.cs" Link="Common/AgentLogoShape.cs" />
+        <Compile Include="../Octopus.App/Common/AgentLogoStore.cs" Link="Common/AgentLogoStore.cs" />
+        <Compile Include="../Octopus.App/Common/AgentIcon.cs" Link="Common/AgentIcon.cs" />
         <!-- Shared clipped spring-animated 3-line work ticker so desktop and mobile motion stay identical. -->
         <Compile Include="../Octopus.App/AgentGui/WorkTickerViewport.cs" Link="Conversations/WorkTickerViewport.cs" />
+        <!-- Shared stepped pill effort slider (with Max afterburner) so desktop and mobile stay identical. -->
+        <Compile Include="../Octopus.App/Common/SteppedPillSlider.cs" Link="Common/SteppedPillSlider.cs" />
         <!-- Inline @session / @agent tokens: the same plain-text rules and TextBox behaviour as the desktop composer. -->
         <Compile Include="../Octopus.App/Common/Mentions/MentionText.cs" Link="Common/Mentions/MentionText.cs" />
+        <Compile Include="../Octopus.App/Common/Mentions/SlashCommandText.cs" Link="Common/Mentions/SlashCommandText.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/MentionEditing.cs" Link="Common/Mentions/MentionEditing.cs" />
         <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
     </ItemGroup>
@@ -35,7 +50,7 @@
     <ItemGroup>
         <PackageReference Include="Avalonia" />
         <PackageReference Include="Avalonia.Fonts.Inter" />
-        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, ElasticSlider, UsageMeter), Special controls (GlassPane, GlassTabBar, LiquidTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
+        <!-- Selective Arc controls (Alert, Badge, EmptyState, CopyButton, Skeleton, UsageMeter), Special controls (GlassPane, GlassTabBar, LiquidTabBar, GlassCard, GlassSegmented) and Markdown registered individually in MobileSetup to stay NativeAOT-trim-friendly. -->
         <PackageReference Include="TKCode.Arc" />
         <PackageReference Include="TKCode.Arc.Markdown" />
         <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />

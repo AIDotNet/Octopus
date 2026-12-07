@@ -515,6 +515,20 @@ internal sealed class FakeHostWorkspace : IHostWorkspace
         return Task.FromResult<IAcpAttachment>(ConversationOf(itemId).Attach(updated));
     }
 
+    public List<AcpMentionTargetMessage> MentionTargets { get; } = [];
+
+    public Task<AcpMentionTargetsMessage> ListMentionTargetsAsync(AcpMentionTargetsRequestMessage request)
+    {
+        var query = (request.Query ?? "").Trim();
+        var targets = MentionTargets
+            .Where(t => query.Length == 0
+                || t.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (t.Detail?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || t.TargetId.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        return Task.FromResult(new AcpMentionTargetsMessage { Targets = targets });
+    }
+
     public Task PromptAsync(AcpPromptMessage prompt)
     {
         ConversationOf(prompt.ItemId).Prompt(prompt);

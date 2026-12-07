@@ -76,14 +76,22 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private int _mentionCaret;
     private int _lastPromptLength;
     private readonly Dictionary<string, ConversationAttachmentItem> _recentQueuedAttachments = new(StringComparer.Ordinal);
+    private readonly bool _preferFullAccessDefault;
+    private bool _appliedFullAccessDefault;
     private static readonly TimeSpan MentionTargetsLifetime = TimeSpan.FromSeconds(20);
 
-    public ConversationViewModel(RemoteSession session, IRemoteWorkspace workspace, INavigator navigator, Action<Uri>? openBrowser = null)
+    public ConversationViewModel(
+        RemoteSession session,
+        IRemoteWorkspace workspace,
+        INavigator navigator,
+        Action<Uri>? openBrowser = null,
+        bool preferFullAccessDefault = false)
     {
         Session = session;
         _workspace = workspace;
         _navigator = navigator;
         _openBrowser = openBrowser ?? MobileHost.OpenBrowser;
+        _preferFullAccessDefault = preferFullAccessDefault;
         // Closed from its own menu: the page leaves (the session on the host has ended).
         Actions = new SessionActionsViewModel(workspace, navigator, session, _ => navigator.Back());
         WorkspaceMenu = new SessionWorkspaceViewModel(session, workspace, navigator, Actions, BackCommand)
@@ -95,6 +103,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         Voice.PropertyChanged += OnVoicePropertyChanged;
         PendingAttachments.CollectionChanged += OnPendingAttachmentsChanged;
         Quotes.CollectionChanged += OnQuotesChanged;
+        InitializeMentionCategories();
         session.PropertyChanged += OnSessionChanged;
         _workspace.ResumingChanged += OnWorkspaceResumingChanged;
         IsResuming = _workspace.IsResuming;
@@ -189,19 +198,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Search filter inside the unified model &amp; reasoning sheet.</summary>
     [ObservableProperty] public partial string ModelSearchQuery { get; set; } = "";
 
-    /// <summary>Discrete stop index for the Codex-style reasoning effort <c>arc:ElasticSlider</c>.</summary>
-    [ObservableProperty] public partial double EffortSliderIndex { get; set; }
+    /// <summary>Discrete stop index for the reasoning effort <see cref="Octopus.App.Common.SteppedPillSlider"/>.</summary>
+    [ObservableProperty] public partial int EffortSliderIndex { get; set; }
 
     /// <summary>Selected index for the collaboration/permission mode <c>arcm:Segmented</c>.</summary>
     [ObservableProperty] public partial int SelectedModeIndex { get; set; } = -1;
+
+    private IReadOnlyList<string> _effortStepLabels = [];
 
     private readonly BatchObservableCollection<ComposerModelRowViewModel> _filteredModelItems = [];
 
     /// <summary>Filtered models displayed inside the unified composer settings sheet.</summary>
     public ObservableCollection<ComposerModelRowViewModel> FilteredModelItems => _filteredModelItems;
-
-    /// <summary>Raised when <see cref="Composer"/> effort/model choices change so the view refreshes slider marks.</summary>
-    public event Action? ComposerOptionsSynced;
 
     partial void OnIsComposerSettingsOpenChanged(bool value)
     {
@@ -213,10 +221,10 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (IsComposerSettingsOpen) RebuildFilteredModels();
     }
 
-    partial void OnEffortSliderIndexChanged(double value)
+    partial void OnEffortSliderIndexChanged(int value)
     {
         if (_syncingComposerSheet || Composer.Efforts.Count == 0) return;
-        var idx = Math.Clamp((int)Math.Round(value), 0, Composer.Efforts.Count - 1);
+        var idx = Math.Clamp(value, 0, Composer.Efforts.Count - 1);
         var chosen = Composer.Efforts[idx];
         if (!string.Equals(Composer.Effort, chosen.Id, StringComparison.Ordinal))
         {
@@ -256,25 +264,24 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>The prompt field's caret, two-way bound: an <c>@</c> query is the word before it.</summary>
     [ObservableProperty] public partial int PromptCaretIndex { get; set; }
 
-    /// <summary>Session / agent tokens of the draft, bound to the prompt field's <c>MentionEditing.Tokens</c>.</summary>
     public IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public IReadOnlyList<MentionSpan> MentionSpans => _mentionSpans;
 
     private readonly BatchObservableCollection<ConversationMentionTarget> _mentionSuggestions = [];
 
     /// <summary>What the suggestion strip above the keyboard offers for the <c>@</c> query being typed.</summary>
     public ObservableCollection<ConversationMentionTarget> MentionSuggestions => _mentionSuggestions;
 
-    /// <summary>What the suggestion strip above the keyboard offers for the leading <c>/</c> query being typed.</summary>
-    public ObservableCollection<ConversationSlashCommand> CommandSuggestions { get; } = [];
+    /// <summary>What the suggestion strip above the keyboard offers for the slash command or skill query being typed.</summary>
+    private readonly BatchObservableCollection<ConversationSlashCommand> _commandSuggestions = [];
+    public ObservableCollection<ConversationSlashCommand> CommandSuggestions => _commandSuggestions;
 
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
 
-    /// <summary>The slash command strip shows: a leading <c>/</c> query is being typed and something matches it.</summary>
+    /// <summary>The slash command strip shows: a slash command or skill query is being typed and something matches it.</summary>
     [ObservableProperty] public partial bool IsCommandStripOpen { get; private set; }
-
-    /// <summary>The host takes @mentions: the <c>@</c> button shows.</summary>
-    public bool SupportsMentions => _conversation?.SupportsMentions == true;
+    public event Action? ComposerFocusRequested;
 
     public string Title => Session.Title;
 
@@ -338,7 +345,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
     public bool ShowModelSearch => Composer.Models.Count > 5;
-    public double EffortSliderMaximum => Math.Max(1d, Composer.Efforts.Count - 1);
+    public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
     public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
     public string EffortSliderHint
     {
@@ -496,33 +503,44 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (text.Length == 0 && staged.Count == 0 && quoted.Count == 0) return;
         var prompt = QuoteText.Compose(quoted.Select(static q => q.Text), text);
         var attachments = staged.Count > 0 ? staged.Select(a => a.RemotePath).ToList() : null;
-        // "#图1" tokens point at attachments, which go out as attachments; only sessions and agents are mentions.
-        var mentions = MentionText.DistinctInOrder(MentionText.Scan(text, _draftMentions))
-            .Where(static m => m.Kind != MentionText.ImageKind).ToList();
+        var activeMentions = MentionText.DistinctInOrder(MentionText.Scan(text, _draftMentions))
+            .Where(static m => !MentionText.IsNonCollabKind(m.Kind)).ToList();
+        var hostMentions = activeMentions.Where(static m => MobileMentionKinds.IsHostCollab(m.Kind)).ToList();
+        var directMentions = activeMentions.Where(static m => MobileMentionKinds.IsDirectDispatch(m.Kind)).ToList();
+        var sendToCurrentHost = directMentions.Count == 0 || hostMentions.Count > 0 || attachments is { Count: > 0 };
+
         IsSending = true;
         IsExpandedComposerOpen = false;
         IsPromptWrappedMultiline = false;
         CloseCommandStrip();
+        CloseMentionStrip();
         PromptText = "";
         PendingAttachments.Clear();
         Quotes.Clear();
         try
         {
-            if (immediate || mentions.Count > 0) await _conversation.SendAsync(prompt, attachments, mentions, immediate, _lifetime.Token);
-            else await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
-            if (!immediate && CanStop && staged.Count > 0)
+            if (directMentions.Count > 0)
             {
-                foreach (var item in staged)
+                await DispatchDirectMentionsAsync(directMentions, prompt, _lifetime.Token);
+            }
+            if (sendToCurrentHost)
+            {
+                if (immediate || hostMentions.Count > 0) await _conversation.SendAsync(prompt, attachments, hostMentions, immediate, _lifetime.Token);
+                else await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
+                if (!immediate && CanStop && staged.Count > 0)
                 {
-                    _recentQueuedAttachments[item.RemotePath] = item;
-                    var fileName = Path.GetFileName(item.RemotePath);
-                    if (!string.IsNullOrEmpty(fileName)) _recentQueuedAttachments[fileName] = item;
-                    if (!string.IsNullOrEmpty(item.Name)) _recentQueuedAttachments[item.Name] = item;
+                    foreach (var item in staged)
+                    {
+                        _recentQueuedAttachments[item.RemotePath] = item;
+                        var fileName = Path.GetFileName(item.RemotePath);
+                        if (!string.IsNullOrEmpty(fileName)) _recentQueuedAttachments[fileName] = item;
+                        if (!string.IsNullOrEmpty(item.Name)) _recentQueuedAttachments[item.Name] = item;
+                    }
                 }
             }
             // Kept until the prompt is out, so a failed send gives the text back with its tokens.
             if (PromptText.Length == 0) ClearMentions();
-            ScrollToBottomRequested?.Invoke();
+            if (sendToCurrentHost) ScrollToBottomRequested?.Invoke();
         }
         catch (IOException e)
         {
@@ -815,13 +833,18 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         var delta = value.Length - _lastPromptLength;
         _lastPromptLength = value.Length;
         _mentionCaret = Math.Clamp(PromptCaretIndex + delta, 0, value.Length);
-        _mentionSpans = MentionText.Scan(value, _draftMentions);
+        SyncSkillMentions(value);
         UpdateInlineStrips();
     }
 
     partial void OnPromptCaretIndexChanged(int value)
     {
-        _mentionCaret = Math.Clamp(value, 0, PromptText.Length);
+        var caret = Math.Clamp(value, 0, PromptText.Length);
+        if (_mentionCaret != caret)
+        {
+            _mentionCaret = caret;
+            SyncSkillMentions(PromptText);
+        }
         UpdateInlineStrips();
     }
 
@@ -836,36 +859,23 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         PromptText = string.Concat(text.AsSpan(0, caret), lead + "@", text.AsSpan(caret));
         PromptCaretIndex = caret + lead.Length + 1;
         UpdateMentionStrip();
+        ComposerFocusRequested?.Invoke();
     }
 
-    /// <summary>Writes the chosen slash command as the whole leading command token, ready for its arguments.</summary>
+    /// <summary>Writes the chosen slash command or skill in place of the trigger query at the caret.</summary>
     [RelayCommand]
     private void InsertSlashCommand(ConversationSlashCommand? command)
     {
-        if (command is null) return;
-        CloseCommandStrip();
-        PromptText = $"/{command.Name} ";
-        PromptCaretIndex = PromptText.Length;
-    }
-
-    /// <summary>Writes the chosen target's token in place of the <c>@</c> query.</summary>
-    [RelayCommand]
-    private void InsertMention(ConversationMentionTarget? target)
-    {
-        if (target is null) return;
+        if (command is null || !Composer.Commands.Contains(command)) return;
         var text = PromptText;
         var caret = Math.Clamp(_mentionCaret, 0, text.Length);
-        var range = MentionText.FindQuery(text, caret, _mentionSpans) is { } query ? (query.Start, query.End) : (caret, caret);
-        var label = MentionText.BuildLabel(target.Name, target.IsSession ? target.Detail : null, target.Kind, target.TargetId, _draftMentions);
-        if (!_draftMentions.Any(m => m.Kind == target.Kind && m.TargetId == target.TargetId))
-        {
-            _draftMentions.Add(new MentionToken(target.Kind, target.TargetId, label, target.AgentId));
-            PublishMentions();
-        }
-        var inserted = MentionText.InsertToken(text, range.Item1, range.Item2, label);
-        CloseMentionStrip();
+        var sigil = Composer.Commands.Any(c => c.Prefix == "$") ? '$' : (char?)null;
+        if (SlashCommandText.FindQuery(text, caret, _mentionSpans, sigil) is not { } query) return;
+        var inserted = SlashCommandText.ApplyInsertion(text, caret, query, command.InsertToken, [command.Name]);
+        IsCommandStripOpen = false;
         PromptText = inserted.Text;
         PromptCaretIndex = inserted.Caret;
+        ComposerFocusRequested?.Invoke();
     }
 
     private void UpdateInlineStrips()
@@ -876,20 +886,35 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             CloseMentionStrip();
             return;
         }
-        if (SlashCommandPicker.TryParseLeadingSlashQuery(PromptText, Composer.HasCommands, out var slashQuery))
+        var sigil = Composer.Commands.Any(c => c.Prefix == "$") ? '$' : (char?)null;
+        var slash = Composer.HasCommands ? SlashCommandText.FindQuery(PromptText, _mentionCaret, _mentionSpans, sigil) : null;
+        var mentionQuery = MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans);
+        if (slash is { } slashQuery && (mentionQuery is not { } mention || slashQuery.Start >= mention.Start))
         {
             CloseMentionStrip();
             FilterCommandSuggestions(slashQuery);
             return;
         }
         CloseCommandStrip();
-        UpdateMentionStrip();
+        UpdateMentionStrip(mentionQuery);
     }
 
-    private void FilterCommandSuggestions(string query)
+    private void FilterCommandSuggestions(SlashTriggerQuery query)
     {
-        CommandSuggestions.Clear();
-        foreach (var command in SlashCommandPicker.Filter(Composer.Commands, query)) CommandSuggestions.Add(command);
+        var q = query.Query.StartsWith("skill:", StringComparison.Ordinal) ? query.Query[6..] : query.Query;
+        List<(int Rank, ConversationSlashCommand Command)> scored = [with(capacity: 12)];
+        foreach (var command in Composer.Commands)
+        {
+            if (!query.IsLeading && !command.IsSkill) continue;
+            var rank = q.Length == 0 ? 0
+                : string.Equals(command.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                : command.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                : command.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : command.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                : -1;
+            if (rank >= 0) scored.Add((rank, command));
+        }
+        _commandSuggestions.ReplaceAll(scored.OrderBy(static c => c.Rank).Take(12).Select(static c => c.Command).ToList());
         IsCommandStripOpen = CommandSuggestions.Count > 0;
     }
 
@@ -899,79 +924,39 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         if (CommandSuggestions.Count > 0) CommandSuggestions.Clear();
     }
 
-    private void UpdateMentionStrip()
-    {
-        if (!SupportsMentions || MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans) is not { } query)
-        {
-            CloseMentionStrip();
-            return;
-        }
-        if (_mentionTargets.Count == 0 || DateTime.UtcNow - _mentionTargetsAt > MentionTargetsLifetime)
-        {
-            // One list per few seconds, filtered here while typing: no round trip per keystroke.
-            _mentionFetch ??= FetchMentionTargetsAsync();
-            if (_mentionTargets.Count == 0) return;
-        }
-        FilterMentionSuggestions(query.Query);
-    }
-
-    private async Task FetchMentionTargetsAsync()
-    {
-        try
-        {
-            if (_conversation is not { } conversation) return;
-            _mentionTargets = await conversation.ListMentionTargetsAsync("", _lifetime.Token);
-            _mentionTargetsAt = DateTime.UtcNow;
-        }
-        catch (Exception e) when (e is IOException or OperationCanceledException)
-        {
-            // No list this time: the strip stays closed and plain text still sends.
-        }
-        finally
-        {
-            _mentionFetch = null;
-        }
-        if (!_disposed && _mentionTargets.Count > 0 && MentionText.FindQuery(PromptText, _mentionCaret, _mentionSpans) is { } query)
-        {
-            FilterMentionSuggestions(query.Query);
-        }
-    }
-
-    private void FilterMentionSuggestions(string query)
-    {
-        List<ConversationMentionTarget> next = [with(capacity: 12)];
-        foreach (var target in _mentionTargets)
-        {
-            if (query.Length == 0
-                || target.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (target.Detail?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
-                || target.TargetId.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (target.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
-            {
-                next.Add(target);
-                if (next.Count >= 12) break;
-            }
-        }
-        _mentionSuggestions.ReplaceAll(next);
-        IsMentionStripOpen = _mentionSuggestions.Count > 0;
-    }
-
-    private void CloseMentionStrip()
-    {
-        IsMentionStripOpen = false;
-        if (MentionSuggestions.Count > 0) MentionSuggestions.Clear();
-    }
-
     private void PublishMentions()
     {
-        MentionTokens = _draftMentions.ToArray();
-        OnPropertyChanged(nameof(MentionTokens));
-        _mentionSpans = MentionText.Scan(PromptText, _draftMentions);
+        SyncSkillMentions(PromptText);
+    }
+
+    private void SyncSkillMentions(string text)
+    {
+        var known = Composer.Commands
+            .Where(c => c.IsSkill)
+            .Select(c => new MentionToken(MentionText.SkillKind, c.Name, c.InsertToken));
+        var (synced, spans) = MentionText.SyncSkillTokens(text, _draftMentions, known, _mentionCaret, _mentionSpans);
+        if (!_draftMentions.SequenceEqual(synced))
+        {
+            _draftMentions.Clear();
+            foreach (var token in synced) _draftMentions.Add(token);
+        }
+        if (!MentionTokens.SequenceEqual(synced))
+        {
+            MentionTokens = synced;
+            OnPropertyChanged(nameof(MentionTokens));
+        }
+        if (!_mentionSpans.SequenceEqual(spans)) SetProperty(ref _mentionSpans, spans, nameof(MentionSpans));
+        UpdateDirectDispatchIndicator();
     }
 
     private void ClearMentions()
     {
-        if (_draftMentions.Count == 0) return;
+        _draftMentionTargets.Clear();
+        if (_draftMentions.Count == 0)
+        {
+            UpdateDirectDispatchIndicator();
+            return;
+        }
         _draftMentions.Clear();
         PublishMentions();
     }
@@ -1370,6 +1355,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(Conversation));
         NotifyState();
         SyncComposerSheetState();
+        TryApplyPreferredFullAccessMode();
         NotifyTaskState();
         NotifyQueueState();
         ScrollToBottomRequested?.Invoke();
@@ -1501,8 +1487,43 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
     {
         SyncComposerSheetState();
-        if (e.PropertyName is null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands)) UpdateInlineStrips();
+        TryApplyPreferredFullAccessMode();
+        if (e.PropertyName is not (null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands))) return;
+        SyncSkillMentions(PromptText);
+        UpdateInlineStrips();
     }
+
+    private void TryApplyPreferredFullAccessMode()
+    {
+        if (!_preferFullAccessDefault || _appliedFullAccessDefault || _conversation is null || Composer.Modes.Count == 0)
+        {
+            return;
+        }
+
+        ConversationOption? fullOption = null;
+        foreach (var option in Composer.Modes)
+        {
+            if (IsFullAccessModeId(option.Id))
+            {
+                fullOption = option;
+                break;
+            }
+        }
+        if (fullOption is null) return;
+
+        _appliedFullAccessDefault = true;
+        if (!string.Equals(Composer.Mode, fullOption.Id, StringComparison.OrdinalIgnoreCase))
+        {
+            _ = SelectOptionAsync(new ConversationOptionChoice(ConversationOptionKind.Mode, fullOption.Id));
+        }
+    }
+
+    private static bool IsFullAccessModeId(string? id) =>
+        !string.IsNullOrWhiteSpace(id) && id.Trim().ToLowerInvariant() switch
+        {
+            "full" or "bypasspermissions" or "bypass" or "full_access" or "full-access" or "yolo" or "dangerously-skip-permissions" => true,
+            _ => false,
+        };
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -1528,6 +1549,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void SyncComposerSheetState()
     {
+        var nextEffortLabels = Composer.Efforts.Select(e => e.Label).ToList();
+        if (!_effortStepLabels.SequenceEqual(nextEffortLabels, StringComparer.Ordinal))
+        {
+            _effortStepLabels = nextEffortLabels;
+            OnPropertyChanged(nameof(EffortStepLabels));
+        }
+
         _syncingComposerSheet = true;
         try
         {
@@ -1581,10 +1609,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(HasActiveModeBadge));
         OnPropertyChanged(nameof(ShowInlineModelTrigger));
         OnPropertyChanged(nameof(ShowModelSearch));
-        OnPropertyChanged(nameof(EffortSliderMaximum));
         OnPropertyChanged(nameof(ModeOptionLabels));
         OnPropertyChanged(nameof(EffortSliderHint));
-        ComposerOptionsSynced?.Invoke();
     }
 
     private void RebuildFilteredModels()

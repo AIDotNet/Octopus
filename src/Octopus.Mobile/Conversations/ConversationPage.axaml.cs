@@ -11,7 +11,6 @@ using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
-using TKCode.Arc;
 using TKCode.Arc.Mobile;
 using Page = TKCode.Arc.Mobile.Page;
 
@@ -31,9 +30,10 @@ public partial class ConversationPage : Page, IClosablePage
     internal const double CenterDeadZoneHalfWidth = 44;
 
     private readonly ConversationViewModel _viewModel;
+    private readonly double _timelineTopClearance;
+    private double _externalBottomInset;
     private readonly Control[] _overlayOrder;
     private readonly LongPress _timelineLongPress;
-    private bool _composerSettingsMounted;
     private bool _pinnedToBottom = true;
     private bool _scrollQueued;
     private bool _pointerPressedInTimeline;
@@ -47,10 +47,21 @@ public partial class ConversationPage : Page, IClosablePage
     private bool _holding;
     private Control? _suggestionTapEditor;
 
-    public ConversationPage(ConversationViewModel viewModel)
+    public ConversationPage(ConversationViewModel viewModel, bool embeddedInBotHome = false)
     {
         _viewModel = viewModel;
+        _timelineTopClearance = embeddedInBotHome ? 84 : 10;
         InitializeComponent();
+        if (embeddedInBotHome)
+        {
+            Header = null;
+            UsePlatformSafeArea = false;
+            AvoidKeyboard = false;
+            SafeArea = default;
+            // Clear the floating centered Bot avatar header so messages & error banners never sit underneath it.
+            ErrorBanner.Margin = new Thickness(14, _timelineTopClearance, 14, 0);
+            TimelineContentStack.Margin = new Thickness(14, _timelineTopClearance, 14, 136);
+        }
         // Detach hidden overlay sheets (preserving XAML NameScope for FindControl/tests) before DataContext
         // propagates so entering a conversation pays zero template/layout cost for closed sheets.
         // ComposerSettingsSheet and OptionSheet must stack above ExpandedComposerSheet so pickers opened
@@ -66,13 +77,12 @@ public partial class ConversationPage : Page, IClosablePage
             () => MobileHost.PickFile(Avalonia.Controls.TopLevel.GetTopLevel(this)));
         viewModel.OptionPickerRequested += OnOptionPickerRequested;
         viewModel.AttachPickerRequested += OnAttachPickerRequested;
-        viewModel.ComposerOptionsSynced += SyncEffortSliderMarks;
+        viewModel.ComposerFocusRequested += OnComposerFocusRequested;
         viewModel.TimelineChanged += OnTimelineChanged;
         viewModel.ScrollToBottomRequested += ScrollToBottomOnEntry;
         viewModel.LoadingEarlierVisible += OnLoadingEarlierVisible;
         viewModel.PropertyChanged += OnViewModelPropertyChanged;
         viewModel.Voice.PropertyChanged += OnVoicePropertyChanged;
-        EffortSlider.ValueFormatter = FormatEffortSliderValue;
         SyncLazyOverlays();
         ScrollToBottomButton.Click += OnScrollToBottomClick;
         SelectTextCopyAllButton.Click += OnSelectTextCopyAllClick;
@@ -96,14 +106,26 @@ public partial class ConversationPage : Page, IClosablePage
         ExpandedPromptField.PropertyChanged += OnPromptFieldPropertyChanged;
         CommandStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         ExpandedCommandStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
-        MentionStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
-        ExpandedMentionStrip.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        MentionPanel.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ExpandedMentionPanel.AddHandler(PointerPressedEvent, OnSuggestionStripPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         BottomDockContent.SizeChanged += OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed += OnHoldPressed;
         HoldToTalkBar.PointerMoved += OnHoldMoved;
         HoldToTalkBar.PointerReleased += OnHoldReleased;
         HoldToTalkBar.PointerCaptureLost += OnHoldCaptureLost;
         if (viewModel.IsLoaded) ScrollToBottomOnEntry();
+    }
+
+    internal ConversationViewModel ViewModel => _viewModel;
+
+    private void OnComposerFocusRequested()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var field = ActivePromptField;
+            field.Focus();
+            SyncActivePromptCaretFromViewModel();
+        }, DispatcherPriority.Input);
     }
 
     /// <summary>True while the model/mode/effort picker sheet is open, for tests.</summary>
@@ -133,7 +155,7 @@ public partial class ConversationPage : Page, IClosablePage
         _timelineLongPress.Dispose();
         _viewModel.OptionPickerRequested -= OnOptionPickerRequested;
         _viewModel.AttachPickerRequested -= OnAttachPickerRequested;
-        _viewModel.ComposerOptionsSynced -= SyncEffortSliderMarks;
+        _viewModel.ComposerFocusRequested -= OnComposerFocusRequested;
         _viewModel.TimelineChanged -= OnTimelineChanged;
         _viewModel.ScrollToBottomRequested -= ScrollToBottomOnEntry;
         _viewModel.LoadingEarlierVisible -= OnLoadingEarlierVisible;
@@ -155,8 +177,8 @@ public partial class ConversationPage : Page, IClosablePage
         ExpandedPromptField.PropertyChanged -= OnPromptFieldPropertyChanged;
         CommandStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
         ExpandedCommandStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
-        MentionStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
-        ExpandedMentionStrip.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
+        MentionPanel.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
+        ExpandedMentionPanel.RemoveHandler(PointerPressedEvent, OnSuggestionStripPointerPressed);
         BottomDockContent.SizeChanged -= OnBottomDockSizeChanged;
         HoldToTalkBar.PointerPressed -= OnHoldPressed;
         HoldToTalkBar.PointerMoved -= OnHoldMoved;
@@ -181,17 +203,36 @@ public partial class ConversationPage : Page, IClosablePage
         PostScrollToBottom();
     }
 
+    /// <summary>Lifts the floating composer above an external host bottom dock (e.g. BotHomePage's 5-tab glass dock).</summary>
+    internal void SetExternalBottomInset(double inset)
+    {
+        var clamped = Math.Max(0, inset);
+        if (Math.Abs(_externalBottomInset - clamped) < 0.5) return;
+        _externalBottomInset = clamped;
+        BottomDockWrapper.Margin = new Thickness(10, 0, 10, 8 + clamped);
+        UpdateTimelineBottomClearance();
+    }
+
+    /// <summary>Prefills the prompt box (e.g. from a Bot task template) and focuses it.</summary>
+    internal void PrefillPrompt(string prompt)
+    {
+        if (string.IsNullOrWhiteSpace(prompt)) return;
+        _viewModel.PromptText = prompt;
+        OnComposerFocusRequested();
+    }
+
     private void OnBottomDockSizeChanged(object? sender, SizeChangedEventArgs e) => UpdateTimelineBottomClearance();
 
     private void UpdateTimelineBottomClearance()
     {
         var dockHeight = BottomDockContent.Bounds.Height;
-        var clearance = dockHeight > 0
+        var baseClearance = dockHeight > 0
             ? Math.Max(MinTimelineBottomClearance, Math.Ceiling(dockHeight) + TimelineBottomDockMargin + TimelineBottomExtraWhitespace)
             : MinTimelineBottomClearance;
+        var clearance = baseClearance + _externalBottomInset;
         if (Math.Abs(TimelineContentStack.Margin.Bottom - clearance) > 0.5)
         {
-            TimelineContentStack.Margin = new Thickness(14, 10, 14, clearance);
+            TimelineContentStack.Margin = new Thickness(14, _timelineTopClearance, 14, clearance);
             if (_pinnedToBottom && !_pointerPressedInTimeline) PostScrollToBottom();
         }
     }
@@ -210,14 +251,8 @@ public partial class ConversationPage : Page, IClosablePage
         if (_viewModel.IsClearQueueConfirmOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ClearQueueConfirmDialog, _overlayOrder);
     }
 
-    private void MountComposerSettingsSheet()
-    {
-        if (LazyOverlay.EnsureMounted(ActiveOverlayHost, ComposerSettingsSheet, _overlayOrder))
-        {
-            _composerSettingsMounted = true;
-            SyncEffortSliderMarks();
-        }
-    }
+    private void MountComposerSettingsSheet() =>
+        LazyOverlay.EnsureMounted(ActiveOverlayHost, ComposerSettingsSheet, _overlayOrder);
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -318,7 +353,7 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void OnSuggestionStripPointerPressed(object? sender, PointerPressedEventArgs e)
     {
-        var editor = ReferenceEquals(sender, ExpandedCommandStrip) || ReferenceEquals(sender, ExpandedMentionStrip)
+        var editor = ReferenceEquals(sender, ExpandedCommandStrip) || ReferenceEquals(sender, ExpandedMentionPanel)
             ? ExpandedPromptField
             : PromptField;
         _suggestionTapEditor = editor.IsFocused ? editor : null;
@@ -350,39 +385,6 @@ public partial class ConversationPage : Page, IClosablePage
     private void OnScrollToBottomClick(object? sender, RoutedEventArgs e) => ScrollToBottomOnEntry();
 
     private void UpdateScrollToBottomVisibility() => ScrollToBottomButton.IsVisible = !_pinnedToBottom;
-
-    private string FormatEffortSliderValue(double value)
-    {
-        var efforts = _viewModel.Composer.Efforts;
-        if (efforts.Count == 0) return "";
-        var idx = Math.Clamp((int)Math.Round(value), 0, efforts.Count - 1);
-        return efforts[idx].Label;
-    }
-
-    private void SyncEffortSliderMarks()
-    {
-        if (!_composerSettingsMounted) return;
-        var efforts = _viewModel.Composer.Efforts;
-        if (EffortSlider.Marks.Count == efforts.Count)
-        {
-            var unchanged = true;
-            for (var i = 0; i < efforts.Count; i++)
-            {
-                if (Math.Abs(EffortSlider.Marks[i].Value - i) > 0.001
-                    || !string.Equals(EffortSlider.Marks[i].Label, efforts[i].Label, StringComparison.Ordinal))
-                {
-                    unchanged = false;
-                    break;
-                }
-            }
-            if (unchanged) return;
-        }
-        EffortSlider.Marks.Clear();
-        for (var i = 0; i < efforts.Count; i++)
-        {
-            EffortSlider.Marks.Add(new SliderMark { Value = i, Label = efforts[i].Label });
-        }
-    }
 
     // ActionSheets take their rows as controls, not from an ItemsSource.
     private void OnOptionPickerRequested(ConversationOptionKind kind, string title, IReadOnlyList<ConversationOption> options, string? current)

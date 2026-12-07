@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Octopus.Mobile.Account;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Projects;
@@ -86,15 +87,15 @@ public class Mobile2PlatformTests
     public void Me_tab_module_grid_opens_usage_tunnels_and_desktop_settings_in_demo()
     {
         using var phone = new Phone();
-        var page = phone.Top<HostsPage>();
-        var hosts = (HostsViewModel)page.DataContext!;
+        phone.Shell.ShowAccount();
+        Phone.Settle();
+        var page = phone.Top<AccountPage>();
+        var account = (AccountPageViewModel)page.DataContext!;
 
-        hosts.SelectedTab = HostsViewModel.TabAccount;
-        Phone.Pump();
         Assert.True(page.FindControl<Control>("MeQuickModulesGrid")!.IsEffectivelyVisible);
 
         // 1. Usage & Quota Dashboard
-        hosts.OpenUsageCommand.Execute(null);
+        account.OpenUsageCommand.Execute(null);
         Phone.Settle();
         var usage = (UsageViewModel)phone.Top<UsagePage>().DataContext!;
         Assert.True(Phone.Until(() => usage.HasAgents && !usage.IsLoading), "Usage page loads demo agent quotas");
@@ -104,7 +105,7 @@ public class Mobile2PlatformTests
         Phone.Settle();
 
         // 2. SSH Tunnels & Hosts Manager
-        hosts.OpenTunnelsCommand.Execute(null);
+        account.OpenTunnelsCommand.Execute(null);
         Phone.Settle();
         var tunnels = (TunnelsViewModel)phone.Top<TunnelsPage>().DataContext!;
         Assert.True(Phone.Until(() => tunnels.HasTunnels && tunnels.HasSshHosts && !tunnels.IsLoading), "Tunnels page loads demo tunnels & SSH hosts");
@@ -132,7 +133,7 @@ public class Mobile2PlatformTests
         Phone.Settle();
 
         // 3. Remote Desktop Settings Hub
-        hosts.OpenDesktopSettingsCommand.Execute(null);
+        account.OpenDesktopSettingsCommand.Execute(null);
         Phone.Settle();
         var desktop = (DesktopSettingsViewModel)phone.Top<DesktopSettingsPage>().DataContext!;
         Assert.True(Phone.Until(() => desktop.IsLoaded && !desktop.IsLoading), "Desktop settings snapshot loads");
@@ -151,6 +152,9 @@ public class Mobile2PlatformTests
         desktop.RunCleanupNowCommand.Execute(null);
         Assert.True(Phone.Until(() => !desktop.IsRunningCleanup && desktop.CleanupCandidateCount == 0), "Workspace cleanup clears candidates");
         desktop.BackCommand.Execute(null);
+        Phone.Settle();
+        phone.Top<AccountPage>();
+        account.BackCommand.Execute(null);
         Phone.Settle();
         phone.Top<HostsPage>();
     }

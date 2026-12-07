@@ -8,10 +8,12 @@ internal sealed partial class RemoteWorkspace
 {
     private bool _cloudEnabled;
     private MobileCloudMachine? _cloudMachine;
+    private CloudDefaultBotConfigInfo _defaultBotConfig = CloudDefaultBotConfigInfo.Default;
     private CancellationTokenSource? _cloudPollCts;
 
     public bool IsCloudEnabled => _cloudEnabled;
     public MobileCloudMachine? CloudMachine => _cloudMachine;
+    public CloudDefaultBotConfigInfo CloudDefaultBotConfig => _defaultBotConfig;
     public event Action? CloudChanged;
 
     public async Task<MobileCloudMachine?> ProvisionCloudAsync(string? name = null, CancellationToken cancellationToken = default)
@@ -38,6 +40,7 @@ internal sealed partial class RemoteWorkspace
 
         // Wait until the sandbox container finishes booting and Octopus.Host registers online on the relay.
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(65);
+        var pollAttempt = 0;
         while (!cancellationToken.IsCancellationRequested
                && (!string.Equals(mapped.State, "running", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(mapped.DeviceId)))
         {
@@ -52,7 +55,14 @@ internal sealed partial class RemoteWorkspace
                 throw new IOException("The cloud computer is still starting up. Please try again shortly.");
             }
 
-            await Task.Delay(TimeSpan.FromMilliseconds(1200), cancellationToken).ConfigureAwait(false);
+            var pollMs = pollAttempt switch
+            {
+                0 => 400,
+                1 => 700,
+                _ => 1000,
+            };
+            pollAttempt++;
+            await Task.Delay(TimeSpan.FromMilliseconds(pollMs), cancellationToken).ConfigureAwait(false);
             var latest = await CallCloudRelayAsync(ep => RelayCloudClient.GetMachineAsync(ep, machineId, cancellationToken), cancellationToken).ConfigureAwait(false);
             mapped = MapCloudMachine(latest);
             await ApplyCloudStateOnUiAsync(enabled: true, machine: mapped).ConfigureAwait(false);
@@ -61,6 +71,25 @@ internal sealed partial class RemoteWorkspace
         cancellationToken.ThrowIfCancellationRequested();
         var deviceId = mapped.DeviceId!;
         await ConnectCloudWithRetryAsync(deviceId, cancellationToken).ConfigureAwait(false);
+        var connectedHost = await UiAsync(() =>
+        {
+            if (_states.TryGetValue(deviceId, out var existingState))
+            {
+                existingState.Host.IsPaired = true;
+                existingState.Host.AcceptsPassword = false;
+                existingState.Host.IsCloud = true;
+                existingState.Host.CloudMachineId = mapped.Id;
+                existingState.Host.CloudState = mapped.State;
+                Sync(existingState);
+                return existingState.Host;
+            }
+            return null;
+        }).ConfigureAwait(false);
+        if (connectedHost is not null)
+        {
+            _ = RefreshAsync();
+            return connectedHost;
+        }
         await RefreshAsync().ConfigureAwait(false);
         return await UiAsync(() => _states.GetValueOrDefault(deviceId)?.Host).ConfigureAwait(false);
     }
@@ -90,13 +119,19 @@ internal sealed partial class RemoteWorkspace
         }
 
         await ConnectCloudWithRetryAsync(host.Id, cancellationToken).ConfigureAwait(false);
-        await UiAsync(() =>
+        var needsRefresh = await UiAsync(() =>
         {
+            var wasPaired = host.IsPaired;
             host.IsPaired = true;
             host.AcceptsPassword = false;
-            if (_states.TryGetValue(host.Id, out var state)) Sync(state);
+            if (_states.TryGetValue(host.Id, out var state))
+            {
+                Sync(state);
+                return !wasPaired;
+            }
+            return true;
         }).ConfigureAwait(false);
-        _ = RefreshAsync();
+        if (needsRefresh) _ = RefreshAsync();
         return host;
     }
 
@@ -166,7 +201,10 @@ internal sealed partial class RemoteWorkspace
             catch (Exception e) when (e is IOException or OperationCanceledException && !cancellationToken.IsCancellationRequested)
             {
                 last = e;
-                await Task.Delay(TimeSpan.FromMilliseconds(1000), cancellationToken).ConfigureAwait(false);
+                if (attempt < 2)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(attempt == 0 ? 350 : 700), cancellationToken).ConfigureAwait(false);
+                }
             }
         }
 

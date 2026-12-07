@@ -46,7 +46,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private int _walletRefreshing;
     private bool _disposed;
 
-    public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null)
+    public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, int initialTab = TabActivity, bool canGoBack = false)
     {
         Updater = updater ?? MobileUpdater.Unsupported;
         Updater.PropertyChanged += OnUpdaterChanged;
@@ -54,6 +54,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _account = account;
         _navigator = navigator;
         _openBrowser = openBrowser ?? (_ => { });
+        ShowBack = canGoBack;
+        SelectedTab = initialTab;
         IsSignedIn = account.IsSignedIn;
         Bots = new BotsTabViewModel(workspace, navigator);
         QuickSearch = new QuickSearchViewModel(workspace, navigator);
@@ -78,14 +80,26 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>The app's updater: the "Me" tab's update row binds to it.</summary>
     public MobileUpdater Updater { get; }
 
+    /// <summary>True when this dashboard page was pushed on top of Bot Home and should show a back button.</summary>
+    public bool ShowBack { get; }
+
+    [RelayCommand]
+    private void Back() => _navigator.Back();
+
     /// <summary>Cross-host Bots tab state (accordion session cards, 1-tap approvals, New Bot &amp; Link Import sheets).</summary>
     public BotsTabViewModel Bots { get; }
 
     /// <summary>Cross-host Global Quick Search sheet state (hosts, groups, projects, sessions, bots).</summary>
     public QuickSearchViewModel QuickSearch { get; }
 
-    /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Activity inbox for 1-tap approval.</summary>
+    /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Scheme A Devices attention card.</summary>
     public ObservableCollection<InboxApprovalCardViewModel> PendingApprovals { get; } = [];
+
+    /// <summary>Waiting/error sessions that do not already have an inline approval card, avoiding duplicate entries.</summary>
+    public ObservableCollection<ActivitySessionRowViewModel> AttentionOnlySessions { get; } = [];
+
+    /// <summary>1-tap project quick chips displayed directly inside the Octopus Cloud Hero Card.</summary>
+    public ObservableCollection<WorkspaceQuickChipViewModel> CloudProjectChips { get; } = [];
 
     /// <summary>1-tap project &amp; group quick chips shown on the active Desktop workspace hero card.</summary>
     public ObservableCollection<WorkspaceQuickChipViewModel> WorkspaceQuickChips { get; } = [];
@@ -94,7 +108,18 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public ObservableCollection<DeviceSwitcherRowViewModel> DeviceSwitcherRows { get; } = [];
 
     public bool HasPendingApprovals => PendingApprovals.Count > 0;
+    public bool HasAttentionOnlySessions => AttentionOnlySessions.Count > 0;
+    public int TotalAttentionBannerCount => PendingApprovals.Count + AttentionOnlySessions.Count;
+    public bool HasAnyAttention => TotalAttentionBannerCount > 0;
+    public string AttentionBannerTitle => MobileLangResources.Format(MobileLangResourceKind.DevicesAttentionBanner, TotalAttentionBannerCount);
+    public bool HasCloudProjectChips => CloudProjectChips.Count > 0;
     public bool HasWorkspaceQuickChips => WorkspaceQuickChips.Count > 0;
+    public string DevicesSummarySubtitle => MobileLangResources.Format(MobileLangResourceKind.DevicesSubtitle, Online.Count, _workspace.Hosts.Count);
+
+    [ObservableProperty] public partial bool IsAttentionExpanded { get; set; } = true;
+
+    [RelayCommand]
+    private void ToggleAttentionExpanded() => IsAttentionExpanded = !IsAttentionExpanded;
 
     [ObservableProperty] public partial RemoteHost? ActiveWorkspaceHost { get; private set; }
     [ObservableProperty] public partial bool IsDeviceSwitcherOpen { get; set; }
@@ -207,7 +232,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public ObservableCollection<ActivitySessionRowViewModel> AttentionSessions { get; } = [];
     public ObservableCollection<ActivitySessionRowViewModel> WorkingSessions { get; } = [];
     public ObservableCollection<HostRowViewModel> Online { get; } = [];
+    public ObservableCollection<HostRowViewModel> OnlineLocal { get; } = [];
     public ObservableCollection<HostRowViewModel> Offline { get; } = [];
+    public ObservableCollection<HostRowViewModel> OfflineLocal { get; } = [];
     public ObservableCollection<HostRowViewModel> Unpaired { get; } = [];
     /// <summary>The account's phones, this one too: named under "Other devices", never opened.</summary>
     public ObservableCollection<AccountDeviceRowViewModel> OtherDevices { get; } = [];
@@ -215,8 +242,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasAttention { get; private set; }
     [ObservableProperty] public partial bool HasWorking { get; private set; }
     [ObservableProperty] public partial bool HasOnline { get; private set; }
+    [ObservableProperty] public partial bool HasOnlineLocal { get; private set; }
     [ObservableProperty] public partial bool HasOffline { get; private set; }
+    [ObservableProperty] public partial bool HasOfflineLocal { get; private set; }
     [ObservableProperty] public partial bool HasUnpaired { get; private set; }
+    public string OnlineLocalCountText => OnlineLocal.Count.ToString();
     [ObservableProperty] public partial bool IsEmpty { get; private set; }
     [ObservableProperty] public partial bool HasOtherDevices { get; private set; }
     /// <summary>"Other devices" is folded open; it starts folded.</summary>
@@ -287,9 +317,25 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public MobileCloudMachine? CloudMachine => IsCloudEnabled ? _workspace.CloudMachine : null;
     public bool HasCloudMachine => CloudMachine is not null;
     public bool ShowCloudProvisionCard => IsCloudEnabled && !HasCloudMachine;
+    public bool ShowCloudHeroCard => IsCloudEnabled && HasCloudMachine;
     public bool ShowMeCloudCard => IsCloudEnabled;
     public bool HasCloudError => !string.IsNullOrEmpty(CloudErrorText);
     public bool IsCloudRunning => CloudMachine is { State: "running" };
+    public string CloudPrimaryButtonText => MobileLangResources.Get(
+        IsCloudRunning ? MobileLangResourceKind.DevicesAllProjects : MobileLangResourceKind.DevicesWakeCloud);
+
+    public string CloudDiskUsageText => CloudMachine is { } m
+        ? $"{FormatCloudBytes(m.DiskPeakBytes)} / {FormatCloudBytes(m.DiskLimitBytes)}"
+        : "";
+    public double CloudDiskPercent => CloudMachine is { DiskLimitBytes: > 0 } m
+        ? Math.Clamp(m.DiskPeakBytes * 100.0 / m.DiskLimitBytes, 0, 100)
+        : 0;
+    public string CloudTrafficUsageText => CloudMachine is { } m
+        ? $"{FormatCloudBytes(m.TotalTrafficBytes)} / {FormatCloudBytes(m.TrafficLimitBytes)}"
+        : "";
+    public double CloudTrafficPercent => CloudMachine is { TrafficLimitBytes: > 0 } m
+        ? Math.Clamp(m.TotalTrafficBytes * 100.0 / m.TrafficLimitBytes, 0, 100)
+        : 0;
     public bool IsCloudHibernated => CloudMachine is { State: "hibernated" };
     public bool IsCloudTransitioning => CloudMachine is { State: "provisioning" or "starting" or "stopping" };
     public bool CanStartCloud => !IsCloudBusy && IsCloudHibernated;
@@ -339,7 +385,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasCloudError));
     }
 
-    private void OnCloudChanged() => NotifyCloudDerived();
+    private void OnCloudChanged()
+    {
+        NotifyCloudDerived();
+        RebuildHosts(updateWorkspace: true);
+    }
 
     private void NotifyCloudDerived()
     {
@@ -347,6 +397,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CloudMachine));
         OnPropertyChanged(nameof(HasCloudMachine));
         OnPropertyChanged(nameof(ShowCloudProvisionCard));
+        OnPropertyChanged(nameof(ShowCloudHeroCard));
         OnPropertyChanged(nameof(ShowMeCloudCard));
         OnPropertyChanged(nameof(IsCloudRunning));
         OnPropertyChanged(nameof(IsCloudHibernated));
@@ -356,11 +407,16 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanOpenCloudWorkspace));
         OnPropertyChanged(nameof(CloudMachineName));
         OnPropertyChanged(nameof(CloudProvisionButtonText));
+        OnPropertyChanged(nameof(CloudPrimaryButtonText));
         OnPropertyChanged(nameof(CloudStateText));
         OnPropertyChanged(nameof(CloudStageText));
         OnPropertyChanged(nameof(HasCloudStageText));
         OnPropertyChanged(nameof(CloudSpecText));
         OnPropertyChanged(nameof(CloudUsageText));
+        OnPropertyChanged(nameof(CloudDiskUsageText));
+        OnPropertyChanged(nameof(CloudDiskPercent));
+        OnPropertyChanged(nameof(CloudTrafficUsageText));
+        OnPropertyChanged(nameof(CloudTrafficPercent));
     }
 
     internal static string FormatCloudStage(string? stage) => stage switch
@@ -994,7 +1050,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             }
         }
         MobileCollectionSync.SyncByReference(PendingApprovals, next);
-        OnPropertyChanged(nameof(HasPendingApprovals));
+        SyncAttentionBanner();
     }
 
     private async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId)
@@ -1011,8 +1067,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                     PendingApprovals.RemoveAt(i);
                 }
             }
-            OnPropertyChanged(nameof(HasPendingApprovals));
             RebuildActivity();
+            SyncAttentionBanner();
         }
         catch (IOException e)
         {
@@ -1207,23 +1263,40 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private void RebuildHosts(bool updateWorkspace = true)
     {
         var nextOnline = new List<HostRowViewModel>();
+        var nextOnlineLocal = new List<HostRowViewModel>();
         var nextOffline = new List<HostRowViewModel>();
+        var nextOfflineLocal = new List<HostRowViewModel>();
         var nextUnpaired = new List<HostRowViewModel>();
         var seen = new HashSet<RemoteHost>();
+        var hideCloudFromLocalLists = ShowCloudHeroCard;
         foreach (var host in _workspace.Hosts)
         {
             seen.Add(host);
             if (!_hostRows.TryGetValue(host, out var row))
             {
-                row = new HostRowViewModel(host, OpenHostRow);
+                row = new HostRowViewModel(host, OpenHostRow, OpenHostProject);
                 _hostRows[host] = row;
             }
-            if (!host.IsOnline) nextOffline.Add(row);
-            else if (host.IsPaired) nextOnline.Add(row);
-            else nextUnpaired.Add(row);
+            var isHeroCloud = hideCloudFromLocalLists && host.IsCloud;
+            if (!host.IsOnline)
+            {
+                nextOffline.Add(row);
+                if (!isHeroCloud) nextOfflineLocal.Add(row);
+            }
+            else if (host.IsPaired)
+            {
+                nextOnline.Add(row);
+                if (!isHeroCloud) nextOnlineLocal.Add(row);
+            }
+            else
+            {
+                nextUnpaired.Add(row);
+            }
         }
         MobileCollectionSync.SyncByReference(Online, nextOnline);
+        MobileCollectionSync.SyncByReference(OnlineLocal, nextOnlineLocal);
         MobileCollectionSync.SyncByReference(Offline, nextOffline);
+        MobileCollectionSync.SyncByReference(OfflineLocal, nextOfflineLocal);
         MobileCollectionSync.SyncByReference(Unpaired, nextUnpaired);
         foreach (var host in _hostRows.Keys.Where(h => !seen.Contains(h)).ToList())
         {
@@ -1231,12 +1304,50 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             _hostRows.Remove(host);
         }
         HasOnline = Online.Count > 0;
+        HasOnlineLocal = OnlineLocal.Count > 0;
         HasOffline = Offline.Count > 0;
+        HasOfflineLocal = OfflineLocal.Count > 0;
         HasUnpaired = Unpaired.Count > 0;
         IsEmpty = _workspace.Hosts.Count == 0;
+        OnPropertyChanged(nameof(OnlineLocalCountText));
+        OnPropertyChanged(nameof(DevicesSummarySubtitle));
         OnPropertyChanged(nameof(AccountHostSummary));
         OnPropertyChanged(nameof(CanSwitchDevices));
+        RebuildCloudProjectChips();
         if (updateWorkspace) RebuildActiveWorkspace();
+    }
+
+    private void RebuildCloudProjectChips()
+    {
+        var cloudHost = _workspace.Hosts.FirstOrDefault(h => h.IsCloud && h.IsOnline && h.IsPaired);
+        List<WorkspaceQuickChipViewModel> next = [];
+        if (cloudHost is not null)
+        {
+            var count = 0;
+            foreach (var project in cloudHost.Projects)
+            {
+                if (count++ >= 8) break;
+                var active = project.Sessions.Count(s => s.Activity != SessionActivity.Idle);
+                var p = project;
+                var h = cloudHost;
+                next.Add(new WorkspaceQuickChipViewModel(
+                    $"cloud\0{p.Id}",
+                    p.Name,
+                    p.Color,
+                    active,
+                    isGroup: false,
+                    () => OpenHostProject(h, p)));
+            }
+        }
+        CloudProjectChips.Clear();
+        foreach (var chip in next) CloudProjectChips.Add(chip);
+        OnPropertyChanged(nameof(HasCloudProjectChips));
+    }
+
+    private void OpenHostProject(RemoteHost host, RemoteProject project)
+    {
+        if (_navigator is MobileShell shell) shell.ShowHost(host, initialProjectGroupKey: null, initialExpandedProjectId: project.Id);
+        else _navigator.ShowHost(host);
     }
 
     private void RebuildActiveWorkspace()
@@ -1401,7 +1512,25 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ActivityTabBadge));
         OnPropertyChanged(nameof(ActivityTabBadgeCount));
         OnPropertyChanged(nameof(IsActivityAllClear));
+        SyncAttentionBanner();
+        RebuildCloudProjectChips();
         if (updateWorkspace) RebuildActiveWorkspace();
+    }
+
+    private void SyncAttentionBanner()
+    {
+        var approvedSessionKeys = PendingApprovals
+            .Select(a => $"{a.Approval.Host.Id}\0{a.Approval.ItemId}")
+            .ToHashSet(StringComparer.Ordinal);
+        var nextOnly = AttentionSessions
+            .Where(row => !approvedSessionKeys.Contains($"{row.Session.Project.Host.Id}\0{row.Session.Id}"))
+            .ToList();
+        MobileCollectionSync.SyncByReference(AttentionOnlySessions, nextOnly);
+        OnPropertyChanged(nameof(HasPendingApprovals));
+        OnPropertyChanged(nameof(HasAttentionOnlySessions));
+        OnPropertyChanged(nameof(TotalAttentionBannerCount));
+        OnPropertyChanged(nameof(HasAnyAttention));
+        OnPropertyChanged(nameof(AttentionBannerTitle));
     }
 
     private ActivitySessionRowViewModel GetOrCreateActivityRow(RemoteSession session)
@@ -1423,10 +1552,14 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _deviceSwitcherRows.Clear();
         _quickChips.Clear();
         Online.Clear();
+        OnlineLocal.Clear();
         Offline.Clear();
+        OfflineLocal.Clear();
         Unpaired.Clear();
         AttentionSessions.Clear();
+        AttentionOnlySessions.Clear();
         WorkingSessions.Clear();
+        CloudProjectChips.Clear();
         DeviceSwitcherRows.Clear();
         WorkspaceQuickChips.Clear();
     }
@@ -1443,6 +1576,8 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
         _open = open;
         var agent = session.AgentId is null ? null : session.Project.Host.Agents.FirstOrDefault(a => a.Id == session.AgentId);
         IsAgent = session.Kind == SessionKind.Agent;
+        AgentId = session.AgentId;
+        AgentName = agent?.Name ?? session.AgentId;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
         Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
         session.PropertyChanged += OnSessionChanged;
@@ -1451,6 +1586,8 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
     public RemoteSession Session { get; }
     public bool IsAgent { get; }
     public bool IsTerminal => !IsAgent;
+    public string? AgentId { get; }
+    public string? AgentName { get; }
     public string Initial { get; }
     public IBrush? Tint { get; }
     public string Title => Session.Title;
@@ -1533,21 +1670,27 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
     }
 }
 
-/// <summary>One computer in the list: how it is reached, and how many of its sessions wait, failed or work.</summary>
+/// <summary>One computer in the list: how it is reached, how many sessions wait/fail/work, and 1-tap project quick chips.</summary>
 public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 {
     private readonly Action<RemoteHost> _open;
+    private readonly Action<RemoteHost, RemoteProject>? _openProject;
     private readonly List<RemoteProject> _projects = [];
     private readonly List<RemoteSession> _sessions = [];
 
-    public HostRowViewModel(RemoteHost host, Action<RemoteHost> open)
+    public HostRowViewModel(RemoteHost host, Action<RemoteHost> open, Action<RemoteHost, RemoteProject>? openProject = null)
     {
         Host = host;
         _open = open;
+        _openProject = openProject;
         host.PropertyChanged += OnHostChanged;
         host.Projects.CollectionChanged += OnStructureChanged;
         Watch();
+        RebuildProjectChips();
     }
+
+    public ObservableCollection<WorkspaceQuickChipViewModel> ProjectChips { get; } = [];
+    public bool HasProjectChips => Host.IsOnline && Host.IsPaired && ProjectChips.Count > 0;
 
     public RemoteHost Host { get; }
     public string Name => Host.Name;
@@ -1661,15 +1804,44 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
         _sessions.Clear();
     }
 
+    private void RebuildProjectChips()
+    {
+        ProjectChips.Clear();
+        if (Host.IsOnline && Host.IsPaired)
+        {
+            var shown = 0;
+            foreach (var project in Host.Projects)
+            {
+                if (shown++ >= 8) break;
+                var active = project.Sessions.Count(s => s.Activity != SessionActivity.Idle);
+                var p = project;
+                ProjectChips.Add(new WorkspaceQuickChipViewModel(
+                    $"{Host.Id}\0{p.Id}",
+                    p.Name,
+                    p.Color,
+                    active,
+                    isGroup: false,
+                    () =>
+                    {
+                        if (_openProject is not null) _openProject(Host, p);
+                        else _open(Host);
+                    }));
+            }
+        }
+        OnPropertyChanged(nameof(HasProjectChips));
+    }
+
     private void OnStructureChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Unwatch();
         Watch();
+        RebuildProjectChips();
         OnPropertyChanged(string.Empty);
     }
 
     private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
     {
+        RebuildProjectChips();
         OnPropertyChanged(string.Empty);
         OpenCommand.NotifyCanExecuteChanged();
     }
@@ -1678,6 +1850,7 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
     {
         // Only session Activity affects the host row's Waiting/Error/Working pill counts; ignore high-frequency Preview/Title updates.
         if (!string.IsNullOrEmpty(e.PropertyName) && e.PropertyName != nameof(RemoteSession.Activity)) return;
+        RebuildProjectChips();
         OnPropertyChanged(nameof(IsWaiting));
         OnPropertyChanged(nameof(IsError));
         OnPropertyChanged(nameof(IsWorking));

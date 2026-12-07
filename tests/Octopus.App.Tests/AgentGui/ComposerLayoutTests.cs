@@ -157,6 +157,9 @@ public sealed class ComposerLayoutTests
             Frames.Pump();
             Flush(window);
 
+            Assert.True(vm.ShowEngineCapsule);
+            Assert.True(vm.ShowAgentCapsuleDivider);
+            Assert.False(vm.ShowAgentNameInCapsule);
             Assert.True(vm.Composer.ShowModelSelector);
             Assert.True(vm.Composer.ShowSplitEffortInCapsule);
             Assert.True(vm.Composer.ShowPermissionSelector);
@@ -166,6 +169,7 @@ public sealed class ComposerLayoutTests
             var toolbarControls = view.FindControl<WrapPanel>("ComposerToolbarControls")!;
             var attach = view.FindControl<TKCode.Arc.Button>("ImageAttachButton")!;
             var agent = view.FindControl<Button>("AgentSwitcherButton")!;
+            var model = view.FindControl<Button>("ModelSelector")!;
             var perm = view.FindControl<Button>("PermissionSelector")!;
             var capsule = view.FindControl<Border>("SplitModelCapsule")!;
             var effortCycle = view.FindControl<Button>("EffortCycleButton")!;
@@ -182,10 +186,20 @@ public sealed class ComposerLayoutTests
             Assert.Equal(UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing, toolbarControls.LineSpacing);
 
             var expectedHeight = UiDensityMetrics.Compact.AgentGuiComposerControlHeight;
+            var expectedInnerHeight = UiDensityMetrics.Compact.AgentGuiComposerCapsuleInnerHeight;
             Assert.InRange(attach.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
-            Assert.InRange(agent.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
+            Assert.InRange(agent.Bounds.Height, expectedInnerHeight - 0.5, expectedInnerHeight + 0.5);
             Assert.InRange(perm.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
+
+            // Agent segment is logo-only inside the unified 3-segment engine capsule (Agent | Model | Effort).
+            var wideAgentRect = BoundsIn(agent, card);
+            var wideModelRect = BoundsIn(model, card);
+            var wideEffortRect = BoundsIn(effortCycle, card);
+            var wideCapsuleRect = BoundsIn(capsule, card);
+            Assert.InRange(wideAgentRect.Width, expectedInnerHeight - 0.5, 36.0);
+            Assert.True(wideAgentRect.Left >= wideCapsuleRect.Left - 0.5 && wideAgentRect.Right <= wideModelRect.Left + 0.5);
+            Assert.True(wideModelRect.Right <= wideEffortRect.Left + 0.5 && wideEffortRect.Right <= wideCapsuleRect.Right + 0.5);
             Assert.True(inlineHint.IsEffectivelyVisible);
             Assert.True(footerShortcut.IsEffectivelyVisible);
 
@@ -230,15 +244,16 @@ public sealed class ComposerLayoutTests
             var sendRect440 = BoundsIn(send, card);
             var effortRect440 = BoundsIn(effortCycle, card);
 
-            // Verify wrapping occurred and row-to-row vertical spacing matches the LineSpacing token.
-            Assert.True(capsuleRect440.Top > permRect440.Bottom - 0.5,
-                $"Expected SplitModelCapsule (Top={capsuleRect440.Top:F1}) to wrap onto a second row below PermissionSelector (Bottom={permRect440.Bottom:F1}).");
-            var rowGap = capsuleRect440.Top - permRect440.Bottom;
+            // Verify wrapping occurred (PermissionSelector wraps onto row 2 below the unified engine capsule)
+            // and row-to-row vertical spacing matches the LineSpacing token.
+            Assert.True(permRect440.Top > capsuleRect440.Bottom - 0.5,
+                $"Expected PermissionSelector (Top={permRect440.Top:F1}) to wrap onto a second row below SplitModelCapsule (Bottom={capsuleRect440.Bottom:F1}).");
+            var rowGap = permRect440.Top - capsuleRect440.Bottom;
             Assert.InRange(rowGap, UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing - 0.5,
                 UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing + 2.0);
 
             // SendButton must align cleanly with the bottom wrapped row instead of floating in the middle.
-            Assert.InRange(Math.Abs(sendRect440.Bottom - capsuleRect440.Bottom), 0, 2.5);
+            Assert.InRange(Math.Abs(sendRect440.Bottom - permRect440.Bottom), 0, 2.5);
             Assert.True(capsuleRect440.Right <= sendRect440.Left - UiDensityMetrics.Compact.AgentGuiComposerToolbarColumnSpacing + 1);
             Assert.True(effortRect440.Right <= capsuleRect440.Right + 0.5);
 

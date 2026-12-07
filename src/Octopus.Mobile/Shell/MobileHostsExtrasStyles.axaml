@@ -9,11 +9,9 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <BoxShadows x:Key="UpdateBannerShadow">0 2 10 0 #16000000</BoxShadows>
-                    <BoxShadows x:Key="HomeTabDockShadow">0 2 8 0 #1C000000</BoxShadows>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <BoxShadows x:Key="UpdateBannerShadow">0 4 16 0 #70000000</BoxShadows>
-                    <BoxShadows x:Key="HomeTabDockShadow">0 4 16 0 #70000000</BoxShadows>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
@@ -240,36 +238,92 @@
         <Setter Property="CornerRadius" Value="14" />
         <Setter Property="Padding" Value="11,9" />
     </Style>
-    <!-- Floating pill container shadow for LiquidTabBar and matching 48px circular glass FAB. -->
-    <Style Selector="Border.homeTabDockPill">
-        <Setter Property="CornerRadius" Value="24" />
-        <Setter Property="BoxShadow" Value="{DynamicResource HomeTabDockShadow}" />
+    <!-- Scheme A Liquid Glass Computers & Devices hub cards -->
+    <Style Selector="Border.cloudHeroCard">
+        <Setter Property="CornerRadius" Value="18" />
+        <Setter Property="Padding" Value="14,13" />
+        <Setter Property="Background" Value="{DynamicResource BotHomeDrawerHeroBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource BotHomeBrandBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="arc|GlassCard.homeFabGlass">
-        <Setter Property="Width" Value="48" />
-        <Setter Property="Height" Value="48" />
-        <Setter Property="CornerRadius" Value="24" />
-        <Setter Property="Padding" Value="0" />
+    <Style Selector="Border.deviceCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="13,12" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
     </Style>
-    <Style Selector="Button.homeFabBtn">
-        <Setter Property="Width" Value="48" />
-        <Setter Property="Height" Value="48" />
-        <Setter Property="CornerRadius" Value="24" />
-        <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Padding" Value="0" />
+    <Style Selector="Border.attentionShellCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Warning}" />
+        <Setter Property="BorderThickness" Value="1.2" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="Button.attentionHeaderBtn">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        <Setter Property="Padding" Value="12,10" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="Template">
             <ControlTemplate>
-                <Border Background="{TemplateBinding Background}"
-                        CornerRadius="{TemplateBinding CornerRadius}">
+                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
                     <ContentPresenter Content="{TemplateBinding Content}"
-                                      HorizontalAlignment="Center"
+                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                       VerticalAlignment="Center" />
                 </Border>
             </ControlTemplate>
         </Setter>
     </Style>
-    <Style Selector="Button.homeFabBtn:pressed">
-        <Setter Property="Opacity" Value="0.68" />
+    <Style Selector="Button.attentionHeaderBtn:pressed">
+        <Setter Property="Opacity" Value="0.82" />
+    </Style>
+    <Style Selector="Button.deviceCardHeaderBtn">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                      VerticalAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="Button.deviceCardHeaderBtn:pressed">
+        <Setter Property="Opacity" Value="0.78" />
+    </Style>
+    <Style Selector="ProgressBar.cloudMeter">
+        <Setter Property="Height" Value="5" />
+        <Setter Property="MinHeight" Value="5" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="2.5" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="Foreground" Value="{DynamicResource BotHomeBrandBrush}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        ClipToBounds="True">
+                    <Panel>
+                        <Border Name="PART_Indicator"
+                                Background="{TemplateBinding Foreground}"
+                                CornerRadius="{TemplateBinding CornerRadius}"
+                                HorizontalAlignment="Left" />
+                    </Panel>
+                </Border>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="shell|MobileShell.compact Border.cloudHeroCard">
+        <Setter Property="CornerRadius" Value="15" />
+        <Setter Property="Padding" Value="12,11" />
+    </Style>
+    <Style Selector="shell|MobileShell.compact Border.deviceCard">
+        <Setter Property="CornerRadius" Value="14" />
+        <Setter Property="Padding" Value="11,10" />
     </Style>
 </Styles>

@@ -479,6 +479,8 @@ public sealed class AcpSlashCommandMessage
     public string Description { get; set; } = "";
     public string? InputHint { get; set; }
     public bool IsSkill { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Prefix { get; set; }
 }
 
 /// <summary>What can be chosen above the input: model, mode, permissions, effort, toggles, custom options, and slash commands, each with the current value.</summary>
@@ -506,6 +508,7 @@ public sealed class AcpComposerMessage
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AcpCustomOptionMessage>? CustomOptions { get; set; }
     /// <summary>Slash commands and skills the agent currently offers; null when empty or from an older host.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AcpSlashCommandMessage>? Commands { get; set; }
 }
 
@@ -680,4 +683,8 @@ public static class AcpLimits
     public const int TextChars = 32 * 1024;
     public const int ToolOutputChars = 4 * 1024;
     public const int DiffLines = 200;
+    public const int ComposerCommands = 64;
+    public const int ComposerCommandNameChars = 128;
+    public const int ComposerCommandDescriptionChars = 256;
+    public const int ComposerCommandsUtf8Bytes = 32 * 1024;
 }

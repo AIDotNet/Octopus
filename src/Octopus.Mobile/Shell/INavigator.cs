@@ -18,6 +18,12 @@ public interface INavigator
         Back();
         ShowHost(host);
     }
+    /// <summary>Opens the Scheme A Liquid Glass Computers &amp; Devices hub.</summary>
+    void ShowDevices() => ShowDashboard();
+    /// <summary>Opens the dedicated Liquid Glass Account &amp; Services page.</summary>
+    void ShowAccount() => ShowDashboard(3);
+    /// <summary>Legacy route helper forwarding to Scheme A Devices or Account pages.</summary>
+    void ShowDashboard(int initialTab = 0) { }
     /// <summary>Opens the dedicated workspace for a Bot (Chats/Sessions, Home, Connectors, Settings).</summary>
     void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) { }
     /// <summary>Opens a multi-bot Group Room (optionally focused on a specific thread).</summary>
@@ -39,8 +45,10 @@ public interface INavigator
     // Files, changes and diffs (Files/).
     /// <summary>Lists the files and folders inside <paramref name="folder"/> (or <paramref name="project"/>'s own folder when null).</summary>
     void ShowFiles(RemoteProject project, string? folder = null);
-    /// <summary>Shows one file of <paramref name="project"/> read-only; <paramref name="location"/> is shown under its name.</summary>
+    /// <summary>Shows or edits one file of <paramref name="project"/>; <paramref name="location"/> is shown under its name.</summary>
     void ShowFile(RemoteProject project, string path, string? location = null);
+    /// <summary>Opens one file of <paramref name="project"/> directly in edit mode.</summary>
+    void ShowFileForEdit(RemoteProject project, string path, string? location = null) => ShowFile(project, path, location);
     /// <summary>Lists the uncommitted git changes of <paramref name="workspacePath"/> (or <paramref name="project"/>'s own folder when null).</summary>
     void ShowChanges(RemoteProject project, string? workspacePath = null);
     /// <summary>Shows the diff of one change listed by <see cref="ShowChanges"/>.</summary>

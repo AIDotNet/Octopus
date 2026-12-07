@@ -20,7 +20,8 @@ internal sealed class ConnectorIconStore
     {
         try
         {
-            var uri = new Uri("avares://Octopus/Assets/ConnectorIcons/connector-icons.json");
+            var assemblyName = typeof(ConnectorIconStore).Assembly.GetName().Name ?? "Octopus";
+            var uri = new Uri($"avares://{assemblyName}/Assets/ConnectorIcons/connector-icons.json");
             if (!AssetLoader.Exists(uri)) return;
             using var stream = AssetLoader.Open(uri);
             var bundle = JsonSerializer.Deserialize(stream, ModelIconStore.ModelIconJsonContext.Default.RawBundle);

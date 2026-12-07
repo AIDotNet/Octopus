@@ -3,6 +3,7 @@
            xmlns:shell="using:Octopus.Mobile.Shell"
            xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
            xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+           xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Conversations"
            xmlns:ws="using:Octopus.Mobile.Workspace"
@@ -323,6 +324,113 @@
         <Style Selector="arc|GlassCard.composerGlass">
             <Setter Property="CornerRadius" Value="22" />
             <Setter Property="Padding" Value="12,8,8,6" />
+        </Style>
+
+        <!-- Multi-category @ mention floating picker panel (Devices · Agents · Sessions · Files · Skills) -->
+        <Style Selector="arc|GlassCard.mentionPickerGlass">
+            <Setter Property="CornerRadius" Value="18" />
+            <Setter Property="Padding" Value="8,8,8,6" />
+        </Style>
+        <Style Selector="Button.mentionCategoryChip">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinHeight" Value="27" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.mentionCategoryChip.active">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.mentionCategoryChip:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Button.mentionRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="8,7" />
+            <Setter Property="MinHeight" Value="42" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Stretch"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.mentionRow:pressed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.mentionIconTile">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge">
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge TextBlock">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.device">
+            <Setter Property="Background" Value="#243B82F6" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.device TextBlock">
+            <Setter Property="Foreground" Value="#60A5FA" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.session">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.session TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.agent">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionKindBadge.agent TextBlock">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="Border.dispatchBanner">
+            <Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Border.dispatchBanner.done">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Success}" />
         </Style>
         <Style Selector="arcm|TextArea.composerPromptField">
             <Setter Property="Background" Value="Transparent" />
@@ -1577,7 +1685,7 @@
         </ScrollViewer>
 
         <!-- Floating bottom dock: scroll-to-bottom button, collapsible trays, and Liquid Glass capsule composer. -->
-        <StackPanel VerticalAlignment="Bottom" Spacing="6" Margin="10,0,10,8">
+        <StackPanel Name="BottomDockWrapper" VerticalAlignment="Bottom" Spacing="6" Margin="10,0,10,8">
             <Button Name="ScrollToBottomButton"
                     Classes="scrollDownCircle"
                     HorizontalAlignment="Right"
@@ -1957,34 +2065,192 @@
             </ItemsControl>
         </ScrollViewer>
 
-        <!-- @ suggestions for the query before the caret, floating right above the glass capsule; a tap writes the token. -->
-        <ScrollViewer Name="MentionStrip"
-                      HorizontalScrollBarVisibility="Hidden"
-                      VerticalScrollBarVisibility="Disabled"
-                      IsVisible="{Binding IsMentionStripOpen}">
-            <ItemsControl ItemsSource="{Binding MentionSuggestions}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <StackPanel Orientation="Horizontal" Spacing="6" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="ws:ConversationMentionTarget">
-                        <Button Classes="optionChip"
-                                Focusable="False"
-                                Click="OnMentionChipClick"
-                                Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
-                                CommandParameter="{Binding}">
-                            <StackPanel Spacing="1">
-                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
-                                <TextBlock Text="{Binding Subtitle}" Classes="secondary" FontSize="11"
-                                           IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            </StackPanel>
-                        </Button>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+        <!-- Multi-category @ mention picker floating right above the glass capsule: Devices · Agents · Sessions · Files · Skills. -->
+        <arc:GlassCard Name="MentionPanel"
+                       Classes="mentionPickerGlass"
+                       MaxTilt="0"
+                       SheenIntensity="0"
+                       IsVisible="{Binding IsMentionStripOpen}">
+            <StackPanel Spacing="6">
+                <!-- Category switcher tabs -->
+                <ScrollViewer Name="MentionCategoryScroll"
+                              HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl Name="MentionCategoryTabs" ItemsSource="{Binding MentionCategories}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="4" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:MentionCategoryTabViewModel">
+                                <Button Classes="mentionCategoryChip"
+                                        Classes.active="{Binding IsSelected}"
+                                        Focusable="False"
+                                        Click="OnMentionChipClick"
+                                        Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).SelectMentionCategoryCommand}"
+                                        CommandParameter="{Binding}">
+                                    <TextBlock Text="{Binding DisplayLabel}"
+                                               FontSize="11.5"
+                                               FontWeight="SemiBold" />
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+
+                <!-- Vertical scrollable mention candidates -->
+                <ScrollViewer Name="MentionStrip"
+                              MaxHeight="208"
+                              HorizontalScrollBarVisibility="Disabled"
+                              VerticalScrollBarVisibility="Auto"
+                              IsVisible="{Binding IsMentionStripOpen}">
+                    <StackPanel Spacing="2">
+                        <ItemsControl ItemsSource="{Binding MentionSuggestions}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="2" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="ws:ConversationMentionTarget">
+                                    <Button Classes="mentionRow"
+                                            Focusable="False"
+                                            Click="OnMentionChipClick"
+                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
+                                            CommandParameter="{Binding}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                            <Border Grid.Column="0" Classes="mentionIconTile">
+                                                <Panel>
+                                                    <appCommon:AgentIcon IsVisible="{Binding HasAgentIcon}"
+                                                                         AgentId="{Binding AgentId}"
+                                                                         AgentName="{Binding Name}"
+                                                                         Size="16"
+                                                                         HorizontalAlignment="Center"
+                                                                         VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon IsVisible="{Binding ShowCloudIcon}"
+                                                                       Kind="Cloud" Size="15"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon IsVisible="{Binding ShowMonitorIcon}"
+                                                                       Kind="Monitor" Size="15"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon IsVisible="{Binding IsFile}"
+                                                                       Kind="FileCode" Size="15"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon IsVisible="{Binding IsSkill}"
+                                                                       Kind="Sparkles" Size="15"
+                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Panel>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                <TextBlock Text="{Binding DisplayName}"
+                                                           FontSize="13.5"
+                                                           FontWeight="SemiBold"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}"
+                                                           Classes="secondary"
+                                                           FontSize="11"
+                                                           MaxLines="1"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           IsVisible="{Binding HasSubtitle}" />
+                                            </StackPanel>
+                                            <Border Grid.Column="2"
+                                                    Classes="mentionKindBadge"
+                                                    Classes.device="{Binding IsDeviceAgent}"
+                                                    Classes.session="{Binding IsSession}"
+                                                    Classes.agent="{Binding IsAgent}"
+                                                    IsVisible="{Binding HasKindBadge}">
+                                                <TextBlock Text="{Binding KindBadge}" />
+                                            </Border>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel Orientation="Horizontal"
+                                    HorizontalAlignment="Center"
+                                    Spacing="6"
+                                    Margin="0,8"
+                                    IsVisible="{Binding IsMentionFilesLoading}">
+                            <arc:ArcSpinner Width="13" Height="13" VerticalAlignment="Center" />
+                            <TextBlock Classes="secondary" FontSize="12" Text="{l:MobileLangResource LoadingFiles}" VerticalAlignment="Center" />
+                        </StackPanel>
+
+                        <TextBlock Name="MentionCategoryEmptyHint"
+                                   Classes="secondary"
+                                   FontSize="12"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,10"
+                                   Text="{l:MobileLangResource MentionEmptyCategory}"
+                                   IsVisible="{Binding IsMentionCategoryEmpty}" />
+                    </StackPanel>
+                </ScrollViewer>
+            </StackPanel>
+        </arc:GlassCard>
+
+        <!-- Pre-send banner when the draft includes direct cross-device machine/root-session dispatch targets -->
+        <Border Name="DirectDispatchHintBanner"
+                Classes="dispatchBanner"
+                IsVisible="{Binding HasDirectDispatchMentions}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <lucide:LucideIcon Grid.Column="0" Kind="Monitor" Size="14"
+                                   Foreground="{arc:ArcDesignTokenResource Accent}"
+                                   VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding DirectDispatchBannerText}"
+                           FontSize="12"
+                           FontWeight="Medium"
+                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <!-- Post-send confirmation banner with 1-tap jump to the dispatched remote device session -->
+        <Border Name="DispatchedTaskBanner"
+                Classes="dispatchBanner done"
+                IsVisible="{Binding HasLastDispatchedTask}">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                <arc:ArcGlyph Grid.Column="0" Data="{x:Static arc:ArcIcons.CircleCheck}" Size="15"
+                              Foreground="{arc:ArcDesignTokenResource Success}"
+                              VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding LastDispatchedSummary}"
+                           FontSize="12.5"
+                           FontWeight="SemiBold"
+                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <Button Name="OpenDispatchedSessionButton"
+                        Grid.Column="2"
+                        Classes="inlineLinkBtn"
+                        Padding="8,3"
+                        Command="{Binding OpenDispatchedSessionCommand}">
+                    <TextBlock Text="{l:MobileLangResource MentionDispatchedOpen}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Success}" />
+                </Button>
+                <Button Name="DismissDispatchedBannerButton"
+                        Grid.Column="3"
+                        Classes="inlineLinkBtn"
+                        Padding="4"
+                        Command="{Binding DismissDispatchedBannerCommand}"
+                        AutomationProperties.Name="{l:MobileLangResource Cancel}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="12"
+                                  Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                  VerticalAlignment="Center" />
+                </Button>
+            </Grid>
+        </Border>
 
         <!-- Why the microphone cannot be used right now, with the way to the voice settings. -->
         <Border Name="VoiceProblemBanner" Classes="voiceProblem" IsVisible="{Binding Voice.HasProblem}">
@@ -2157,7 +2423,7 @@
                                        Classes="composerPromptField"
                                        Classes.multiline="{Binding IsPromptMultiline}"
                                        Text="{Binding PromptText, Mode=TwoWay}"
-                                       mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                       mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
                                        mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
                                        AcceptsReturn="True"
                                        TextWrapping="Wrap"
@@ -2356,13 +2622,13 @@
                                Margin="0,36,0,0" />
                 </Border>
             </Grid>
-            <!-- Unified Model + Codex-style Reasoning Effort ElasticSlider + Mode Bottom Sheet -->
+            <!-- Unified Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet -->
             <arcm:Sheet Name="ComposerSettingsSheet"
                         IsOpen="{Binding IsComposerSettingsOpen, Mode=TwoWay}"
                         MaxHeightFraction="0.82"
                         Title="{l:MobileLangResource ConversationModel}">
                 <StackPanel Margin="16,4,16,24" Spacing="14">
-                        <!-- Codex-style stepped Reasoning Effort slider (arc:ElasticSlider + SliderMark detents) -->
+                        <!-- Shared desktop stepped pill Reasoning Effort slider (with Max afterburner) -->
                         <Border Name="EffortSliderCard"
                                 Classes="effortSliderCard"
                                 IsVisible="{Binding Composer.HasEfforts}">
@@ -2388,15 +2654,9 @@
                                                TextTrimming="CharacterEllipsis"
                                                VerticalAlignment="Center" />
                                 </Grid>
-                                <arc:ElasticSlider Name="EffortSlider"
-                                                   Minimum="0"
-                                                   Maximum="{Binding EffortSliderMaximum}"
-                                                   SmallChange="1"
-                                                   LargeChange="1"
-                                                   Value="{Binding EffortSliderIndex, Mode=TwoWay}"
-                                                   IsValueVisible="False"
-                                                   IsBubbleVisible="True"
-                                                   HorizontalAlignment="Stretch" />
+                                <appCommon:SteppedPillSlider Name="EffortSlider"
+                                                             Labels="{Binding EffortStepLabels}"
+                                                             SelectedIndex="{Binding EffortSliderIndex, Mode=TwoWay}" />
                             </StackPanel>
                         </Border>
 
@@ -2548,38 +2808,123 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ScrollViewer>
-                        <ScrollViewer Name="ExpandedMentionStrip"
-                                      HorizontalScrollBarVisibility="Hidden"
-                                      VerticalScrollBarVisibility="Disabled"
-                                      IsVisible="{Binding IsMentionStripOpen}">
-                            <ItemsControl ItemsSource="{Binding MentionSuggestions}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Orientation="Horizontal" Spacing="6" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate DataType="ws:ConversationMentionTarget">
-                                        <Button Classes="optionChip"
-                                                Focusable="False"
-                                                Click="OnMentionChipClick"
-                                                Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
-                                                CommandParameter="{Binding}">
-                                            <StackPanel Spacing="1">
-                                                <TextBlock Text="{Binding DisplayName}" FontSize="13" FontWeight="Medium" />
-                                                <TextBlock Text="{Binding Subtitle}" Classes="secondary" FontSize="11"
-                                                           IsVisible="{Binding Subtitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                            </StackPanel>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
+                        <Border Name="ExpandedMentionPanel"
+                                CornerRadius="14"
+                                Padding="8,6"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                BorderThickness="1"
+                                IsVisible="{Binding IsMentionStripOpen}">
+                            <StackPanel Spacing="6">
+                                <ScrollViewer HorizontalScrollBarVisibility="Hidden"
+                                              VerticalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding MentionCategories}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="4" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate DataType="vm:MentionCategoryTabViewModel">
+                                                <Button Classes="mentionCategoryChip"
+                                                        Classes.active="{Binding IsSelected}"
+                                                        Focusable="False"
+                                                        Click="OnMentionChipClick"
+                                                        Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).SelectMentionCategoryCommand}"
+                                                        CommandParameter="{Binding}">
+                                                    <TextBlock Text="{Binding DisplayLabel}" FontSize="12" FontWeight="SemiBold" />
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                                <ScrollViewer Name="ExpandedMentionStrip"
+                                              MaxHeight="172"
+                                              HorizontalScrollBarVisibility="Disabled"
+                                              VerticalScrollBarVisibility="Auto"
+                                              IsVisible="{Binding IsMentionStripOpen}">
+                                    <StackPanel Spacing="2">
+                                        <ItemsControl ItemsSource="{Binding MentionSuggestions}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="2" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate DataType="ws:ConversationMentionTarget">
+                                                    <Button Classes="mentionRow"
+                                                            Focusable="False"
+                                                            Click="OnMentionChipClick"
+                                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).InsertMentionCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                                            <Border Grid.Column="0" Classes="mentionIconTile">
+                                                                <Panel>
+                                                                    <appCommon:AgentIcon IsVisible="{Binding HasAgentIcon}"
+                                                                                         AgentId="{Binding AgentId}"
+                                                                                         AgentName="{Binding Name}"
+                                                                                         Size="16"
+                                                                                         HorizontalAlignment="Center"
+                                                                                         VerticalAlignment="Center" />
+                                                                    <lucide:LucideIcon IsVisible="{Binding ShowCloudIcon}"
+                                                                                       Kind="Cloud" Size="15"
+                                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    <lucide:LucideIcon IsVisible="{Binding ShowMonitorIcon}"
+                                                                                       Kind="Monitor" Size="15"
+                                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    <lucide:LucideIcon IsVisible="{Binding IsFile}"
+                                                                                       Kind="FileCode" Size="15"
+                                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    <lucide:LucideIcon IsVisible="{Binding IsSkill}"
+                                                                                       Kind="Sparkles" Size="15"
+                                                                                       Foreground="{arc:ArcDesignTokenResource Accent}"
+                                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                </Panel>
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                                                <TextBlock Text="{Binding DisplayName}"
+                                                                           FontSize="13"
+                                                                           FontWeight="SemiBold"
+                                                                           MaxLines="1"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{Binding Subtitle}"
+                                                                           Classes="secondary"
+                                                                           FontSize="11"
+                                                                           MaxLines="1"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           IsVisible="{Binding HasSubtitle}" />
+                                                            </StackPanel>
+                                                            <Border Grid.Column="2"
+                                                                    Classes="mentionKindBadge"
+                                                                    Classes.device="{Binding IsDeviceAgent}"
+                                                                    Classes.session="{Binding IsSession}"
+                                                                    Classes.agent="{Binding IsAgent}"
+                                                                    IsVisible="{Binding HasKindBadge}">
+                                                                <TextBlock Text="{Binding KindBadge}" />
+                                                            </Border>
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock Classes="secondary"
+                                                   FontSize="12"
+                                                   HorizontalAlignment="Center"
+                                                   Margin="0,8"
+                                                   Text="{l:MobileLangResource MentionEmptyCategory}"
+                                                   IsVisible="{Binding IsMentionCategoryEmpty}" />
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                     <arcm:TextArea Name="ExpandedPromptField"
                                    Grid.Row="1"
                                    Text="{Binding PromptText, Mode=TwoWay}"
-                                   mentions:MentionEditing.Tokens="{Binding MentionTokens}"
+                                   mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
                                    mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
                                    ShowClearButton="False"
                                    AcceptsReturn="True"

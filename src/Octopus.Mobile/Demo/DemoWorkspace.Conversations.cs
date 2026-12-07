@@ -29,6 +29,17 @@ public sealed partial class DemoWorkspace
         return Task.FromResult<RemoteConversation>(conversation);
     }
 
+    public Task SendSessionPromptAsync(RemoteSession session, string text, CancellationToken cancellationToken = default)
+    {
+        if (!ConversationsSupported || !session.IsGui) throw new IOException("GUI conversations are not supported.");
+        if (!Conversations.TryGetValue(session.Id, out var conversation))
+        {
+            conversation = new DemoConversation(session, this);
+            Conversations[session.Id] = conversation;
+        }
+        return conversation.SendAsync(text, cancellationToken: cancellationToken);
+    }
+
     /// <summary>The made-up conversation: what a host would keep, and the updates it would send.</summary>
     internal sealed class DemoConversation : RemoteConversation
     {
@@ -45,19 +56,37 @@ public sealed partial class DemoWorkspace
         public DemoConversation(RemoteSession session, DemoWorkspace workspace) : base(session)
         {
             _workspace = workspace;
+            var bot = session.Project.Host.Bots.FirstOrDefault(b => ReferenceEquals(b.BackingProject, session.Project));
+            var isClaude = string.Equals(session.AgentId, "claude", StringComparison.OrdinalIgnoreCase);
+            var defaultModel = !string.IsNullOrWhiteSpace(bot?.DefaultModelId)
+                ? bot.DefaultModelId!
+                : (isClaude ? Octopus.Remote.Relay.CloudDefaultBotConfigInfo.DefaultModel : "gpt-6");
+            List<AcpOptionMessage> models = isClaude
+                ? [
+                    new() { Id = "deepseek-v4.1-flash", Label = "deepseek-v4.1-flash" },
+                    new() { Id = "claude-sonnet-4-6", Label = "Claude Sonnet 4.6" },
+                    new() { Id = "claude-opus-4-6", Label = "Claude Opus 4.6" },
+                  ]
+                : [new() { Id = "gpt-6", Label = "GPT-6" }, new() { Id = "gpt-6-mini", Label = "GPT-6 mini" }];
+            if (!models.Any(m => string.Equals(m.Id, defaultModel, StringComparison.OrdinalIgnoreCase)))
+            {
+                models.Insert(0, new() { Id = defaultModel, Label = defaultModel });
+            }
+            var defaultMode = bot is not null && session.Title != "接口文档整理" ? "full" : "ask";
             _composer = new AcpComposerMessage
             {
-                Models = [new() { Id = "gpt-6", Label = "GPT-6" }, new() { Id = "gpt-6-mini", Label = "GPT-6 mini" }],
-                Model = "gpt-6",
+                Models = models,
+                Model = defaultModel,
                 Modes = [new() { Id = "ask", Label = "询问权限" }, new() { Id = "auto-edit", Label = "自动编辑" }, new() { Id = "full", Label = "完全放开" }],
-                Mode = "ask",
+                Mode = defaultMode,
                 Efforts = [new() { Id = "low", Label = "低" }, new() { Id = "medium", Label = "中" }, new() { Id = "high", Label = "高" }],
                 Effort = "high",
                 Commands =
                 [
-                    new() { Name = "review", Description = "Review the current diff", InputHint = "[path]", IsSkill = true },
-                    new() { Name = "compact", Description = "Compact the conversation context" },
-                    new() { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true },
+                    new() { Name = "review", Description = "Review the current diff", InputHint = "[path]", IsSkill = true, Prefix = "/" },
+                    new() { Name = "compact", Description = "Compact the conversation context", Prefix = "/" },
+                    new() { Name = "release-notes", Description = "Draft release notes", InputHint = "<version>", IsSkill = true, Prefix = "/" },
+                    new() { Name = "test-skill", Description = "Run tests", IsSkill = true, Prefix = "/" },
                 ],
             };
             _entries = session.Title == "接口文档整理" ? History() : [];

@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Styling;
+using Octopus.Mobile.Account;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Hosts;
@@ -82,7 +83,7 @@ public class AntiFreezeTests
     }
 
     [AvaloniaFact]
-    public void Hosts_page_lazily_mounts_only_one_root_tab_at_a_time_and_opens_settings_from_me_tab()
+    public void Hosts_page_uses_SchemeA_without_legacy_tabs_and_opens_settings_from_account_page()
     {
         MobilePreferences.Current.ResetToDefaults();
         try
@@ -91,30 +92,23 @@ public class AntiFreezeTests
             var page = phone.Top<HostsPage>();
             var hosts = (HostsViewModel)page.DataContext!;
 
-            // Tab 0 (Activity): only ActivityTabContent is mounted in the visual tree.
-            Assert.Same(page.FindControl<Control>("ActivityTabContent"), page.ActiveTabView);
-            Assert.NotNull(TopLevel.GetTopLevel(page.FindControl<Control>("ActivityTabContent")!));
-            Assert.Null(TopLevel.GetTopLevel(page.FindControl<Control>("HostsTabContent")!));
-            Assert.False(page.FindControl<Control>("HostsTabContent")!.IsEffectivelyVisible);
-            Assert.Null(TopLevel.GetTopLevel(page.FindControl<Control>("AccountTabContent")!));
-            Assert.False(page.FindControl<Control>("AccountTabContent")!.IsEffectivelyVisible);
+            // Scheme A removes the legacy 4-tab bottom dock and opens directly into the Liquid Glass Devices hub.
+            Assert.Null(page.FindControl<Control>("HomeBottomDock"));
+            Assert.Null(page.FindControl<Control>("MainTabbar"));
+            Assert.NotNull(page.FindControl<Control>("DevicesPageTitle"));
+            Assert.NotNull(page.FindControl<Control>("NavSearchButton"));
+            Assert.NotNull(page.FindControl<Control>("NavAddHostButton"));
 
-            // Switch to Tab 3 (Me): AccountTabContent mounts lazily while previously visited ActivityTabContent stays
-            // hidden (zero-detach avoids Avalonia style re-evaluation storms on tab back-switches) and unvisited tabs stay detached.
-            hosts.SelectedTab = HostsViewModel.TabAccount;
-            Phone.Pump();
-            Assert.Same(page.FindControl<Control>("AccountTabContent"), page.ActiveTabView);
-            Assert.NotNull(TopLevel.GetTopLevel(page.FindControl<Control>("AccountTabContent")!));
-            Assert.NotNull(TopLevel.GetTopLevel(page.FindControl<Control>("ActivityTabContent")!));
-            Assert.False(page.FindControl<Control>("ActivityTabContent")!.IsVisible);
-            Assert.False(page.FindControl<Control>("ActivityTabContent")!.IsEffectivelyVisible);
-            Assert.Null(TopLevel.GetTopLevel(page.FindControl<Control>("HostsTabContent")!));
-            Assert.Null(page.FindControl<Control>("NavSettingsButton"));
-            Assert.True(page.FindControl<Control>("MeSettingsRow")!.IsEffectivelyVisible);
-            Assert.True(page.FindControl<Control>("MeDiagnosticsRow")!.IsEffectivelyVisible);
+            // Dedicated Liquid Glass AccountPage exposes Settings & Diagnostics rows cleanly.
+            phone.Shell.ShowAccount();
+            Phone.Settle();
+            var accountPage = phone.Top<AccountPage>();
+            var accountVm = (AccountPageViewModel)accountPage.DataContext!;
+            Assert.True(accountPage.FindControl<Control>("MeSettingsRow")!.IsEffectivelyVisible);
+            Assert.True(accountPage.FindControl<Control>("MeDiagnosticsRow")!.IsEffectivelyVisible);
 
-            // Clicking Settings from Me tab pushes focused SettingsPage.
-            hosts.OpenSettingsCommand.Execute(null);
+            // Clicking Settings from AccountPage pushes focused SettingsPage.
+            accountVm.OpenSettingsCommand.Execute(null);
             Phone.Settle();
             var settingsPage = phone.Top<SettingsPage>();
             var settingsVm = (SettingsViewModel)settingsPage.DataContext!;
@@ -157,6 +151,9 @@ public class AntiFreezeTests
             Assert.Equal(12, settingsVm.TerminalFontSize);
 
             settingsVm.BackCommand.Execute(null);
+            Phone.Settle();
+            phone.Top<AccountPage>();
+            accountVm.BackCommand.Execute(null);
             Phone.Settle();
             phone.Top<HostsPage>();
         }

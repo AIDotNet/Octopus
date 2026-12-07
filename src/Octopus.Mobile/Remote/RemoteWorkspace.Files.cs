@@ -51,6 +51,8 @@ internal sealed partial class RemoteWorkspace
         ];
     }
 
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     public async Task<RemoteFileContent> ReadTextFileAsync(RemoteProject project, string path, long maxBytes, CancellationToken cancellationToken = default)
     {
         var raw = await ReadFileBytesAsync(project, path, maxBytes, cancellationToken).ConfigureAwait(false);
@@ -58,6 +60,39 @@ internal sealed partial class RemoteWorkspace
             ? new RemoteFileContent(RemoteFileContentKind.TooLarge, "", raw.Size)
             : TextOf(raw.Data);
     }
+
+    public Task WriteTextFileAsync(RemoteProject project, string path, string text, CancellationToken cancellationToken = default)
+    {
+        var bytes = Utf8NoBom.GetBytes(text ?? "");
+        return FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost,
+            client => client.WriteFileAsync(path, bytes, cancellationToken),
+            cancellationToken: cancellationToken);
+    }
+
+    public Task CreateFileAsync(RemoteProject project, string path, string? initialContent = null, CancellationToken cancellationToken = default) =>
+        FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost, async client =>
+        {
+            await client.CreateFileAsync(path, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(initialContent))
+            {
+                await client.WriteFileAsync(path, Utf8NoBom.GetBytes(initialContent), cancellationToken).ConfigureAwait(false);
+            }
+        }, cancellationToken: cancellationToken);
+
+    public Task CreateDirectoryAsync(RemoteProject project, string path, CancellationToken cancellationToken = default) =>
+        FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost,
+            client => client.CreateDirectoryAsync(path, cancellationToken),
+            cancellationToken: cancellationToken);
+
+    public Task RenameFileAsync(RemoteProject project, string path, string newPath, CancellationToken cancellationToken = default) =>
+        FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost,
+            client => client.RenameAsync(path, newPath, cancellationToken),
+            cancellationToken: cancellationToken);
+
+    public Task DeleteFileAsync(RemoteProject project, string path, bool isDirectory, CancellationToken cancellationToken = default) =>
+        FilesCallAsync(project.Host, RemoteMethods.CapabilityFiles, MobileLangResourceKind.FilesUnsupportedHost,
+            client => client.DeleteAsync(path, isDirectory, cancellationToken),
+            cancellationToken: cancellationToken);
 
     private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(10);
 

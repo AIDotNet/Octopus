@@ -268,6 +268,7 @@ public sealed class RemoteProjects : IDisposable
             AgentId = agentId,
             Model = launch?.Model,
             Effort = launch?.Effort,
+            Permission = launch?.Permission,
             Prompt = launch?.Prompt,
             Surface = requestedSurface,
             TunnelProvider = tunnelProvider,

@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.VisualTree;
 using Octopus.Core.Updates;
+using Octopus.Mobile.Account;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Updates;
@@ -38,10 +39,9 @@ public sealed class UpdaterTests : IDisposable
         var feed = new FakeFeed { Offer = Offer("1.4.1124", AndroidAsset(Apk)) };
         var updater = new MobileUpdater(platform, feed, new UpdateDownloader(Serving(Apk)), _ => { });
         using var phone = new Phone(updater: updater);
-        var page = phone.Top<HostsPage>();
-        var hosts = (HostsViewModel)page.DataContext!;
-        hosts.SelectTabCommand.Execute(HostsViewModel.TabAccount);
-        Phone.Pump();
+        phone.Shell.ShowAccount();
+        Phone.Settle();
+        var page = phone.Top<AccountPage>();
         Assert.True(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
         Assert.Equal("当前版本 1.3.1120", updater.StatusText);
 
@@ -50,7 +50,6 @@ public sealed class UpdaterTests : IDisposable
         Assert.Equal((UpdateChannel.Stable, "android"), (feed.Channel, feed.Target));
         Assert.Equal("发现新版本 1.4.1124", updater.StatusText);
         Assert.Equal("更新", updater.ActionText);
-        Assert.Equal("我的 •", hosts.MeTabLabel);
         Assert.True(page.FindControl<Control>("MeUpdateNotesRow")!.IsVisible);
 
         updater.ActCommand.Execute(null);
@@ -137,11 +136,10 @@ public sealed class UpdaterTests : IDisposable
     public void Without_an_updater_the_me_tab_has_no_update_row()
     {
         using var phone = new Phone();
-        var page = phone.Top<HostsPage>();
-        ((HostsViewModel)page.DataContext!).SelectTabCommand.Execute(HostsViewModel.TabAccount);
-        Phone.Pump();
+        phone.Shell.ShowAccount();
+        Phone.Settle();
+        var page = phone.Top<AccountPage>();
         Assert.False(page.FindControl<Control>("MeUpdateRow")!.IsVisible);
-        Assert.Equal("我的", ((HostsViewModel)page.DataContext!).MeTabLabel);
     }
 
     [AvaloniaFact]
@@ -333,18 +331,18 @@ public sealed class UpdaterTests : IDisposable
         project.Sessions.Add(new RemoteSession(project, "overflow-test", SessionKind.Agent, longTitle)
         {
             AgentId = "claude",
-            Activity = SessionActivity.Working,
+            Activity = SessionActivity.Waiting,
         });
         Phone.Pump();
 
         var page = phone.Top<HostsPage>();
         var hosts = (HostsViewModel)page.DataContext!;
-        var rowVm = hosts.WorkingSessions.First(s => s.Title == longTitle);
+        var rowVm = hosts.AttentionSessions.First(s => s.Title == longTitle);
         Assert.StartsWith(project.Name, rowVm.ContextLine);
         Assert.Contains(host.Name, rowVm.ContextLine);
 
-        var workingGroup = page.FindControl<Control>("WorkingGroup")!;
-        var titleBlock = workingGroup.GetVisualDescendants()
+        var attentionGroup = page.FindControl<Control>("AttentionGroup")!;
+        var titleBlock = attentionGroup.GetVisualDescendants()
             .OfType<TextBlock>()
             .First(tb => tb.Text == longTitle);
         var listItem = titleBlock.GetVisualAncestors().OfType<ListItem>().First();

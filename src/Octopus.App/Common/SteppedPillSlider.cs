@@ -13,7 +13,6 @@ using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using Octopus.App.Plugins;
 using SkiaSharp;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
@@ -26,7 +25,7 @@ namespace Octopus.App.Common;
 /// thumb with spring snap physics, clickable step labels, pointer drag capture, Left/Right keyboard support,
 /// and an afterburner rainbow jet trailing flame when dragged to the maximum step.
 /// </summary>
-public sealed class SteppedPillSlider : Control
+public sealed partial class SteppedPillSlider : Control
 {
     public static readonly StyledProperty<IReadOnlyList<string>?> LabelsProperty =
         AvaloniaProperty.Register<SteppedPillSlider, IReadOnlyList<string>?>(nameof(Labels));
@@ -210,7 +209,6 @@ public sealed class SteppedPillSlider : Control
         base.OnAttachedToVisualTree(e);
         _attached = true;
         ArcTheme.Manager.StateChanged += OnThemeStateChanged;
-        PluginThemes.ActiveEffectsChanged += OnThemeEffectsChanged;
         AttachLifecycleTrackers();
         _displayFraction = FractionForIndex(ClampedIndex);
         _wasAtMax = IsAtMaxStep;
@@ -229,7 +227,6 @@ public sealed class SteppedPillSlider : Control
     {
         _attached = false;
         ArcTheme.Manager.StateChanged -= OnThemeStateChanged;
-        PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;
         DetachLifecycleTrackers();
         ReleaseAfterburnerResources(keepStaticMaxState: false);
         CancelAfterburnerWarmup();
@@ -249,12 +246,6 @@ public sealed class SteppedPillSlider : Control
         _labelTextCache = null;
         _rainbowLabelCache = default;
         _cachedAccentFillBrush = null;
-        InvalidateVisual();
-    }
-
-    private void OnThemeEffectsChanged(object? sender, EventArgs e)
-    {
-        UpdateAfterburnerLifecycle();
         InvalidateVisual();
     }
 
@@ -328,10 +319,12 @@ public sealed class SteppedPillSlider : Control
         _hostPopover?.PropertyChanged += OnHostPopoverChanged;
         _hostPopup?.PropertyChanged += OnHostPopupChanged;
         _hostWindow?.PropertyChanged += OnHostWindowChanged;
+        AttachExternalLifecycleTrackers();
     }
 
     private void DetachLifecycleTrackers()
     {
+        DetachExternalLifecycleTrackers();
         if (_trackedAncestors is not null)
         {
             foreach (var ancestor in _trackedAncestors)
@@ -394,12 +387,23 @@ public sealed class SteppedPillSlider : Control
         if (_hostPopover is { IsOpen: false }) return false;
         if (_hostPopup is { IsOpen: false }) return false;
         if (_hostWindow is { WindowState: WindowState.Minimized }) return false;
-        return true;
+        var canDisplay = true;
+        QueryExternalCanDisplay(ref canDisplay);
+        return canDisplay;
     }
 
-    private bool IsReduceMotionActive() =>
-        ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full
-        || PluginThemes.IsReduceMotionEnabled;
+    private bool IsReduceMotionActive()
+    {
+        if (ArcMotion.GetEffectiveLevel(this) != ArcMotionLevel.Full) return true;
+        var reduceMotion = false;
+        QueryExternalReduceMotion(ref reduceMotion);
+        return reduceMotion;
+    }
+
+    partial void AttachExternalLifecycleTrackers();
+    partial void DetachExternalLifecycleTrackers();
+    partial void QueryExternalCanDisplay(ref bool canDisplay);
+    partial void QueryExternalReduceMotion(ref bool reduceMotion);
 
     private bool WantsAfterburnerTick()
     {
@@ -804,7 +808,8 @@ public sealed class SteppedPillSlider : Control
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
-        if (!IsEnabled || StepCount <= 1 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (!IsEnabled || StepCount <= 1
+            || (e.Pointer.Type != PointerType.Touch && !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed))
         {
             return;
         }
@@ -903,6 +908,11 @@ public sealed class SteppedPillSlider : Control
             _ignitionKick = Math.Max(_ignitionKick, _overdrag * 0.65);
             _dragBoost = Math.Min(1.6, _dragBoost + _overdrag * 0.45);
         }
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            _isPointerHovering = false;
+            _hoveredLabelIndex = -1;
+        }
         var snapped = IndexForFraction(FractionFromX(e.GetPosition(this).X));
         CommitStep(snapped, animate: true);
         UpdateAfterburnerLifecycle();
@@ -914,6 +924,11 @@ public sealed class SteppedPillSlider : Control
         base.OnPointerCaptureLost(e);
         if (!_isDragging) return;
         _isDragging = false;
+        if (e.Pointer.Type == PointerType.Touch)
+        {
+            _isPointerHovering = false;
+            _hoveredLabelIndex = -1;
+        }
         if (_overdrag > 0.15 && CanDisplayAfterburner() && !IsReduceMotionActive())
         {
             _ignitionKick = Math.Max(_ignitionKick, _overdrag * 0.55);

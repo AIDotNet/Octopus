@@ -105,6 +105,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly AcpSessionRuntimeOptions _options;
     private AcpInitializeResult? _initialized;
     private AcpSessionStartResult? _started;
+    private readonly object _stateRevisionGate = new();
+    private long _modesAuthoritativeRevision;
+    private readonly Dictionary<string, long> _configOptionAuthoritativeRevisions = new(StringComparer.OrdinalIgnoreCase);
+    private long _modesSnapshotSeq;
+    private long _configOptionsSnapshotSeq;
     private AcpSessionModeState? _modes;
     private List<AcpSessionConfigOption> _configOptions = [];
     private AcpSessionModelState? _models;
@@ -1154,21 +1159,38 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     {
         var sessionId = RequireSessionId();
         // Prefer configOptions category == "mode" if present, else session/set_mode.
-        var modeOpt = _configOptions.FirstOrDefault(c => c.Category == "mode" || c.Id == "mode");
+        var modeOpt = _configOptions.FirstOrDefault(c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
         if (modeOpt is not null)
         {
             await SetConfigOptionAsync(modeOpt.Id, modeId, cancellationToken).ConfigureAwait(false);
             return;
+        }
+        long modesRevisionBefore;
+        lock (_stateRevisionGate)
+        {
+            modesRevisionBefore = _modesAuthoritativeRevision;
         }
         await _peer.RequestAsync(
             "session/set_mode",
             new JsonObject { ["sessionId"] = sessionId, ["modeId"] = modeId },
             TimeSpan.FromSeconds(20),
             cancellationToken).ConfigureAwait(false);
-        if (_modes is not null)
+        AcpSessionModeState? synthesized = null;
+        long emitSeq = 0;
+        lock (_stateRevisionGate)
         {
-            _modes.CurrentModeId = modeId;
-            Emit(new AcpModesUpdatedEvent(_modes));
+            if (_modes is not null && _modesAuthoritativeRevision == modesRevisionBefore)
+            {
+                synthesized = WithCurrentModeId(_modes, modeId);
+                _modes = synthesized;
+                emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
+            }
+        }
+        if (synthesized is not null && Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
+        {
+            Emit(new AcpModesUpdatedEvent(synthesized));
         }
     }
 
@@ -1216,6 +1238,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             parameters["type"] = "id";
         }
+        long configRevisionBefore;
+        lock (_stateRevisionGate)
+        {
+            configRevisionBefore = GetConfigOptionRevisionLocked(configId);
+        }
         var raw = await _peer.RequestAsync(
             "session/set_config_option",
             parameters,
@@ -1223,14 +1250,50 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         if (AcpProtocolParser.TryArr(raw, "configOptions") is { } arr)
         {
-            _configOptions = AcpProtocolParser.ParseConfigOptions(arr);
-            Emit(new AcpConfigOptionsUpdatedEvent(_configOptions));
+            var parsed = AcpProtocolParser.ParseConfigOptions(arr);
+            long emitSeq;
+            lock (_stateRevisionGate)
+            {
+                ApplyAuthoritativeConfigOptionsLocked(parsed, targetConfigId: configId);
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+            }
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            }
+        }
+        else
+        {
+            List<AcpSessionConfigOption>? synthesized = null;
+            long emitSeq = 0;
+            lock (_stateRevisionGate)
+            {
+                if (GetConfigOptionRevisionLocked(configId) == configRevisionBefore)
+                {
+                    var candidate = WithConfigOptionValue(_configOptions, configId, mapped, out var updated);
+                    if (updated)
+                    {
+                        _configOptions = candidate;
+                        synthesized = candidate;
+                        emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+                    }
+                }
+            }
+            if (synthesized is not null && Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
+            }
         }
     }
 
     public async Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default)
     {
         var sessionId = RequireSessionId();
+        long configRevisionBefore;
+        lock (_stateRevisionGate)
+        {
+            configRevisionBefore = GetConfigOptionRevisionLocked(configId);
+        }
         var raw = await _peer.RequestAsync(
             "session/set_config_option",
             new JsonObject { ["sessionId"] = sessionId, ["configId"] = configId, ["value"] = value, ["type"] = "boolean" },
@@ -1238,10 +1301,156 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             cancellationToken).ConfigureAwait(false);
         if (AcpProtocolParser.TryArr(raw, "configOptions") is { } arr)
         {
-            _configOptions = AcpProtocolParser.ParseConfigOptions(arr);
-            Emit(new AcpConfigOptionsUpdatedEvent(_configOptions));
+            var parsed = AcpProtocolParser.ParseConfigOptions(arr);
+            long emitSeq;
+            lock (_stateRevisionGate)
+            {
+                ApplyAuthoritativeConfigOptionsLocked(parsed, targetConfigId: configId);
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+            }
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(parsed));
+            }
+        }
+        else
+        {
+            List<AcpSessionConfigOption>? synthesized = null;
+            long emitSeq = 0;
+            lock (_stateRevisionGate)
+            {
+                if (GetConfigOptionRevisionLocked(configId) == configRevisionBefore)
+                {
+                    var candidate = WithBooleanConfigOptionValue(_configOptions, configId, value, out var updated);
+                    if (updated)
+                    {
+                        _configOptions = candidate;
+                        synthesized = candidate;
+                        emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+                    }
+                }
+            }
+            if (synthesized is not null && Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(synthesized));
+            }
         }
     }
+
+    private long GetConfigOptionRevisionLocked(string configId) =>
+        _configOptionAuthoritativeRevisions.TryGetValue(configId, out var rev) ? rev : 0;
+
+    private void IncrementConfigOptionRevisionLocked(string configId)
+    {
+        if (string.IsNullOrWhiteSpace(configId)) return;
+        _configOptionAuthoritativeRevisions[configId] = GetConfigOptionRevisionLocked(configId) + 1;
+    }
+
+    private void ApplyAuthoritativeConfigOptionsLocked(List<AcpSessionConfigOption> parsed, string? targetConfigId = null)
+    {
+        var previous = _configOptions;
+        _configOptions = parsed;
+
+        if (string.IsNullOrWhiteSpace(targetConfigId))
+        {
+            // Unsolicited config_option_update notifications and startup snapshots are authoritative
+            // for every option they carry, even when an option's value matches the prior cache.
+            foreach (var nextOpt in parsed)
+            {
+                IncrementConfigOptionRevisionLocked(nextOpt.Id);
+            }
+            return;
+        }
+
+        IncrementConfigOptionRevisionLocked(targetConfigId);
+        foreach (var nextOpt in parsed)
+        {
+            if (string.Equals(nextOpt.Id, targetConfigId, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            var prevOpt = previous.FirstOrDefault(p => string.Equals(p.Id, nextOpt.Id, StringComparison.OrdinalIgnoreCase));
+            var changed = prevOpt is null
+                || !string.Equals(prevOpt.CurrentValue, nextOpt.CurrentValue, StringComparison.Ordinal)
+                || prevOpt.CurrentBoolValue != nextOpt.CurrentBoolValue;
+            if (changed)
+            {
+                IncrementConfigOptionRevisionLocked(nextOpt.Id);
+            }
+        }
+    }
+
+    private static List<AcpSessionConfigOption> WithBooleanConfigOptionValue(
+        List<AcpSessionConfigOption> source,
+        string configId,
+        bool value,
+        out bool updated)
+    {
+        updated = false;
+        var next = new List<AcpSessionConfigOption>(source.Count);
+        foreach (var opt in source)
+        {
+            if (!updated && string.Equals(opt.Id, configId, StringComparison.OrdinalIgnoreCase))
+            {
+                updated = true;
+                next.Add(new AcpSessionConfigOption
+                {
+                    Id = opt.Id,
+                    Name = opt.Name,
+                    Description = opt.Description,
+                    Category = opt.Category,
+                    Type = opt.Type,
+                    CurrentValue = opt.CurrentValue,
+                    CurrentBoolValue = value,
+                    Options = [.. opt.Options],
+                });
+            }
+            else
+            {
+                next.Add(opt);
+            }
+        }
+        return next;
+    }
+
+    private static List<AcpSessionConfigOption> WithConfigOptionValue(
+        List<AcpSessionConfigOption> source,
+        string configId,
+        string value,
+        out bool updated)
+    {
+        updated = false;
+        var next = new List<AcpSessionConfigOption>(source.Count);
+        foreach (var opt in source)
+        {
+            if (!updated && string.Equals(opt.Id, configId, StringComparison.OrdinalIgnoreCase))
+            {
+                updated = true;
+                next.Add(new AcpSessionConfigOption
+                {
+                    Id = opt.Id,
+                    Name = opt.Name,
+                    Description = opt.Description,
+                    Category = opt.Category,
+                    Type = opt.Type,
+                    CurrentValue = value,
+                    CurrentBoolValue = opt.CurrentBoolValue,
+                    Options = [.. opt.Options],
+                });
+            }
+            else
+            {
+                next.Add(opt);
+            }
+        }
+        return next;
+    }
+
+    private static AcpSessionModeState WithCurrentModeId(AcpSessionModeState? source, string modeId) => new()
+    {
+        CurrentModeId = modeId,
+        AvailableModes = source is not null ? [.. source.AvailableModes] : [],
+    };
 
     public async ValueTask DisposeAsync()
     {
@@ -1254,13 +1463,30 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         _started = started;
         if (started.Modes is not null)
         {
-            _modes = started.Modes;
-            Emit(new AcpModesUpdatedEvent(started.Modes) { SessionId = started.SessionId });
+            long emitSeq;
+            lock (_stateRevisionGate)
+            {
+                _modes = started.Modes;
+                _modesAuthoritativeRevision++;
+                emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
+            }
+            if (Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpModesUpdatedEvent(started.Modes) { SessionId = started.SessionId });
+            }
         }
         if (started.ConfigOptions.Count > 0)
         {
-            _configOptions = started.ConfigOptions;
-            Emit(new AcpConfigOptionsUpdatedEvent(_configOptions) { SessionId = started.SessionId });
+            long emitSeq;
+            lock (_stateRevisionGate)
+            {
+                ApplyAuthoritativeConfigOptionsLocked(started.ConfigOptions);
+                emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+            }
+            if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+            {
+                Emit(new AcpConfigOptionsUpdatedEvent(started.ConfigOptions) { SessionId = started.SessionId });
+            }
         }
         if (started.Models is not null)
         {
@@ -1764,9 +1990,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 var modeId = AcpProtocolParser.TryStr(upd, "currentModeId");
                 if (!string.IsNullOrEmpty(modeId))
                 {
-                    _modes ??= new AcpSessionModeState();
-                    _modes.CurrentModeId = modeId;
-                    Emit(new AcpModesUpdatedEvent(_modes) { SessionId = sessionId });
+                    AcpSessionModeState nextModes;
+                    long emitSeq;
+                    lock (_stateRevisionGate)
+                    {
+                        nextModes = WithCurrentModeId(_modes, modeId);
+                        _modes = nextModes;
+                        _modesAuthoritativeRevision++;
+                        emitSeq = Interlocked.Increment(ref _modesSnapshotSeq);
+                    }
+                    if (Volatile.Read(ref _modesSnapshotSeq) == emitSeq)
+                    {
+                        Emit(new AcpModesUpdatedEvent(nextModes) { SessionId = sessionId });
+                    }
                 }
                 break;
             }
@@ -1785,8 +2021,17 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 if (AcpProtocolParser.TryArr(upd, "configOptions") is { } opts)
                 {
-                    _configOptions = AcpProtocolParser.ParseConfigOptions(opts);
-                    Emit(new AcpConfigOptionsUpdatedEvent(_configOptions) { SessionId = sessionId });
+                    var parsed = AcpProtocolParser.ParseConfigOptions(opts);
+                    long emitSeq;
+                    lock (_stateRevisionGate)
+                    {
+                        ApplyAuthoritativeConfigOptionsLocked(parsed);
+                        emitSeq = Interlocked.Increment(ref _configOptionsSnapshotSeq);
+                    }
+                    if (Volatile.Read(ref _configOptionsSnapshotSeq) == emitSeq)
+                    {
+                        Emit(new AcpConfigOptionsUpdatedEvent(parsed) { SessionId = sessionId });
+                    }
                 }
                 break;
             }

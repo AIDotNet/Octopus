@@ -464,12 +464,40 @@
     <unit id="BotsHomeSoulHeader"><segment><source>Soul (SOUL.md)</source><target state="translated">灵魂摘要（SOUL.md）</target></segment></unit>
     <unit id="BotsHomeBrowseFiles"><segment><source>Browse Bot files</source><target state="translated">浏览 Bot 文件（SOUL / MEMORY / .mcp.json）</target></segment></unit>
     <unit id="BotsConnectorsHeader"><segment><source>Remote MCP connectors</source><target state="translated">远程 MCP 连接器</target></segment></unit>
-    <unit id="BotsConnectorsEmpty"><segment><source>No connectors configured on this Bot yet.</source><target state="translated">该 Bot 暂未配置连接器，可在桌面端连接器目录添加。</target></segment></unit>
+    <unit id="BotsConnectorsEmptyTitle"><segment><source>Connect external tools &amp; services</source><target state="translated">连接外部工具与服务</target></segment></unit>
+    <unit id="BotsConnectorsEmpty"><segment><source>Connect code hosts, maps, docs, or lifestyle MCP servers so this Bot can act across services.</source><target state="translated">接入代码仓库、地图、文档或生活服务 MCP，让 Bot 直接调用外部能力。</target></segment></unit>
     <unit id="BotsConnectorsAdd"><segment><source>Add connector</source><target state="translated">添加连接器</target></segment></unit>
     <unit id="BotsConnectorAddTitle"><segment><source>Add connector</source><target state="translated">添加连接器</target></segment></unit>
     <unit id="BotsConnectorAddToken"><segment><source>Token</source><target state="translated">Token</target></segment></unit>
     <unit id="BotsConnectorAddTokenPlaceholder"><segment><source>Paste the token (kept only on your computer)</source><target state="translated">粘贴 Token（仅保存在你的电脑上）</target></segment></unit>
     <unit id="BotsConnectorAddSave"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
+    <unit id="BotsConnectorSearchPlaceholder"><segment><source>Search connectors or capabilities…</source><target state="translated">搜索连接器名称或功能…</target></segment></unit>
+    <unit id="BotsConnectorSearchEmpty"><segment><source>No matching connectors</source><target state="translated">没有匹配的连接器</target></segment></unit>
+    <unit id="BotsConnectorClearFilters"><segment><source>Clear filters</source><target state="translated">清除筛选</target></segment></unit>
+    <unit id="BotsConnectorCategoryAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
+    <unit id="BotsConnectorAuthToken"><segment><source>Token</source><target state="translated">Token</target></segment></unit>
+    <unit id="BotsConnectorAuthApiKey"><segment><source>API Key</source><target state="translated">API Key</target></segment></unit>
+    <unit id="BotsConnectorAuthNone"><segment><source>No auth</source><target state="translated">免配置</target></segment></unit>
+    <unit id="BotsConnectorAuthOAuth"><segment><source>Desktop OAuth</source><target state="translated">桌面 OAuth</target></segment></unit>
+    <unit id="BotsConnectorStatusConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="BotsConnectorStatusConfigured"><segment><source>Configured</source><target state="translated">已配置</target></segment></unit>
+    <unit id="BotsConnectorStatusNeedsSetup"><segment><source>Setup needed</source><target state="translated">待配置</target></segment></unit>
+    <unit id="BotsConnectorDesktopOAuthNote"><segment><source>OAuth apps like Vercel, Linear, Notion, and Feishu require browser sign-in on Desktop.</source><target state="translated">Vercel、Linear、Notion、飞书等需要网页 OAuth 授权的连接器请在桌面端添加。</target></segment></unit>
+    <unit id="BotsConnectorBackToCatalog"><segment><source>All connectors</source><target state="translated">返回目录</target></segment></unit>
+    <unit id="BotsConnectorConfigureTitle"><segment><source>Configure {0}</source><target state="translated">配置 {0}</target></segment></unit>
+    <unit id="BotsConnectorConnectTitle"><segment><source>Connect {0}</source><target state="translated">连接 {0}</target></segment></unit>
+    <unit id="BotsConnectorGetToken"><segment><source>Get Token</source><target state="translated">获取 Token</target></segment></unit>
+    <unit id="BotsConnectorGetApiKey"><segment><source>Get API Key</source><target state="translated">获取 API Key</target></segment></unit>
+    <unit id="BotsConnectorGetCredentialHint"><segment><source>Create in provider console, then paste below</source><target state="translated">前往官方控制台创建后粘贴至下方</target></segment></unit>
+    <unit id="BotsConnectorRequiredTag"><segment><source>Required</source><target state="translated">必填</target></segment></unit>
+    <unit id="BotsConnectorTokenReplaceHint"><segment><source>Saved · enter a new value to replace</source><target state="translated">已保存 · 输入新值可替换</target></segment></unit>
+    <unit id="BotsConnectorToggleSecret"><segment><source>Show or hide credential</source><target state="translated">显示或隐藏凭据</target></segment></unit>
+    <unit id="BotsConnectorNoAuthReady"><segment><source>No credentials needed. Tap below to enable this connector right away.</source><target state="translated">该连接器无需配置凭据，点击下方按钮即可立即启用。</target></segment></unit>
+    <unit id="BotsConnectorSecurityNote"><segment><source>Sent once and stored in your computer's keychain — never saved on your phone.</source><target state="translated">凭据仅发送一次并加密保存在宿主机钥匙串，手机端不会留存。</target></segment></unit>
+    <unit id="BotsConnectorSaveUpdate"><segment><source>Save changes</source><target state="translated">保存更改</target></segment></unit>
+    <unit id="BotsConnectorEnableNow"><segment><source>Enable now</source><target state="translated">立即启用</target></segment></unit>
+    <unit id="BotsConnectorConnecting"><segment><source>Connecting…</source><target state="translated">正在连接…</target></segment></unit>
+    <unit id="BotsConnectorEndpointLabel"><segment><source>MCP endpoint</source><target state="translated">MCP 端点</target></segment></unit>
     <unit id="BotsConnectorsHint"><segment><source>Changes sync to .mcp.json and ACP chats on the host. Bearer tokens stay in the host keychain.</source><target state="translated">开关状态实时同步到宿主机 .mcp.json 与 ACP 会话，Bearer Token 仅保存在宿主机系统钥匙串中。</target></segment></unit>
     <unit id="BotsSettingsAgent"><segment><source>Default agent</source><target state="translated">默认智能体</target></segment></unit>
     <unit id="BotsSettingsModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
@@ -1102,5 +1130,235 @@
     <unit id="SettingsLanguageSystem"><segment><source>System</source><target state="translated">跟随系统</target></segment></unit>
     <unit id="UsageUpdatedAt"><segment><source>Updated {0}</source><target state="translated">更新于 {0}</target></segment></unit>
     <unit id="UpdateInstallPermissionNeeded"><segment><source>Allow installing apps in Settings, then tap Install again.</source><target state="translated">请在系统设置中允许安装未知来源应用，返回后再次点击安装。</target></segment></unit>
+    <unit id="BotHomeMenuOpen"><segment><source>Open menu</source><target state="translated">展开菜单</target></segment></unit>
+    <unit id="BotHomeSettingsOpen"><segment><source>Bot settings</source><target state="translated">Bot 设置</target></segment></unit>
+    <unit id="BotHomeDefaultTag"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="BotHomeSetupTitle"><segment><source>Preparing your Octopus Cloud…</source><target state="translated">正在为你准备云端工作空间…</target></segment></unit>
+    <unit id="BotHomeSetupSubtitle"><segment><source>Automatically creating your Cloud machine and default Octopus Bot.</source><target state="translated">首次登录自动创建 Cloud 云主机并初始化默认 Octopus Bot</target></segment></unit>
+    <unit id="BotHomeSetupStepCloud"><segment><source>Create Octopus Cloud machine</source><target state="translated">自动创建 Octopus Cloud 云主机</target></segment></unit>
+    <unit id="BotHomeSetupStepConnect"><segment><source>Start &amp; connect cloud workspace</source><target state="translated">启动并连接云端运行环境</target></segment></unit>
+    <unit id="BotHomeSetupStepBot"><segment><source>Create default Octopus Bot</source><target state="translated">创建默认 Octopus Bot</target></segment></unit>
+    <unit id="BotHomeSetupRetry"><segment><source>Retry setup</source><target state="translated">重试初始化</target></segment></unit>
+    <unit id="BotHomeSetupOpenHosts"><segment><source>Manage computers &amp; cloud</source><target state="translated">管理电脑与云主机</target></segment></unit>
+    <unit id="BotHomeNoBotTitle"><segment><source>No Bot ready yet</source><target state="translated">暂无可用 Bot</target></segment></unit>
+    <unit id="BotHomeNoBotSubtitle"><segment><source>Connect a computer or enable Octopus Cloud to start chatting with your default Octopus Bot.</source><target state="translated">配对一台电脑或启用 Octopus Cloud，即可开始与默认 Octopus Bot 对话。</target></segment></unit>
+    <unit id="BotHomeDrawerBots"><segment><source>My Bots</source><target state="translated">我的 Bots</target></segment></unit>
+    <unit id="BotHomeDrawerGroups"><segment><source>Bot Groups</source><target state="translated">Bot 群组</target></segment></unit>
+    <unit id="BotHomeDrawerMenu"><segment><source>Workspace</source><target state="translated">全局菜单</target></segment></unit>
+    <unit id="BotHomeDrawerActivity"><segment><source>Activity &amp; approvals</source><target state="translated">活动与审批</target></segment></unit>
+    <unit id="BotHomeDrawerHosts"><segment><source>Cloud &amp; computers</source><target state="translated">云主机与电脑</target></segment></unit>
+    <unit id="BotHomeDrawerWorkspaces"><segment><source>Projects &amp; files</source><target state="translated">工作区与项目</target></segment></unit>
+    <unit id="BotHomeDrawerPairHost"><segment><source>Pair a computer</source><target state="translated">配对新电脑</target></segment></unit>
+    <unit id="BotHomeDrawerAccount"><segment><source>Account</source><target state="translated">账号</target></segment></unit>
+    <unit id="BotHomeDrawerCollapse"><segment><source>Close</source><target state="translated">收起</target></segment></unit>
+    <unit id="BotHomeCloudRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="BotHomeCloudStarting"><segment><source>Starting…</source><target state="translated">启动中…</target></segment></unit>
+    <unit id="BotHomeCloudHibernated"><segment><source>Hibernated · Tap to wake</source><target state="translated">已休眠 · 点此唤醒</target></segment></unit>
+    <unit id="BotHomeCloudNotProvisioned"><segment><source>Tap to provision</source><target state="translated">点此自动创建</target></segment></unit>
+    <unit id="BotHomeSettingsTitle"><segment><source>Bot settings</source><target state="translated">Bot 设置</target></segment></unit>
+    <unit id="BotHomeSettingsTabGeneral"><segment><source>General</source><target state="translated">基础与模型</target></segment></unit>
+    <unit id="BotHomeSettingsTabSessions"><segment><source>Sessions</source><target state="translated">会话与记忆</target></segment></unit>
+    <unit id="BotHomeSettingsTabConnectors"><segment><source>Connectors</source><target state="translated">连接与文件</target></segment></unit>
+    <unit id="BotHomeSettingsSoulHeader"><segment><source>Persona (SOUL.md)</source><target state="translated">人格设定 (SOUL.md)</target></segment></unit>
+    <unit id="BotHomeDefaultSoul"><segment><source>Your default Octopus assistant running on Octopus Cloud, ready to help with code, commands, files, and daily tasks.</source><target state="translated">运行在 Octopus Cloud 上的默认全能助手，随时协助你处理代码、命令、文件与日常任务。</target></segment></unit>
+    <unit id="BotHomeLoadingTitle"><segment><source>Connecting to Octopus…</source><target state="translated">正在连接 Octopus…</target></segment></unit>
+    <unit id="BotHomeLoadingSyncing"><segment><source>Syncing your Cloud machine &amp; Bots…</source><target state="translated">正在同步云主机与 Bots 数据…</target></segment></unit>
+    <unit id="BotHomeLoadingConnecting"><segment><source>Connecting to workspace…</source><target state="translated">正在连接云端工作空间…</target></segment></unit>
+    <unit id="BotHomeLoadingConversation"><segment><source>Loading recent conversation…</source><target state="translated">正在载入最近对话…</target></segment></unit>
+    <unit id="BotsSettingsSectionEngine"><segment><source>Engine &amp; permissions</source><target state="translated">引擎与权限</target></segment></unit>
+    <unit id="BotsSettingsSectionAutonomy"><segment><source>Autonomy &amp; memory</source><target state="translated">自主运行与记忆</target></segment></unit>
+    <unit id="BotsSettingsSectionWorkspace"><segment><source>Workspace &amp; sharing</source><target state="translated">工作区与分享</target></segment></unit>
+    <unit id="BotsSettingsSectionDanger"><segment><source>Danger zone</source><target state="translated">危险操作</target></segment></unit>
+    <unit id="BotsSettingsPermission"><segment><source>Default permission</source><target state="translated">默认权限模式</target></segment></unit>
+    <unit id="BotsSettingsPermFull"><segment><source>Full access</source><target state="translated">完全访问</target></segment></unit>
+    <unit id="BotsSettingsPermAsk"><segment><source>Ask</source><target state="translated">询问权限</target></segment></unit>
+    <unit id="BotsSettingsPermReadOnly"><segment><source>Read only</source><target state="translated">只读</target></segment></unit>
+    <unit id="BotsSettingsPermFollow"><segment><source>Follow chat</source><target state="translated">跟随会话</target></segment></unit>
+    <unit id="BotsSettingsPermFullHint"><segment><source>Auto-approve tool calls and file edits without prompting.</source><target state="translated">自动批准工具调用与文件修改，无需每次确认。</target></segment></unit>
+    <unit id="BotsSettingsPermAskHint"><segment><source>Ask for your approval before running commands or editing files.</source><target state="translated">执行命令或修改文件前先征得你的同意。</target></segment></unit>
+    <unit id="BotsSettingsPermReadOnlyHint"><segment><source>Inspect code and answer questions without modifying files.</source><target state="translated">仅读取代码和回答问题，不修改工作区文件。</target></segment></unit>
+    <unit id="BotsSettingsPermFollowHint"><segment><source>Inherit each conversation or host default permission setting.</source><target state="translated">遵循当前会话或宿主机的默认权限配置。</target></segment></unit>
+    <unit id="BotsSettingsEnabledHint"><segment><source>Allow this Bot to reply to messages and run background tasks</source><target state="translated">开启后允许 Bot 响应消息与执行后台任务</target></segment></unit>
+    <unit id="BotsSettingsLookAroundHint"><segment><source>Check tasks and repo updates every {0}h</source><target state="translated">每 {0} 小时自动巡检任务与动态</target></segment></unit>
+    <unit id="BotsSettingsTidyMemoryHint"><segment><source>Consolidate and archive daily context into long-term memory</source><target state="translated">自动整理并归档每日上下文与长期记忆</target></segment></unit>
+    <unit id="BotsSettingsRenameTitle"><segment><source>Rename Bot</source><target state="translated">重命名 Bot</target></segment></unit>
+    <unit id="BotsSettingsRenamePlaceholder"><segment><source>Bot name</source><target state="translated">输入新的 Bot 名称</target></segment></unit>
+    <unit id="BotsSettingsStatChats"><segment><source>Active chats</source><target state="translated">活跃会话</target></segment></unit>
+    <unit id="BotsSettingsStatConnectors"><segment><source>Connectors</source><target state="translated">连接器</target></segment></unit>
+    <unit id="BotsSettingsStatItems"><segment><source>Open items</source><target state="translated">待处理</target></segment></unit>
+    <unit id="FilesNewAction"><segment><source>New</source><target state="translated">新建</target></segment></unit>
+    <unit id="FilesNewFile"><segment><source>New file</source><target state="translated">新建文件</target></segment></unit>
+    <unit id="FilesNewFolder"><segment><source>New folder</source><target state="translated">新建文件夹</target></segment></unit>
+    <unit id="FilesNameLabel"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="FilesFileNamePlaceholder"><segment><source>e.g. notes.md or config.json</source><target state="translated">例如 notes.md 或 config.json</target></segment></unit>
+    <unit id="FilesFolderNamePlaceholder"><segment><source>e.g. scripts or docs</source><target state="translated">例如 scripts 或 docs</target></segment></unit>
+    <unit id="FilesInitialContentLabel"><segment><source>Initial content (optional)</source><target state="translated">初始内容（可选）</target></segment></unit>
+    <unit id="FilesInitialContentPlaceholder"><segment><source>Optional text to write into the new file…</source><target state="translated">可选：为新文件写入初始内容…</target></segment></unit>
+    <unit id="FilesCreateAction"><segment><source>Create</source><target state="translated">创建</target></segment></unit>
+    <unit id="FilesCreatedToast"><segment><source>Created {0}</source><target state="translated">已创建 {0}</target></segment></unit>
+    <unit id="FilesRenameTitle"><segment><source>Rename</source><target state="translated">重命名</target></segment></unit>
+    <unit id="FilesRenamePlaceholder"><segment><source>Enter new name</source><target state="translated">输入新名称</target></segment></unit>
+    <unit id="FilesRenamedToast"><segment><source>Renamed to {0}</source><target state="translated">已重命名为 {0}</target></segment></unit>
+    <unit id="FilesDeleteAction"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="FilesDeleteConfirmTitle"><segment><source>Delete "{0}"?</source><target state="translated">删除“{0}”？</target></segment></unit>
+    <unit id="FilesDeleteFileConfirmBody"><segment><source>This file will be permanently deleted on the host.</source><target state="translated">此文件将从宿主机永久删除，无法恢复。</target></segment></unit>
+    <unit id="FilesDeleteFolderConfirmBody"><segment><source>This folder and all files inside it will be permanently deleted on the host.</source><target state="translated">此文件夹及其中所有内容将从宿主机永久删除，无法恢复。</target></segment></unit>
+    <unit id="FilesDeletedToast"><segment><source>Deleted {0}</source><target state="translated">已删除 {0}</target></segment></unit>
+    <unit id="FilesCopyPath"><segment><source>Copy path</source><target state="translated">复制路径</target></segment></unit>
+    <unit id="FilesCopyContent"><segment><source>Copy content</source><target state="translated">复制全文</target></segment></unit>
+    <unit id="FilesPathCopiedToast"><segment><source>Path copied</source><target state="translated">已复制路径</target></segment></unit>
+    <unit id="FilesContentCopiedToast"><segment><source>Content copied</source><target state="translated">已复制全文</target></segment></unit>
+    <unit id="FilesEditAction"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="FilesOpenAction"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
+    <unit id="FilesShowHidden"><segment><source>Hidden</source><target state="translated">隐藏文件</target></segment></unit>
+    <unit id="FilesSortByName"><segment><source>A–Z</source><target state="translated">按名称</target></segment></unit>
+    <unit id="FilesSortByType"><segment><source>Type</source><target state="translated">按类型</target></segment></unit>
+    <unit id="FilesSummaryCounts"><segment><source>{0} folders · {1} files</source><target state="translated">{0} 个文件夹 · {1} 个文件</target></segment></unit>
+    <unit id="FilesTypeFolder"><segment><source>Folder</source><target state="translated">文件夹</target></segment></unit>
+    <unit id="FilesTypeImage"><segment><source>Image</source><target state="translated">图片</target></segment></unit>
+    <unit id="FilesTypeMarkdown"><segment><source>Markdown</source><target state="translated">Markdown 文档</target></segment></unit>
+    <unit id="FilesTypeConfig"><segment><source>Config</source><target state="translated">配置文件</target></segment></unit>
+    <unit id="FilesTypeCode"><segment><source>Code</source><target state="translated">代码文件</target></segment></unit>
+    <unit id="FilesTypeText"><segment><source>Text</source><target state="translated">文本文件</target></segment></unit>
+    <unit id="FilesTypeFile"><segment><source>File</source><target state="translated">文件</target></segment></unit>
+    <unit id="FilesInvalidName"><segment><source>Enter a valid name without path separators.</source><target state="translated">请输入不含路径分隔符的有效名称。</target></segment></unit>
+    <unit id="FileEditingBadge"><segment><source>Editing</source><target state="translated">编辑中</target></segment></unit>
+    <unit id="FileUnsavedBadge"><segment><source>Unsaved</source><target state="translated">未保存</target></segment></unit>
+    <unit id="FileSavedToast"><segment><source>Saved {0}</source><target state="translated">已保存 {0}</target></segment></unit>
+    <unit id="FileRevertAction"><segment><source>Revert</source><target state="translated">还原</target></segment></unit>
+    <unit id="FileDiscardConfirmTitle"><segment><source>Discard unsaved changes?</source><target state="translated">放弃未保存的修改？</target></segment></unit>
+    <unit id="FileDiscardConfirmBody"><segment><source>Your edits to "{0}" have not been saved yet.</source><target state="translated">你对“{0}”的修改尚未保存。</target></segment></unit>
+    <unit id="FileDiscardConfirmAction"><segment><source>Discard</source><target state="translated">放弃修改</target></segment></unit>
+    <unit id="FileEditorStats"><segment><source>{0} lines · {1} chars</source><target state="translated">{0} 行 · {1} 字符</target></segment></unit>
+    <unit id="DevicesTitle"><segment><source>Computers</source><target state="translated">电脑设备</target></segment></unit>
+    <unit id="DevicesSubtitle"><segment><source>{0} online · {1} total</source><target state="translated">{0} 台在线 · 共 {1} 台主机</target></segment></unit>
+    <unit id="DevicesAttentionBanner"><segment><source>{0} items need attention</source><target state="translated">{0} 个跨设备会话待处理</target></segment></unit>
+    <unit id="DevicesDiskLabel"><segment><source>Disk</source><target state="translated">磁盘</target></segment></unit>
+    <unit id="DevicesTrafficLabel"><segment><source>Traffic</source><target state="translated">月流量</target></segment></unit>
+    <unit id="DevicesAllProjects"><segment><source>All projects &amp; sessions</source><target state="translated">全部项目与会话</target></segment></unit>
+    <unit id="DevicesWakeCloud"><segment><source>Wake cloud</source><target state="translated">唤醒云主机</target></segment></unit>
+    <unit id="DevicesHostHeaderSubtitle"><segment><source>{0} projects · {1} sessions</source><target state="translated">{0} 项目 · {1} 会话</target></segment></unit>
+    <unit id="DevicesHostSearchToggle"><segment><source>Search projects &amp; sessions</source><target state="translated">搜索项目与会话</target></segment></unit>
+    <unit id="DevicesAccountTitle"><segment><source>Account &amp; services</source><target state="translated">账号与服务</target></segment></unit>
+    <unit id="DevicesSubAgentsCount"><segment><source>{0} sub-agents</source><target state="translated">{0} 个子智能体</target></segment></unit>
+    <unit id="BotWorkspaceTabChat"><segment><source>Chat</source><target state="translated">对话</target></segment></unit>
+    <unit id="BotWorkspaceTabSessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="BotWorkspaceTabCapabilities"><segment><source>Capabilities</source><target state="translated">能力</target></segment></unit>
+    <unit id="BotWorkspaceTabTasks"><segment><source>Tasks</source><target state="translated">任务</target></segment></unit>
+    <unit id="BotWorkspaceTabSpace"><segment><source>Space</source><target state="translated">空间</target></segment></unit>
+    <unit id="BotWorkspaceBackToHomeChat"><segment><source>Home Chat</source><target state="translated">返回主对话</target></segment></unit>
+    <unit id="BotWorkspaceQuickShare"><segment><source>Share Bot</source><target state="translated">分享名片</target></segment></unit>
+    <unit id="BotWorkspaceCapabilitiesConnectors"><segment><source>Connectors</source><target state="translated">连接器</target></segment></unit>
+    <unit id="BotWorkspaceCapabilitiesSkills"><segment><source>Skills</source><target state="translated">技能</target></segment></unit>
+    <unit id="BotWorkspaceSkillsEmptyTitle"><segment><source>No custom skills yet</source><target state="translated">还没有自定义技能</target></segment></unit>
+    <unit id="BotWorkspaceSkillsEmptyBody"><segment><source>Teach this Bot reusable workflows in chat or add SKILL.md folders under skills/.</source><target state="translated">可以在对话中教它一套可复用工作流，或在 skills/ 目录下添加 SKILL.md。</target></segment></unit>
+    <unit id="BotWorkspaceTeachSkillAction"><segment><source>Teach a skill in chat</source><target state="translated">在对话中教新技能</target></segment></unit>
+    <unit id="BotWorkspaceTeachSkillPrompt"><segment><source>Help me create a reusable skill in your skills/ directory for: </source><target state="translated">帮我在你的 skills/ 目录下创建一个可复用的技能，用于：</target></segment></unit>
+    <unit id="BotWorkspaceBrowseSkillsFolder"><segment><source>Browse skills folder</source><target state="translated">浏览 skills 目录</target></segment></unit>
+    <unit id="BotTasksTrackingHeader"><segment><source>Tracking</source><target state="translated">追踪</target></segment></unit>
+    <unit id="BotTasksTrackingEmpty"><segment><source>No active work items or scheduled runs right now.</source><target state="translated">当前没有追踪中的事项或定时计划。</target></segment></unit>
+    <unit id="BotTasksCreateHeader"><segment><source>Create a task</source><target state="translated">创建任务</target></segment></unit>
+    <unit id="BotTasksCreateSubtitle"><segment><source>Pick a scenario and tell me what you want. I will set up a plan and keep tracking it for you.</source><target state="translated">请选择一个类别，告诉我你想要的目标，我将为你制定一套可以动态调整的个性化方案。</target></segment></unit>
+    <unit id="BotTasksAutoLookAroundTitle"><segment><source>Periodic look-around</source><target state="translated">定期巡视</target></segment></unit>
+    <unit id="BotTasksAutoLookAroundSub"><segment><source>Checks pending work &amp; chats every {0}h</source><target state="translated">每 {0} 小时自动巡视待办事项与活跃会话</target></segment></unit>
+    <unit id="BotTasksAutoMemoryTitle"><segment><source>Memory maintenance</source><target state="translated">夜间记忆整理</target></segment></unit>
+    <unit id="BotTasksAutoMemorySub"><segment><source>Curates MEMORY.md and recent daily notes</source><target state="translated">自动梳理 MEMORY.md 与近期上下文记忆</target></segment></unit>
+    <unit id="BotTasksAutoPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="BotTasksTemplateBriefTitle"><segment><source>Daily briefing</source><target state="translated">每日简报</target></segment></unit>
+    <unit id="BotTasksTemplateBriefPrompt"><segment><source>Create a recurring daily briefing task for me about: </source><target state="translated">帮我创建一个每日定时简报任务，重点追踪：</target></segment></unit>
+    <unit id="BotTasksTemplateRepoTitle"><segment><source>Repo &amp; PR watch</source><target state="translated">仓库与 PR 巡检</target></segment></unit>
+    <unit id="BotTasksTemplateRepoPrompt"><segment><source>Watch my repository pull requests and CI failures, and notify me when action is needed for: </source><target state="translated">帮我持续盯住代码仓库的新 PR 与失败 CI，遇到需要确认的情况立即提醒我：</target></segment></unit>
+    <unit id="BotTasksTemplateReminderTitle"><segment><source>Scheduled check-in</source><target state="translated">定时巡查与提醒</target></segment></unit>
+    <unit id="BotTasksTemplateReminderPrompt"><segment><source>Set up a scheduled check-in task that periodically verifies: </source><target state="translated">帮我设置一个定时巡查任务，按周期检查并汇报：</target></segment></unit>
+    <unit id="BotTasksTemplateResearchTitle"><segment><source>Research &amp; docs</source><target state="translated">资料调研与文档</target></segment></unit>
+    <unit id="BotTasksTemplateResearchPrompt"><segment><source>Research the following topic and save a structured Markdown report in your docs/ folder: </source><target state="translated">帮我调研以下主题，并整理成结构化 Markdown 文档保存到你的 docs/ 目录：</target></segment></unit>
+    <unit id="BotTasksTemplateMemoryTitle"><segment><source>Knowledge &amp; memory</source><target state="translated">知识沉淀与记忆</target></segment></unit>
+    <unit id="BotTasksTemplateMemoryPrompt"><segment><source>Review our recent chats, extract key preferences and decisions, and update MEMORY.md: </source><target state="translated">帮我复盘近期对话，提炼关键偏好与决定并整理写入 MEMORY.md：</target></segment></unit>
+    <unit id="BotTasksTemplateCustomTitle"><segment><source>Other goal</source><target state="translated">其他</target></segment></unit>
+    <unit id="BotTasksTemplateCustomPrompt"><segment><source>Help me plan and track a new ongoing goal: </source><target state="translated">帮我制定并持续追踪一个新目标：</target></segment></unit>
+    <unit id="BotSpaceSegmentFiles"><segment><source>Files</source><target state="translated">文件</target></segment></unit>
+    <unit id="BotSpaceSegmentMedia"><segment><source>Media</source><target state="translated">影音内容</target></segment></unit>
+    <unit id="BotSpaceSystemFiles"><segment><source>System files</source><target state="translated">系统文件</target></segment></unit>
+    <unit id="BotSpaceEmptyTitle"><segment><source>Nothing created yet</source><target state="translated">还没有创建任何内容</target></segment></unit>
+    <unit id="BotSpaceEmptyFilesBody"><segment><source>Documents, reports, and notes created by this Bot will appear here.</source><target state="translated">你创建的文档或面板等内容会显示在这里。</target></segment></unit>
+    <unit id="BotSpaceEmptyMediaBody"><segment><source>Audio, images, and video generated or saved by this Bot will appear here.</source><target state="translated">智能体生成或保存的音频、图片与视频素材会显示在这里。</target></segment></unit>
+    <unit id="BotSpaceSystemFilesNameHeader"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="BotSpaceSystemFilesSortToggle"><segment><source>Sort order</source><target state="translated">切换排序</target></segment></unit>
+    <unit id="BotSpaceSystemFilesOpenFull"><segment><source>Manage in Files</source><target state="translated">在文件管理器中管理</target></segment></unit>
+    <unit id="BotSpaceSystemFilesEmpty"><segment><source>This folder is empty.</source><target state="translated">当前目录为空。</target></segment></unit>
+    <unit id="BotSpaceTypeAudio"><segment><source>Audio</source><target state="translated">音频</target></segment></unit>
+    <unit id="BotSpaceTypeVideo"><segment><source>Video</source><target state="translated">视频</target></segment></unit>
+    <unit id="BotControlConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="BotControlHibernated"><segment><source>Hibernated · Tap to wake</source><target state="translated">休眠中 · 点此唤醒</target></segment></unit>
+    <unit id="BotControlOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="BotControlPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="BotControlTabActivity"><segment><source>Activity &amp; sessions</source><target state="translated">活动与会话</target></segment></unit>
+    <unit id="BotControlTabSecurity"><segment><source>Permissions &amp; approvals</source><target state="translated">权限与批准</target></segment></unit>
+    <unit id="BotControlTabEnvironment"><segment><source>Environment &amp; engine</source><target state="translated">运行环境与引擎</target></segment></unit>
+    <unit id="BotControlTabIdentity"><segment><source>Persona &amp; memory</source><target state="translated">人设与记忆</target></segment></unit>
+    <unit id="BotControlTabInbox"><segment><source>Channels &amp; connectors</source><target state="translated">收件箱与连接</target></segment></unit>
+    <unit id="BotControlScheduledCount"><segment><source>{0} scheduled automations</source><target state="translated">{0} 项预定任务</target></segment></unit>
+    <unit id="BotControlToday"><segment><source>Today</source><target state="translated">今天</target></segment></unit>
+    <unit id="BotControlYesterday"><segment><source>Yesterday</source><target state="translated">昨天</target></segment></unit>
+    <unit id="BotControlApprovalsHeader"><segment><source>Approval history</source><target state="translated">批准记录</target></segment></unit>
+    <unit id="BotControlApprovalsEmpty"><segment><source>No pending or recent approval decisions yet.</source><target state="translated">暂无待审批或历史批准记录。</target></segment></unit>
+    <unit id="BotControlApprovalApproved"><segment><source>Approved</source><target state="translated">已批准</target></segment></unit>
+    <unit id="BotControlApprovalCanceled"><segment><source>Declined</source><target state="translated">已拒绝</target></segment></unit>
+    <unit id="BotControlApprovalPending"><segment><source>Needs approval</source><target state="translated">待批准</target></segment></unit>
+    <unit id="BotControlNotifySection"><segment><source>Notifications</source><target state="translated">通知提醒</target></segment></unit>
+    <unit id="BotControlNotifyPermission"><segment><source>Permission requests</source><target state="translated">需要权限时提醒</target></segment></unit>
+    <unit id="BotControlNotifyCompleted"><segment><source>Task completed</source><target state="translated">任务完成时提醒</target></segment></unit>
+    <unit id="BotControlNotifyUnable"><segment><source>Unable to complete</source><target state="translated">无法完成时提醒</target></segment></unit>
+    <unit id="BotControlEnvOpenFiles"><segment><source>Open workspace</source><target state="translated">打开工作空间</target></segment></unit>
+    <unit id="BotControlEnvWakeCloud"><segment><source>Wake cloud</source><target state="translated">唤醒云主机</target></segment></unit>
+    <unit id="BotControlEnvPreviewHint"><segment><source>Isolated workspace &amp; runtime</source><target state="translated">独立运行环境与工作目录</target></segment></unit>
+    <unit id="BotControlEditProfile"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="BotControlPersonaTitle"><segment><source>Persona</source><target state="translated">人设</target></segment></unit>
+    <unit id="BotControlMemoryTitle"><segment><source>Memory</source><target state="translated">记忆</target></segment></unit>
+    <unit id="BotControlCautionAccess"><segment><source>Handle with care</source><target state="translated">请谨慎访问</target></segment></unit>
+    <unit id="BotControlMemoryFilesCount"><segment><source>{0} memory files</source><target state="translated">{0} 份记忆文件</target></segment></unit>
+    <unit id="BotControlDocEditorSave"><segment><source>Save</source><target state="translated">保存</target></segment></unit>
+    <unit id="BotControlDocEditorSaved"><segment><source>Saved {0}</source><target state="translated">已保存 {0}</target></segment></unit>
+    <unit id="BotControlDocEditorBrowseMemory"><segment><source>Open memory/ folder</source><target state="translated">浏览 memory/ 目录</target></segment></unit>
+    <unit id="BotControlDocEditorPlaceholder"><segment><source>Write Markdown instructions or notes here…</source><target state="translated">在此编写 Markdown 内容…</target></segment></unit>
+    <unit id="BotControlInboxHeader"><segment><source>Inbox</source><target state="translated">收件箱</target></segment></unit>
+    <unit id="BotControlInboxEmptyTitle"><segment><source>No external channel messages yet</source><target state="translated">暂无外部频道消息</target></segment></unit>
+    <unit id="BotControlInboxEmptyBody"><segment><source>Messages from connected channels such as Telegram, Feishu, or Discord will appear here.</source><target state="translated">绑定 Telegram、飞书、钉钉等外部消息频道后，来自外部的对话会集中显示在这里。</target></segment></unit>
+    <unit id="BotControlInboxSettingsTitle"><segment><source>Channel access</source><target state="translated">频道访问设置</target></segment></unit>
+    <unit id="BotControlWhoCanAskLabel"><segment><source>Who can ask this Bot</source><target state="translated">谁可以向此 Bot 提问</target></segment></unit>
+    <unit id="BotControlWhoCanAskOnlyYou"><segment><source>Only you</source><target state="translated">仅自己</target></segment></unit>
+    <unit id="BotControlWhoCanAskMembers"><segment><source>Members</source><target state="translated">受邀成员</target></segment></unit>
+    <unit id="BotControlWhoCanAskAnyone"><segment><source>Anyone</source><target state="translated">所有人</target></segment></unit>
+    <unit id="BotShareCardTitle"><segment><source>Share my persona</source><target state="translated">分享我的虚拟形象</target></segment></unit>
+    <unit id="BotShareCardGreeting"><segment><source>Hi, I'm {0}, your personal AI agent on Octopus. Join Octopus and create your own agent today.</source><target state="translated">你好，我是个人 AI 智能体 {0}。加入 Octopus，立即创建你的专属智能体吧。</target></segment></unit>
+    <unit id="BotShareCardCopyLink"><segment><source>Copy link</source><target state="translated">复制链接</target></segment></unit>
+    <unit id="BotShareCardCopyInvite"><segment><source>Copy invite</source><target state="translated">复制文案</target></segment></unit>
+    <unit id="BotShareCardTheme"><segment><source>Theme</source><target state="translated">换配色</target></segment></unit>
+    <unit id="BotShareCardPersona"><segment><source>Persona</source><target state="translated">看人设</target></segment></unit>
+    <unit id="BotShareCardNoLink"><segment><source>Share link unavailable on this host</source><target state="translated">当前宿主机暂未提供分享链接</target></segment></unit>
+    <unit id="MentionCategoryAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
+    <unit id="MentionCategoryDevices"><segment><source>Devices</source><target state="translated">设备</target></segment></unit>
+    <unit id="MentionCategoryAgents"><segment><source>Agents</source><target state="translated">智能体</target></segment></unit>
+    <unit id="MentionCategorySessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionCategoryFiles"><segment><source>Files</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionCategorySkills"><segment><source>Skills</source><target state="translated">技能</target></segment></unit>
+    <unit id="MentionBadgeDevice"><segment><source>Device</source><target state="translated">设备</target></segment></unit>
+    <unit id="MentionBadgeAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="MentionBadgeSession"><segment><source>Session</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionBadgeRootSession"><segment><source>Root</source><target state="translated">根会话</target></segment></unit>
+    <unit id="MentionBadgeFile"><segment><source>File</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionBadgeSkill"><segment><source>Skill</source><target state="translated">技能</target></segment></unit>
+    <unit id="MentionDeviceBranchHint"><segment><source>Runs on {0} in a new branch</source><target state="translated">将在 {0} 新建分支执行</target></segment></unit>
+    <unit id="MentionDeviceDirectHint"><segment><source>Dispatch to {0} · {1}</source><target state="translated">直派到 {0} · {1}</target></segment></unit>
+    <unit id="MentionDeviceRootHint"><segment><source>Start root session on {0}</source><target state="translated">在 {0} 新建 Agent 根会话</target></segment></unit>
+    <unit id="MentionRemoteSessionHint"><segment><source>{0} · {1}</source><target state="translated">{0} · {1}</target></segment></unit>
+    <unit id="MentionEmptyCategory"><segment><source>No matches in this category</source><target state="translated">当前分类暂无匹配项</target></segment></unit>
+    <unit id="MentionDispatchedSingle"><segment><source>Dispatched to {0} · {1}</source><target state="translated">已派发到 {0} · {1}</target></segment></unit>
+    <unit id="MentionDispatchedMulti"><segment><source>Dispatched to {0} targets</source><target state="translated">已并行派发到 {0} 个目标</target></segment></unit>
+    <unit id="MentionDispatchedOpen"><segment><source>Open</source><target state="translated">查看会话</target></segment></unit>
+    <unit id="MentionDispatchFailed"><segment><source>Failed to dispatch to {0}: {1}</source><target state="translated">派发到 {0} 失败：{1}</target></segment></unit>
+    <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source><target state="translated">{0} 尚未添加项目，请先在设备上添加项目</target></segment></unit>
+    <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source><target state="translated">发送时将直接派发到所选设备</target></segment></unit>
+    <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source><target state="translated">将同步派发到其他设备并在当前会话协作</target></segment></unit>
   </file>
 </xliff>

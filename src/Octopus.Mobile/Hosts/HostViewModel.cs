@@ -39,9 +39,10 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     private readonly Dictionary<string, ProjectGroupFilterChipViewModel> _groupChipsByKey = new(StringComparer.Ordinal);
     private readonly List<RemoteProjectGroup> _watchedGroups = [];
     private readonly List<RemoteProject> _watchedProjectProps = [];
+    private readonly Dictionary<string, InboxApprovalCardViewModel> _approvalsBySessionId = new(StringComparer.Ordinal);
     private bool _disposed;
 
-    public HostViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator, string? initialProjectGroupKey = null)
+    public HostViewModel(RemoteHost host, IRemoteWorkspace workspace, INavigator navigator, string? initialProjectGroupKey = null, string? initialExpandedProjectId = null)
     {
         Host = host;
         _workspace = workspace;
@@ -58,7 +59,32 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         {
             SelectedProjectGroupKey = initialProjectGroupKey;
         }
+        if (!string.IsNullOrWhiteSpace(initialExpandedProjectId))
+        {
+            FocusProject(initialExpandedProjectId);
+        }
         Rebuild();
+        _ = RefreshPendingApprovalsAsync();
+    }
+
+    public void FocusProject(string projectId)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)) return;
+        foreach (var project in Host.Projects)
+        {
+            var isTarget = string.Equals(project.Id, projectId, StringComparison.Ordinal);
+            _expandedOverrides[project.Id] = isTarget;
+            if (isTarget && !string.IsNullOrWhiteSpace(project.GroupId))
+            {
+                _groupExpandedOverrides[project.GroupId] = true;
+            }
+        }
+        foreach (var section in Sections)
+        {
+            var isTarget = string.Equals(section.Project.Id, projectId, StringComparison.Ordinal);
+            section.SetExpandedSilently(isTarget);
+        }
+        NotifyExpansionSummary();
     }
 
     public RemoteHost Host { get; }
@@ -94,6 +120,9 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     /// <summary>The "+" menu: a new session in a project, a new project, or a new project group.</summary>
     [ObservableProperty] public partial bool IsAddMenuOpen { get; set; }
     [ObservableProperty] public partial string SearchQuery { get; set; } = "";
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSearchBar))]
+    public partial bool IsSearchOpen { get; set; }
     [ObservableProperty] public partial HostProjectFilter ActiveFilter { get; set; } = HostProjectFilter.All;
     /// <summary>Null shows All (Desktop grouped view when groups exist); <see cref="UngroupedGroupKey"/> shows ungrouped only; otherwise a Desktop group id.</summary>
     [ObservableProperty] public partial string? SelectedProjectGroupKey { get; set; }
@@ -161,12 +190,14 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 
     public bool ShowControls => !IsEmpty;
     public bool HasSearchQuery => !string.IsNullOrWhiteSpace(SearchQuery);
+    public bool ShowSearchBar => IsSearchOpen || HasSearchQuery;
     public bool IsFilteredEmpty => !IsEmpty && VisibleSections.Count == 0 && !HasVisibleProjectGroups;
     public bool IsFilterAll => ActiveFilter == HostProjectFilter.All;
     public bool IsFilterAttention => ActiveFilter == HostProjectFilter.Attention;
     public bool IsFilterWorking => ActiveFilter == HostProjectFilter.Working;
     public bool IsFilterWithSessions => ActiveFilter == HostProjectFilter.WithSessions;
 
+    public int TotalSessionCount => Sections.Sum(section => section.TotalSessionCount);
     public int TotalWaitingCount => Sections.Sum(section => section.WaitingCount);
     public int TotalWorkingCount => Sections.Sum(section => section.WorkingCount);
     public int TotalErrorCount => Sections.Sum(section => section.ErrorCount);
@@ -175,6 +206,22 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     public bool HasWorking => TotalWorkingCount > 0;
     public bool HasError => TotalErrorCount > 0;
     public bool HasActiveSummary => HasWaiting || HasWorking || HasError;
+
+    public string HostHeaderSubtitle
+    {
+        get
+        {
+            if (HasActiveSummary)
+            {
+                List<string> parts = [];
+                if (HasWaiting) parts.Add(WaitingSummaryText);
+                if (HasWorking) parts.Add(WorkingSummaryText);
+                if (HasError) parts.Add(ErrorSummaryText);
+                return string.Join(" · ", parts);
+            }
+            return MobileLangResources.Format(MobileLangResourceKind.DevicesHostHeaderSubtitle, Sections.Count, TotalSessionCount);
+        }
+    }
 
     public string WaitingSummaryText => MobileLangResources.Format(MobileLangResourceKind.WaitingCount, TotalWaitingCount);
     public string WorkingSummaryText => MobileLangResources.Format(MobileLangResourceKind.WorkingCount, TotalWorkingCount);
@@ -202,7 +249,83 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     partial void OnSearchQueryChanged(string value)
     {
         OnPropertyChanged(nameof(HasSearchQuery));
+        OnPropertyChanged(nameof(ShowSearchBar));
         ApplyFilters();
+    }
+
+    [RelayCommand]
+    private void ToggleSearch()
+    {
+        if (IsSearchOpen || HasSearchQuery)
+        {
+            IsSearchOpen = false;
+            SearchQuery = "";
+        }
+        else
+        {
+            IsSearchOpen = true;
+        }
+    }
+
+    public async Task RefreshPendingApprovalsAsync()
+    {
+        if (_disposed || !Host.IsOnline || !Host.IsPaired || !_workspace.SupportsAcpInbox(Host)) return;
+        try
+        {
+            var incoming = await _workspace.ListPendingApprovalsAsync(Host);
+            if (_disposed) return;
+            _approvalsBySessionId.Clear();
+            foreach (var approval in incoming)
+            {
+                if (!_approvalsBySessionId.ContainsKey(approval.ItemId))
+                {
+                    _approvalsBySessionId[approval.ItemId] = new InboxApprovalCardViewModel(
+                        approval,
+                        RespondPendingApprovalAsync,
+                        OpenApprovalSession);
+                }
+            }
+            ApplyApprovalsToSections();
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId)
+    {
+        try
+        {
+            await _workspace.RespondPendingApprovalAsync(approval, optionId);
+            _approvalsBySessionId.Remove(approval.ItemId);
+            ApplyApprovalsToSections();
+        }
+        catch (IOException e)
+        {
+            var message = string.IsNullOrWhiteSpace(e.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : e.Message;
+            if (_approvalsBySessionId.TryGetValue(approval.ItemId, out var card))
+            {
+                card.ErrorText = message;
+            }
+        }
+    }
+
+    private void OpenApprovalSession(RemotePendingApproval approval)
+    {
+        var session = Host.Projects
+            .FirstOrDefault(p => p.Id == approval.ProjectId)?
+            .Sessions.FirstOrDefault(s => s.Id == approval.ItemId);
+        if (session is not null) _navigator.ShowSession(session);
+    }
+
+    private void ApplyApprovalsToSections()
+    {
+        foreach (var section in Sections)
+        {
+            section.ApplyInlineApprovals(_approvalsBySessionId);
+        }
     }
 
     partial void OnActiveFilterChanged(HostProjectFilter value)
@@ -506,6 +629,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
             Sections.Add(section);
         }
         IsEmpty = Sections.Count == 0;
+        ApplyApprovalsToSections();
         NotifyProjectGroupPresentation();
         ApplyFilters();
         NotifySummaryProperties();
@@ -735,6 +859,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
 
     private void NotifySummaryProperties()
     {
+        OnPropertyChanged(nameof(TotalSessionCount));
         OnPropertyChanged(nameof(TotalWaitingCount));
         OnPropertyChanged(nameof(TotalWorkingCount));
         OnPropertyChanged(nameof(TotalErrorCount));
@@ -743,6 +868,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasWorking));
         OnPropertyChanged(nameof(HasError));
         OnPropertyChanged(nameof(HasActiveSummary));
+        OnPropertyChanged(nameof(HostHeaderSubtitle));
         OnPropertyChanged(nameof(WaitingSummaryText));
         OnPropertyChanged(nameof(WorkingSummaryText));
         OnPropertyChanged(nameof(ErrorSummaryText));
@@ -786,6 +912,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     private readonly List<RemoteSession> _watchedSessions = [];
     private readonly Dictionary<string, bool> _parentExpandedOverrides = new(StringComparer.Ordinal);
     private readonly List<SessionRowViewModel> _ownedDisplayedRows = [];
+    private IReadOnlyDictionary<string, InboxApprovalCardViewModel>? _inlineApprovals;
 
     public ProjectSectionViewModel(
         RemoteProject project,
@@ -896,6 +1023,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
         ? null
         : Project.Host.ProjectGroups.FirstOrDefault(g => string.Equals(g.Id, Project.GroupId, StringComparison.Ordinal));
     public bool HasGroupDot => CurrentGroup is not null;
+    public bool IsMergedGroup => CurrentGroup?.MergeWorkspaces == true;
     public IBrush GroupDotBrush => CurrentGroup is { } g
         ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(g.Color))
         : Brushes.Transparent;
@@ -905,9 +1033,19 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     {
         OnPropertyChanged(nameof(CurrentGroup));
         OnPropertyChanged(nameof(HasGroupDot));
+        OnPropertyChanged(nameof(IsMergedGroup));
         OnPropertyChanged(nameof(GroupDotBrush));
         OnPropertyChanged(nameof(GroupActionLabel));
         OnPropertyChanged(nameof(CanMoveToGroup));
+    }
+
+    internal void ApplyInlineApprovals(IReadOnlyDictionary<string, InboxApprovalCardViewModel> approvalsBySessionId)
+    {
+        _inlineApprovals = approvalsBySessionId;
+        foreach (var row in DisplayedSessions)
+        {
+            row.InlineApproval = approvalsBySessionId.TryGetValue(row.Session.Id, out var card) ? card : null;
+        }
     }
 
     private RemoteBranchWorkspace? SelectedWorkspace =>
@@ -1210,6 +1348,16 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
                 next.Add(row);
             }
         }
+        if (_inlineApprovals is { Count: > 0 } approvals)
+        {
+            foreach (var row in next)
+            {
+                if (approvals.TryGetValue(row.Session.Id, out var card))
+                {
+                    row.InlineApproval = card;
+                }
+            }
+        }
 
         MobileCollectionSync.SyncByReference(DisplayedSessions, next);
         foreach (var old in oldOwned) old.Dispose();
@@ -1359,6 +1507,12 @@ public sealed partial class MobileWorkspaceGroupViewModel : ObservableObject
 }
 
 /// <summary>The "New" sheet: project, optional branch workspace (existing or newly created with task link), what to run, and agent options.</summary>
+public sealed record NewSessionKindItem(string? AgentId, string Name)
+{
+    public bool IsAgent => !string.IsNullOrEmpty(AgentId);
+    public bool IsTerminal => !IsAgent;
+}
+
 public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
 {
     private readonly RemoteHost _host;
@@ -1457,6 +1611,7 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
 
     /// <summary>The host's agents by name, then "Terminal".</summary>
     public ObservableCollection<string> Kinds { get; } = [];
+    public ObservableCollection<NewSessionKindItem> KindItems { get; } = [];
     [ObservableProperty] public partial int SelectedKind { get; set; }
     public ObservableCollection<string> Models { get; } = [];
     /// <summary>Null: the agent's own default.</summary>
@@ -1527,8 +1682,15 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         // same index again would tell it nothing.
         SelectedKind = -1;
         Kinds.Clear();
-        foreach (var agent in _host.Agents) Kinds.Add(agent.Name);
-        Kinds.Add(MobileLangResources.Get(MobileLangResourceKind.Terminal));
+        KindItems.Clear();
+        foreach (var agent in _host.Agents)
+        {
+            Kinds.Add(agent.Name);
+            KindItems.Add(new NewSessionKindItem(agent.Id, agent.Name));
+        }
+        var openTerminalLabel = MobileLangResources.Get(MobileLangResourceKind.Terminal);
+        Kinds.Add(openTerminalLabel);
+        KindItems.Add(new NewSessionKindItem(null, openTerminalLabel));
         SelectedKind = 0;
         Prompt = "";
         ErrorText = null;
@@ -1549,8 +1711,15 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         var terminalWasSelected = SelectedKind >= beforeIds.Count;
         SelectedKind = -1;
         Kinds.Clear();
-        foreach (var agent in _host.Agents) Kinds.Add(agent.Name);
-        Kinds.Add(MobileLangResources.Get(MobileLangResourceKind.Terminal));
+        KindItems.Clear();
+        foreach (var agent in _host.Agents)
+        {
+            Kinds.Add(agent.Name);
+            KindItems.Add(new NewSessionKindItem(agent.Id, agent.Name));
+        }
+        var refreshTerminalLabel = MobileLangResources.Get(MobileLangResourceKind.Terminal);
+        Kinds.Add(refreshTerminalLabel);
+        KindItems.Add(new NewSessionKindItem(null, refreshTerminalLabel));
         if (terminalWasSelected)
         {
             SelectedKind = _host.Agents.Count;

@@ -16,13 +16,22 @@ using TKCode.Arc.Icons.Lucide;
 namespace Octopus.App.AgentGui;
 
 /// <summary>One selectable slash command shown in the composer's <c>/</c> popup.</summary>
-public sealed partial class SlashCommandSuggestion(string name, string description, string? inputHint, bool isSkill) : ObservableObject
+public sealed partial class SlashCommandSuggestion(
+    string name,
+    string description,
+    string? inputHint,
+    bool isSkill,
+    char tokenPrefix = '/',
+    string? skillPath = null) : ObservableObject
 {
     public string Name { get; } = name;
     public string Description { get; } = description;
     public string? InputHint { get; } = inputHint;
     public bool IsSkill { get; } = isSkill;
-    public string DisplayName => $"/{Name}";
+    public char TokenPrefix { get; } = tokenPrefix;
+    public string? SkillPath { get; } = skillPath;
+    public string InsertToken => $"{TokenPrefix}{Name}";
+    public string DisplayName => InsertToken;
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 }
@@ -279,6 +288,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private int _highlightedModelIndex = -1;
     private IReadOnlyList<string> _effortStepLabels = [];
     private IReadOnlyList<AcpConfigSelectOption> _sessionModelConfigOptions = [];
+    private IReadOnlyList<AcpAvailableCommand> _sessionCommands = [];
+    private IReadOnlyList<AgentLocalSkill> _localSkills = [];
+    private char? _remoteSkillSigil;
     private List<(string Id, string Label, string? Description, string? Meta)> _sessionModelItems = [];
     private List<(string Id, string Label, string? Description, string? Meta)> _discoveredModelItems = [];
     private readonly List<(string Id, string Label, string? Description, string? Meta)> _customModelItems = [];
@@ -366,10 +378,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     [ObservableProperty] public partial bool FastMode { get; set; }
     [ObservableProperty] public partial bool ThinkingEnabled { get; set; } = true;
 
-    public ObservableCollection<SlashCommandSuggestion> AllCommands { get; } = [];
+    public BatchObservableCollection<SlashCommandSuggestion> AllCommands { get; } = [];
     public ObservableCollection<string> CapabilityBadges { get; } = [];
 
     public bool LinksFileMentions => _dialect.LinksFileMentions;
+    public char? SkillSigil => _dialect.SkillProfile?.SkillPrefix == '$' ? '$' : _remoteSkillSigil;
     public bool AllowCustomModel => _definition.Capabilities.Model?.AllowCustom == true;
     public bool ShowModelSearch => ModelChoices.Count >= 4 || AllowCustomModel;
     public bool ShowModelProviderTags => ModelProviderTags.Count > 2;
@@ -702,6 +715,20 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    public void SyncPermissionSelectionSilently(string? permissionId)
+    {
+        _syncing = true;
+        try
+        {
+            SelectedPermissionId = permissionId;
+            SyncAllSelectionStates();
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
     /// <summary>
     /// Merges models discovered from third-party gateways / local agent config alongside live ACP session models
     /// so custom API models appear directly in the GUI model picker.
@@ -866,6 +893,66 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         RebuildEffortChoices(items.Select(o => (o.Id, o.DisplayLabel, (string?)null)));
     }
 
+    public IReadOnlyList<AgentLocalSkill> ScanLocalSkills(string? projectRoot) =>
+        AgentLocalSkillScanner.Scan(_dialect.SkillProfile, projectRoot);
+
+    public void ApplyLocalSkills(IReadOnlyList<AgentLocalSkill> skills)
+    {
+        _localSkills = skills;
+        RebuildCommandList();
+    }
+
+    public void RefreshLocalSkills(string? projectRoot) => ApplyLocalSkills(ScanLocalSkills(projectRoot));
+
+    private void RebuildCommandList()
+    {
+        var prefix = _dialect.SkillProfile?.SkillPrefix ?? '/';
+        var localByToken = _localSkills.ToDictionary(s => prefix + s.Name, StringComparer.OrdinalIgnoreCase);
+        var merged = new List<SlashCommandSuggestion>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var cmd in _sessionCommands)
+        {
+            var commandPrefix = cmd.IsSkill ? prefix : '/';
+            var token = commandPrefix + cmd.Name;
+            localByToken.TryGetValue(token, out var local);
+            var isSkill = cmd.IsSkill || local is not null;
+            merged.Add(new SlashCommandSuggestion(cmd.Name, cmd.Description, cmd.InputHint, isSkill, isSkill ? commandPrefix : '/', local?.Path));
+            seen.Add(token);
+        }
+        foreach (var skill in _localSkills)
+        {
+            if (prefix == '/' && _dialect.WithheldCommands.Contains(skill.Name, StringComparer.OrdinalIgnoreCase)) continue;
+            if (!seen.Add(prefix + skill.Name)) continue;
+            merged.Add(new SlashCommandSuggestion(skill.Name, skill.Description, null, true, prefix, skill.Path));
+        }
+
+        ReplaceCommands(merged);
+    }
+
+    private void ReplaceCommands(IReadOnlyList<SlashCommandSuggestion> merged)
+    {
+        var unchanged = AllCommands.Count == merged.Count;
+        if (unchanged)
+        {
+            for (var i = 0; i < merged.Count; i++)
+            {
+                if (!string.Equals(AllCommands[i].Name, merged[i].Name, StringComparison.Ordinal)
+                    || !string.Equals(AllCommands[i].Description, merged[i].Description, StringComparison.Ordinal)
+                    || !string.Equals(AllCommands[i].InputHint, merged[i].InputHint, StringComparison.Ordinal)
+                    || AllCommands[i].IsSkill != merged[i].IsSkill
+                    || AllCommands[i].TokenPrefix != merged[i].TokenPrefix
+                    || !string.Equals(AllCommands[i].SkillPath, merged[i].SkillPath, StringComparison.Ordinal))
+                {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged) return;
+        AllCommands.ReplaceAll(merged);
+        SupportsSlashCommands = AllCommands.Count > 0;
+    }
+
     /// <summary>Updates all dynamic composer controls from live ACP session state.</summary>
     public void UpdateFromSession(
         AcpInitializeResult? initialized,
@@ -883,30 +970,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             SupportsImageAttachments = initialized?.AgentCapabilities.PromptCapabilities.Image == true
                 && !_dialect.DropsPromptImages;
 
-            var commandsUnchanged = AllCommands.Count == commands.Count;
-            if (commandsUnchanged)
-            {
-                for (var i = 0; i < commands.Count; i++)
-                {
-                    if (!string.Equals(AllCommands[i].Name, commands[i].Name, StringComparison.Ordinal)
-                        || !string.Equals(AllCommands[i].Description, commands[i].Description, StringComparison.Ordinal)
-                        || !string.Equals(AllCommands[i].InputHint, commands[i].InputHint, StringComparison.Ordinal)
-                        || AllCommands[i].IsSkill != commands[i].IsSkill)
-                    {
-                        commandsUnchanged = false;
-                        break;
-                    }
-                }
-            }
-            if (!commandsUnchanged)
-            {
-                AllCommands.Clear();
-                foreach (var cmd in commands)
-                {
-                    AllCommands.Add(new SlashCommandSuggestion(cmd.Name, cmd.Description, cmd.InputHint, cmd.IsSkill));
-                }
-            }
-            SupportsSlashCommands = AllCommands.Count > 0;
+            _sessionCommands = commands;
+            RebuildCommandList();
 
             _modeConfigId = null;
             _permissionConfigId = null;
@@ -925,15 +990,16 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
             foreach (var opt in configOptions)
             {
-                if (string.Equals(opt.Category, "mode", StringComparison.OrdinalIgnoreCase))
-                {
-                    modeOpt ??= opt;
-                }
-                else if ((_definition.Acp?.PermissionConfigId is { Length: > 0 } permCfgId
+                if ((_definition.Acp?.PermissionConfigId is { Length: > 0 } permCfgId
                         && string.Equals(opt.Id, permCfgId, StringComparison.OrdinalIgnoreCase))
                     || string.Equals(opt.Category, "_permission", StringComparison.OrdinalIgnoreCase))
                 {
                     permOpt ??= opt;
+                }
+                else if (string.Equals(opt.Category, "mode", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Id, "mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    modeOpt ??= opt;
                 }
                 else if (string.Equals(opt.Category, "model", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(opt.Category, "model_config", StringComparison.OrdinalIgnoreCase)
@@ -970,7 +1036,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
             var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-            if (modeOpt is { Options.Count: > 1 })
+            if (modeOpt is { Options.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modeOpt.Options.All(m => permValues.Contains(m.Value));
@@ -979,14 +1045,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = false;
                     ModeOptions = [];
                     ModeChoices.Clear();
-                    if (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm))
+                    if (permOpt is null && (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm)))
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modeOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modeOpt.Options.Count > 1)
                 {
                     _modeConfigId = modeOpt.Id;
                     ModeOptions = [.. modeOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
@@ -994,8 +1060,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = true;
                     RebuildModeChoices(modeOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
                 }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
+                }
             }
-            else if (modes is { AvailableModes.Count: > 1 })
+            else if (modes is { AvailableModes.Count: > 0 })
             {
                 var allModesArePermission = permValues is { Count: > 0 }
                     && modes.AvailableModes.All(m => permValues.Contains(m.Id));
@@ -1004,19 +1076,25 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     ShowModeSelector = false;
                     ModeOptions = [];
                     ModeChoices.Clear();
-                    if (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm))
+                    if (permOpt is null && (!preserveConfiguredPermission || string.IsNullOrEmpty(configuredPerm)))
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modes.CurrentModeId, StringComparison.OrdinalIgnoreCase)).Key;
                         if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
                     }
                 }
-                else
+                else if (modes.AvailableModes.Count > 1)
                 {
                     ModeOptions = [.. modes.AvailableModes.Select(m => new SelectOption(m.Id, m.Name))];
                     SelectedModeId = string.IsNullOrEmpty(modes.CurrentModeId) ? modes.AvailableModes[0].Id : modes.CurrentModeId;
                     ShowModeSelector = true;
                     RebuildModeChoices(modes.AvailableModes.Select(m => (m.Id, m.Name, m.Description)));
+                }
+                else
+                {
+                    ShowModeSelector = false;
+                    ModeOptions = [];
+                    ModeChoices.Clear();
                 }
             }
             else
@@ -1165,9 +1243,13 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         try
         {
             _sessionInitialized = true;
-            SupportsSlashCommands = SupportsFileMentions = false;
+            SupportsFileMentions = false;
             SupportsImageAttachments = supportsUpload;
-            AllCommands.Clear();
+            var commands = (composer.Commands ?? [])
+                .Select(c => new SlashCommandSuggestion(c.Name, c.Description, c.InputHint, c.IsSkill, string.IsNullOrEmpty(c.Prefix) ? '/' : c.Prefix[0]))
+                .ToList();
+            _remoteSkillSigil = commands.Any(c => c.TokenPrefix == '$') ? '$' : null;
+            ReplaceCommands(commands);
             _modeConfigId = _modelConfigId = null;
             _effortConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Effort;
             _fastConfigId = Octopus.Remote.Protocol.AcpOptionKinds.Fast;

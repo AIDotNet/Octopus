@@ -47,7 +47,20 @@ internal sealed class HeadlessHostRuntime(
         MinProtocol = 1,
         MaxProtocol = RemoteProtocol.Version,
         AppVersion = CliBuildInfo.VersionString,
-        Capabilities = ["password-access"],
+        Capabilities =
+        [
+            "password-access",
+            RemoteMethods.CapabilityWorkspace,
+            RemoteMethods.CapabilityFiles,
+            RemoteMethods.CapabilityBrowse,
+            RemoteMethods.CapabilitySizeRelease,
+            RemoteMethods.CapabilitySessionResume,
+            RemoteMethods.CapabilityUpload,
+            RemoteMethods.CapabilityAcpGui,
+            RemoteMethods.CapabilityAcpV2,
+            RemoteMethods.CapabilityAcpHistory,
+            RemoteMethods.CapabilityAcpInbox,
+        ],
         // Null TerminalBuild negotiates raw VT snapshots (SnapshotFormats.Vt) with zero libghostty-vt dependency.
         TerminalBuild = null,
     };

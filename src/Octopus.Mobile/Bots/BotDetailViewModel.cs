@@ -4,9 +4,11 @@ using System.ComponentModel;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Bots;
 
@@ -16,6 +18,17 @@ public enum BotDetailTab
     Home = 1,
     Connectors = 2,
     Settings = 3,
+    Identity = 4,
+    Channels = 5,
+}
+
+/// <summary>One selectable CLI/agent option paired with its brand id so mobile pickers can render <see cref="AgentIcon"/>.</summary>
+public sealed record BotAgentChoiceItem(string Id, string Name);
+
+/// <summary>One selectable model option paired with its resolved provider icon key for <see cref="ModelIconView"/>.</summary>
+public sealed record BotModelChoiceItem(string Id, string Label, string? IconKey)
+{
+    public bool HasIcon => !string.IsNullOrEmpty(IconKey);
 }
 
 public sealed partial class BotWorkItemOptionViewModel : ObservableObject
@@ -109,14 +122,17 @@ public sealed partial class BotChatItemViewModel : ObservableObject
             : IsWorking
                 ? MobileLangResources.Get(MobileLangResourceKind.StatusWorking)
                 : "";
+        var effectiveAgentId = chat.AgentId ?? chat.Bot.AgentId;
+        AgentId = effectiveAgentId;
+        AgentName = chat.Bot.Host.Agents.FirstOrDefault(a => string.Equals(a.Id, effectiveAgentId, StringComparison.OrdinalIgnoreCase))?.Name ?? effectiveAgentId;
         if (chat.IsChannel)
         {
             (AgentInitial, AgentTint) = ResolveChannelBadge(chat.Title);
         }
         else
         {
-            AgentInitial = BotUiHelpers.AgentInitial(chat.AgentId ?? chat.Bot.AgentId);
-            AgentTint = BotUiHelpers.AgentBrush(chat.AgentId ?? chat.Bot.AgentId);
+            AgentInitial = BotUiHelpers.AgentInitial(effectiveAgentId);
+            AgentTint = BotUiHelpers.AgentBrush(effectiveAgentId);
         }
         TimeText = BotUiHelpers.FormatRelativeTime(chat.ClosedAt ?? chat.LastActivityAt);
     }
@@ -170,6 +186,8 @@ public sealed partial class BotChatItemViewModel : ObservableObject
     public bool IsWorking { get; }
     public bool HasStatus { get; }
     public string StatusText { get; }
+    public string AgentId { get; }
+    public string AgentName { get; }
     public string AgentInitial { get; }
     public IBrush AgentTint { get; }
     public string TimeText { get; }
@@ -184,6 +202,72 @@ public sealed partial class BotChatItemViewModel : ObservableObject
     private Task ReopenAsync() => _reopen(Chat);
 }
 
+public sealed partial class BotConnectorCategoryItemViewModel : ObservableObject
+{
+    private readonly Action<string> _select;
+
+    public BotConnectorCategoryItemViewModel(string id, string name, int count, bool isSelected, Action<string> select)
+    {
+        Id = id;
+        Name = name;
+        Count = count;
+        LabelText = $"{name} ({count})";
+        IsSelected = isSelected;
+        _select = select;
+    }
+
+    public string Id { get; }
+    public string Name { get; }
+    public int Count { get; }
+    public string LabelText { get; }
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    [RelayCommand]
+    private void Select() => _select(Id);
+}
+
+public sealed partial class BotConnectorCatalogItemViewModel
+{
+    private readonly Action<int> _select;
+
+    public BotConnectorCatalogItemViewModel(
+        Octopus.Core.Bots.ConnectorAppDefinition app,
+        int appIndex,
+        bool isChineseUi,
+        bool isConnected,
+        Action<int> select)
+    {
+        AppId = app.Id;
+        AppIndex = appIndex;
+        Name = app.DisplayName(isChineseUi);
+        CategoryId = app.CategoryId;
+        Description = isChineseUi ? app.DescriptionZh : app.DescriptionEn;
+        BadgeText = app.BadgeText;
+        BadgeBrush = BotUiHelpers.ParseBrush(app.AccentColor, "#5B5BD6");
+        IsNoAuth = string.Equals(app.AuthMode, "none", StringComparison.OrdinalIgnoreCase);
+        IsApiKey = string.Equals(app.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase);
+        AuthBadgeText = BotUiHelpers.ResolveConnectorAuthLabel(app.AuthMode);
+        IsConnected = isConnected;
+        _select = select;
+    }
+
+    public string AppId { get; }
+    public int AppIndex { get; }
+    public string Name { get; }
+    public string CategoryId { get; }
+    public string Description { get; }
+    public string BadgeText { get; }
+    public IBrush BadgeBrush { get; }
+    public string AuthBadgeText { get; }
+    public bool IsNoAuth { get; }
+    public bool IsApiKey { get; }
+    public bool IsConnected { get; }
+
+    [RelayCommand]
+    private void Select() => _select(AppIndex);
+}
+
 public sealed partial class BotConnectorRowViewModel : ObservableObject
 {
     private readonly Func<RemoteBotConnector, bool, Task>? _toggle;
@@ -194,25 +278,49 @@ public sealed partial class BotConnectorRowViewModel : ObservableObject
     {
         _edit = edit;
         Connector = connector;
-        Name = connector.DisplayName;
-        Url = string.IsNullOrWhiteSpace(connector.Url) ? connector.AppId : connector.Url!;
+        AppId = connector.AppId;
+        var app = Octopus.Core.Bots.BotCatalog.FindConnectorApp(connector.AppId);
+        var isZh = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+        Name = app is not null ? app.DisplayName(isZh) : connector.DisplayName;
+        Url = string.IsNullOrWhiteSpace(connector.Url)
+            ? (app is not null ? (isZh ? app.DescriptionZh : app.DescriptionEn) : connector.AppId)
+            : BotUiHelpers.FormatSafeConnectorUrl(connector.Url!, app);
         TransportBadge = string.Equals(connector.Transport, "sse", StringComparison.OrdinalIgnoreCase) ? "SSE" : "HTTP";
-        BadgeText = Name.Length > 0 ? Name[..Math.Min(2, Name.Length)].ToUpperInvariant() : "MC";
-        BadgeBrush = BotUiHelpers.ParseBrush(BotUiHelpers.ConnectorColor(connector.AppId), "#5B5BD6");
+        BadgeText = app?.BadgeText ?? (Name.Length > 0 ? Name[..Math.Min(2, Name.Length)].ToUpperInvariant() : "MC");
+        BadgeBrush = BotUiHelpers.ParseBrush(app?.AccentColor ?? BotUiHelpers.ConnectorColor(connector.AppId), "#5B5BD6");
+
+        var effectiveAuth = !string.IsNullOrWhiteSpace(connector.AuthMode) ? connector.AuthMode : (app?.AuthMode ?? "none");
+        var hasUrl = !string.IsNullOrWhiteSpace(connector.Url);
+        IsApiKeyMode = string.Equals(effectiveAuth, "apikey", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(app?.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase);
+        IsNoAuth = !IsApiKeyMode && !connector.HasSecret && string.Equals(effectiveAuth, "none", StringComparison.OrdinalIgnoreCase);
+        IsConfigured = connector.HasSecret || (IsApiKeyMode && hasUrl);
+        NeedsSetup = !IsNoAuth && !IsConfigured;
+        StatusBadgeText = IsNoAuth
+            ? MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAuthNone)
+            : IsConfigured
+                ? MobileLangResources.Get(MobileLangResourceKind.BotsConnectorStatusConfigured)
+                : MobileLangResources.Get(MobileLangResourceKind.BotsConnectorStatusNeedsSetup);
         IsEnabled = connector.Enabled;
         _toggle = toggle;
     }
 
     public RemoteBotConnector Connector { get; }
+    public string AppId { get; }
     public string Name { get; }
     public string Url { get; }
     public string TransportBadge { get; }
     public string BadgeText { get; }
     public IBrush BadgeBrush { get; }
+    public bool IsApiKeyMode { get; }
+    public bool IsNoAuth { get; }
+    public bool IsConfigured { get; }
+    public bool NeedsSetup { get; }
+    public string StatusBadgeText { get; }
 
     [ObservableProperty] public partial bool IsEnabled { get; set; }
 
-    /// <summary>Tapping the row re-opens the token sheet for it; false for connectors the phone can't set up (OAuth, custom URLs).</summary>
+    /// <summary>Tapping the row re-opens the config sheet for it; false for connectors the phone can't set up (OAuth, custom URLs).</summary>
     public bool CanEdit => _edit is not null;
 
     /// <summary>Resynchronizes the toggle switch back to <see cref="Connector"/> state (e.g. after a failed toggle RPC).</summary>
@@ -252,17 +360,20 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     private readonly RemoteBot _bot;
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly Action<RemoteBotChat>? _openChatInline;
     private bool _hydrating;
 
     public BotDetailViewModel(
         RemoteBot bot,
         IRemoteWorkspace workspace,
         INavigator navigator,
-        BotDetailTab initialTab = BotDetailTab.Sessions)
+        BotDetailTab initialTab = BotDetailTab.Sessions,
+        Action<RemoteBotChat>? openChatInline = null)
     {
         _bot = bot;
         _workspace = workspace;
         _navigator = navigator;
+        _openChatInline = openChatInline;
         SelectedTab = (int)initialTab;
 
         TabLabels =
@@ -271,6 +382,14 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             MobileLangResources.Get(MobileLangResourceKind.BotsTabHome),
             MobileLangResources.Get(MobileLangResourceKind.BotsTabConnectors),
             MobileLangResources.Get(MobileLangResourceKind.BotsTabSettings),
+        ];
+
+        PermissionModeLabels =
+        [
+            MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermFull),
+            MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermAsk),
+            MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermReadOnly),
+            MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermFollow),
         ];
 
         _bot.PropertyChanged += OnBotChanged;
@@ -282,32 +401,64 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         RebuildAll();
     }
 
+    private static readonly string[] PermissionModeValues = ["auto", "ask", "read_only", "same_as_chat"];
+
     public RemoteBot Bot => _bot;
     public IReadOnlyList<string> TabLabels { get; }
+    public IReadOnlyList<string> PermissionModeLabels { get; }
 
     public ObservableCollection<BotChatItemViewModel> ActiveChats { get; } = [];
     public ObservableCollection<BotChatItemViewModel> ClosedChats { get; } = [];
     public ObservableCollection<BotWorkItemRowViewModel> WorkItems { get; } = [];
     public ObservableCollection<BotConnectorRowViewModel> Connectors { get; } = [];
     public ObservableCollection<string> AgentNames { get; } = [];
+    public ObservableCollection<BotAgentChoiceItem> AgentItems { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsSessionsTab), nameof(IsHomeTab), nameof(IsConnectorsTab), nameof(IsSettingsTab))]
+    [NotifyPropertyChangedFor(
+        nameof(IsSessionsTab), nameof(IsHomeTab), nameof(IsConnectorsTab), nameof(IsSettingsTab),
+        nameof(IsIdentityTab), nameof(IsChannelsTab),
+        nameof(IsActivityControlTab), nameof(IsSecurityControlTab), nameof(IsEnvironmentControlTab),
+        nameof(IsIdentityControlTab), nameof(IsInboxControlTab),
+        nameof(IsInboxMessagesView), nameof(IsInboxConnectorsView),
+        nameof(ControlCenterTabIndex))]
     public partial int SelectedTab { get; set; }
 
     [ObservableProperty] public partial string BotName { get; private set; } = "";
     [ObservableProperty] public partial string BotSubtitle { get; private set; } = "";
     [ObservableProperty] public partial string BotInitial { get; private set; } = "B";
+    [ObservableProperty] public partial bool UsesAppLogo { get; private set; }
     [ObservableProperty] public partial IBrush BotAvatarBrush { get; private set; } = SolidColorBrush.Parse("#5B5BD6");
     [ObservableProperty] public partial string HostName { get; private set; } = "";
+    [ObservableProperty] public partial bool IsHostOnline { get; private set; }
+    [ObservableProperty] public partial bool IsHostCloud { get; private set; }
+    [ObservableProperty] public partial string HostStatusText { get; private set; } = "";
+    [ObservableProperty] public partial string HomePath { get; private set; } = "";
+    [ObservableProperty] public partial int ActiveChatsCount { get; private set; }
+    [ObservableProperty] public partial int EnabledConnectorsCount { get; private set; }
+    [ObservableProperty] public partial int PendingWorkItemsCount { get; private set; }
+    [ObservableProperty] public partial string AgentId { get; private set; } = "claude";
     [ObservableProperty] public partial string AgentName { get; private set; } = "";
+    public Geometry HostIcon => IsHostCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+    public string CurrentModelDisplayText => string.IsNullOrWhiteSpace(DefaultModelSummary)
+        ? MobileLangResources.Get(MobileLangResourceKind.BotsModelFollowAgent)
+        : DefaultModelSummary!;
+    public string? CurrentModelIconKey => string.IsNullOrWhiteSpace(DefaultModelSummary)
+        ? null
+        : ModelIcons.KeyFor(DefaultModelSummary, DefaultModelSummary, null, AgentId);
+    public bool HasCurrentModelIcon => !string.IsNullOrEmpty(CurrentModelIconKey);
+    public string LookAroundHintText => MobileLangResources.Format(
+        MobileLangResourceKind.BotsSettingsLookAroundHint,
+        Math.Max(1, _bot.LookAroundIntervalHours));
     [ObservableProperty] public partial IReadOnlyList<string> DefaultAgentNames { get; private set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<BotAgentChoiceItem> DefaultAgentItems { get; private set; } = [];
     [ObservableProperty] public partial int SelectedDefaultAgentIndex { get; set; } = -1;
     [ObservableProperty] public partial bool IsDefaultAgentPickerOpen { get; set; }
     private AgentOption[] _defaultAgentChoices = [];
     private IReadOnlyList<BotModelChoice> _defaultModelChoices = [];
     private CancellationTokenSource? _defaultModelRequest;
     [ObservableProperty] public partial IReadOnlyList<string> DefaultModelNames { get; private set; } = [];
+    [ObservableProperty] public partial IReadOnlyList<BotModelChoiceItem> DefaultModelItems { get; private set; } = [];
     [ObservableProperty] public partial int SelectedDefaultModelIndex { get; set; } = -1;
     [ObservableProperty] public partial bool IsLoadingDefaultModels { get; private set; }
     [ObservableProperty] public partial string? DefaultModelError { get; private set; }
@@ -317,6 +468,14 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     public bool CanSaveDefaultSettings => CanSelectDefaultAgent && !IsLoadingDefaultModels;
     public bool HasDefaultModelError => DefaultModelError is not null;
     public bool CanOpenDefaultModelPicker => !IsLoadingDefaultModels && !HasDefaultModelError && DefaultModelNames.Count > 0;
+    public string? SelectedDefaultModelIconKey =>
+        !IsLoadingDefaultModels
+        && !HasDefaultModelError
+        && SelectedDefaultModelIndex >= 0
+        && SelectedDefaultModelIndex < DefaultModelItems.Count
+            ? DefaultModelItems[SelectedDefaultModelIndex].IconKey
+            : null;
+    public bool HasSelectedDefaultModelIcon => !string.IsNullOrEmpty(SelectedDefaultModelIconKey);
     public string DefaultModelButtonText
     {
         get
@@ -350,6 +509,25 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsBotEnabled { get; set; } = true;
     [ObservableProperty] public partial bool LookAroundEnabled { get; set; } = true;
     [ObservableProperty] public partial bool TidyUpMemoryEnabled { get; set; } = true;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(PermissionModeHint), nameof(CurrentPermissionBadgeText))]
+    public partial int SelectedPermissionIndex { get; set; }
+
+    public string CurrentPermissionBadgeText =>
+        SelectedPermissionIndex >= 0 && SelectedPermissionIndex < PermissionModeLabels.Count
+            ? PermissionModeLabels[SelectedPermissionIndex]
+            : PermissionModeLabels[0];
+
+    public string PermissionModeHint => SelectedPermissionIndex switch
+    {
+        0 => MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermFullHint),
+        1 => MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermAskHint),
+        2 => MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermReadOnlyHint),
+        _ => MobileLangResources.Get(MobileLangResourceKind.BotsSettingsPermFollowHint),
+    };
+
+    [ObservableProperty] public partial bool IsRenameBotOpen { get; set; }
+    [ObservableProperty] public partial string RenameBotName { get; set; } = "";
 
     // Sessions management filters
     [ObservableProperty] public partial string ChatSearchQuery { get; set; } = "";
@@ -384,15 +562,25 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsRenameOpen { get; set; }
     [ObservableProperty] public partial string RenameTitle { get; set; } = "";
 
-    // Add connector: only catalog apps that need no browser sign-in (token / API key / none) can be set up from the phone.
+    // Add / configure connector: 2-step flow (Step 1: searchable categorized catalog -> Step 2: selected connector setup).
+    // Only catalog apps that need no browser OAuth sign-in (token / API key / no-auth) can be configured from the phone.
     private static readonly Octopus.Core.Bots.ConnectorAppDefinition[] PhoneConnectorApps =
         [.. Octopus.Core.Bots.BotCatalog.ConnectorApps.Where(a =>
             !string.IsNullOrWhiteSpace(a.McpUrl) && !string.Equals(a.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase))];
 
+    public ObservableCollection<BotConnectorCategoryItemViewModel> ConnectorCategories { get; } = [];
+    public ObservableCollection<BotConnectorCatalogItemViewModel> FilteredConnectorApps { get; } = [];
+
     [ObservableProperty] public partial bool IsAddConnectorOpen { get; set; }
-    [ObservableProperty] public partial int SelectedConnectorAppIndex { get; set; }
+    [ObservableProperty] public partial int SelectedConnectorAppIndex { get; set; } = -1;
     [ObservableProperty] public partial string ConnectorToken { get; set; } = "";
     [ObservableProperty] public partial string ConnectorVariable { get; set; } = "";
+    [ObservableProperty] public partial string ConnectorSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial string SelectedConnectorCategoryId { get; set; } = "all";
+    [ObservableProperty] public partial bool IsConnectorSecretVisible { get; set; }
+    [ObservableProperty] public partial bool IsEditingExistingConnector { get; private set; }
+    [ObservableProperty] public partial bool IsSavingConnector { get; private set; }
+    [ObservableProperty] public partial bool HasNoConnectorResults { get; private set; }
 
     public IReadOnlyList<string> ConnectorAppNames { get; } =
         [.. PhoneConnectorApps.Select(a => a.DisplayName(IsChineseUi))];
@@ -404,25 +592,86 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             ? PhoneConnectorApps[SelectedConnectorAppIndex]
             : null;
 
+    private RemoteBotConnector? SelectedConnectorExisting =>
+        SelectedConnectorApp is { } app
+            ? _bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, app.Id, StringComparison.OrdinalIgnoreCase))
+            : null;
+
+    public bool IsConnectorCatalogStep => SelectedConnectorApp is null;
+    public bool IsConnectorConfigStep => SelectedConnectorApp is not null;
+    public bool CanReturnToConnectorCatalog => IsConnectorConfigStep && !IsEditingExistingConnector;
+    public bool HasActiveConnectorFilter => !string.IsNullOrWhiteSpace(ConnectorSearchQuery)
+        || !string.Equals(SelectedConnectorCategoryId, "all", StringComparison.OrdinalIgnoreCase);
+
+    public string ConnectorSheetTitle => SelectedConnectorApp is { } app
+        ? MobileLangResources.Format(
+            IsSelectedConnectorConnected ? MobileLangResourceKind.BotsConnectorConfigureTitle : MobileLangResourceKind.BotsConnectorConnectTitle,
+            app.DisplayName(IsChineseUi))
+        : MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAddTitle);
+
+    public string SelectedConnectorAppId => SelectedConnectorApp?.Id ?? "";
+    public string SelectedConnectorName => SelectedConnectorApp?.DisplayName(IsChineseUi) ?? "";
+    public string SelectedConnectorBadgeText => SelectedConnectorApp?.BadgeText ?? "";
+    public IBrush SelectedConnectorBadgeBrush => BotUiHelpers.ParseBrush(SelectedConnectorApp?.AccentColor, "#5B5BD6");
+    public bool IsSelectedConnectorConnected => SelectedConnectorExisting is not null;
+    public bool IsConnectorApiKeyMode => SelectedConnectorApp is { } a && string.Equals(a.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase);
+    public bool IsConnectorNoAuth => SelectedConnectorApp is { } a && string.Equals(a.AuthMode, "none", StringComparison.OrdinalIgnoreCase);
+    public string SelectedConnectorAuthBadge => SelectedConnectorApp is { } a ? BotUiHelpers.ResolveConnectorAuthLabel(a.AuthMode) : "";
     public bool ShowConnectorVariable => SelectedConnectorApp?.UrlVariable is not null;
+    public bool ShowConnectorVariableAsSecret => ShowConnectorVariable && IsConnectorApiKeyMode;
+    public bool ShowConnectorVariableAsPlain => ShowConnectorVariable && !IsConnectorApiKeyMode;
+    public bool IsConnectorVariableRequired => SelectedConnectorApp?.UrlVariable is { } v && string.IsNullOrWhiteSpace(v.DefaultValue);
     public string ConnectorVariableLabel => SelectedConnectorApp?.UrlVariable is { } v ? (IsChineseUi ? v.LabelZh : v.LabelEn) : "";
     public string ConnectorVariablePlaceholder => SelectedConnectorApp?.UrlVariable?.Placeholder ?? "";
-    public bool ShowConnectorToken => SelectedConnectorApp is { } a && !string.Equals(a.AuthMode, "none", StringComparison.OrdinalIgnoreCase);
+    public bool ShowConnectorToken => SelectedConnectorApp is { } a
+        && !string.Equals(a.AuthMode, "none", StringComparison.OrdinalIgnoreCase)
+        && !string.Equals(a.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase);
+    public bool RequiresConnectorSecret => ShowConnectorToken || IsConnectorApiKeyMode;
+    public bool ShowConnectorTokenReplaceHint => IsSelectedConnectorConnected && (SelectedConnectorExisting?.HasSecret == true || IsConnectorApiKeyMode);
     public string ConnectorDescription => SelectedConnectorApp is { } a ? (IsChineseUi ? a.DescriptionZh : a.DescriptionEn) : "";
-    public bool CanSaveConnector => SelectedConnectorApp is { } a
+    public string? SelectedConnectorTokenUrl => SelectedConnectorApp?.TokenUrl;
+    public bool HasSelectedConnectorTokenUrl => !string.IsNullOrWhiteSpace(SelectedConnectorTokenUrl);
+    public string SelectedConnectorTokenUrlHost =>
+        Uri.TryCreate(SelectedConnectorTokenUrl, UriKind.Absolute, out var uri) ? uri.Host : "";
+    public string SelectedConnectorGetCredentialLabel => MobileLangResources.Get(
+        IsConnectorApiKeyMode ? MobileLangResourceKind.BotsConnectorGetApiKey : MobileLangResourceKind.BotsConnectorGetToken);
+    public string SelectedConnectorEndpointPreview
+    {
+        get
+        {
+            if (SelectedConnectorApp is not { } app) return "";
+            if (IsConnectorApiKeyMode && app.UrlVariable is not null)
+            {
+                return string.IsNullOrWhiteSpace(ConnectorVariable)
+                    ? (app.McpUrl ?? "")
+                    : (Octopus.Core.Bots.BotCatalog.ResolveMcpUrl(app, "••••••") ?? app.McpUrl ?? "");
+            }
+            return Octopus.Core.Bots.BotCatalog.ResolveMcpUrl(app, ConnectorVariable) ?? app.McpUrl ?? "";
+        }
+    }
+
+    public char ConnectorSecretPasswordChar => IsConnectorSecretVisible ? '\0' : '•';
+    public Geometry ConnectorSecretRevealIcon => IsConnectorSecretVisible ? ArcIcons.EyeOff : ArcIcons.Eye;
+
+    public string SaveConnectorButtonText => IsSavingConnector
+        ? MobileLangResources.Get(MobileLangResourceKind.BotsConnectorConnecting)
+        : IsSelectedConnectorConnected
+            ? MobileLangResources.Get(MobileLangResourceKind.BotsConnectorSaveUpdate)
+            : IsConnectorNoAuth
+                ? MobileLangResources.Get(MobileLangResourceKind.BotsConnectorEnableNow)
+                : MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAddSave);
+
+    public bool CanSaveConnector => !IsSavingConnector
+        && SelectedConnectorApp is { } a
         && (!ShowConnectorToken || !string.IsNullOrWhiteSpace(ConnectorToken))
         && (a.UrlVariable is null || !string.IsNullOrWhiteSpace(ConnectorVariable) || !string.IsNullOrWhiteSpace(a.UrlVariable.DefaultValue));
 
     partial void OnSelectedConnectorAppIndexChanged(int value)
     {
+        ConnectorToken = "";
         ConnectorVariable = SelectedConnectorApp?.UrlVariable?.DefaultValue ?? "";
-        OnPropertyChanged(nameof(ShowConnectorVariable));
-        OnPropertyChanged(nameof(ConnectorVariableLabel));
-        OnPropertyChanged(nameof(ConnectorVariablePlaceholder));
-        OnPropertyChanged(nameof(ShowConnectorToken));
-        OnPropertyChanged(nameof(ConnectorDescription));
-        OnPropertyChanged(nameof(CanSaveConnector));
-        SaveConnectorCommand.NotifyCanExecuteChanged();
+        IsConnectorSecretVisible = false;
+        NotifySelectedConnectorChanged();
     }
 
     partial void OnConnectorTokenChanged(string value)
@@ -433,22 +682,181 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
 
     partial void OnConnectorVariableChanged(string value)
     {
+        OnPropertyChanged(nameof(SelectedConnectorEndpointPreview));
+        OnPropertyChanged(nameof(CanSaveConnector));
+        SaveConnectorCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnConnectorSearchQueryChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasActiveConnectorFilter));
+        RebuildConnectorCatalogItems();
+    }
+
+    partial void OnSelectedConnectorCategoryIdChanged(string value)
+    {
+        foreach (var cat in ConnectorCategories)
+        {
+            cat.IsSelected = string.Equals(cat.Id, value, StringComparison.OrdinalIgnoreCase);
+        }
+        OnPropertyChanged(nameof(HasActiveConnectorFilter));
+        RebuildConnectorCatalogItems();
+    }
+
+    partial void OnIsConnectorSecretVisibleChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ConnectorSecretPasswordChar));
+        OnPropertyChanged(nameof(ConnectorSecretRevealIcon));
+    }
+
+    partial void OnIsEditingExistingConnectorChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanReturnToConnectorCatalog));
+    }
+
+    partial void OnIsSavingConnectorChanged(bool value)
+    {
+        OnPropertyChanged(nameof(SaveConnectorButtonText));
         OnPropertyChanged(nameof(CanSaveConnector));
         SaveConnectorCommand.NotifyCanExecuteChanged();
     }
 
     partial void OnIsAddConnectorOpenChanged(bool value)
     {
-        // The token is a secret: never keep it on the phone after the sheet closes.
-        if (!value) ConnectorToken = "";
+        // Secrets (token / API key) must never linger on the phone once the sheet closes.
+        if (!value)
+        {
+            ConnectorToken = "";
+            ConnectorVariable = "";
+            ConnectorSearchQuery = "";
+            SelectedConnectorCategoryId = "all";
+            IsConnectorSecretVisible = false;
+            IsEditingExistingConnector = false;
+            SelectedConnectorAppIndex = -1;
+        }
+    }
+
+    private void NotifySelectedConnectorChanged()
+    {
+        OnPropertyChanged(nameof(IsConnectorCatalogStep));
+        OnPropertyChanged(nameof(IsConnectorConfigStep));
+        OnPropertyChanged(nameof(CanReturnToConnectorCatalog));
+        OnPropertyChanged(nameof(ConnectorSheetTitle));
+        OnPropertyChanged(nameof(SelectedConnectorAppId));
+        OnPropertyChanged(nameof(SelectedConnectorName));
+        OnPropertyChanged(nameof(SelectedConnectorBadgeText));
+        OnPropertyChanged(nameof(SelectedConnectorBadgeBrush));
+        OnPropertyChanged(nameof(IsSelectedConnectorConnected));
+        OnPropertyChanged(nameof(IsConnectorApiKeyMode));
+        OnPropertyChanged(nameof(IsConnectorNoAuth));
+        OnPropertyChanged(nameof(SelectedConnectorAuthBadge));
+        OnPropertyChanged(nameof(ShowConnectorVariable));
+        OnPropertyChanged(nameof(ShowConnectorVariableAsSecret));
+        OnPropertyChanged(nameof(ShowConnectorVariableAsPlain));
+        OnPropertyChanged(nameof(IsConnectorVariableRequired));
+        OnPropertyChanged(nameof(ConnectorVariableLabel));
+        OnPropertyChanged(nameof(ConnectorVariablePlaceholder));
+        OnPropertyChanged(nameof(ShowConnectorToken));
+        OnPropertyChanged(nameof(RequiresConnectorSecret));
+        OnPropertyChanged(nameof(ShowConnectorTokenReplaceHint));
+        OnPropertyChanged(nameof(ConnectorDescription));
+        OnPropertyChanged(nameof(SelectedConnectorTokenUrl));
+        OnPropertyChanged(nameof(HasSelectedConnectorTokenUrl));
+        OnPropertyChanged(nameof(SelectedConnectorTokenUrlHost));
+        OnPropertyChanged(nameof(SelectedConnectorGetCredentialLabel));
+        OnPropertyChanged(nameof(SelectedConnectorEndpointPreview));
+        OnPropertyChanged(nameof(SaveConnectorButtonText));
+        OnPropertyChanged(nameof(CanSaveConnector));
+        SaveConnectorCommand.NotifyCanExecuteChanged();
+    }
+
+    private void RebuildConnectorCatalog()
+    {
+        var isZh = IsChineseUi;
+        ConnectorCategories.Clear();
+        ConnectorCategories.Add(new BotConnectorCategoryItemViewModel(
+            "all",
+            MobileLangResources.Get(MobileLangResourceKind.BotsConnectorCategoryAll),
+            PhoneConnectorApps.Length,
+            string.Equals(SelectedConnectorCategoryId, "all", StringComparison.OrdinalIgnoreCase),
+            SelectConnectorCategory));
+
+        foreach (var cat in Octopus.Core.Bots.BotCatalog.ConnectorCategories)
+        {
+            if (cat.Id is "all" or "composio") continue;
+            var count = PhoneConnectorApps.Count(a => string.Equals(a.CategoryId, cat.Id, StringComparison.OrdinalIgnoreCase));
+            if (count == 0) continue;
+            ConnectorCategories.Add(new BotConnectorCategoryItemViewModel(
+                cat.Id,
+                isZh ? cat.NameZh : cat.NameEn,
+                count,
+                string.Equals(SelectedConnectorCategoryId, cat.Id, StringComparison.OrdinalIgnoreCase),
+                SelectConnectorCategory));
+        }
+
+        RebuildConnectorCatalogItems();
+    }
+
+    private void RebuildConnectorCatalogItems()
+    {
+        FilteredConnectorApps.Clear();
+        var isZh = IsChineseUi;
+        var query = ConnectorSearchQuery.Trim();
+        var category = SelectedConnectorCategoryId;
+        var connectedIds = _bot.Connectors
+            .Select(c => c.AppId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        for (var i = 0; i < PhoneConnectorApps.Length; i++)
+        {
+            var app = PhoneConnectorApps[i];
+            if (!string.Equals(category, "all", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(app.CategoryId, category, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            if (query.Length > 0
+                && !app.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !(app.NameZh?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                && !app.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !app.DescriptionZh.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !app.DescriptionEn.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            FilteredConnectorApps.Add(new BotConnectorCatalogItemViewModel(
+                app,
+                i,
+                isZh,
+                connectedIds.Contains(app.Id),
+                SelectConnectorFromCatalog));
+        }
+
+        HasNoConnectorResults = FilteredConnectorApps.Count == 0;
+    }
+
+    private void SelectConnectorCategory(string categoryId) => SelectedConnectorCategoryId = categoryId;
+
+    private void SelectConnectorFromCatalog(int appIndex)
+    {
+        if (appIndex < 0 || appIndex >= PhoneConnectorApps.Length) return;
+        IsEditingExistingConnector = false;
+        SelectedConnectorAppIndex = appIndex;
     }
 
     [RelayCommand]
     private void OpenAddConnector()
     {
         ConnectorToken = "";
+        ConnectorVariable = "";
+        ConnectorSearchQuery = "";
+        SelectedConnectorCategoryId = "all";
+        IsConnectorSecretVisible = false;
+        IsEditingExistingConnector = false;
         SelectedConnectorAppIndex = -1;
-        SelectedConnectorAppIndex = PhoneConnectorApps.Length > 0 ? 0 : -1;
+        RebuildConnectorCatalog();
         IsAddConnectorOpen = true;
     }
 
@@ -457,21 +865,65 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         var index = Array.FindIndex(PhoneConnectorApps, a => string.Equals(a.Id, connector.AppId, StringComparison.OrdinalIgnoreCase));
         if (index < 0) return;
         ConnectorToken = "";
+        ConnectorVariable = "";
+        IsConnectorSecretVisible = false;
+        IsEditingExistingConnector = true;
         SelectedConnectorAppIndex = -1;
         SelectedConnectorAppIndex = index;
         IsAddConnectorOpen = true;
+    }
+
+    [RelayCommand]
+    private void BackToConnectorCatalog()
+    {
+        ConnectorToken = "";
+        ConnectorVariable = "";
+        IsConnectorSecretVisible = false;
+        IsEditingExistingConnector = false;
+        SelectedConnectorAppIndex = -1;
+        RebuildConnectorCatalogItems();
+    }
+
+    [RelayCommand]
+    private void ClearConnectorFilters()
+    {
+        ConnectorSearchQuery = "";
+        SelectedConnectorCategoryId = "all";
+    }
+
+    [RelayCommand]
+    private void ToggleConnectorSecretVisibility() => IsConnectorSecretVisible = !IsConnectorSecretVisible;
+
+    [RelayCommand]
+    private void OpenConnectorTokenUrl()
+    {
+        if (HasSelectedConnectorTokenUrl)
+        {
+            OpenUrlRequested?.Invoke(SelectedConnectorTokenUrl!);
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanSaveConnector))]
     private async Task SaveConnectorAsync()
     {
         var app = SelectedConnectorApp;
-        if (app is null) return;
-        var token = ConnectorToken.Trim();
-        var variable = ConnectorVariable.Trim();
-        IsAddConnectorOpen = false;
-        await RunAsync(() => _workspace.ConfigureBotConnectorAsync(
-            _bot, app.Id, variable.Length == 0 ? null : variable, token.Length == 0 ? null : token));
+        if (app is null || IsSavingConnector) return;
+        var token = ShowConnectorToken ? ConnectorToken.Trim() : "";
+        var variable = ShowConnectorVariable ? ConnectorVariable.Trim() : "";
+        IsSavingConnector = true;
+        try
+        {
+            var ok = await RunAsync(() => _workspace.ConfigureBotConnectorAsync(
+                _bot, app.Id, variable.Length == 0 ? null : variable, token.Length == 0 ? null : token));
+            if (ok)
+            {
+                IsAddConnectorOpen = false;
+            }
+        }
+        finally
+        {
+            IsSavingConnector = false;
+        }
     }
 
     [ObservableProperty] public partial bool IsDeleteConfirmOpen { get; set; }
@@ -502,6 +954,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         // not remap the selected index to a different agent before Save is tapped.
         _defaultAgentChoices = _bot.Host.Agents.ToArray();
         DefaultAgentNames = _defaultAgentChoices.Select(a => a.Name).ToArray();
+        DefaultAgentItems = _defaultAgentChoices.Select(a => new BotAgentChoiceItem(a.Id, a.Name)).ToArray();
         SelectedDefaultAgentIndex = Array.FindIndex(_defaultAgentChoices,
             a => string.Equals(a.Id, _bot.AgentId, StringComparison.OrdinalIgnoreCase));
         IsDefaultAgentPickerOpen = true;
@@ -523,6 +976,8 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanSaveDefaultSettings));
         OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
         OnPropertyChanged(nameof(DefaultModelButtonText));
+        OnPropertyChanged(nameof(SelectedDefaultModelIconKey));
+        OnPropertyChanged(nameof(HasSelectedDefaultModelIcon));
     }
 
     partial void OnDefaultModelErrorChanged(string? value)
@@ -530,17 +985,29 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasDefaultModelError));
         OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
         OnPropertyChanged(nameof(DefaultModelButtonText));
+        OnPropertyChanged(nameof(SelectedDefaultModelIconKey));
+        OnPropertyChanged(nameof(HasSelectedDefaultModelIcon));
     }
 
     partial void OnDefaultModelNamesChanged(IReadOnlyList<string> value)
     {
         OnPropertyChanged(nameof(CanOpenDefaultModelPicker));
         OnPropertyChanged(nameof(DefaultModelButtonText));
+        OnPropertyChanged(nameof(SelectedDefaultModelIconKey));
+        OnPropertyChanged(nameof(HasSelectedDefaultModelIcon));
+    }
+
+    partial void OnDefaultModelItemsChanged(IReadOnlyList<BotModelChoiceItem> value)
+    {
+        OnPropertyChanged(nameof(SelectedDefaultModelIconKey));
+        OnPropertyChanged(nameof(HasSelectedDefaultModelIcon));
     }
 
     partial void OnSelectedDefaultModelIndexChanged(int value)
     {
         OnPropertyChanged(nameof(DefaultModelButtonText));
+        OnPropertyChanged(nameof(SelectedDefaultModelIconKey));
+        OnPropertyChanged(nameof(HasSelectedDefaultModelIcon));
     }
 
     private void CancelDefaultModelRequest()
@@ -555,6 +1022,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         CancelDefaultModelRequest();
         _defaultModelChoices = [];
         DefaultModelNames = [];
+        DefaultModelItems = [];
         SelectedDefaultModelIndex = -1;
         DefaultModelError = null;
         if (!ShowDefaultModels || index < 0 || index >= _defaultAgentChoices.Length) return;
@@ -569,6 +1037,10 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             _defaultModelChoices = [new("", MobileLangResources.Get(MobileLangResourceKind.BotsModelFollowAgent)), .. choices];
             var current = string.Equals(agent, _bot.AgentId, StringComparison.OrdinalIgnoreCase) ? _bot.DefaultModelId ?? "" : "";
             DefaultModelNames = _defaultModelChoices.Select(m => m.Label).ToArray();
+            DefaultModelItems = _defaultModelChoices.Select(m => new BotModelChoiceItem(
+                m.Id,
+                m.Label,
+                m.Id.Length == 0 ? null : ModelIcons.KeyFor(m.Id, m.Label, null, agent))).ToArray();
             SelectedDefaultModelIndex = _defaultModelChoices.ToList().FindIndex(m => string.Equals(m.Id, current, StringComparison.Ordinal));
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -653,6 +1125,54 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         _ = UpdateToggleWithRollbackAsync(
             () => _workspace.UpdateBotAsync(_bot, tidyUpMemoryEnabled: value),
             () => TidyUpMemoryEnabled = _bot.TidyUpMemoryEnabled);
+    }
+
+    partial void OnSelectedPermissionIndexChanged(int value)
+    {
+        if (_hydrating || value < 0 || value >= PermissionModeValues.Length) return;
+        var mode = PermissionModeValues[value];
+        _ = UpdateToggleWithRollbackAsync(
+            () => _workspace.UpdateBotAsync(_bot, permissionMode: mode),
+            () => SelectedPermissionIndex = ResolvePermissionIndex(_bot));
+    }
+
+    private static int ResolvePermissionIndex(RemoteBot bot)
+    {
+        var raw = bot.PermissionMode?.Trim().ToLowerInvariant();
+        return raw switch
+        {
+            "auto" or "full" or "full_access" or "bypass" => 0,
+            "ask" => 1,
+            "read_only" or "readonly" or "plan" => 2,
+            "same_as_chat" or "default" => 3,
+            _ => (bot.Host.IsCloud || bot.UsesAppLogo) ? 0 : 3,
+        };
+    }
+
+    [RelayCommand]
+    private void SwitchToSessionsTab() => SelectedTab = (int)BotDetailTab.Sessions;
+
+    [RelayCommand]
+    private void SwitchToConnectorsTab() => SelectedTab = (int)BotDetailTab.Connectors;
+
+    [RelayCommand]
+    private void SwitchToHomeTab() => SelectedTab = (int)BotDetailTab.Home;
+
+    [RelayCommand]
+    private void OpenRenameBot()
+    {
+        RenameBotName = _bot.Name;
+        IsRenameBotOpen = true;
+    }
+
+    [RelayCommand]
+    private async Task ConfirmRenameBotAsync()
+    {
+        var next = RenameBotName.Trim();
+        IsRenameBotOpen = false;
+        if (next.Length == 0 || string.Equals(next, _bot.Name, StringComparison.Ordinal)) return;
+        await RunAsync(() => _workspace.UpdateBotAsync(_bot, name: next));
+        RebuildAll();
     }
 
     private async Task UpdateToggleWithRollbackAsync(Func<Task> action, Action revert)
@@ -768,6 +1288,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
 
     public event Action<string>? CopyShareLinkRequested;
     public event Action<string>? ErrorNoticeRequested;
+    public event Action<string>? OpenUrlRequested;
 
     [RelayCommand]
     private void RequestDeleteMenuChat()
@@ -826,7 +1347,8 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             {
                 var opened = chat.IsOpen ? chat : await _workspace.OpenBotChatAsync(chat);
                 RebuildChats();
-                _navigator.ShowSession(opened.ToRemoteSession());
+                if (_openChatInline is not null) _openChatInline(opened);
+                else _navigator.ShowSession(opened.ToRemoteSession());
             });
         }
         finally
@@ -889,6 +1411,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         {
             row.SetBusy(IsResolvingWorkItem);
         }
+        SyncApprovalRecordsBusyState();
     }
 
     private void RebuildAll()
@@ -898,7 +1421,21 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         {
             BotName = _bot.Name;
             HostName = _bot.Host.Name;
+            IsHostOnline = _bot.Host.IsOnline;
+            IsHostCloud = _bot.Host.IsCloud;
+            HostStatusText = !_bot.Host.IsOnline
+                ? MobileLangResources.Get(MobileLangResourceKind.BotsStatusOffline)
+                : _bot.IsPaused
+                    ? MobileLangResources.Get(MobileLangResourceKind.BotsStatusPaused)
+                    : MobileLangResources.Get(MobileLangResourceKind.HostsOnline);
+            HomePath = _bot.HomePath;
+            UsesAppLogo = _bot.UsesAppLogo;
             var openCount = _bot.Chats.Count(c => c.IsOpen);
+            ActiveChatsCount = openCount;
+            EnabledConnectorsCount = _bot.Connectors.Count(c => c.Enabled);
+            PendingWorkItemsCount = _bot.Items.Count(i =>
+                !string.Equals(i.Status, "done", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(i.Status, "canceled", StringComparison.OrdinalIgnoreCase));
             BotSubtitle = MobileLangResources.Format(MobileLangResourceKind.BotsActiveSessionsSubtitle, _bot.Host.Name, openCount);
             BotInitial = _bot.Name.Length > 0 ? _bot.Name[..1].ToUpperInvariant() : "B";
             BotAvatarBrush = BotUiHelpers.ParseBrush(_bot.Color, "#5B5BD6");
@@ -906,8 +1443,14 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             var selectedDefault = -1;
             for (var i = 0; i < agents.Count; i++)
                 if (string.Equals(agents[i].Id, _bot.AgentId, StringComparison.OrdinalIgnoreCase)) selectedDefault = i;
+            AgentId = _bot.AgentId;
             AgentName = selectedDefault < 0 ? _bot.AgentId : agents[selectedDefault].Name;
             DefaultModelSummary = _bot.DefaultModelId;
+            OnPropertyChanged(nameof(HostIcon));
+            OnPropertyChanged(nameof(CurrentModelDisplayText));
+            OnPropertyChanged(nameof(CurrentModelIconKey));
+            OnPropertyChanged(nameof(HasCurrentModelIcon));
+            OnPropertyChanged(nameof(LookAroundHintText));
             OnPropertyChanged(nameof(ShowDefaultModels));
             RefreshDefaultAgentAvailability();
             SoulSummary = _bot.SoulSummary?.Trim() ?? "";
@@ -917,6 +1460,9 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
             IsBotEnabled = !_bot.IsPaused;
             LookAroundEnabled = _bot.LookAroundEnabled;
             TidyUpMemoryEnabled = _bot.TidyUpMemoryEnabled;
+            SelectedPermissionIndex = ResolvePermissionIndex(_bot);
+            OnPropertyChanged(nameof(CurrentPermissionBadgeText));
+            OnPropertyChanged(nameof(PermissionModeHint));
             OnPropertyChanged(nameof(DeleteConfirmTitle));
         }
         finally
@@ -928,16 +1474,19 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         RebuildChats();
         RebuildWorkItems();
         RebuildConnectors();
+        RebuildControlCenter();
     }
 
     private void RebuildAgentOptions()
     {
         AgentNames.Clear();
+        AgentItems.Clear();
         var agents = _bot.Host.Agents;
         var defaultIdx = 0;
         for (var i = 0; i < agents.Count; i++)
         {
             AgentNames.Add(agents[i].Name);
+            AgentItems.Add(new BotAgentChoiceItem(agents[i].Id, agents[i].Name));
             if (string.Equals(agents[i].Id, _bot.AgentId, StringComparison.OrdinalIgnoreCase))
             {
                 defaultIdx = i;
@@ -946,6 +1495,7 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
         if (AgentNames.Count == 0)
         {
             AgentNames.Add(_bot.AgentId);
+            AgentItems.Add(new BotAgentChoiceItem(_bot.AgentId, _bot.AgentId));
         }
         SelectedAgentIndex = defaultIdx;
     }
@@ -1015,6 +1565,11 @@ public sealed partial class BotDetailViewModel : ObservableObject, IDisposable
                 Array.FindIndex(PhoneConnectorApps, a => string.Equals(a.Id, conn.AppId, StringComparison.OrdinalIgnoreCase)) >= 0 ? OpenEditConnector : null));
         }
         HasConnectors = Connectors.Count > 0;
+        RebuildConnectorCatalog();
+        if (IsAddConnectorOpen && SelectedConnectorApp is not null)
+        {
+            NotifySelectedConnectorChanged();
+        }
     }
 
     private async Task<bool> RunAsync(Func<Task> action)
@@ -1080,6 +1635,31 @@ internal static class BotUiHelpers
         "opencode" => SolidColorBrush.Parse("#8B6FD6"),
         _ => SolidColorBrush.Parse("#D97757"),
     };
+
+    public static string ResolveConnectorAuthLabel(string? authMode) => (authMode ?? "").ToLowerInvariant() switch
+    {
+        "none" => MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAuthNone),
+        "apikey" => MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAuthApiKey),
+        "oauth" => MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAuthOAuth),
+        _ => MobileLangResources.Get(MobileLangResourceKind.BotsConnectorAuthToken),
+    };
+
+    public static string FormatSafeConnectorUrl(string url, Octopus.Core.Bots.ConnectorAppDefinition? app)
+    {
+        if (app is null || !string.Equals(app.AuthMode, "apikey", StringComparison.OrdinalIgnoreCase) || app.UrlVariable is not { } v)
+        {
+            return url;
+        }
+
+        // Never leak an API key embedded in a query parameter (?key=... / ?ak=...) on screen.
+        var marker = v.Key + "=";
+        var idx = url.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return url;
+        var valStart = idx + marker.Length;
+        var valEnd = url.IndexOf('&', valStart);
+        var suffix = valEnd >= 0 ? url[valEnd..] : "";
+        return string.Concat(url.AsSpan(0, valStart), "••••••", suffix);
+    }
 
     public static string ConnectorColor(string? appId) => (appId ?? "").ToLowerInvariant() switch
     {

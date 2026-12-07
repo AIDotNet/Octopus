@@ -66,9 +66,25 @@ public sealed record CloudMachineInfo(
     string? UpdateTargetVersion = null,
     string? UpdateError = null);
 
+public sealed record CloudDefaultBotConfigInfo(
+    string AgentId,
+    string Surface,
+    string Model,
+    DateTimeOffset? UpdatedAt = null,
+    string? UpdatedBy = null)
+{
+    public const string DefaultAgentId = "claude";
+    public const string DefaultSurface = "gui";
+    public const string DefaultModel = "deepseek-v4.1-flash";
+
+    public static readonly CloudDefaultBotConfigInfo Default = new(DefaultAgentId, DefaultSurface, DefaultModel);
+
+    public bool IsGui => !string.Equals(Surface, "terminal", StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed record CloudPlansResult(bool Enabled, IReadOnlyList<CloudPlanInfo> Plans);
 
-public sealed record CloudMachinesResult(bool Enabled, IReadOnlyList<CloudMachineInfo> Machines);
+public sealed record CloudMachinesResult(bool Enabled, IReadOnlyList<CloudMachineInfo> Machines, CloudDefaultBotConfigInfo? DefaultBot = null);
 
 public sealed record CloudPreviewInfo(string MachineId, int Port, string Url, string? HostOrPath, DateTimeOffset? ExpiresAt);
 
@@ -93,15 +109,76 @@ public static class RelayCloudClient
             : new CloudPlansResult(parsed.Enabled, [.. (parsed.Plans ?? []).Select(ToPlan)]);
     }
 
+    private sealed record CachedDefaultBotEntry(CloudDefaultBotConfigInfo Config, string? ETag, DateTimeOffset ExpiresAt);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, CachedDefaultBotEntry> DefaultBotCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan DefaultBotCacheTtl = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// Fetches the administrator-configured Cloud default Bot config (<c>/v1/cloud/default-bot-config</c>)
+    /// using an in-memory TTL cache plus HTTP <c>If-None-Match</c>/<c>304 Not Modified</c> revalidation.
+    /// </summary>
+    public static async Task<CloudDefaultBotConfigInfo> GetDefaultBotConfigAsync(RelayEndpoint relay, CancellationToken cancellationToken = default)
+    {
+        var uri = relay.Http("v1/cloud/default-bot-config");
+        var cacheKey = uri.GetLeftPart(UriPartial.Authority);
+        var now = DateTimeOffset.UtcNow;
+        if (DefaultBotCache.TryGetValue(cacheKey, out var cached) && now < cached.ExpiresAt)
+        {
+            return cached.Config;
+        }
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        if (!string.IsNullOrWhiteSpace(relay.Token))
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", relay.Token);
+        }
+        if (cached?.ETag is { Length: > 0 } etag)
+        {
+            request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+        }
+
+        try
+        {
+            using var response = await Http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotModified && cached is not null)
+            {
+                var refreshed = cached with { ExpiresAt = DateTimeOffset.UtcNow + DefaultBotCacheTtl };
+                DefaultBotCache[cacheKey] = refreshed;
+                return refreshed.Config;
+            }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                return cached?.Config ?? CloudDefaultBotConfigInfo.Default;
+            }
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            ThrowOnFailure(response.StatusCode, bytes, "fetch cloud default bot config");
+            var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudDefaultBotConfigPayload);
+            var resolved = ToDefaultBotConfig(parsed) ?? CloudDefaultBotConfigInfo.Default;
+            var responseEtag = response.Headers.ETag?.Tag;
+            DefaultBotCache[cacheKey] = new CachedDefaultBotEntry(resolved, responseEtag, DateTimeOffset.UtcNow + DefaultBotCacheTtl);
+            return resolved;
+        }
+        catch (HttpRequestException) when (cached is not null)
+        {
+            return cached.Config;
+        }
+    }
+
     public static async Task<CloudMachinesResult?> ListMachinesAsync(RelayEndpoint relay, CancellationToken cancellationToken = default)
     {
         var (status, bytes) = await SendAsync(HttpMethod.Get, relay, "v1/cloud/machines", null, cancellationToken).ConfigureAwait(false);
         if (status == HttpStatusCode.NotFound) return null;
         ThrowOnFailure(status, bytes, "list cloud machines");
-        var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudMachinesResponse);
-        return parsed is null
-            ? throw new RelayException(RelayFailure.Protocol, "The relay returned an invalid cloud machines response.")
-            : new CloudMachinesResult(parsed.Enabled, [.. (parsed.Machines ?? []).Select(ToMachine)]);
+        var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudMachinesResponse)
+            ?? throw new RelayException(RelayFailure.Protocol, "The relay returned an invalid cloud machines response.");
+        var defaultBot = ToDefaultBotConfig(parsed.DefaultBot);
+        if (defaultBot is not null)
+        {
+            var cacheKey = relay.Http("v1/cloud/machines").GetLeftPart(UriPartial.Authority);
+            DefaultBotCache[cacheKey] = new CachedDefaultBotEntry(defaultBot, null, DateTimeOffset.UtcNow + DefaultBotCacheTtl);
+        }
+        return new CloudMachinesResult(parsed.Enabled, [.. (parsed.Machines ?? []).Select(ToMachine)], defaultBot);
     }
 
     public static async Task<CloudMachineInfo> CreateMachineAsync(RelayEndpoint relay, string? name = null, string? planId = null, string? region = null, CancellationToken cancellationToken = default)
@@ -237,6 +314,15 @@ public static class RelayCloudClient
         p.MaxMachines,
         p.Available);
 
+    private static CloudDefaultBotConfigInfo? ToDefaultBotConfig(CloudDefaultBotConfigPayload? p)
+    {
+        if (p is null || string.IsNullOrWhiteSpace(p.AgentId) || string.IsNullOrWhiteSpace(p.Model)) return null;
+        var surface = string.Equals(p.Surface?.Trim(), "terminal", StringComparison.OrdinalIgnoreCase)
+            ? "terminal"
+            : CloudDefaultBotConfigInfo.DefaultSurface;
+        return new CloudDefaultBotConfigInfo(p.AgentId.Trim(), surface, p.Model.Trim(), p.UpdatedAt, p.UpdatedBy);
+    }
+
     private static CloudUsageInfo ToUsage(CloudUsagePayload? u) => u is null
         ? new CloudUsageInfo("", 0, 0, 0, 0, 0, 0, 0, DateTimeOffset.UtcNow)
         : new CloudUsageInfo(u.Period ?? "", u.RxBytes, u.TxBytes, u.TotalTrafficBytes, u.TrafficLimitBytes, u.CpuSeconds, u.DiskPeakBytes, u.DiskLimitBytes, u.UpdatedAt);
@@ -365,10 +451,20 @@ internal sealed class CloudPlansResponse
     public List<CloudPlanPayload>? Plans { get; set; }
 }
 
+internal sealed class CloudDefaultBotConfigPayload
+{
+    public string? AgentId { get; set; }
+    public string? Surface { get; set; }
+    public string? Model { get; set; }
+    public DateTimeOffset? UpdatedAt { get; set; }
+    public string? UpdatedBy { get; set; }
+}
+
 internal sealed class CloudMachinesResponse
 {
     public bool Enabled { get; set; }
     public List<CloudMachinePayload>? Machines { get; set; }
+    public CloudDefaultBotConfigPayload? DefaultBot { get; set; }
 }
 
 internal sealed class CloudMachineEnvelopeResponse
@@ -395,6 +491,7 @@ internal sealed class CloudPreviewResponse
 [JsonSerializable(typeof(UpdateCloudMachinePayload))]
 [JsonSerializable(typeof(CreateCloudPreviewPayload))]
 [JsonSerializable(typeof(CloudErrorResponse))]
+[JsonSerializable(typeof(CloudDefaultBotConfigPayload))]
 [JsonSerializable(typeof(CloudPlansResponse))]
 [JsonSerializable(typeof(CloudMachinesResponse))]
 [JsonSerializable(typeof(CloudMachineEnvelopeResponse))]

@@ -37,6 +37,7 @@ public sealed partial class BotAccordionCardViewModel : ObservableObject
 
         Name = bot.Name;
         Initial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
+        UsesAppLogo = bot.UsesAppLogo;
         AvatarBrush = BotUiHelpers.ParseBrush(bot.Color, "#5B5BD6");
 
         var openChats = bot.Chats.Where(c => c.IsOpen)
@@ -84,6 +85,7 @@ public sealed partial class BotAccordionCardViewModel : ObservableObject
     public RemoteBot Bot { get; }
     public string Name { get; }
     public string Initial { get; }
+    public bool UsesAppLogo { get; }
     public IBrush AvatarBrush { get; }
     public string SubtitleText { get; }
     public bool HasAttention { get; }
@@ -246,7 +248,9 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     public ObservableCollection<BotAccordionCardViewModel> VisibleBots { get; } = [];
     public ObservableCollection<string> OnlineHostNames { get; } = [];
     public ObservableCollection<string> AvailableAgentNames { get; } = [];
+    public ObservableCollection<BotAgentChoiceItem> AvailableAgentItems { get; } = [];
     public ObservableCollection<string> QuickChatAgentNames { get; } = [];
+    public ObservableCollection<BotAgentChoiceItem> QuickChatAgentItems { get; } = [];
     public ObservableCollection<BotGroupMemberToggleViewModel> NewGroupMemberChoices { get; } = [];
 
     [ObservableProperty] public partial string SearchQuery { get; set; } = "";
@@ -489,16 +493,22 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         NewChatTargetBot = bot;
         QuickChatTitle = "";
         QuickChatAgentNames.Clear();
+        QuickChatAgentItems.Clear();
         var defaultIdx = 0;
         for (var i = 0; i < bot.Host.Agents.Count; i++)
         {
             QuickChatAgentNames.Add(bot.Host.Agents[i].Name);
+            QuickChatAgentItems.Add(new BotAgentChoiceItem(bot.Host.Agents[i].Id, bot.Host.Agents[i].Name));
             if (string.Equals(bot.Host.Agents[i].Id, bot.AgentId, StringComparison.OrdinalIgnoreCase))
             {
                 defaultIdx = i;
             }
         }
-        if (QuickChatAgentNames.Count == 0) QuickChatAgentNames.Add(bot.AgentId);
+        if (QuickChatAgentNames.Count == 0)
+        {
+            QuickChatAgentNames.Add(bot.AgentId);
+            QuickChatAgentItems.Add(new BotAgentChoiceItem(bot.AgentId, bot.AgentId));
+        }
         SelectedQuickChatAgentIndex = defaultIdx;
         OnPropertyChanged(nameof(QuickChatSheetTitle));
         IsNewChatOpen = true;
@@ -695,12 +705,21 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     private void RebuildAgentsForSelectedHost()
     {
         AvailableAgentNames.Clear();
+        AvailableAgentItems.Clear();
         var host = GetSelectedOnlineHost();
         if (host is not null)
         {
-            foreach (var agent in host.Agents) AvailableAgentNames.Add(agent.Name);
+            foreach (var agent in host.Agents)
+            {
+                AvailableAgentNames.Add(agent.Name);
+                AvailableAgentItems.Add(new BotAgentChoiceItem(agent.Id, agent.Name));
+            }
         }
-        if (AvailableAgentNames.Count == 0) AvailableAgentNames.Add("Claude");
+        if (AvailableAgentNames.Count == 0)
+        {
+            AvailableAgentNames.Add("Claude");
+            AvailableAgentItems.Add(new BotAgentChoiceItem("claude", "Claude"));
+        }
         if (SelectedAgentIndex < 0 || SelectedAgentIndex >= AvailableAgentNames.Count) SelectedAgentIndex = 0;
     }
 

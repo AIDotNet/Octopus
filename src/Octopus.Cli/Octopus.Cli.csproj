@@ -52,6 +52,7 @@
                           Condition="'$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('win'))" />
         <ProjectReference Include="../Octopus.Storage/Octopus.Storage.csproj" />
         <ProjectReference Include="../Octopus.Agents/Octopus.Agents.csproj" />
+        <ProjectReference Include="../Octopus.Acp/Octopus.Acp.csproj" />
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
         <ProjectReference Include="../Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
         <ProjectReference Include="../Octopus.FileSystem/Octopus.FileSystem.csproj" />

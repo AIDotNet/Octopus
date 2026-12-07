@@ -2,14 +2,17 @@ using System.Text;
 using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Sessions;
 using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Tests;
+using TKCode.Arc.Mobile;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -696,5 +699,115 @@ public class FilesTests
         Assert.Equal("application/pdf", FileDownloading.GuessMimeType("spec.pdf"));
         Assert.Equal("application/zip", FileDownloading.GuessMimeType("bundle.zip"));
         Assert.Equal("application/octet-stream", FileDownloading.GuessMimeType("mystery.unknown"));
+    }
+
+    [AvaloniaFact]
+    public async Task Files_manager_supports_create_rename_delete_hidden_filter_and_full_text_editing()
+    {
+        using var phone = new Phone();
+        var project = phone.Workspace.Hosts[0].Projects[0];
+
+        phone.Shell.ShowFiles(project);
+        var filesPage = phone.Top<FilesPage>();
+        var files = (FilesViewModel)filesPage.DataContext!;
+        Assert.True(Phone.Until(() => !files.IsLoading && files.Entries.Count > 0));
+
+        // 1. Toggle hidden files filters out dotfiles like .gitignore, then restores them.
+        Assert.Contains(files.Entries, e => e.Name == ".gitignore");
+        files.ToggleHiddenFilesCommand.Execute(null);
+        Assert.DoesNotContain(files.Entries, e => e.Name == ".gitignore");
+        files.ToggleHiddenFilesCommand.Execute(null);
+        Assert.Contains(files.Entries, e => e.Name == ".gitignore");
+
+        // 2. Create a new folder and walk into it (empty folder state works cleanly).
+        files.OpenCreateFolderCommand.Execute(null);
+        Assert.True(files.IsCreateSheetOpen);
+        Assert.False(files.IsCreatingFile);
+        files.CreateName = "notes";
+        await files.ConfirmCreateCommand.ExecuteAsync(null);
+        Assert.False(files.IsCreateSheetOpen);
+        Assert.Contains(files.Entries, e => e.Name == "notes" && e.IsDirectory);
+
+        files.Entries.Single(e => e.Name == "notes").OpenCommand.Execute(null);
+        Assert.True(Phone.Until(() => !files.IsLoading && files.IsEmpty));
+
+        // 3. Create a new Markdown file with initial content inside the new folder.
+        files.OpenCreateFileCommand.Execute(null);
+        files.CreateName = "plan.md";
+        files.CreateInitialContent = "# Plan\n\nInitial draft";
+        await files.ConfirmCreateCommand.ExecuteAsync(null);
+        Assert.Contains(files.Entries, e => e.Name == "plan.md" && !e.IsDirectory && e.IsMarkdownKind);
+
+        // 4. Open plan.md, enter Edit Mode, edit content, check live dirty & Markdown preview, save atomically.
+        files.Entries.Single(e => e.Name == "plan.md").OpenCommand.Execute(null);
+        var viewerPage = phone.Top<FileViewerPage>();
+        var viewer = (FileViewerViewModel)viewerPage.DataContext!;
+        Assert.True(Phone.Until(() => !viewer.IsLoading && viewer.CanEdit));
+        Assert.True(viewer.IsMarkdownPreview);
+
+        viewer.EnterEditModeCommand.Execute(null);
+        Assert.True(viewer.IsEditing);
+        Assert.True(viewer.ShowEditor);
+        Assert.False(viewer.IsDirty);
+
+        // Regression guard: FileEditorBox must use TKCode.Arc.Mobile.TextArea (not bare TextBox which has no ControlTemplate)
+        // so the editor renders a real visible TextPresenter filling the editor surface with the file text.
+        var editorBox = viewerPage.FindControl<TextArea>("FileEditorBox");
+        Assert.NotNull(editorBox);
+        Assert.True(Phone.Until(() => editorBox!.IsEffectivelyVisible && editorBox.Bounds.Height > 300 && editorBox.Bounds.Width > 200),
+            $"Editor bounds too small or hidden: {editorBox!.Bounds}, visible={editorBox.IsEffectivelyVisible}");
+        var presenter = editorBox.GetVisualDescendants().OfType<TextPresenter>().FirstOrDefault();
+        Assert.NotNull(presenter);
+        Assert.True(presenter!.Bounds.Height > 0 && presenter.Bounds.Width > 0,
+            $"Editor TextPresenter rendered empty bounds: {presenter.Bounds}");
+        Assert.Equal("# Plan\n\nInitial draft", presenter.Text);
+
+        viewer.EditorText = "# Plan\n\nUpdated from mobile editor!";
+        Phone.Pump();
+        Assert.Equal("# Plan\n\nUpdated from mobile editor!", presenter.Text);
+        Assert.True(viewer.IsDirty);
+        Assert.True(viewer.CanSave);
+
+        // Toggle live Markdown preview while editing reflects unsaved draft immediately.
+        viewer.TogglePreviewCommand.Execute(null);
+        Assert.True(viewer.ShowMarkdownPreview);
+        Assert.Contains("Updated from mobile editor!", viewer.MarkdownText);
+        viewer.TogglePreviewCommand.Execute(null);
+        Assert.True(viewer.ShowEditor);
+
+        await viewer.SaveCommand.ExecuteAsync(null);
+        Assert.False(viewer.IsDirty);
+        Assert.Contains("Updated from mobile editor!", string.Join("\n", viewer.Lines.Select(l => l.Text)));
+
+        // Unsaved change triggers discard confirmation when tapping Back.
+        viewer.EditorText = "# Unsaved edit";
+        Assert.True(viewer.IsDirty);
+        viewer.BackCommand.Execute(null);
+        Assert.True(viewer.IsDiscardConfirmOpen);
+        viewer.ConfirmDiscardCommand.Execute(null);
+        Assert.True(Phone.Until(() => phone.Shell.Top is FilesPage));
+
+        // 5. Rename plan.md -> roadmap.md and verify persisted content survived rename.
+        var planRow = files.Entries.Single(e => e.Name == "plan.md");
+        planRow.OpenMenuCommand.Execute(null);
+        Assert.True(files.IsRowMenuOpen);
+        files.StartRenameMenuRowCommand.Execute(null);
+        Assert.True(files.IsRenameSheetOpen);
+        files.RenameNewName = "roadmap.md";
+        await files.ConfirmRenameCommand.ExecuteAsync(null);
+        Assert.False(files.IsRenameSheetOpen);
+        Assert.Contains(files.Entries, e => e.Name == "roadmap.md");
+        Assert.DoesNotContain(files.Entries, e => e.Name == "plan.md");
+
+        var reloaded = await phone.Workspace.ReadTextFileAsync(project, files.Entries.Single(e => e.Name == "roadmap.md").Path, FileViewerViewModel.MaxBytes);
+        Assert.Contains("Updated from mobile editor!", reloaded.Text);
+
+        // 6. Delete roadmap.md with confirmation and verify directory returns to empty.
+        files.Entries.Single(e => e.Name == "roadmap.md").OpenMenuCommand.Execute(null);
+        files.RequestDeleteMenuRowCommand.Execute(null);
+        Assert.True(files.IsDeleteConfirmOpen);
+        await files.ConfirmDeleteCommand.ExecuteAsync(null);
+        Assert.False(files.IsDeleteConfirmOpen);
+        Assert.True(files.IsEmpty);
     }
 }

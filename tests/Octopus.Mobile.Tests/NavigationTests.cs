@@ -46,16 +46,15 @@ public class NavigationTests
         Assert.Equal(("密码", true, "中转 · 可用访问密码进入"), (hosts.Unpaired[0].PillText, hosts.Unpaired[0].IsPasswordAction, hosts.Unpaired[0].Summary));
         Assert.Equal(("配对", false), (hosts.Unpaired[1].PillText, hosts.Unpaired[1].IsPasswordAction));
 
-        // Scheme A: 3 bottom tabs — Activity inbox starts active (1 waiting + 1 error), Computers tab shows every host row + add row.
-        Assert.Equal(HostsViewModel.TabActivity, hosts.SelectedTab);
+        // Scheme A: legacy 4-tab bar is removed; Devices hub surfaces cross-host attention + online device cards + unpaired/offline/phones.
         Assert.Equal(2, hosts.AttentionSessions.Count);
-        Assert.Equal("动态 (2)", hosts.ActivityTabLabel);
-
-        hosts.SelectedTab = HostsViewModel.TabHosts;
-        Phone.Pump();
-        var hostsTab = phone.Top<HostsPage>().FindControl<Control>("HostsTabContent")!;
-        // Six computers, the folded "Other devices" row and "Add a computer"; the phones stay folded away.
-        Assert.Equal(8, hostsTab.GetVisualDescendants().OfType<ListItem>().Count(row => row.IsEffectivelyVisible));
+        Assert.True(hosts.HasAnyAttention);
+        Assert.Null(phone.Top<HostsPage>().FindControl<Control>("MainTabbar"));
+        var feed = phone.Top<HostsPage>().FindControl<Control>("HomeFeed")!;
+        Assert.NotNull(feed.FindControl<Control>("OnlineLocalSection"));
+        Assert.NotNull(feed.FindControl<Control>("UnpairedGroup"));
+        Assert.NotNull(feed.FindControl<Control>("OfflineGroup"));
+        Assert.NotNull(feed.FindControl<Control>("OtherDevicesSection"));
         Assert.False(hosts.IsEmpty);
         Assert.Equal("Demo", hosts.AccountName);
         hosts.OpenAccountCommand.Execute(null);
@@ -284,11 +283,8 @@ public class NavigationTests
         var account = (HostsViewModel)signedIn.Top<HostsPage>().DataContext!;
         Assert.True(account.IsEmpty);
         Assert.Equal("这个账号下还没有开启远程访问的电脑。", account.EmptyText);
-        Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("ActivityAddHostButton")!.IsEffectivelyVisible);
-        account.SelectedTab = HostsViewModel.TabHosts;
-        Phone.Pump();
         Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("AddHostButton")!.IsEffectivelyVisible);
-        Assert.False(signedIn.Top<HostsPage>().FindControl<Control>("AddGroup")!.IsVisible);
+        Assert.True(signedIn.Top<HostsPage>().FindControl<Control>("NavAddHostButton")!.IsEffectivelyVisible);
     }
 
     [AvaloniaFact]

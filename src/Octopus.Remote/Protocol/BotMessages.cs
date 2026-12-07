@@ -90,6 +90,8 @@ public sealed class CreateBotMessage
     public string? AgentId { get; set; }
     /// <summary>Optional default model, supported when the host advertises <c>bot.create-model</c>.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional preferred chat surface (<c>gui</c> or <c>terminal</c>); defaults to <c>gui</c>.</summary>
+    public string? Surface { get; set; }
     public string? Color { get; set; }
     public string? TemplateId { get; set; }
     public string? Soul { get; set; }

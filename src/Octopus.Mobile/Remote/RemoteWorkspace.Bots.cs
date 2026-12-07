@@ -8,6 +8,31 @@ internal sealed partial class RemoteWorkspace
     public bool SupportsBots(RemoteHost host) =>
         _connections.ClientOf(host.Id) is { SupportsBots: true };
 
+    public async Task<bool> RefreshBotsAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var inFlight = await UiAsync(() => _states.TryGetValue(host.Id, out var s) ? Volatile.Read(ref s.InFlightBotsLoad) : null).ConfigureAwait(false);
+            if (inFlight is not null)
+            {
+                var ok = await inFlight.WaitAsync(cancellationToken).ConfigureAwait(false);
+                if (ok) return true;
+            }
+
+            var client = _connections.ClientOf(host.Id);
+            if (client is not { SupportsBots: true }) return false;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(CallTimeout);
+            var bots = await client.ListBotsAsync(limit.Token).ConfigureAwait(false);
+            await UiAsync(() => ApplyBots(host, bots)).ConfigureAwait(false);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+    }
+
     public async Task<RemoteBot> CreateBotAsync(RemoteHost host, CreateRemoteBotRequest request, CancellationToken cancellationToken = default)
     {
         try
@@ -18,6 +43,8 @@ internal sealed partial class RemoteWorkspace
             {
                 Name = request.Name,
                 AgentId = request.AgentId,
+                Model = request.Model,
+                Surface = request.Surface,
                 Color = request.Color,
                 TemplateId = request.TemplateId,
                 Soul = request.Soul,
@@ -53,7 +80,8 @@ internal sealed partial class RemoteWorkspace
         string? agentId = null,
         string? name = null,
         CancellationToken cancellationToken = default,
-        string? defaultModelId = null)
+        string? defaultModelId = null,
+        string? permissionMode = null)
     {
         try
         {
@@ -66,6 +94,7 @@ internal sealed partial class RemoteWorkspace
                 Name = name,
                 AgentId = agentId,
                 DefaultModelId = defaultModelId,
+                PermissionMode = permissionMode,
                 IsPaused = isPaused,
                 LookAroundEnabled = lookAroundEnabled,
                 TidyUpMemoryEnabled = tidyUpMemoryEnabled,
@@ -250,6 +279,79 @@ internal sealed partial class RemoteWorkspace
         }
     }
 
+    public async Task<RemoteBot> UpdateBotPreferencesAsync(
+        RemoteBot bot,
+        string? whoCanAsk = null,
+        bool? notifyNeedsPermission = null,
+        bool? notifyTaskCompleted = null,
+        bool? notifyUnableToComplete = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var client = _connections.ClientOf(bot.Host.Id) ?? await _connections.ConnectAsync(bot.Host.Id).ConfigureAwait(false);
+            var updated = await client.UpdateBotAsync(new UpdateBotMessage
+            {
+                BotId = bot.Id,
+                WhoCanAsk = whoCanAsk,
+                NotifyNeedsPermission = notifyNeedsPermission,
+                NotifyTaskCompleted = notifyTaskCompleted,
+                NotifyUnableToComplete = notifyUnableToComplete,
+            }, cancellationToken).ConfigureAwait(false);
+            return await UiAsync(() => UpsertBot(bot.Host, updated)).ConfigureAwait(false);
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public async Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default)
+    {
+        var path = string.IsNullOrEmpty(bot.HomePath) ? fileName : bot.HomePath.TrimEnd('/', '\\') + "/" + fileName;
+        try
+        {
+            var raw = await ReadFileBytesAsync(bot.BackingProject, path, BotFileLimits.MaxBytes, cancellationToken).ConfigureAwait(false);
+            if (raw.Kind == RemoteFileBytesKind.TooLarge)
+            {
+                throw new IOException($"{fileName} exceeds the 128 KiB mobile edit limit.");
+            }
+            var text = TextOf(raw.Data);
+            if (text.Kind == RemoteFileContentKind.Binary)
+            {
+                throw new IOException($"{fileName} is not a UTF-8 text file.");
+            }
+            return new BotDocumentContent(fileName, text.Text, raw.Data, CanSave: true);
+        }
+        catch (IOException)
+        {
+            // Missing file starts empty with empty-bytes SHA-256 so first write can create it safely.
+            return new BotDocumentContent(fileName, "", [], CanSave: true);
+        }
+    }
+
+    public async Task WriteBotDocumentAsync(RemoteBot bot, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            var client = _connections.ClientOf(bot.Host.Id) ?? await _connections.ConnectAsync(bot.Host.Id).ConfigureAwait(false);
+            if (client.SupportsConditionalBotFileWrite)
+            {
+                await client.WriteBotFileAsync(bot.Id, fileName, expectedBytes, content, cancellationToken).ConfigureAwait(false);
+                _ = RefreshBotsAsync(bot.Host, cancellationToken);
+                return;
+            }
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+
+        var path = string.IsNullOrEmpty(bot.HomePath) ? fileName : bot.HomePath.TrimEnd('/', '\\') + "/" + fileName;
+        await WriteTextFileAsync(bot.BackingProject, path, content, cancellationToken).ConfigureAwait(false);
+        _ = RefreshBotsAsync(bot.Host, cancellationToken);
+    }
+
     private void ApplyBots(RemoteHost host, IReadOnlyList<BotMessage> botMessages)
     {
         List<RemoteBot> target = [with(capacity: botMessages.Count)];
@@ -281,6 +383,7 @@ internal sealed partial class RemoteWorkspace
         bot.Slug = msg.Slug;
         bot.AgentId = msg.AgentId;
         bot.DefaultModelId = msg.DefaultModelId;
+        bot.PermissionMode = msg.PermissionMode;
         bot.CanEditDefaultModel = msg.CanEditDefaultModel;
         bot.Color = string.IsNullOrWhiteSpace(msg.Color) ? "#5b5bd6" : msg.Color;
         bot.Icon = msg.Icon;
@@ -291,6 +394,12 @@ internal sealed partial class RemoteWorkspace
         bot.LookAroundIntervalHours = msg.LookAroundIntervalHours;
         bot.TidyUpMemoryEnabled = msg.TidyUpMemoryEnabled;
         bot.StaleAfterDays = msg.StaleAfterDays;
+        bot.WhoCanAsk = string.IsNullOrWhiteSpace(msg.WhoCanAsk) ? "only_you" : msg.WhoCanAsk;
+        bot.NotifyNeedsPermission = msg.NotifyNeedsPermission;
+        bot.NotifyTaskCompleted = msg.NotifyTaskCompleted;
+        bot.NotifyUnableToComplete = msg.NotifyUnableToComplete;
+        bot.MemoryFileCount = msg.MemoryFileCount;
+        bot.SkillCount = msg.SkillCount;
         bot.HomeChatId = msg.HomeChatId;
         bot.ShareLink = msg.ShareLink;
 

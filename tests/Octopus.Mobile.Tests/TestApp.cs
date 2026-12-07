@@ -41,13 +41,13 @@ internal sealed class Phone : IDisposable
     /// <param name="official">The build knows the official service; without one "Sign in" asks for an address.</param>
     /// <param name="updater">The app's updater; none (no update row) unless the test is about updates.</param>
     public Phone(bool signedIn = true, TimeSpan? signInDelay = null, TimeSpan? pairingDelay = null, bool localOnly = false, bool official = true,
-                 Octopus.Mobile.Updates.MobileUpdater? updater = null)
+                 Octopus.Mobile.Updates.MobileUpdater? updater = null, bool useBotHomeRoot = false)
     {
         Workspace = new DemoWorkspace(localOnly) { PairingDelay = pairingDelay ?? Short };
         Account = new DemoAccount { SignInDelay = signInDelay ?? Short, OfficialServer = official ? "https://octopus.example" : null };
         if (!signedIn || localOnly) Account.SignOut();
         if (localOnly) Account.UseLocalOnly();
-        Shell = new MobileShell(Workspace, Account, uri => Opened = uri, updater);
+        Shell = new MobileShell(Workspace, Account, uri => Opened = uri, updater, useBotHomeRoot: useBotHomeRoot);
         Window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = Shell };
         Window.Show();
         Pump();
@@ -79,6 +79,11 @@ internal sealed class Phone : IDisposable
         var end = DateTime.UtcNow.AddMilliseconds(milliseconds);
         while (DateTime.UtcNow < end)
         {
+            // Headless ManagedDispatcherImpl only promotes due DispatcherTimers inside RunLoop (PushFrame),
+            // not inside RunJobs(). Yield one zero-wait frame so elapsed timers enter the job queue before Pump().
+            var frame = new DispatcherFrame();
+            Dispatcher.UIThread.Post(() => frame.Continue = false, DispatcherPriority.Background);
+            Dispatcher.UIThread.PushFrame(frame);
             Pump();
             if (done()) return true;
             Thread.Sleep(16);
