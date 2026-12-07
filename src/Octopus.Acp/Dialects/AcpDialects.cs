@@ -274,13 +274,13 @@ public sealed partial class AntigravityAcpDialect : IAcpDialect
     {
         const string signInMessage = "Antigravity CLI requires sign-in. Sign in with 'agy' in a terminal on this host.";
         var trimmed = line.Trim();
-        if (trimmed.StartsWith("Open the following link to authenticate", StringComparison.OrdinalIgnoreCase))
-        {
-            return new AcpNonJsonLineHandling(true, "Antigravity CLI is asking for interactive sign-in.", null);
-        }
         if (AcpSignInUrlRedactor.ContainsSignInUrl(trimmed))
         {
             return new AcpNonJsonLineHandling(true, "Antigravity CLI Google sign-in URL redacted.", signInMessage);
+        }
+        if (trimmed.StartsWith("Open the following link to authenticate", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AcpNonJsonLineHandling(true, "Antigravity CLI is asking for interactive sign-in.", null);
         }
         return null;
     }
@@ -293,7 +293,8 @@ public sealed partial class AntigravityAcpDialect : IAcpDialect
         try
         {
             using var doc = JsonDocument.Parse(text[match.Length..]);
-            return AcpSignInUrlRedactor.Redact(DialectJsonHelpers.Str(DialectJsonHelpers.Obj(doc.RootElement, "error"), "message"));
+            var message = DialectJsonHelpers.Str(DialectJsonHelpers.Obj(doc.RootElement, "error"), "message");
+            return string.IsNullOrWhiteSpace(message) ? null : AcpSignInUrlRedactor.Redact(message);
         }
         catch (JsonException) { return null; }
     }

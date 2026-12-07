@@ -69,7 +69,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         lock (_startGate)
         {
-            if (_started) return;
+            if (_started || Volatile.Read(ref _closed) != 0) return;
             _started = true;
             _writeTask = Task.Run(WriteLoopAsync);
             _readTask = Task.Run(ReadLoopAsync);
@@ -77,6 +77,7 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     }
 
     public bool IsClosed => _closedError is not null;
+    public Exception? ClosedError => _closedError;
     internal bool HasObservedEof => Volatile.Read(ref _eofObserved) != 0;
     public bool HasIncomingRequests => !_incoming.IsEmpty;
 
@@ -276,11 +277,14 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     public void Close(Exception? error = null)
     {
         var terminal = error ?? new AcpConnectionClosedException();
-        if (Interlocked.Exchange(ref _closed, 1) != 0)
+        lock (_startGate)
         {
-            return;
+            if (Interlocked.Exchange(ref _closed, 1) != 0)
+            {
+                return;
+            }
+            _closedError = terminal;
         }
-        _closedError = terminal;
         _writeQueue.Writer.TryComplete();
         CancelIncomingRequests();
         FailPending(terminal);
@@ -409,58 +413,34 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         }
 
         _ = descriptionTask.ContinueWith(
-            static task => { _ = task.Exception; },
+            static (task, state) =>
+            {
+                _ = task.Exception;
+                try { ((CancellationTokenSource)state!).Dispose(); } catch { }
+            },
+            eofCts,
             CancellationToken.None,
-            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
 
         try
         {
-            var completed = false;
-            try
+            return await descriptionTask.WaitAsync(timeout, _lifecycle.Token).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            Diagnose("ACP EOF description timed out; closing transport with the fallback reason.");
+            _ = Task.Run(() =>
             {
-                completed = descriptionTask.Wait(timeout, _lifecycle.Token);
-            }
-            catch (AggregateException)
-            {
-                completed = true;
-            }
-
-            if (!completed)
-            {
-                Diagnose("ACP EOF description timed out; closing transport with the fallback reason.");
-            }
-            else
-            {
-                try { return descriptionTask.GetAwaiter().GetResult(); }
-                catch (OperationCanceledException) { }
-                catch (Exception ex)
-                {
-                    Diagnose($"ACP EOF description failed: {ex.Message}");
-                }
-            }
+                try { eofCts.Cancel(); } catch { }
+            }, CancellationToken.None);
         }
         catch (OperationCanceledException)
         {
         }
-        finally
+        catch (Exception ex)
         {
-            if (descriptionTask.IsCompleted)
-            {
-                try { eofCts.Dispose(); } catch { }
-            }
-            else
-            {
-                _ = Task.Run(() =>
-                {
-                    try { eofCts.Cancel(); }
-                    catch { }
-                    finally
-                    {
-                        try { eofCts.Dispose(); } catch { }
-                    }
-                }, CancellationToken.None);
-            }
+            Diagnose($"ACP EOF description failed: {ex.Message}");
         }
         return null;
     }

@@ -432,6 +432,112 @@ public sealed class AcpSessionHostHardeningTests
         }
     }
 
+    [Fact]
+    public async Task Dispose_during_dead_auth_restart_cleanup_prevents_respawn()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-acp-dispose-restart-").FullName;
+        var scriptPath = Path.Combine(tmpDir, "dead-auth-agent.sh");
+        var pidPath = Path.Combine(tmpDir, "agent.pids");
+        var scriptTemplate = """
+            #!/bin/sh
+            printf '%s\n' "$$" >> '__PID_FILE__'
+            trap '' TERM
+            IFS= read -r init || exit 1
+            printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"dead-auth-agent","version":"1.0.0"},"agentCapabilities":{},"authMethods":[]}}\n'
+            IFS= read -r first_new || exit 1
+            printf '{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"Authentication required"}}\n'
+            exec 1>&-
+            sleep 30
+            """;
+        var script = scriptTemplate.Replace("__PID_FILE__", pidPath, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct);
+
+        var session = new AcpProcessSession(CreatePlan(tmpDir, scriptPath), GenericAcpDialect.Instance, new AcpSessionCallbacks());
+        try
+        {
+            await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
+            await Task.Delay(250, ct);
+
+            var restartTask = session.StartAsync(tmpDir, cancellationToken: ct);
+            await Task.Delay(60, ct);
+            var disposeTask = session.DisposeAsync().AsTask();
+
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => restartTask);
+            await disposeTask.WaitAsync(TimeSpan.FromSeconds(3), ct);
+            var pids = (await File.ReadAllLinesAsync(pidPath, ct)).Where(line => !string.IsNullOrWhiteSpace(line)).Distinct().ToArray();
+            Assert.Single(pids);
+        }
+        finally
+        {
+            try { await session.DisposeAsync(); } catch { }
+            if (File.Exists(pidPath))
+            {
+                foreach (var line in await File.ReadAllLinesAsync(pidPath, ct))
+                {
+                    if (int.TryParse(line, out var pid) && IsUnixProcessAlive(pid))
+                    {
+                        try { System.Diagnostics.Process.GetProcessById(pid).Kill(entireProcessTree: true); } catch { }
+                    }
+                }
+            }
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Dispose_during_remote_connect_cleans_up_when_connect_finishes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var port = GetFreePort();
+        using var http = new HttpListener();
+        http.Prefixes.Add($"http://127.0.0.1:{port}/acp/");
+        http.Start();
+        using var allowUpgrade = new ManualResetEventSlim(false);
+        var upgradeRequestSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serverTask = Task.Run(async () =>
+        {
+            var context = await http.GetContextAsync();
+            upgradeRequestSeen.TrySetResult();
+            allowUpgrade.Wait(TimeSpan.FromSeconds(2));
+            var webSocketContext = await context.AcceptWebSocketAsync(subProtocol: null);
+            using var socket = webSocketContext.WebSocket;
+            await Task.Delay(250);
+        });
+
+        var plan = new AcpLaunchPlan(
+            Executable: "remote",
+            Arguments: [],
+            Environment: new Dictionary<string, string>(),
+            UnsetEnvironment: [],
+            WorkingDirectory: "/tmp",
+            DialectId: "generic",
+            PermissionStrategy: AcpPermissionStrategy.ClientApproval,
+            SourceLabel: "dispose-connect-remote-agent",
+            Transport: "ws",
+            Endpoint: $"ws://127.0.0.1:{port}/acp/");
+
+        var session = new AcpRemoteSession(plan, GenericAcpDialect.Instance, new AcpSessionCallbacks());
+        try
+        {
+            var startTask = session.StartAsync("/tmp", cancellationToken: ct);
+            await upgradeRequestSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2), ct);
+            allowUpgrade.Set();
+
+            await Assert.ThrowsAsync<ObjectDisposedException>(() => startTask);
+            Assert.False(session.IsConnected);
+        }
+        finally
+        {
+            allowUpgrade.Set();
+            try { await session.DisposeAsync(); } catch { }
+            try { http.Stop(); } catch { }
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
+    }
+
     private static AcpLaunchPlan CreatePlan(string workingDirectory, string scriptPath) => new(
         Executable: "/bin/sh",
         Arguments: [scriptPath],

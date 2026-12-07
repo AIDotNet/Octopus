@@ -164,6 +164,82 @@ public class AcpHardeningTests
     }
 
     [Fact]
+    public void Antigravity_line_with_banner_and_signin_url_is_fatal_and_redacted()
+    {
+        var handling = new AntigravityAcpDialect().ClassifyNonJsonStdoutLine(
+            "Open the following link to authenticate: https://accounts.google.com/o/oauth2/auth?client_id=secret123");
+
+        Assert.NotNull(handling);
+        Assert.True(handling.RedactFromDiagnostics);
+        Assert.NotNull(handling.FatalErrorMessage);
+    }
+
+    [Fact]
+    public void Antigravity_prompt_error_without_error_message_returns_null()
+    {
+        var error = new AcpRpcException(-32603, "Cloud Code Assist API error (500): {\"error\":{}}");
+
+        Assert.Null(new AntigravityAcpDialect().FormatPromptError(error));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_after_new_turn_is_not_coalesced_with_prior_turn_cancel(bool useV2)
+    {
+        await using var transport = new ScriptedAcpTransport { BlockCancelWrite = true, UseV2 = useV2 };
+        await using var runtime = new AcpSessionRuntime(transport, new AcpSessionRuntimeOptions
+        {
+            CancelDeliveryTimeout = TimeSpan.FromSeconds(2),
+        });
+
+        await runtime.StartSessionAsync("/tmp/repo");
+        var prompt1 = runtime.PromptAsync("turn one");
+        var prompt1Id = await transport.WaitForRequestIdAsync("session/prompt");
+        await runtime.CancelAsync();
+        await Task.Delay(50);
+
+        if (useV2)
+        {
+            transport.EnqueueIncoming(Json(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = prompt1Id,
+                ["result"] = new JsonObject { ["messageId"] = "m-1" },
+            }));
+            transport.EnqueueIncoming(Json(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "session/update",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = "sess-1",
+                    ["update"] = new JsonObject { ["sessionUpdate"] = "state_update", ["state"] = "idle", ["stopReason"] = "cancelled" },
+                },
+            }));
+        }
+        else
+        {
+            transport.EnqueueIncoming(Json(new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["id"] = prompt1Id,
+                ["result"] = new JsonObject { ["stopReason"] = "cancelled" },
+            }));
+        }
+        Assert.Equal("cancelled", (await prompt1.WaitAsync(TimeSpan.FromSeconds(2))).StopReason);
+
+        var prompt2 = runtime.PromptAsync("turn two");
+        await Task.Delay(100);
+        await runtime.CancelAsync();
+        transport.ReleaseCancelWrite();
+
+        await transport.WaitForCancelWriteCountAsync(2, TimeSpan.FromSeconds(2));
+        Assert.False(runtime.IsClosed);
+        Assert.False(prompt2.IsCompletedSuccessfully);
+    }
+
+    [Fact]
     public async Task Synchronously_blocking_eof_description_still_closes_peer_promptly_with_fallback_reason()
     {
         await using var transport = new ScriptedAcpTransport();
@@ -504,6 +580,20 @@ public class AcpHardeningTests
     }
 
     [Fact]
+    public async Task Start_after_close_does_not_launch_receive_or_write_loops()
+    {
+        await using var transport = new ScriptedAcpTransport();
+        await using var peer = new AcpJsonRpcPeer(transport);
+
+        peer.Close();
+        peer.Start();
+        await Task.Delay(75);
+
+        Assert.Equal(0, transport.ReceiveLoopCount);
+        Assert.Empty(transport.SentLines);
+    }
+
+    [Fact]
     public async Task Throwing_onclose_listener_still_lets_peer_close_cleanly()
     {
         await using var transport = new ScriptedAcpTransport();
@@ -616,12 +706,16 @@ public class AcpHardeningTests
         private readonly ConcurrentQueue<string> _sent = new();
         private readonly TaskCompletionSource _cancelWriteRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private int _cancelWriteCount;
+        private int _receiveLoopCount;
 
         public bool BlockCancelWrite { get; init; }
         public string? SessionNewErrorMessage { get; init; }
         public JsonNode? SessionNewErrorData { get; init; }
         public string? SessionNewErrorDataRawJson { get; init; }
+        public bool UseV2 { get; init; }
         public int CancelWriteCount => Volatile.Read(ref _cancelWriteCount);
+        public int ReceiveLoopCount => Volatile.Read(ref _receiveLoopCount);
+        public IEnumerable<string> SentLines => _sent;
         public int MaxLineBytes => 16 * 1024 * 1024;
 
         public void EnqueueIncoming(string line) => _incoming.Writer.TryWrite(line);
@@ -637,6 +731,36 @@ public class AcpHardeningTests
                 try { await Task.Delay(10, cts.Token); } catch (OperationCanceledException) { break; }
             }
             throw new TimeoutException($"Timed out waiting for {method}.");
+        }
+
+        public async Task<int> WaitForRequestIdAsync(string method, int occurrence = 1, TimeSpan? timeout = null)
+        {
+            using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(2));
+            while (!cts.IsCancellationRequested)
+            {
+                var seen = 0;
+                foreach (var line in _sent)
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var root = doc.RootElement;
+                    if (!root.TryGetProperty("method", out var methodEl) || methodEl.GetString() != method) continue;
+                    if (!root.TryGetProperty("id", out var idEl) || !idEl.TryGetInt32(out var id)) continue;
+                    if (++seen == occurrence) return id;
+                }
+                try { await Task.Delay(10, cts.Token); } catch (OperationCanceledException) { break; }
+            }
+            throw new TimeoutException($"Timed out waiting for {method} request id occurrence {occurrence}.");
+        }
+
+        public async Task WaitForCancelWriteCountAsync(int count, TimeSpan timeout)
+        {
+            using var cts = new CancellationTokenSource(timeout);
+            while (!cts.IsCancellationRequested)
+            {
+                if (CancelWriteCount >= count) return;
+                try { await Task.Delay(10, cts.Token); } catch (OperationCanceledException) { break; }
+            }
+            throw new TimeoutException($"Timed out waiting for {count} session/cancel writes (saw {CancelWriteCount}).");
         }
 
         public async Task SendAsync(string jsonLine, CancellationToken cancellationToken)
@@ -690,6 +814,12 @@ public class AcpHardeningTests
 
             var result = method switch
             {
+                "initialize" when UseV2 => new JsonObject
+                {
+                    ["protocolVersion"] = 2,
+                    ["info"] = new JsonObject { ["name"] = "scripted", ["version"] = "1.0.0" },
+                    ["capabilities"] = new JsonObject(),
+                },
                 "initialize" => new JsonObject
                 {
                     ["protocolVersion"] = 1,
@@ -712,6 +842,7 @@ public class AcpHardeningTests
             Action<OversizedAcpLine> onOversized,
             CancellationToken cancellationToken)
         {
+            Interlocked.Increment(ref _receiveLoopCount);
             while (await _incoming.Reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false))
             {
                 while (_incoming.Reader.TryRead(out var line))

@@ -123,6 +123,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<string> _terminalCancelRequests = [];
     private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
+    private int _cancelScope;
     private Task? _previousPromptServerSettled;
     private long _lastCancelTimestamp;
     private CancellationTokenSource? _activeTurnCancelSignal;
@@ -196,6 +197,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsClosed => _peer.IsClosed;
+    public Exception? ClosedError => _peer.ClosedError;
     internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
     public AcpInitializeResult? Initialized => _initialized;
     public string? SessionId => _started?.SessionId;
@@ -824,10 +826,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         List<string> cancellableNow;
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
+        int cancelScope;
         CancellationTokenSource? activeTurnCancelSignal;
         lock (_terminalTrackingGate)
         {
             hasActiveTurn = _activeTurnEpochs.Count > 0;
+            cancelScope = _cancelScope;
             hasUnsettledPriorPrompt = _previousPromptServerSettled is { IsCompleted: false };
             foreach (var epoch in _activeTurnEpochs)
             {
@@ -855,11 +859,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             return Task.CompletedTask;
         }
-        if (Volatile.Read(ref _v2PromptTurn) is { } v2Turn && Interlocked.Exchange(ref v2Turn.CancelSent, 1) != 0)
+        var v2Turn = Volatile.Read(ref _v2PromptTurn);
+        if (v2Turn is not null && Volatile.Read(ref v2Turn.CancelSent) != 0)
         {
             return Task.CompletedTask;
         }
-        if (!_cancelDeliveryTracker.TryBegin(out var releaseDeliveryDeadline))
+        if (!_cancelDeliveryTracker.TryBegin(cancelScope, out var releaseDeliveryDeadline))
         {
             return Task.CompletedTask;
         }
@@ -870,15 +875,23 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 "session/cancel",
                 new JsonObject { ["sessionId"] = _started.SessionId },
                 releaseDeliveryDeadline);
+            if (v2Turn is not null)
+            {
+                Interlocked.Exchange(ref v2Turn.CancelSent, 1);
+            }
         }
         catch
         {
-            _cancelDeliveryTracker.CancelPending();
+            _cancelDeliveryTracker.CancelScope(cancelScope);
             throw;
         }
         if (notifyTask.IsFaulted)
         {
-            _cancelDeliveryTracker.CancelPending();
+            if (v2Turn is not null)
+            {
+                Interlocked.Exchange(ref v2Turn.CancelSent, 0);
+            }
+            _cancelDeliveryTracker.CancelScope(cancelScope);
         }
         return notifyTask;
     }
@@ -893,6 +906,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     && System.Diagnostics.Stopwatch.GetElapsedTime(_lastCancelTimestamp) <= PostCancelGuardWindow)
                 || priorSettled is { IsCompleted: false };
             _activeTurnEpochs.Add(epoch);
+            _cancelScope = epoch;
             _activeTurnCancelSignal = turnCancelSignal;
             _turnTerminalIds[epoch] = [];
             foreach (var staleEpoch in _turnTerminalIds.Keys.Where(epochKey =>
@@ -2465,75 +2479,89 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     private sealed class CancelDeliveryTracker(TimeSpan timeout)
     {
-        private const int Pending = 0;
-        private const int Delivered = 1;
-        private const int ExpiredState = 2;
-        private const int Cancelled = 3;
+        private sealed class PendingCancel(int scope)
+        {
+            public int Scope { get; } = scope;
+            public Timer? Timer { get; set; }
+        }
 
         private readonly object _gate = new();
-        private int _state = Delivered;
-        private int _generation;
-        private Timer? _timer;
+        private readonly Dictionary<int, PendingCancel> _pending = [];
 
         public event Action<Exception>? Expired;
 
-        public bool TryBegin(out Action? onWritten)
+        public bool TryBegin(int scope, out Action? onWritten)
         {
             onWritten = null;
-            int generation;
+            PendingCancel pending;
             lock (_gate)
             {
-                if (_state == Pending) return false;
-                generation = ++_generation;
-                _state = Pending;
-                _timer?.Dispose();
-                _timer = timeout > TimeSpan.Zero
-                    ? new Timer(_ => OnTimerExpired(generation), null, timeout, Timeout.InfiniteTimeSpan)
+                if (_pending.ContainsKey(scope)) return false;
+                pending = new PendingCancel(scope);
+                _pending.Add(scope, pending);
+                pending.Timer = timeout > TimeSpan.Zero
+                    ? new Timer(_ => OnTimerExpired(pending), null, timeout, Timeout.InfiniteTimeSpan)
                     : null;
             }
-            onWritten = () => Complete(generation, Delivered);
+            onWritten = () => Complete(pending);
             return true;
+        }
+
+        public void CancelScope(int scope)
+        {
+            PendingCancel? pending = null;
+            lock (_gate)
+            {
+                if (_pending.Remove(scope, out var found))
+                {
+                    pending = found;
+                }
+            }
+            pending?.Timer?.Dispose();
         }
 
         public void CancelPending()
         {
+            List<PendingCancel> pending;
             lock (_gate)
             {
-                _generation++;
-                if (_state == Pending)
-                {
-                    _state = Cancelled;
-                }
-                _timer?.Dispose();
-                _timer = null;
+                pending = [.. _pending.Values];
+                _pending.Clear();
+            }
+            foreach (var item in pending)
+            {
+                item.Timer?.Dispose();
             }
         }
 
-        private void Complete(int generation, int finalState)
+        private void Complete(PendingCancel pending)
         {
+            var completed = false;
             lock (_gate)
             {
-                if (generation != _generation || _state != Pending) return;
-                _state = finalState;
-                _timer?.Dispose();
-                _timer = null;
+                if (_pending.Remove(pending.Scope, out var current) && ReferenceEquals(current, pending))
+                {
+                    completed = true;
+                }
+            }
+            if (completed)
+            {
+                pending.Timer?.Dispose();
             }
         }
 
-        private void OnTimerExpired(int generation)
+        private void OnTimerExpired(PendingCancel pending)
         {
             var expired = false;
             lock (_gate)
             {
-                if (generation == _generation && _state == Pending)
+                if (_pending.Remove(pending.Scope, out var current) && ReferenceEquals(current, pending))
                 {
-                    _state = ExpiredState;
-                    _timer?.Dispose();
-                    _timer = null;
                     expired = true;
                 }
             }
             if (!expired) return;
+            pending.Timer?.Dispose();
             try
             {
                 Expired?.Invoke(new AcpConnectionClosedException(

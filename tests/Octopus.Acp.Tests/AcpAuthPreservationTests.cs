@@ -48,10 +48,10 @@ public class AcpAuthPreservationTests
             await using var session = new AcpProcessSession(plan, GenericAcpDialect.Instance, new AcpSessionCallbacks());
             var ex = await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
             Assert.Equal(-32000, ex.Code);
-            Assert.True(session.IsConnected);
+            Assert.False(session.IsConnected);
 
             await session.AuthenticateAsync("terminal", cancellationToken: ct);
-            Assert.True(session.IsConnected);
+            Assert.False(session.IsConnected);
         }
         finally
         {
@@ -154,9 +154,9 @@ public class AcpAuthPreservationTests
         {
             var ex = await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync("/tmp", cancellationToken: ct));
             Assert.Equal(-32000, ex.Code);
-            Assert.True(session.IsConnected);
+            Assert.False(session.IsConnected);
             await session.AuthenticateAsync("terminal", cancellationToken: ct);
-            Assert.True(session.IsConnected);
+            Assert.False(session.IsConnected);
             authenticationReadByClient.TrySetResult();
         }
         await serverTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
@@ -194,12 +194,15 @@ public class AcpAuthPreservationTests
             {
                 var exitedBeforeStart = session.ProcessExited;
                 await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
+                Assert.False(session.IsConnected);
                 Assert.Same(exitedBeforeStart, session.ProcessExited);
                 Assert.False(exitedBeforeStart.IsCompleted, "Auth retry must not complete the pre-start process-exit gate.");
                 await session.AuthenticateAsync("terminal", cancellationToken: ct);
+                Assert.False(session.IsConnected);
 
                 var started = await session.StartAsync(tmpDir, cancellationToken: ct);
 
+                Assert.True(session.IsConnected);
                 Assert.Equal("retained-process-session", started.SessionId);
                 Assert.Same(exitedBeforeStart, session.ProcessExited);
                 Assert.False(exitedBeforeStart.IsCompleted, "Live auth retry reuse must keep the pre-start process-exit gate pending.");
@@ -268,10 +271,13 @@ public class AcpAuthPreservationTests
         {
             var exitedBeforeStart = session.ProcessExited;
             await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync("/tmp", cancellationToken: ct));
+            Assert.False(session.IsConnected);
             Assert.Same(exitedBeforeStart, session.ProcessExited);
             Assert.False(exitedBeforeStart.IsCompleted, "Auth retry must not complete the pre-start process-exit gate.");
             await session.AuthenticateAsync("terminal", cancellationToken: ct);
+            Assert.False(session.IsConnected);
             var started = await session.StartAsync("/tmp", cancellationToken: ct);
+            Assert.True(session.IsConnected);
             Assert.Equal("retained-remote-session", started.SessionId);
             Assert.Same(exitedBeforeStart, session.ProcessExited);
             Assert.False(exitedBeforeStart.IsCompleted, "Live auth retry reuse must keep the pre-start process-exit gate pending.");

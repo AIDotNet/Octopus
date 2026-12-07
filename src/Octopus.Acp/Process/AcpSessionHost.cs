@@ -160,6 +160,7 @@ public sealed class AcpProcessSession : IAcpSession
     private SessionLifecycleState _lifecycleState = SessionLifecycleState.Idle;
     private Action<AcpRuntimeEvent>? _runtimeEventHandler;
     private Task? _disposeTask;
+    private Task? _pendingRestartCleanupTask;
     // Hands a process started on the thread pool over to this session, or to nothing when it was disposed meanwhile.
     private readonly Lock _processGate = new();
 
@@ -172,7 +173,18 @@ public sealed class AcpProcessSession : IAcpSession
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
-    public bool IsConnected => _runtime is { IsClosed: false } && _process is { HasExited: false };
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_processGate)
+            {
+                return _lifecycleState == SessionLifecycleState.Started
+                    && _runtime is { IsClosed: false }
+                    && _process is { HasExited: false };
+            }
+        }
+    }
     public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
@@ -237,7 +249,7 @@ public sealed class AcpProcessSession : IAcpSession
             }
             if (_lifecycleState == SessionLifecycleState.AuthPending && _runtime is { } existing)
             {
-                if (!existing.IsClosed && _process is { HasExited: false })
+                if (!existing.IsClosingOrClosed && _process is { HasExited: false })
                 {
                     retained = existing;
                     retainedProcess = _process;
@@ -279,7 +291,11 @@ public sealed class AcpProcessSession : IAcpSession
         }
         if (retainedDied)
         {
-            await CleanupRetainedResourcesForRestartAsync().ConfigureAwait(false);
+            await TrackRestartCleanupAsync(CleanupRetainedResourcesForRestartAsync).ConfigureAwait(false);
+            lock (_processGate)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+            }
         }
 
         (OwnedProcess Process, Action OnExited, string WorkingDirectory) start;
@@ -448,7 +464,12 @@ public sealed class AcpProcessSession : IAcpSession
             }
             if (runtime.IsClosingOrClosed)
             {
-                return new AcpConnectionClosedException("ACP transport closed during session startup.");
+                return runtime.ClosedError as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException(
+                        runtime.ClosedError is null
+                            ? "ACP transport closed during session startup."
+                            : $"ACP transport closed during session startup: {runtime.ClosedError.Message}",
+                        runtime.ClosedError);
             }
             if (proc is null || SafeHasExited(proc))
             {
@@ -462,7 +483,7 @@ public sealed class AcpProcessSession : IAcpSession
     private static async Task WaitForObservedStartupCloseAsync(AcpSessionRuntime runtime)
     {
         if (!runtime.IsClosingOrClosed || runtime.IsClosed) return;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         try
         {
             while (!runtime.IsClosed)
@@ -472,6 +493,27 @@ public sealed class AcpProcessSession : IAcpSession
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    private async Task TrackRestartCleanupAsync(Func<Task> cleanupFactory)
+    {
+        Task cleanup;
+        lock (_processGate)
+        {
+            cleanup = cleanupFactory();
+            _pendingRestartCleanupTask = cleanup;
+        }
+        try
+        {
+            await cleanup.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_processGate)
+            {
+                if (ReferenceEquals(_pendingRestartCleanupTask, cleanup)) _pendingRestartCleanupTask = null;
+            }
         }
     }
 
@@ -580,7 +622,7 @@ public sealed class AcpProcessSession : IAcpSession
             }
             // Started sessions may drain trailing stdout from a short-lived child after leader exit while credentials
             // are revoked on ProcessExited; Starting/AuthPending exits reap descendants promptly.
-            ScheduleLeaderExitDrain(proc, isStarted ? TimeSpan.FromSeconds(3) : TimeSpan.FromMilliseconds(300));
+            ScheduleLeaderExitDrain(proc, isStarted ? TimeSpan.FromSeconds(10) : TimeSpan.FromMilliseconds(300));
         };
         proc.Exited += onExited;
         return (proc, onExited, effectiveCwd);
@@ -701,13 +743,34 @@ public sealed class AcpProcessSession : IAcpSession
 
     private async Task DisposeCoreAsync()
     {
+        Task? pendingRestartCleanup;
         OwnedProcess? proc;
+        AcpSessionRuntime? rt;
+        AcpTerminalHandler? termHandler;
+        Action? exitedHandler;
+        Action<AcpRuntimeEvent>? runtimeEventHandler;
         lock (_processGate)
         {
+            pendingRestartCleanup = _pendingRestartCleanupTask;
             proc = _process;
+            rt = _runtime;
+            termHandler = _terminalHandler;
+            exitedHandler = _processExitedHandler;
+            runtimeEventHandler = _runtimeEventHandler;
+            _process = null;
+            _runtime = null;
+            _terminalHandler = null;
+            _processExitedHandler = null;
+            _runtimeEventHandler = null;
         }
-        var rt = _runtime;
-        var termHandler = _terminalHandler;
+        if (pendingRestartCleanup is not null)
+        {
+            try { await pendingRestartCleanup.ConfigureAwait(false); } catch { }
+        }
+        if (rt is not null && runtimeEventHandler is not null)
+        {
+            try { rt.EventReceived -= runtimeEventHandler; } catch { }
+        }
 
         if (rt is not null)
         {
@@ -752,10 +815,9 @@ public sealed class AcpProcessSession : IAcpSession
 
         if (proc is not null)
         {
-            if (_processExitedHandler is { } handler)
+            if (exitedHandler is not null)
             {
-                try { proc.Exited -= handler; } catch { }
-                _processExitedHandler = null;
+                try { proc.Exited -= exitedHandler; } catch { }
             }
             proc.Dispose();
         }
@@ -849,6 +911,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private SessionLifecycleState _lifecycleState = SessionLifecycleState.Idle;
     private Action<AcpRuntimeEvent>? _runtimeEventHandler;
     private Task? _disposeTask;
+    private Task? _pendingRestartCleanupTask;
     private readonly Lock _remoteGate = new();
 
     public AcpRemoteSession(AcpLaunchPlan plan, IAcpDialect dialect, AcpSessionCallbacks callbacks)
@@ -860,7 +923,16 @@ public sealed class AcpRemoteSession : IAcpSession
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
-    public bool IsConnected => _runtime is { IsClosed: false };
+    public bool IsConnected
+    {
+        get
+        {
+            lock (_remoteGate)
+            {
+                return _lifecycleState == SessionLifecycleState.Started && _runtime is { IsClosed: false };
+            }
+        }
+    }
     public Task ProcessExited => _processExited.Task;
     public string? SessionId => _runtime?.SessionId;
     public AcpInitializeResult? Initialized => _runtime?.Initialized;
@@ -919,7 +991,7 @@ public sealed class AcpRemoteSession : IAcpSession
             }
             if (_lifecycleState == SessionLifecycleState.AuthPending && _runtime is { } existing)
             {
-                if (!existing.IsClosed) retained = existing;
+                if (!existing.IsClosingOrClosed) retained = existing;
                 else retainedDied = true;
             }
             _lifecycleState = SessionLifecycleState.Starting;
@@ -953,7 +1025,11 @@ public sealed class AcpRemoteSession : IAcpSession
         }
         if (retainedDied)
         {
-            await CleanupRetainedResourcesForRestartAsync().ConfigureAwait(false);
+            await TrackRestartCleanupAsync(CleanupRetainedResourcesForRestartAsync).ConfigureAwait(false);
+            lock (_remoteGate)
+            {
+                ObjectDisposedException.ThrowIf(_lifecycleState != SessionLifecycleState.Starting, this);
+            }
         }
 
         IAcpTransport transport;
@@ -1096,7 +1172,12 @@ public sealed class AcpRemoteSession : IAcpSession
         }
         if (!adopted)
         {
+            try { await runtime.DisposeAsync().ConfigureAwait(false); } catch { }
             try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
+            if (terminalHandler is not null)
+            {
+                try { await terminalHandler.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
             throw new ObjectDisposedException(GetType().FullName);
         }
         runtime.Start();
@@ -1149,7 +1230,12 @@ public sealed class AcpRemoteSession : IAcpSession
             }
             if (runtime.IsClosingOrClosed)
             {
-                return new AcpConnectionClosedException("ACP transport closed during session startup.");
+                return runtime.ClosedError as AcpConnectionClosedException
+                    ?? new AcpConnectionClosedException(
+                        runtime.ClosedError is null
+                            ? "ACP transport closed during session startup."
+                            : $"ACP transport closed during session startup: {runtime.ClosedError.Message}",
+                        runtime.ClosedError);
             }
             _lifecycleState = SessionLifecycleState.Started;
             return null;
@@ -1159,7 +1245,7 @@ public sealed class AcpRemoteSession : IAcpSession
     private static async Task WaitForObservedStartupCloseAsync(AcpSessionRuntime runtime)
     {
         if (!runtime.IsClosingOrClosed || runtime.IsClosed) return;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(150));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(300));
         try
         {
             while (!runtime.IsClosed)
@@ -1169,6 +1255,27 @@ public sealed class AcpRemoteSession : IAcpSession
         }
         catch (OperationCanceledException)
         {
+        }
+    }
+
+    private async Task TrackRestartCleanupAsync(Func<Task> cleanupFactory)
+    {
+        Task cleanup;
+        lock (_remoteGate)
+        {
+            cleanup = cleanupFactory();
+            _pendingRestartCleanupTask = cleanup;
+        }
+        try
+        {
+            await cleanup.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_remoteGate)
+            {
+                if (ReferenceEquals(_pendingRestartCleanupTask, cleanup)) _pendingRestartCleanupTask = null;
+            }
         }
     }
 
@@ -1274,7 +1381,31 @@ public sealed class AcpRemoteSession : IAcpSession
         {
             try
             {
-                var rt = _runtime;
+                Task? pendingRestartCleanup;
+                AcpSessionRuntime? rt;
+                AcpTerminalHandler? termHandler;
+                IAcpTransport? transport;
+                Action<AcpRuntimeEvent>? runtimeEventHandler;
+                lock (_remoteGate)
+                {
+                    pendingRestartCleanup = _pendingRestartCleanupTask;
+                    rt = _runtime;
+                    termHandler = _terminalHandler;
+                    transport = _transport;
+                    runtimeEventHandler = _runtimeEventHandler;
+                    _runtime = null;
+                    _terminalHandler = null;
+                    _transport = null;
+                    _runtimeEventHandler = null;
+                }
+                if (pendingRestartCleanup is not null)
+                {
+                    try { await pendingRestartCleanup.ConfigureAwait(false); } catch { }
+                }
+                if (rt is not null && runtimeEventHandler is not null)
+                {
+                    try { rt.EventReceived -= runtimeEventHandler; } catch { }
+                }
                 if (rt is not null)
                 {
                     try { await rt.CancelAsync().ConfigureAwait(false); } catch { }
@@ -1287,11 +1418,11 @@ public sealed class AcpRemoteSession : IAcpSession
                     rt.DrainNotifications();
                     try { await rt.DisposeAsync().ConfigureAwait(false); } catch { }
                 }
-                if (_terminalHandler is { } termHandler)
+                if (termHandler is not null)
                 {
                     try { await termHandler.DisposeAsync().ConfigureAwait(false); } catch { }
                 }
-                if (_transport is { } transport)
+                if (transport is not null)
                 {
                     try { await transport.DisposeAsync().ConfigureAwait(false); } catch { }
                 }
