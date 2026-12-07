@@ -33,28 +33,33 @@ internal static partial class UnixCloseOnExecPipe
     private const int LinuxOCloexec = 0x80000;
     private const int MacOCloexec = 0x01000000;
 
-    public static void CreatePipePair(bool usePipe2, IList<UnixFd> lowFds, out UnixFd readFd, out UnixFd writeFd)
+    public static void CreatePipePair(
+        bool usePipe2,
+        IList<UnixFd> lowFds,
+        out UnixFd readFd,
+        out UnixFd writeFd,
+        int minimumAllowedFd = 3)
     {
         for (var attempt = 0; attempt < 4; attempt++)
         {
             CreatePipeOnce(usePipe2, out var rawRead, out var rawWrite);
-            if (rawRead > 2 && rawWrite > 2)
+            if (rawRead >= minimumAllowedFd && rawWrite >= minimumAllowedFd)
             {
                 readFd = UnixFd.Adopt(rawRead);
                 writeFd = UnixFd.Adopt(rawWrite);
                 return;
             }
 
-            RetainLowOrClose(rawRead, lowFds);
-            RetainLowOrClose(rawWrite, lowFds);
+            RetainLowOrClose(rawRead, minimumAllowedFd, lowFds);
+            RetainLowOrClose(rawWrite, minimumAllowedFd, lowFds);
         }
 
         throw new InvalidOperationException("Unable to create a Unix pipe above the standard descriptor range.");
     }
 
-    private static void RetainLowOrClose(int fd, IList<UnixFd> lowFds)
+    private static void RetainLowOrClose(int fd, int minimumAllowedFd, IList<UnixFd> lowFds)
     {
-        if (fd <= 2)
+        if (fd < minimumAllowedFd)
         {
             lowFds.Add(UnixFd.Adopt(fd));
         }

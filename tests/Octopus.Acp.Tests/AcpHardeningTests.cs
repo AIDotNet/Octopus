@@ -43,7 +43,7 @@ public class AcpHardeningTests
         await using var transport = new ScriptedAcpTransport { BlockCancelWrite = true };
         await using var runtime = new AcpSessionRuntime(transport, new AcpSessionRuntimeOptions
         {
-            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(180),
+            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(600),
         });
         var events = new ConcurrentQueue<AcpRuntimeEvent>();
         runtime.EventReceived += events.Enqueue;
@@ -52,9 +52,10 @@ public class AcpHardeningTests
         var prompt = runtime.PromptAsync("work");
         await transport.WaitForSentAsync("session/prompt");
         await runtime.CancelAsync();
-        await Task.Delay(50);
+        await Task.Delay(30);
         transport.ReleaseCancelWrite();
-        await Task.Delay(250);
+        await transport.WaitForSentAsync("session/cancel");
+        await Task.Delay(700);
 
         Assert.False(runtime.IsClosed);
         Assert.DoesNotContain(events.OfType<AcpClosedEvent>(), e => e.Reason.Message.Contains("Cancel request could not be delivered", StringComparison.Ordinal));

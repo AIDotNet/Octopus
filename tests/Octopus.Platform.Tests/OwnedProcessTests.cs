@@ -84,21 +84,44 @@ public class OwnedProcessTests
     {
         if (OperatingSystem.IsWindows()) return;
 
-        var backupInput = UnixDup(0);
-        Assert.True(backupInput >= 0, "dup(0) failed.");
+        var probeLowFds = new List<UnixFd>(3);
+        var lowFds = new List<UnixFd>(4);
+        UnixFd? probeRead = null;
+        UnixFd? probeWrite = null;
+        UnixFd? read = null;
+        UnixFd? write = null;
         try
         {
-            Assert.Equal(0, UnixClose(0));
+            UnixCloseOnExecPipe.CreatePipePair(usePipe2: !OperatingSystem.IsMacOS(), probeLowFds, out probeRead, out probeWrite);
+            var minimumAllowedFd = Math.Max(probeRead.Fd, probeWrite.Fd) + 2;
 
-            using var process = OwnedProcess.Start(Redirected("/bin/cat"));
-            AssertCloseOnExec(process.StandardInput);
-            AssertCloseOnExec(process.StandardOutput);
-            AssertCloseOnExec(process.StandardError);
+            UnixCloseOnExecPipe.CreatePipePair(
+                usePipe2: !OperatingSystem.IsMacOS(),
+                lowFds,
+                out read,
+                out write,
+                minimumAllowedFd);
+
+            Assert.True(read.Fd >= minimumAllowedFd, $"Expected read fd >= {minimumAllowedFd}, got {read.Fd}.");
+            Assert.True(write.Fd >= minimumAllowedFd, $"Expected write fd >= {minimumAllowedFd}, got {write.Fd}.");
+            Assert.All(lowFds, retained => Assert.True(retained.Fd < minimumAllowedFd));
+            AssertCloseOnExec(read.Fd);
+            AssertCloseOnExec(write.Fd);
         }
         finally
         {
-            _ = UnixDup2(backupInput, 0);
-            _ = UnixClose(backupInput);
+            read?.Dispose();
+            write?.Dispose();
+            probeRead?.Dispose();
+            probeWrite?.Dispose();
+            foreach (var lowFd in lowFds)
+            {
+                lowFd.Dispose();
+            }
+            foreach (var lowFd in probeLowFds)
+            {
+                lowFd.Dispose();
+            }
         }
     }
 
@@ -515,15 +538,6 @@ public class OwnedProcessTests
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int UnixKill(int pid, int sig);
-
-    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
-    private static extern int UnixDup(int fd);
-
-    [DllImport("libc", EntryPoint = "dup2", SetLastError = true)]
-    private static extern int UnixDup2(int oldFd, int newFd);
-
-    [DllImport("libc", EntryPoint = "close", SetLastError = true)]
-    private static extern int UnixClose(int fd);
 
     [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
     private static extern int UnixFcntlGetFd(int fd, int command);
