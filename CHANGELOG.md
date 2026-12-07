@@ -2,6 +2,24 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3029 — 2026-12-07
+
+### 修复
+
+- **Codex 自定义提供商强制登录**：修复为 Codex CLI 选择第三方 OpenAI 兼容提供商（如 OpenAIChat 协议或尚未配置模型列表的提供商）时，因生成的隔离 `config.toml` 写入已移除的 `wire_api = "chat"` 或空 `catalog.json` 导致 Codex 丢弃配置并回退到官方 OpenAI 认证的问题；现统一输出 `wire_api = "responses"` 与 `requires_openai_auth = false`，无模型时省略 `model_catalog_json` 并清理残留 `catalog.json`，同时修复原生配置节头含行尾注释时可能泄漏旧节区及 TOML 换行未转义的问题。
+
+## 1.0.3028 — 2026-12-07
+
+### 新功能与改进
+
+- **移动端 Bots 与跨设备调度**：重构移动端 Bots 液态玻璃界面，新增多分类 `@` 跨设备调度与无头 ACP 会话支持。
+- **行内多技能输入**：桌面端、远程与移动端输入区新增行内多技能触发与选择（#252）。
+- **Android 自建中继**：支持通过 Tailscale IP 访问自建 HTTP 中继（#256）。
+
+### 修复
+
+- **权限生命周期与恢复**：完善启动权限竞争、Bot 覆盖边界、移动端「立即发送」恢复与协作快照符号链接校验（#253, #255）。
+
 ## 1.0.3027 — 2026-12-06
 
 ### 新功能与改进
