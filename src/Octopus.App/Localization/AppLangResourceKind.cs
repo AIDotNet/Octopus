@@ -1931,6 +1931,8 @@ public enum AppLangResourceKind
     ProvidersAutoModeServerHint,
     ProvidersModelsHeading,
     ProvidersFetchModels,
+    ProvidersAutoFillEfforts,
+    ProvidersAutoFillEffortsTip,
     ProvidersAddModel,
     ProvidersCompatibleAgents,
     ProvidersEmptyHint,

@@ -1896,6 +1896,8 @@
     <unit id="ProvidersAutoModeServerHint"><segment><source>Disabled by default (sets CLAUDE_CODE_AUTO_MODE_SERVER=0) to avoid incompatible gateway warnings. Enable only if this provider supports Anthropic safeguards pass-through.</source></segment></unit>
     <unit id="ProvidersModelsHeading"><segment><source>Managed Models</source></segment></unit>
     <unit id="ProvidersFetchModels"><segment><source>Fetch /models</source></segment></unit>
+    <unit id="ProvidersAutoFillEfforts"><segment><source>Auto-fill Efforts</source></segment></unit>
+    <unit id="ProvidersAutoFillEffortsTip"><segment><source>Automatically infer recommended thinking intensity levels for all models in this list</source></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source></segment></unit>
     <unit id="ProvidersCompatibleAgents"><segment><source>Compatible:</source></segment></unit>
     <unit id="ProvidersEmptyHint"><segment><source>No model providers yet. Pick a preset above or click Add Provider to get started.</source></segment></unit>

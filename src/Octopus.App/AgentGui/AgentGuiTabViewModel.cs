@@ -2777,10 +2777,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Note = resolvedProvider.Name,
                     })
                     .ToList();
-                if (providerModels.Count > 0)
+                SetUi(() =>
                 {
-                    SetUi(() => Composer.MergeSupplementalModels(providerModels));
-                }
+                    Composer.ApplyManagedProviderEfforts(resolvedProvider, resolvedModelPrefix);
+                    if (providerModels.Count > 0)
+                    {
+                        Composer.MergeSupplementalModels(providerModels);
+                    }
+                });
             }
             else if (_modelDiscovery is not null
                 && _definition.Capabilities.Model?.Discover is { } discover
