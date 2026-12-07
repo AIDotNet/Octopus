@@ -212,6 +212,7 @@ public sealed class ProvidersTests : IDisposable
         Assert.Contains("base_url = \"https://proxy.example/v1\"", toml);
         Assert.Contains($"env_key = \"{ProviderMaterializer.ProviderKeyEnvName}\"", toml);
         Assert.Contains("wire_api = \"responses\"", toml);
+        Assert.Contains("requires_openai_auth = false", toml);
 
         var catalogPath = Path.Combine(codexHome, "catalog.json");
         var catalogBytes = File.ReadAllBytes(catalogPath);
@@ -227,6 +228,72 @@ public sealed class ProvidersTests : IDisposable
             Assert.True(model.TryGetProperty(required, out _), $"catalog.json model entry must contain '{required}'.");
         }
         Assert.False(string.IsNullOrWhiteSpace(model.GetProperty("base_instructions").GetString()));
+    }
+
+    [Fact]
+    public void Materialize_codex_openaichat_and_empty_models_avoids_codex_config_rejection()
+    {
+        var codex = _catalog.Find("codex")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex-chat-gw",
+            Name = "Custom Chat Relay",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://relay.example/v1",
+            Models = [],
+        };
+
+        // Seed a stale catalog.json first to ensure it gets cleaned up when no models are configured.
+        var seededDir = Path.Combine(_paths.DataDirectory, "provider-homes", "codex", "codex-chat-gw");
+        Directory.CreateDirectory(seededDir);
+        var staleCatalog = Path.Combine(seededDir, "catalog.json");
+        File.WriteAllText(staleCatalog, """{"models":[]}""");
+
+        var result = _materializer.Materialize(codex, provider, "sk-chat-key", selectedModelId: null);
+
+        var codexHome = result.Environment["CODEX_HOME"];
+        var toml = File.ReadAllText(Path.Combine(codexHome, "config.toml"));
+        Assert.Contains("model_provider = \"octopus\"", toml);
+        Assert.Contains("wire_api = \"responses\"", toml);
+        Assert.DoesNotContain("wire_api = \"chat\"", toml);
+        Assert.Contains("requires_openai_auth = false", toml);
+        Assert.DoesNotContain("model_catalog_json", toml);
+        Assert.False(File.Exists(staleCatalog), "Empty catalog.json causes Codex to reject config.toml and fall back to OpenAI auth.");
+    }
+
+    [Fact]
+    public void Materialize_codex_does_not_leak_commented_native_sections()
+    {
+        var fakeHome = Path.Combine(_tempDir, "fake-home");
+        var nativeCodexDir = Path.Combine(fakeHome, ".codex");
+        Directory.CreateDirectory(nativeCodexDir);
+        File.WriteAllText(Path.Combine(nativeCodexDir, "config.toml"),
+            """
+            [projects."/work/demo"]
+            trust_level = "trusted"
+
+            [model_providers.legacy] # old provider comment
+            wire_api = "chat"
+            base_url = "https://legacy.example/v1"
+            """);
+
+        var materializer = new ProviderMaterializer(_paths, fakeHome);
+        var codex = _catalog.Find("codex")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "codex-clean",
+            Name = "Clean Proxy",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://clean.example/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+
+        var result = materializer.Materialize(codex, provider, "sk-clean");
+        var toml = File.ReadAllText(Path.Combine(result.Environment["CODEX_HOME"], "config.toml"));
+
+        Assert.Contains("[projects.\"/work/demo\"]", toml);
+        Assert.DoesNotContain("[model_providers.legacy]", toml);
+        Assert.DoesNotContain("wire_api = \"chat\"", toml);
     }
 
     [Fact]
