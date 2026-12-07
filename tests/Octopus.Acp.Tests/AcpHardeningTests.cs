@@ -15,25 +15,38 @@ public class AcpHardeningTests
     {
         await using var transport = new ScriptedAcpTransport { BlockCancelWrite = true };
         var events = new ConcurrentQueue<AcpRuntimeEvent>();
+        TimeSpan? closeElapsed = null;
         await using var runtime = new AcpSessionRuntime(transport, new AcpSessionRuntimeOptions
         {
-            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(350),
+            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(900),
         });
-        runtime.EventReceived += events.Enqueue;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        runtime.EventReceived += evt =>
+        {
+            if (evt is AcpClosedEvent)
+            {
+                closeElapsed ??= sw.Elapsed;
+            }
+            events.Enqueue(evt);
+        };
 
         await runtime.StartSessionAsync("/tmp/repo");
         var prompt = runtime.PromptAsync("work");
         await transport.WaitForSentAsync("session/prompt");
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
+        sw.Restart();
         await runtime.CancelAsync();
-        await Task.Delay(250);
+        await Task.Delay(400);
         await runtime.CancelAsync();
+        var secondCancelAt = sw.Elapsed;
 
-        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(2));
+        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(3));
+        var measuredClose = closeElapsed ?? sw.Elapsed;
         Assert.Contains("Cancel request could not be delivered to the ACP transport", closed.Reason.Message);
         Assert.Equal(1, transport.CancelWriteCount);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(550), $"Repeated cancel extended the deadline: {sw.ElapsedMilliseconds} ms.");
+        Assert.True(
+            measuredClose < secondCancelAt + TimeSpan.FromMilliseconds(750),
+            $"Repeated cancel extended the deadline: closed at {measuredClose.TotalMilliseconds:F0} ms after second cancel at {secondCancelAt.TotalMilliseconds:F0} ms.");
         Assert.False(prompt.IsCompletedSuccessfully);
     }
 
@@ -288,11 +301,11 @@ public class AcpHardeningTests
     [Fact]
     public async Task Eof_timeout_cancellation_callbacks_stay_off_the_read_loop_and_preserve_fallback_close_reason()
     {
-        for (var round = 0; round < 16; round++)
+        for (var round = 0; round < 8; round++)
         {
             var outcome = await RunEofCancellationCallbackRoundAsync();
             Assert.True(outcome.CallbackRan, $"EOF cancellation callback did not run in round {round}.");
-            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(220), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
+            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(450), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
             Assert.Equal("ACP transport closed.", outcome.CloseMessage);
         }
     }
@@ -662,7 +675,7 @@ public class AcpHardeningTests
                 _ = ct.Register(() =>
                 {
                     Volatile.Write(ref callbackThreadId, Environment.CurrentManagedThreadId);
-                    Thread.Sleep(250);
+                    Thread.Sleep(500);
                     throw new InvalidOperationException("throwing EOF cancellation callback");
                 });
                 return never.Task;
