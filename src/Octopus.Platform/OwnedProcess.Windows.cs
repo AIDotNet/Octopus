@@ -18,15 +18,19 @@ public sealed partial class OwnedProcess
         private const uint ExtendedStartupInfoPresent = 0x00080000;
         private const uint ProcThreadAttributeHandleList = 0x00020002;
         private const uint HandleFlagInherit = 0x00000001;
+        private const uint DuplicateSameAccess = 0x00000002;
         private const uint Infinite = 0xFFFFFFFF;
 
         private readonly object _jobGate = new();
+        private readonly object _exitGate = new();
         private readonly TaskCompletionSource _exitedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly SafeKernelHandle _processHandle;
         private readonly Stream _standardInput;
         private readonly Stream _standardOutput;
         private readonly Stream _standardError;
         private SafeKernelHandle? _job;
+        private RegisteredWaitHandle? _exitRegistration;
+        private ProcessExitWaitHandle? _exitWaitHandle;
         private int _exited;
         private int? _exitCode;
         private int _stdinClosed;
@@ -153,6 +157,14 @@ public sealed partial class OwnedProcess
                     {
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(), "AssignProcessToJobObject failed.");
                     }
+
+                    stdinChildHandle.Dispose();
+                    stdoutChildHandle.Dispose();
+                    stderrChildHandle.Dispose();
+                    stdin = TransferToStream(ref stdinParent, FileAccess.Write);
+                    stdout = TransferToStream(ref stdoutParent, FileAccess.Read);
+                    stderr = TransferToStream(ref stderrParent, FileAccess.Read);
+
                     if (ResumeThread(threadHandle.DangerousGetHandle()) == uint.MaxValue)
                     {
                         throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(), "ResumeThread failed.");
@@ -180,17 +192,21 @@ public sealed partial class OwnedProcess
                     }
                 }
 
-                stdinChildHandle.Dispose();
-                stdoutChildHandle.Dispose();
-                stderrChildHandle.Dispose();
-
-                stdin = TransferToStream(ref stdinParent, FileAccess.Write);
-                stdout = TransferToStream(ref stdoutParent, FileAccess.Read);
-                stderr = TransferToStream(ref stderrParent, FileAccess.Read);
                 var backend = new WindowsOwnedProcessBackend(processInformation.ProcessId, processHandle, job, stdin, stdout, stderr);
                 processHandle = null;
                 job = null;
-                backend.StartWaiter();
+                stdin = null;
+                stdout = null;
+                stderr = null;
+                try
+                {
+                    backend.StartWaiter();
+                }
+                catch
+                {
+                    backend.Dispose();
+                    throw;
+                }
                 completed = true;
                 return backend;
             }
@@ -200,8 +216,8 @@ public sealed partial class OwnedProcess
                 {
                     if (processHandle is not null)
                     {
-                        try { TerminateProcess(processHandle.DangerousGetHandle(), 1); } catch { }
-                        try { WaitForSingleObject(processHandle.DangerousGetHandle(), 1000); } catch { }
+                        TryTerminateProcess(processHandle, 1);
+                        TryWaitForProcess(processHandle, 1000);
                     }
                     try { stdin?.Dispose(); } catch { }
                     try { stdout?.Dispose(); } catch { }
@@ -236,9 +252,9 @@ public sealed partial class OwnedProcess
             var terminated = CloseJob(terminate: true);
             if (!terminated)
             {
-                try { TerminateProcess(_processHandle.DangerousGetHandle(), 1); } catch { }
+                TryTerminateProcess(_processHandle, 1);
             }
-            using var timeout = new CancellationTokenSource(gracePeriod + TimeSpan.FromMilliseconds(500));
+            using var timeout = new CancellationTokenSource(BoundedExitWaitTimeout(gracePeriod));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
             try { await WaitForExitAsync(linked.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { }
@@ -253,48 +269,166 @@ public sealed partial class OwnedProcess
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            RegisteredWaitHandle? exitRegistration;
+            ProcessExitWaitHandle? exitWaitHandle;
+            lock (_exitGate)
+            {
+                exitRegistration = _exitRegistration;
+                exitWaitHandle = _exitWaitHandle;
+                _exitRegistration = null;
+                _exitWaitHandle = null;
+            }
+            try { exitRegistration?.Unregister(null); } catch { }
+            try { exitWaitHandle?.Dispose(); } catch { }
             CloseJob(terminate: true);
             CloseStandardInput();
             try { _standardOutput.Dispose(); } catch { }
             try { _standardError.Dispose(); } catch { }
             if (!HasExited)
             {
-                try { TerminateProcess(_processHandle.DangerousGetHandle(), 1); } catch { }
+                TryTerminateProcess(_processHandle, 1);
             }
             _processHandle.Dispose();
+            CompleteExit(null);
         }
 
         private void StartWaiter()
         {
-            _ = Task.Run(() =>
+            ProcessExitWaitHandle? waitHandle = new(DuplicateProcessWaitHandle(_processHandle));
+            try
             {
-                var added = false;
-                try
-                {
-                    _processHandle.DangerousAddRef(ref added);
-                    if (WaitForSingleObject(_processHandle.DangerousGetHandle(), Infinite) == 0
-                        && GetExitCodeProcess(_processHandle.DangerousGetHandle(), out var exitCode))
-                    {
-                        CompleteExit((int)exitCode);
-                    }
-                    else
-                    {
-                        CompleteExit(null);
-                    }
-                }
-                finally
-                {
-                    if (added) _processHandle.DangerousRelease();
-                }
-            });
+                var registration = ThreadPool.RegisterWaitForSingleObject(
+                    waitHandle,
+                    static (state, _) => ((WindowsOwnedProcessBackend)state!).OnProcessWaitSignaled(),
+                    this,
+                    Infinite,
+                    executeOnlyOnce: true);
+                _exitWaitHandle = waitHandle;
+                waitHandle = null;
+                _exitRegistration = registration;
+            }
+            finally
+            {
+                waitHandle?.Dispose();
+            }
+        }
+
+        private void OnProcessWaitSignaled()
+        {
+            CompleteExit(TryGetExitCodeProcess(_processHandle, out var exitCode) ? (int)exitCode : null);
         }
 
         private void CompleteExit(int? exitCode)
         {
-            if (Interlocked.Exchange(ref _exited, 1) != 0) return;
-            _exitCode = exitCode;
+            lock (_exitGate)
+            {
+                if (Volatile.Read(ref _exited) != 0) return;
+                _exitCode = exitCode;
+                Volatile.Write(ref _exited, 1);
+            }
             _exitedCompletion.TrySetResult();
             try { Exited?.Invoke(); } catch { }
+        }
+
+        private static SafeWaitHandle DuplicateProcessWaitHandle(SafeKernelHandle processHandle)
+        {
+            var added = false;
+            try
+            {
+                processHandle.DangerousAddRef(ref added);
+                var currentProcess = GetCurrentProcess();
+                if (!DuplicateHandle(
+                        currentProcess,
+                        processHandle.DangerousGetHandle(),
+                        currentProcess,
+                        out var duplicate,
+                        0,
+                        false,
+                        DuplicateSameAccess))
+                {
+                    throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError(), "DuplicateHandle failed.");
+                }
+                return new SafeWaitHandle(duplicate, ownsHandle: true);
+            }
+            finally
+            {
+                if (added) processHandle.DangerousRelease();
+            }
+        }
+
+        private static bool TryTerminateProcess(SafeKernelHandle processHandle, uint exitCode)
+        {
+            var added = false;
+            try
+            {
+                processHandle.DangerousAddRef(ref added);
+                return TerminateProcess(processHandle.DangerousGetHandle(), exitCode);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (added) processHandle.DangerousRelease();
+            }
+        }
+
+        private static bool TryWaitForProcess(SafeKernelHandle processHandle, uint milliseconds)
+        {
+            var added = false;
+            try
+            {
+                processHandle.DangerousAddRef(ref added);
+                return WaitForSingleObject(processHandle.DangerousGetHandle(), milliseconds) == 0;
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (added) processHandle.DangerousRelease();
+            }
+        }
+
+        private static bool TryGetExitCodeProcess(SafeKernelHandle processHandle, out uint exitCode)
+        {
+            exitCode = 0;
+            var added = false;
+            try
+            {
+                processHandle.DangerousAddRef(ref added);
+                return GetExitCodeProcess(processHandle.DangerousGetHandle(), out exitCode);
+            }
+            catch (ObjectDisposedException)
+            {
+                return false;
+            }
+            finally
+            {
+                if (added) processHandle.DangerousRelease();
+            }
+        }
+
+        private static TimeSpan BoundedExitWaitTimeout(TimeSpan gracePeriod)
+        {
+            const int maximumCancellationMilliseconds = int.MaxValue;
+            var maximumGrace = TimeSpan.FromMilliseconds(maximumCancellationMilliseconds - 500);
+            var grace = gracePeriod < TimeSpan.Zero ? TimeSpan.Zero : gracePeriod;
+            if (grace > maximumGrace)
+            {
+                return TimeSpan.FromMilliseconds(maximumCancellationMilliseconds);
+            }
+            return grace + TimeSpan.FromMilliseconds(500);
+        }
+
+        private sealed class ProcessExitWaitHandle : WaitHandle
+        {
+            public ProcessExitWaitHandle(SafeWaitHandle handle)
+            {
+                SafeWaitHandle = handle;
+            }
         }
 
         private bool CloseJob(bool terminate)
@@ -386,7 +520,7 @@ public sealed partial class OwnedProcess
             var owned = handle ?? throw new ObjectDisposedException(nameof(SafeFileHandle));
             try
             {
-                var stream = new FileStream(owned, access, bufferSize: 4096, isAsync: true);
+                var stream = new FileStream(owned, access, bufferSize: 4096, isAsync: false);
                 handle = null;
                 return stream;
             }
@@ -461,15 +595,34 @@ public sealed partial class OwnedProcess
             builder.Append('\\', backslashes * 2).Append('"');
         }
 
+        [LibraryImport("kernel32.dll", EntryPoint = "GetCurrentProcess")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static partial IntPtr GetCurrentProcess();
+
+        [LibraryImport("kernel32.dll", EntryPoint = "DuplicateHandle", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static partial bool DuplicateHandle(
+            IntPtr sourceProcessHandle,
+            IntPtr sourceHandle,
+            IntPtr targetProcessHandle,
+            out IntPtr targetHandle,
+            uint desiredAccess,
+            [MarshalAs(UnmanagedType.Bool)] bool inheritHandle,
+            uint options);
+
         [LibraryImport("kernel32.dll", EntryPoint = "CreatePipe", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool CreatePipe(out IntPtr readPipe, out IntPtr writePipe, ref SecurityAttributes pipeAttributes, uint size);
 
         [LibraryImport("kernel32.dll", EntryPoint = "SetHandleInformation", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
 
         [LibraryImport("kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool CreateProcessW(
             IntPtr applicationName,
@@ -484,10 +637,12 @@ public sealed partial class OwnedProcess
             out ProcessInformation processInformation);
 
         [LibraryImport("kernel32.dll", EntryPoint = "InitializeProcThreadAttributeList", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool InitializeProcThreadAttributeList(IntPtr attributeList, uint attributeCount, uint flags, ref nuint size);
 
         [LibraryImport("kernel32.dll", EntryPoint = "UpdateProcThreadAttribute", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool UpdateProcThreadAttribute(
             IntPtr attributeList,
@@ -499,34 +654,43 @@ public sealed partial class OwnedProcess
             IntPtr returnSize);
 
         [LibraryImport("kernel32.dll", EntryPoint = "DeleteProcThreadAttributeList", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static partial void DeleteProcThreadAttributeList(IntPtr attributeList);
 
         [LibraryImport("kernel32.dll", EntryPoint = "CreateJobObjectW", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static partial IntPtr CreateJobObjectW(IntPtr jobAttributes, IntPtr name);
 
         [LibraryImport("kernel32.dll", EntryPoint = "SetInformationJobObject", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool SetInformationJobObject(IntPtr job, int jobObjectInfoClass, IntPtr jobObjectInfo, uint jobObjectInfoLength);
 
         [LibraryImport("kernel32.dll", EntryPoint = "AssignProcessToJobObject", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool AssignProcessToJobObject(IntPtr job, IntPtr process);
 
         [LibraryImport("kernel32.dll", EntryPoint = "ResumeThread", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static partial uint ResumeThread(IntPtr thread);
 
         [LibraryImport("kernel32.dll", EntryPoint = "TerminateProcess", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool TerminateProcess(IntPtr process, uint exitCode);
 
         [LibraryImport("kernel32.dll", EntryPoint = "TerminateJobObject", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool TerminateJobObject(IntPtr job, uint exitCode);
 
         [LibraryImport("kernel32.dll", EntryPoint = "WaitForSingleObject", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static partial uint WaitForSingleObject(IntPtr handle, uint milliseconds);
 
         [LibraryImport("kernel32.dll", EntryPoint = "GetExitCodeProcess", SetLastError = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         [return: MarshalAs(UnmanagedType.Bool)]
         private static partial bool GetExitCodeProcess(IntPtr process, out uint exitCode);
 
@@ -620,11 +784,12 @@ public sealed partial class OwnedProcess
                 this.handle = handle;
             }
 
-            public override bool IsInvalid => handle == IntPtr.Zero;
+            public override bool IsInvalid => handle == IntPtr.Zero || handle == new IntPtr(-1);
 
             protected override bool ReleaseHandle() => CloseHandle(handle);
 
             [LibraryImport("kernel32.dll", EntryPoint = "CloseHandle", SetLastError = true)]
+            [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
             [return: MarshalAs(UnmanagedType.Bool)]
             private static partial bool CloseHandle(IntPtr handle);
         }

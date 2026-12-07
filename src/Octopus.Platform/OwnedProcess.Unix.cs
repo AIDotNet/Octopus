@@ -11,6 +11,7 @@ public sealed partial class OwnedProcess
     private sealed partial class UnixOwnedProcessBackend : IOwnedProcessBackend
     {
         private const int PosixSpawnSetProcessGroup = 0x0002;
+        private const int PosixSpawnSetSigDefault = 0x0004;
         private const int PosixSpawnCloexecDefault = 0x4000;
         private const int EIntr = 4;
         private const int EPERM = 1;
@@ -18,11 +19,18 @@ public sealed partial class OwnedProcess
         private const int EChild = 10;
         private const int SigTerm = 15;
         private const int SigKill = 9;
+        private const int SigPipe = 13;
+        private const int PidTypeProcess = 1;
+        private const int WExited = 4;
+        private const int CldExited = 1;
+        private const int CldKilled = 2;
+        private const int CldDumped = 3;
 
         private static readonly object NativeProbeGate = new();
         private static IntPtr s_libcHandle;
         private static bool s_nativeProbeCompleted;
         private static bool s_nativeSupportAvailable;
+        private static bool s_hasChdir;
         private static bool s_useStandardChdir;
         private static bool s_usePipe2;
 
@@ -176,7 +184,6 @@ public sealed partial class OwnedProcess
             Stream? stdout = null;
             Stream? stderr = null;
             var pid = -1;
-            var spawned = false;
             var lowFds = new List<UnixFd>(3);
 
             try
@@ -191,6 +198,7 @@ public sealed partial class OwnedProcess
                 using var workingDirectory = NativeUtf8String.Create(startInfo.WorkingDirectory);
                 using var argv = NativeStringArray.Create(argvValues);
                 using var envp = NativeStringArray.Create(environment);
+                using var defaultSignals = NativeSignalSet.CreateWithSingleSignal(SigPipe);
 
                 if (!string.IsNullOrWhiteSpace(startInfo.WorkingDirectory))
                 {
@@ -206,7 +214,8 @@ public sealed partial class OwnedProcess
                 }
 
                 CheckSpawnResult(PosixSpawnAttrSetProcessGroup(attributes.Pointer, 0), "set process group");
-                var spawnFlags = PosixSpawnSetProcessGroup;
+                CheckSpawnResult(PosixSpawnAttrSetSigDefault(attributes.Pointer, defaultSignals.Pointer), "set default signals");
+                var spawnFlags = PosixSpawnSetProcessGroup | PosixSpawnSetSigDefault;
                 if (OperatingSystem.IsMacOS())
                 {
                     spawnFlags |= PosixSpawnCloexecDefault;
@@ -218,8 +227,6 @@ public sealed partial class OwnedProcess
                 {
                     throw new System.ComponentModel.Win32Exception(spawnResult, $"posix_spawn failed for '{executable}'.");
                 }
-                spawned = true;
-
                 stdinRead.Dispose();
                 stdoutWrite.Dispose();
                 stderrWrite.Dispose();
@@ -254,40 +261,52 @@ public sealed partial class OwnedProcess
                 stdoutWrite?.Dispose();
                 stderrRead?.Dispose();
                 stderrWrite?.Dispose();
-                if (!spawned && pid > 1)
-                {
-                    KillAndReapAbandonedChild(pid);
-                }
             }
         }
 
         private void StartWaiter()
         {
-            _ = Task.Run(() =>
+            var waiter = new Thread(WaitForLeaderExit)
+            {
+                IsBackground = true,
+                Name = $"OwnedProcessWaiter-{Id}",
+            };
+            waiter.Start();
+        }
+
+        private void WaitForLeaderExit()
+        {
+            var info = AllocateZeroed(256);
+            try
             {
                 int? exitCode = null;
                 int? exitSignal = null;
                 var observed = false;
                 while (true)
                 {
-                    var result = UnixWaitPid(Id, out var status, 0);
-                    if (result == Id)
+                    unsafe
                     {
-                        Volatile.Write(ref _leaderReaped, 1);
-                        if ((status & 0x7f) == 0)
+                        NativeMemory.Clear((void*)info, 256);
+                    }
+                    var result = UnixWaitId(PidTypeProcess, Id, info, WExited | WaitNoWait);
+                    if (result == 0)
+                    {
+                        var childPid = Marshal.ReadInt32(info, SigInfoPidOffset);
+                        if (childPid == Id)
                         {
-                            exitCode = (status >> 8) & 0xff;
-                        }
-                        else
-                        {
-                            var sig = status & 0x7f;
-                            if (sig != 0x7f)
+                            var childCode = Marshal.ReadInt32(info, 8);
+                            var childStatus = Marshal.ReadInt32(info, SigInfoStatusOffset);
+                            if (childCode == CldExited)
                             {
-                                exitSignal = sig;
-                                exitCode = 128 + sig;
+                                exitCode = childStatus;
                             }
+                            else if (childCode is CldKilled or CldDumped)
+                            {
+                                exitSignal = childStatus;
+                                exitCode = 128 + childStatus;
+                            }
+                            observed = true;
                         }
-                        observed = true;
                         break;
                     }
                     if (result < 0)
@@ -297,17 +316,16 @@ public sealed partial class OwnedProcess
                         if (error == EChild)
                         {
                             Volatile.Write(ref _leaderReaped, 1);
-                            break;
                         }
                     }
                     break;
                 }
-                if (IsSafeUnixProcessGroup(Id) && !IsUnixProcessGroupAlive(Id))
-                {
-                    Volatile.Write(ref _groupTerminated, 1);
-                }
                 CompleteExit(observed, exitCode, exitSignal);
-            });
+            }
+            finally
+            {
+                Free(info);
+            }
         }
 
         private void CompleteExit(bool observed, int? exitCode, int? exitSignal)
@@ -324,6 +342,11 @@ public sealed partial class OwnedProcess
                 _exitCode = exitCode;
                 _exitSignal = exitSignal;
                 Volatile.Write(ref _exited, 1);
+            }
+            if (IsSafeUnixProcessGroup(Id) && !IsUnixProcessGroupAlive(Id))
+            {
+                Volatile.Write(ref _groupTerminated, 1);
+                ReapLeaderAfterExit();
             }
             _exitedCompletion.TrySetResult();
             try { Exited?.Invoke(); }
@@ -381,7 +404,7 @@ public sealed partial class OwnedProcess
             ProbeNativeSupportOnce();
             useStandardChdir = s_useStandardChdir;
             if (!s_nativeSupportAvailable) return false;
-            return !needsChdir || s_useStandardChdir || HasNativeExport("posix_spawn_file_actions_addchdir_np");
+            return !needsChdir || s_hasChdir;
         }
 
         private static void ProbeNativeSupportOnce()
@@ -398,6 +421,9 @@ public sealed partial class OwnedProcess
                     "posix_spawnattr_destroy",
                     "posix_spawnattr_setpgroup",
                     "posix_spawnattr_setflags",
+                    "posix_spawnattr_setsigdefault",
+                    "sigemptyset",
+                    "sigaddset",
                     "posix_spawn_file_actions_init",
                     "posix_spawn_file_actions_destroy",
                     "posix_spawn_file_actions_adddup2",
@@ -406,6 +432,7 @@ public sealed partial class OwnedProcess
                     "fcntl",
                     "close",
                     "waitpid",
+                    "waitid",
                     "kill",
                     "getpgrp",
                 ];
@@ -416,13 +443,10 @@ public sealed partial class OwnedProcess
                 s_usePipe2 = NativeLibrary.TryGetExport(s_libcHandle, "pipe2", out _);
                 if (!s_usePipe2 && OperatingSystem.IsLinux()) return;
                 s_useStandardChdir = NativeLibrary.TryGetExport(s_libcHandle, "posix_spawn_file_actions_addchdir", out _);
-                if (!s_useStandardChdir && !NativeLibrary.TryGetExport(s_libcHandle, "posix_spawn_file_actions_addchdir_np", out _)) return;
+                s_hasChdir = s_useStandardChdir || NativeLibrary.TryGetExport(s_libcHandle, "posix_spawn_file_actions_addchdir_np", out _);
                 s_nativeSupportAvailable = true;
             }
         }
-
-        private static bool HasNativeExport(string name) =>
-            s_libcHandle != IntPtr.Zero && NativeLibrary.TryGetExport(s_libcHandle, name, out _);
 
         private static bool TryLoadLibc(out IntPtr libc)
         {
@@ -592,6 +616,52 @@ public sealed partial class OwnedProcess
             catch { }
         }
 
+        private static int WaitNoWait => OperatingSystem.IsMacOS() ? 0x20 : 0x01000000;
+
+        private static int SigInfoPidOffset => OperatingSystem.IsMacOS()
+            ? 12
+            : IntPtr.Size == 8 ? 16 : 12;
+
+        private static int SigInfoStatusOffset => OperatingSystem.IsMacOS()
+            ? 20
+            : SigInfoPidOffset + 8;
+
+        private sealed class NativeSignalSet : IDisposable
+        {
+            private NativeSignalSet(IntPtr pointer)
+            {
+                Pointer = pointer;
+            }
+
+            public IntPtr Pointer { get; }
+
+            public static NativeSignalSet CreateWithSingleSignal(int signal)
+            {
+                var size = OperatingSystem.IsMacOS() ? 8 : 128;
+                var pointer = AllocateZeroed(size);
+                try
+                {
+                    CheckSigsetResult(SigEmptySet(pointer), "sigemptyset");
+                    CheckSigsetResult(SigAddSet(pointer, signal), "sigaddset");
+                    return new NativeSignalSet(pointer);
+                }
+                catch
+                {
+                    Free(pointer);
+                    throw;
+                }
+            }
+
+            public void Dispose() => Free(Pointer);
+
+            private static void CheckSigsetResult(int result, string operation)
+            {
+                if (result == 0) return;
+                var error = Marshal.GetLastPInvokeError();
+                throw new System.ComponentModel.Win32Exception(error, $"posix_spawn signal setup failed in {operation}.");
+            }
+        }
+
         private sealed class PosixSpawnAttributes : IDisposable
         {
             private PosixSpawnAttributes(IntPtr pointer)
@@ -755,6 +825,15 @@ public sealed partial class OwnedProcess
         [LibraryImport("libc", EntryPoint = "posix_spawnattr_setflags")]
         private static partial int PosixSpawnAttrSetFlags(IntPtr attributes, short flags);
 
+        [LibraryImport("libc", EntryPoint = "posix_spawnattr_setsigdefault")]
+        private static partial int PosixSpawnAttrSetSigDefault(IntPtr attributes, IntPtr signalSet);
+
+        [LibraryImport("libc", EntryPoint = "sigemptyset", SetLastError = true)]
+        private static partial int SigEmptySet(IntPtr signalSet);
+
+        [LibraryImport("libc", EntryPoint = "sigaddset", SetLastError = true)]
+        private static partial int SigAddSet(IntPtr signalSet, int signal);
+
         [LibraryImport("libc", EntryPoint = "posix_spawn_file_actions_init")]
         private static partial int PosixSpawnFileActionsInit(IntPtr actions);
 
@@ -775,6 +854,9 @@ public sealed partial class OwnedProcess
 
         [LibraryImport("libc", EntryPoint = "waitpid", SetLastError = true)]
         private static partial int UnixWaitPid(int pid, out int status, int options);
+
+        [LibraryImport("libc", EntryPoint = "waitid", SetLastError = true)]
+        private static partial int UnixWaitId(int idType, int id, IntPtr info, int options);
 
         [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
         private static partial int UnixKill(int pid, int signal);

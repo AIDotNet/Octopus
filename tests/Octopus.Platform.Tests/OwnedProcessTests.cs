@@ -158,6 +158,132 @@ public class OwnedProcessTests
     }
 
     [Fact]
+    public async Task Sigpipe_is_reset_to_default_in_spawned_children()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        using var process = OwnedProcess.Start(Redirected("/bin/cat"));
+        process.StandardOutput.Dispose();
+        process.StandardInput.WriteByte((byte)'x');
+        process.CloseStandardInput();
+
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(13, process.ExitSignal);
+        Assert.Equal(141, process.ExitCode);
+    }
+
+    [Fact]
+    public async Task Exited_leader_without_descendants_is_reaped_before_exit_completion()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var psi = Redirected("/bin/sh");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("exit 0");
+        using var process = OwnedProcess.Start(psi);
+
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(IsUnixProcessPresent(process.Id),
+            $"Leader {process.Id} should be reaped immediately when no descendant keeps its process group alive.");
+    }
+
+    [Fact]
+    public async Task Exited_leader_zombie_pins_process_group_while_a_descendant_survives()
+    {
+        if (OperatingSystem.IsWindows()) return;
+
+        var psi = Redirected("/bin/sh");
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("sleep 30 & echo $!; exit 0");
+
+        using var process = OwnedProcess.Start(psi);
+        var descendantPid = -1;
+        try
+        {
+            using var stdout = new StreamReader(process.StandardOutput, Encoding.UTF8, leaveOpen: true);
+            var pidLine = await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(int.TryParse(pidLine, out descendantPid), $"Expected descendant pid, got '{pidLine}'.");
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.True(IsUnixProcessPresent(process.Id),
+                $"Leader {process.Id} should remain as a zombie pinning its process group while descendant {descendantPid} survives.");
+
+            await process.TerminateGroupAsync(TimeSpan.FromMilliseconds(300));
+            Assert.True(await WaitForUnixProcessAbsentAsync(process.Id, TimeSpan.FromSeconds(2)),
+                $"Leader {process.Id} remained present after process-group cleanup.");
+            Assert.True(await WaitForUnixProcessExitAsync(descendantPid, TimeSpan.FromSeconds(2)),
+                $"Descendant {descendantPid} survived process-group cleanup.");
+        }
+        finally
+        {
+            if (descendantPid > 0 && IsUnixProcessAlive(descendantPid))
+            {
+                _ = UnixKill(descendantPid, 9);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Windows_owned_process_writes_stdout_and_reports_exit_code()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var psi = Redirected("cmd.exe");
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add("echo windows-owned-ok");
+        using var process = OwnedProcess.Start(psi);
+        using var stdout = new StreamReader(process.StandardOutput, Encoding.UTF8, leaveOpen: true);
+
+        Assert.Equal("windows-owned-ok", await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)));
+        await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    [Fact]
+    public async Task Windows_terminate_group_kills_background_descendant_tree_after_leader_exit()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var root = Directory.CreateTempSubdirectory("octopus-owned-windows-tree-").FullName;
+        var childScript = Path.Combine(root, "child.ps1");
+        var launcher = Path.Combine(root, "launcher.cmd");
+        File.WriteAllText(childScript,
+            "$p = Start-Process -PassThru -NoNewWindow ping -ArgumentList '-n','30','127.0.0.1'\r\n" +
+            "Write-Output $p.Id\r\n" +
+            "Start-Sleep -Seconds 30\r\n",
+            new UTF8Encoding(false));
+        File.WriteAllText(launcher,
+            "@echo off\r\nstart /b powershell -NoProfile -ExecutionPolicy Bypass -File \"" + childScript + "\"\r\n",
+            new UTF8Encoding(false));
+
+        var psi = Redirected("cmd.exe");
+        psi.ArgumentList.Add("/c");
+        psi.ArgumentList.Add(launcher);
+        using var process = OwnedProcess.Start(psi);
+        var descendantPid = -1;
+        try
+        {
+            using var stdout = new StreamReader(process.StandardOutput, Encoding.UTF8, leaveOpen: true);
+            var pidLine = await stdout.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.True(int.TryParse(pidLine, out descendantPid), $"Expected descendant pid, got '{pidLine}'.");
+            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(IsWindowsProcessAlive(descendantPid), $"Descendant {descendantPid} should survive its leader before cleanup.");
+
+            await process.TerminateGroupAsync(TimeSpan.FromMilliseconds(300));
+            Assert.True(await WaitForWindowsProcessExitAsync(descendantPid, TimeSpan.FromSeconds(3)),
+                $"Descendant {descendantPid} survived Windows Job Object cleanup.");
+        }
+        finally
+        {
+            if (descendantPid > 0 && IsWindowsProcessAlive(descendantPid))
+            {
+                try { Process.GetProcessById(descendantPid).Kill(entireProcessTree: true); } catch { }
+            }
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public void Windows_empty_environment_block_is_double_nul()
     {
         var backendType = typeof(OwnedProcess).GetNestedType("WindowsOwnedProcessBackend", System.Reflection.BindingFlags.NonPublic);
@@ -308,6 +434,40 @@ public class OwnedProcessTests
         return Marshal.GetLastPInvokeError() != 3;
     }
 
+    private static bool IsUnixProcessPresent(int pid)
+    {
+        if (UnixKill(pid, 0) == 0) return true;
+        return Marshal.GetLastPInvokeError() == 1;
+    }
+
+    private static bool IsWindowsProcessAlive(int pid)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(pid);
+            return !process.HasExited;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<bool> WaitForWindowsProcessExitAsync(int pid, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        while (!cts.IsCancellationRequested)
+        {
+            if (!IsWindowsProcessAlive(pid)) return true;
+            try { await Task.Delay(25, cts.Token); } catch (OperationCanceledException) { break; }
+        }
+        return !IsWindowsProcessAlive(pid);
+    }
+
     private static bool IsLinuxZombie(int pid)
     {
         try
@@ -331,6 +491,17 @@ public class OwnedProcessTests
             try { await Task.Delay(25, cts.Token); } catch (OperationCanceledException) { break; }
         }
         return !IsUnixProcessAlive(pid);
+    }
+
+    private static async Task<bool> WaitForUnixProcessAbsentAsync(int pid, TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        while (!cts.IsCancellationRequested)
+        {
+            if (!IsUnixProcessPresent(pid)) return true;
+            try { await Task.Delay(25, cts.Token); } catch (OperationCanceledException) { break; }
+        }
+        return !IsUnixProcessPresent(pid);
     }
 
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
