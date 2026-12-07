@@ -1162,6 +1162,75 @@ public sealed class CollabRestartRecoveryTests
         JsonNode.Parse(File.ReadAllText(store.FilePath))!["batches"]!.AsArray()
             .FirstOrDefault(b => b!["batch_id"]!.GetValue<string>() == batchId)?["wake_delivery_state"]?.GetValue<string>();
 
+    private static JsonObject PersistedEvent(CollabStateStore store, string eventId) =>
+        PersistedInbox(store)
+            .Single(e => e!["event_id"]!.GetValue<string>() == eventId)!
+            .AsObject();
+
+    private static void RemoveTaskOwnerFromReport(CollabStateStore store, string idempotencyKey)
+    {
+        var document = JsonNode.Parse(File.ReadAllText(store.FilePath))!.AsObject();
+        var keyed = document["idempotency"]!.AsArray().Single(i =>
+            i!["tool"]!.GetValue<string>() == "reply_thread"
+            && i["key"]!.GetValue<string>() == idempotencyKey);
+        var eventId = keyed!["event_id"]!.GetValue<string>();
+        var reportEvent = document["inbox"]!.AsArray()
+            .Single(e => e!["event_id"]!.GetValue<string>() == eventId)!.AsObject();
+        var payload = JsonNode.Parse(reportEvent["payload"]!.GetValue<string>())!.AsObject();
+        payload.Remove("task_owner");
+        payload.Remove("task_owner_task");
+        reportEvent["payload"] = payload.ToJsonString();
+        File.WriteAllText(store.FilePath, document.ToJsonString());
+    }
+
+    private static ProjectItem AddTerminalParent(Workspace w)
+    {
+        var parent = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "CLI Parent",
+            Surface = AgentSurface.Terminal,
+        };
+        AppHost.Get<IProjectService>().AddItem(w.Project, parent, activate: false);
+        return parent;
+    }
+
+    private static FakeTerminalConnection StartTerminal(Project project, ProjectItem parent)
+    {
+        var factory = AppHost.Get<FakeTerminalConnectionFactory>();
+        AppHost.Get<TerminalSessionRegistry>().GetOrStart(
+            parent.Id,
+            AppHost.Get<IItemLaunchService>().Plan(project, parent),
+            factory,
+            new TKCode.Terminal.Core.TerminalSize(80, 24, 0, 0),
+            TerminalPalettes.Dark,
+            TKCode.Terminal.Core.ColorScheme.Dark,
+            1000,
+            out _);
+        return factory.Connections[^1];
+    }
+
+    private static string TerminalText(FakeTerminalConnection connection) => string.Concat(connection.Written);
+
+    private static ICollabSessionBridge AttachExistingTerminalBridge(
+        CollabCoordinator coordinator,
+        Project project,
+        ProjectItem item)
+    {
+        var sessions = typeof(CollabCoordinator)
+            .GetField("_sessions", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+        return (ICollabSessionBridge)sessions.GetType()
+            .GetMethod("TryAttach", BindingFlags.Instance | BindingFlags.Public)!
+            .Invoke(sessions, [project, item])!;
+    }
+
+    private static HashSet<string> BatchWakeAttemptsInFlight(CollabCoordinator coordinator) =>
+        (HashSet<string>)typeof(CollabCoordinator)
+            .GetField("_batchWakeAttemptsInFlight", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(coordinator)!;
+
     private static HashSet<string> DeferredRecoveryItems(CollabCoordinator coordinator) =>
         (HashSet<string>)typeof(CollabCoordinator)
             .GetField("_restartRecoveryDeferred", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -2219,5 +2288,258 @@ public sealed class CollabRestartRecoveryTests
         Assert.StartsWith("[Octopus Collab Batch", prompt, StringComparison.Ordinal);
         Assert.Contains("0/2 tasks settled", prompt, StringComparison.Ordinal);
         Assert.Contains("cancelled", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Keyed_report_batch_wake_close_is_ambiguous_end_to_end()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-keyed-uncertain-store-").FullName);
+        var store = new CollabStateStore(paths);
+        using var coordinator = NewCoordinator(store);
+        coordinator.Server.Start();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliverWithCancellation = async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            },
+        };
+        coordinator.RegisterGuiSession(parent);
+        coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+        var batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+        var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Keyed uncertain batch work.", batchId, ct);
+        await SealAsync(coordinator, w.Parent, batchId, ct);
+
+        var reportTask = coordinator.CallToolAsync(
+            w.Workers[0].Id,
+            "reply_thread",
+            new JsonObject
+            {
+                ["thread_id"] = delegated["thread_id"]!.GetValue<string>(),
+                ["message"] = "Keyed final result.",
+                ["status"] = "agreed",
+                ["idempotency_key"] = "pr257-keyed-close",
+            },
+            ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        coordinator.UnregisterGuiSession(parent);
+
+        var report = Body(await reportTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal("ambiguous", report["delivery"]!.GetValue<string>());
+        Assert.Equal("batch_settlement_wake_uncertain", report["delivery_error"]!.GetValue<string>());
+        Assert.Equal(w.Parent.Id, report["recipient_id"]!.GetValue<string>());
+        Assert.Empty(parent.Prompts());
+
+        var eventId = report["event_id"]!.GetValue<string>();
+        var durable = PersistedEvent(store, eventId);
+        Assert.Equal("ambiguous", durable["state"]!.GetValue<string>());
+        var payload = JsonNode.Parse(durable["payload"]!.GetValue<string>())!.AsObject();
+        Assert.Equal("ambiguous", payload["delivery"]!.GetValue<string>());
+        Assert.Equal("batch_settlement_wake_uncertain", payload["delivery_error"]!.GetValue<string>());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Batch_seal_close_reports_ambiguous_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-seal-uncertain-store-").FullName);
+        var store = new CollabStateStore(paths);
+        using var coordinator = NewCoordinator(store);
+        coordinator.Server.Start();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliverWithCancellation = async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            },
+        };
+        coordinator.RegisterGuiSession(parent);
+        coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+        var batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+        var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Seal uncertain batch work.", batchId, ct);
+        var report = await ReportAsync(coordinator, w.Workers[0], delegated["thread_id"]!.GetValue<string>(), "Ready before seal.", ct);
+        Assert.Equal("batched_pending_seal", report["delivery"]!.GetValue<string>());
+
+        var sealTask = coordinator.CallToolAsync(
+            w.Parent.Id,
+            "batch_seal",
+            new JsonObject { ["batch_id"] = batchId },
+            ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        coordinator.UnregisterGuiSession(parent);
+
+        var seal = Body(await sealTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.True(seal["triggered"]!.GetValue<bool>());
+        Assert.Equal("ambiguous", seal["delivery"]!.GetValue<string>());
+        Assert.Equal("ambiguous", seal["wake_delivery_state"]!.GetValue<string>());
+        Assert.StartsWith("bwake_", seal["wake_delivery"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("unconfirmed", seal["note"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("not resent", seal["note"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal("ambiguous", BatchWakeState(store, batchId));
+        Assert.Empty(parent.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Batch_resume_close_reports_ambiguous_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-resume-uncertain-store-").FullName);
+        var store = new CollabStateStore(paths);
+        using var coordinator = NewCoordinator(store);
+        coordinator.Server.Start();
+        var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var parent = new RecordingBridge(w.Parent.Id, w.Parent.AgentId ?? "", w.Parent.Title, w.Directory)
+        {
+            BeforeDeliverWithCancellation = async (_, token) =>
+            {
+                entered.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+            },
+        };
+        coordinator.RegisterGuiSession(parent);
+        coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+        var batchId = await OpenBatchAsync(coordinator, w.Parent, "manual", ct);
+        var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Manual uncertain batch work.", batchId, ct);
+        await SealAsync(coordinator, w.Parent, batchId, ct);
+        var report = await ReportAsync(coordinator, w.Workers[0], delegated["thread_id"]!.GetValue<string>(), "Manual final result.", ct);
+        Assert.Equal("batched_pending_seal", report["delivery"]!.GetValue<string>());
+
+        var resumeTask = coordinator.CallToolAsync(
+            w.Parent.Id,
+            "batch_resume",
+            new JsonObject { ["batch_id"] = batchId, ["note"] = "Collect the uncertain wave." },
+            ct);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        coordinator.UnregisterGuiSession(parent);
+
+        var resumed = Body(await resumeTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.True(resumed["triggered"]!.GetValue<bool>());
+        Assert.Equal("ambiguous", resumed["delivery"]!.GetValue<string>());
+        Assert.Equal("ambiguous", resumed["wake_delivery_state"]!.GetValue<string>());
+        Assert.StartsWith("bwake_", resumed["wake_delivery"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("unconfirmed", resumed["note"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Contains("not resent", resumed["note"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.Equal("ambiguous", BatchWakeState(store, batchId));
+        Assert.Empty(parent.Prompts());
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Rollback_missing_owner_releases_the_batch_wake_attempt_before_handoff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-rollback-inflight-store-").FullName);
+        var store = new CollabStateStore(paths);
+        using var coordinator = NewCoordinator(store);
+        coordinator.Server.Start();
+        coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+        var batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+        var ledger = LedgerOf(coordinator);
+        var inFlight = BatchWakeAttemptsInFlight(coordinator);
+        CollabBatchRecord batch;
+        lock (ledger.Gate)
+        {
+            batch = ledger.FindBatch(batchId)!;
+            batch.Triggered = true;
+            batch.WakeDeliveryId = "bwake_pr257_rollback";
+            inFlight.Add(batchId);
+        }
+
+        var rollback = typeof(CollabCoordinator)
+            .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
+            .Single(m => m.Name == "RollbackBatchTriggerForMissingOwner");
+        object?[] args = rollback.GetParameters().Length == 3
+            ? [batch, CollabBatchState.Sealed, true]
+            : [batch, CollabBatchState.Sealed];
+        rollback.Invoke(coordinator, args);
+
+        lock (ledger.Gate)
+        {
+            Assert.DoesNotContain(batchId, inFlight);
+        }
+        if (args.Length == 3)
+        {
+            Assert.False((bool)args[2]!);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Delivery_matched_replay_restores_an_interrupted_task_without_a_task_owner_hint()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-delivery-replay-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string batchId;
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, w.Parent, "all", ct);
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Recovered delivery-matched work.", batchId, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await SealAsync(coordinator, w.Parent, batchId, ct);
+            await ReportAsync(coordinator, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "pr257-delivery-replay");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "pr257-delivery-replay", taskId, threadId, w.Workers[0].Id);
+        RemoveTaskOwnerFromReport(store, "pr257-delivery-replay");
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var replay = await ReportAsync(restarted, w.Workers[0], threadId, "Recovered final result.", ct, idempotencyKey: "pr257-delivery-replay");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var parent = NewBridge(w, w.Parent);
+        restarted.RegisterGuiSession(parent);
+        await WaitUntilAsync(() => parent.Prompts().Count > 0, ct);
+        var prompt = Assert.Single(parent.Prompts());
+        Assert.Equal("Completed", TaskStatusOf(store, taskId));
+        Assert.Contains("1/1 tasks settled", prompt, StringComparison.Ordinal);
+        Assert.Contains("Recovered final result.", prompt, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Restart_recovery_on_an_exact_terminal_bridge_does_not_defer_the_batch_wake()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-terminal-recovery-store-").FullName);
+        var store = new CollabStateStore(paths);
+        var terminalParent = AddTerminalParent(w);
+        var pty = StartTerminal(w.Project, terminalParent);
+        var activity = AppHost.Get<IItemActivityService>();
+        activity.ReportStatus(terminalParent.Id, ItemActivity.Working);
+
+        string batchId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            batchId = await OpenBatchAsync(coordinator, terminalParent, "all", ct);
+            await DelegateAsync(coordinator, terminalParent, w.Workers[0], "Terminal recovery batch work.", batchId, ct);
+            await SealAsync(coordinator, terminalParent, batchId, ct);
+        }
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+        var exactTerminalBridge = AttachExistingTerminalBridge(restarted, w.Project, terminalParent);
+        restarted.RegisterGuiSession(exactTerminalBridge);
+
+        await WaitUntilAsync(() => BatchWakeState(store, batchId) == "failed", ct);
+        Assert.DoesNotContain("[Octopus Collab Batch", TerminalText(pty), StringComparison.Ordinal);
     }
 }

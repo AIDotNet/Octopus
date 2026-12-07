@@ -1407,6 +1407,46 @@ public sealed class CollabLedgerInboxTests
     }
 
     [Fact]
+    public void Pr257_A_queued_for_idle_terminal_report_does_not_count_as_unconfirmed()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var thread = new CollabThreadRecord
+            {
+                ThreadId = "thread",
+                Title = "Work",
+                InitiatorItemId = "owner",
+            };
+            thread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(thread);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "task",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Work",
+                Goal = "Work",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread",
+                DeliveryId = "dlv_1",
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread",
+                "task",
+                "dlv_1",
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_final","delivery":"queued_for_idle"}""");
+
+            Assert.False(ledger.HasUnconfirmedReportForTask("task"));
+        }
+    }
+
+    [Fact]
     public void Progress_on_the_same_delivery_never_makes_a_later_final_look_projected()
     {
         using var ledger = new CollabLedger(store: null);
