@@ -53,6 +53,8 @@ public sealed class TabContentRegistry(
     private readonly Dictionary<string, AgentGuiTabViewModel> _detached = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RemoteAgentGuiTabViewModel> _detachedRemote = new(StringComparer.Ordinal);
 
+    public event Action? ViewReleased;
+
     /// <summary>
     /// Bounded tracking handle for an in-flight close confirmation. Captures the owning agent view model up front so
     /// detaching the tab view (which clears <c>view.DataContext</c>) does not invalidate the confirmation, while
@@ -580,11 +582,19 @@ public sealed class TabContentRegistry(
             remoteView.SetHostVisible(false);
             remoteView.DataContext = null;
         }
+        ViewReleased?.Invoke();
     }
 
     public void TrimVisualCaches()
     {
+        if (!Dispatcher.UIThread.CheckAccess())
+        {
+            Dispatcher.UIThread.Post(TrimVisualCaches);
+            return;
+        }
+
         List<TerminalTabView>? terminals = null;
+        List<AgentGuiTabViewModel>? agentModels = null;
         lock (_gate)
         {
             foreach (var entry in _controls.Values)
@@ -594,12 +604,31 @@ public sealed class TabContentRegistry(
                     terminals ??= [];
                     terminals.Add(terminal);
                 }
+                if (entry.AgentModel is { } attachedAgent)
+                {
+                    agentModels ??= [];
+                    agentModels.Add(attachedAgent);
+                }
+            }
+            foreach (var detachedAgent in _detached.Values)
+            {
+                agentModels ??= [];
+                if (!agentModels.Contains(detachedAgent)) agentModels.Add(detachedAgent);
             }
         }
-        if (terminals is null) return;
-        foreach (var terminal in terminals)
+        if (terminals is not null)
         {
-            terminal.TrimVisualCaches();
+            foreach (var terminal in terminals)
+            {
+                terminal.TrimVisualCaches();
+            }
+        }
+        if (agentModels is not null)
+        {
+            foreach (var agent in agentModels)
+            {
+                agent.TrimBackgroundMemory();
+            }
         }
     }
 
@@ -979,6 +1008,7 @@ public sealed class TabContentRegistry(
             }).ConfigureAwait(false);
             ReleaseCredentialLease(itemId);
             StartupTrace.Log("tab:close:end", controlKind);
+            ViewReleased?.Invoke();
         }
     }
 

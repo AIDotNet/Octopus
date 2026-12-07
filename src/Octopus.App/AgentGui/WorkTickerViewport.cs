@@ -135,6 +135,60 @@ public sealed class WorkTickerViewport : Panel
         AffectsMeasure<WorkTickerViewport>(SpacingProperty);
     }
 
+    private static readonly object WindowStateGate = new();
+    private static readonly List<WeakReference<TickerTargetText>> WindowTargets = [];
+    private static bool s_windowVisible = true;
+    private static bool s_windowActive = true;
+
+    internal static bool IsWindowEffectivelyActive => s_windowVisible && s_windowActive;
+
+    internal static void SetWindowState(bool visible, bool active)
+    {
+        List<TickerTargetText> targets;
+        lock (WindowStateGate)
+        {
+            if (s_windowVisible == visible && s_windowActive == active) return;
+            s_windowVisible = visible;
+            s_windowActive = active;
+            targets = LiveWindowTargetsLocked();
+        }
+        foreach (var target in targets)
+        {
+            target.UpdateShimmerLoop();
+        }
+    }
+
+    internal static void RegisterWindowTarget(TickerTargetText target)
+    {
+        lock (WindowStateGate)
+        {
+            if (!WindowTargets.Any(existing => existing.TryGetTarget(out var current) && ReferenceEquals(current, target)))
+            {
+                WindowTargets.Add(new WeakReference<TickerTargetText>(target));
+            }
+        }
+    }
+
+    internal static void UnregisterWindowTarget(TickerTargetText target)
+    {
+        lock (WindowStateGate)
+        {
+            WindowTargets.RemoveAll(existing => !existing.TryGetTarget(out var current) || ReferenceEquals(current, target));
+        }
+    }
+
+    private static List<TickerTargetText> LiveWindowTargetsLocked()
+    {
+        var live = new List<TickerTargetText>(WindowTargets.Count);
+        WindowTargets.RemoveAll(existing =>
+        {
+            if (!existing.TryGetTarget(out var current)) return true;
+            if (!live.Contains(current)) live.Add(current);
+            return false;
+        });
+        return live;
+    }
+
     public WorkTickerViewport()
     {
         for (var i = 0; i < MaxExitingRows; i++)
@@ -711,6 +765,7 @@ public sealed class TickerTargetText : Control
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        WorkTickerViewport.RegisterWindowTarget(this);
         _displayedStepKey = StepKey;
         _currentText = Text ?? "";
         _layoutDirty = true;
@@ -720,6 +775,7 @@ public sealed class TickerTargetText : Control
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        WorkTickerViewport.UnregisterWindowTarget(this);
         CancelTransitions();
         _shimmerLoop.Stop();
         DisposeLayouts();
@@ -919,9 +975,9 @@ public sealed class TickerTargetText : Control
         DisposeLayout(ref _exitingLayout);
     }
 
-    private void UpdateShimmerLoop()
+    internal void UpdateShimmerLoop()
     {
-        if (AnimateUpdates && IsVisible && ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Full)
+        if (AnimateUpdates && IsVisible && WorkTickerViewport.IsWindowEffectivelyActive && ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Full)
         {
             _shimmerLoop.Start();
         }
