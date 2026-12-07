@@ -165,7 +165,7 @@
             <Setter Property="BorderThickness" Value="1.4" />
             <Setter Property="CornerRadius" Value="13" />
             <Style Selector="^.selected">
-                <Setter Property="BorderBrush" Value="#FF7A38" />
+                <Setter Property="BorderBrush" Value="{DynamicResource OctopusBrandAccent}" />
                 <Setter Property="BorderThickness" Value="1.8" />
             </Style>
         </Style>
@@ -188,7 +188,7 @@
                 </ControlTemplate>
             </Setter>
             <Style Selector="^:pointerover /template/ Border#PART_CoWorkTrig">
-                <Setter Property="Background" Value="#14FF7A38" />
+                <Setter Property="Background" Value="{DynamicResource OctopusBrandAccentHover}" />
             </Style>
         </Style>
 
@@ -246,22 +246,8 @@
 
         <!-- Subtle dual-tone radial aurora glow over the fluid layer -->
         <Panel IsHitTestVisible="False">
-            <Border Opacity="0.85">
-                <Border.Background>
-                    <RadialGradientBrush Center="74%,34%" GradientOrigin="74%,34%" RadiusX="42%" RadiusY="48%">
-                        <GradientStop Color="#22FF7A38" Offset="0" />
-                        <GradientStop Color="#00FF7A38" Offset="1" />
-                    </RadialGradientBrush>
-                </Border.Background>
-            </Border>
-            <Border Opacity="0.72">
-                <Border.Background>
-                    <RadialGradientBrush Center="24%,24%" GradientOrigin="24%,24%" RadiusX="40%" RadiusY="46%">
-                        <GradientStop Color="#1F6C93FF" Offset="0" />
-                        <GradientStop Color="#006C93FF" Offset="1" />
-                    </RadialGradientBrush>
-                </Border.Background>
-            </Border>
+            <Border Opacity="0.85" Background="{DynamicResource OctopusOnboardingAuroraOrange}" />
+            <Border Opacity="0.72" Background="{DynamicResource OctopusOnboardingAuroraBlue}" />
         </Panel>
 
         <!-- Tactile lens-reacting dot grid backdrop for Steps 1..5 -->
@@ -422,8 +408,8 @@
                                     <arc:GlassCard MaxTilt="2" SheenIntensity="0.65" Padding="16,15">
                                         <StackPanel Spacing="9">
                                             <StackPanel Orientation="Horizontal" Spacing="9">
-                                                <Border Width="30" Height="30" CornerRadius="9" Background="#22FF7A38">
-                                                    <lucide:LucideIcon Kind="SquareTerminal" Size="15" Foreground="#FF7A38"
+                                                <Border Width="30" Height="30" CornerRadius="9" Background="{DynamicResource OctopusBrandAccentTint}">
+                                                    <lucide:LucideIcon Kind="SquareTerminal" Size="15" Foreground="{DynamicResource OctopusBrandAccent}"
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
@@ -460,8 +446,8 @@
                                     <arc:GlassCard MaxTilt="2" SheenIntensity="0.65" Padding="16,15">
                                         <StackPanel Spacing="10">
                                             <StackPanel Orientation="Horizontal" Spacing="9">
-                                                <Border Width="30" Height="30" CornerRadius="9" Background="#228B5CF6">
-                                                    <lucide:LucideIcon Kind="Keyboard" Size="15" Foreground="#A78BFA"
+                                                <Border Width="30" Height="30" CornerRadius="9" Background="{DynamicResource OctopusBrandPurpleTint}">
+                                                    <lucide:LucideIcon Kind="Keyboard" Size="15" Foreground="{DynamicResource OctopusBrandPurple}"
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
                                                 <TextBlock FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"
@@ -540,8 +526,8 @@
                                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                             <TextBlock FontSize="15.5" FontWeight="SemiBold"
                                                        Text="{l:AppLangResource OnboardingLayoutClassicName}" />
-                                            <Border Background="#22FF7A38" CornerRadius="999" Padding="8,2" VerticalAlignment="Center">
-                                                <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="#FF7A38"
+                                            <Border Background="{DynamicResource OctopusBrandAccentTint}" CornerRadius="999" Padding="8,2" VerticalAlignment="Center">
+                                                <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource OctopusBrandAccent}"
                                                            Text="{l:AppLangResource OnboardingLayoutClassicBadge}" />
                                             </Border>
                                         </StackPanel>
@@ -564,9 +550,9 @@
                                                     BorderThickness="0,0,0,1" Padding="10,0">
                                                 <Grid ColumnDefinitions="Auto,*">
                                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                        <Ellipse Width="6" Height="6" Fill="#FF5F57" />
-                                                        <Ellipse Width="6" Height="6" Fill="#FEBC2E" />
-                                                        <Ellipse Width="6" Height="6" Fill="#28C840" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficRed}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficYellow}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficGreen}" />
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
                                                                FontSize="9" Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -580,7 +566,7 @@
                                                         BorderThickness="0,0,1,0" Padding="0,8">
                                                     <StackPanel Spacing="6" HorizontalAlignment="Center">
                                                         <Ellipse Width="15" Height="15" Fill="{arc:ArcDesignTokenResource Accent}" />
-                                                        <Border Width="15" Height="15" CornerRadius="4" Background="#FF7A38" />
+                                                        <Border Width="15" Height="15" CornerRadius="4" Background="{DynamicResource OctopusBrandAccent}" />
                                                         <Border Width="15" Height="15" CornerRadius="4"
                                                                 Background="{arc:ArcDesignTokenResource Surface}"
                                                                 BorderBrush="{arc:ArcDesignTokenResource Border}" BorderThickness="1" />
@@ -678,9 +664,9 @@
                                                     BorderThickness="0,0,0,1" Padding="10,0">
                                                 <Grid ColumnDefinitions="Auto,*">
                                                     <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                        <Ellipse Width="6" Height="6" Fill="#FF5F57" />
-                                                        <Ellipse Width="6" Height="6" Fill="#FEBC2E" />
-                                                        <Ellipse Width="6" Height="6" Fill="#28C840" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficRed}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficYellow}" />
+                                                        <Ellipse Width="6" Height="6" Fill="{DynamicResource OctopusTrafficGreen}" />
                                                     </StackPanel>
                                                     <TextBlock Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
                                                                FontSize="9" Foreground="{arc:ArcDesignTokenResource TextMuted}"
@@ -1038,13 +1024,7 @@
                                                 Command="{Binding SelectNextCoWorkCommand}"
                                                 AutomationProperties.Name="{l:AppLangResource OnboardingBackendCoWorkTitle}">
                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
-                                                <Border Width="34" Height="34" CornerRadius="9">
-                                                    <Border.Background>
-                                                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,100%">
-                                                            <GradientStop Color="#FF7A38" Offset="0" />
-                                                            <GradientStop Color="#FF9F43" Offset="1" />
-                                                        </LinearGradientBrush>
-                                                    </Border.Background>
+                                                <Border Width="34" Height="34" CornerRadius="9" Background="{DynamicResource OctopusBrandAccentGradient}">
                                                     <lucide:LucideIcon Kind="Zap" Size="17" Foreground="White"
                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Border>
@@ -1052,8 +1032,8 @@
                                                     <WrapPanel ItemSpacing="7" LineSpacing="4">
                                                         <TextBlock Classes="body" FontWeight="SemiBold" VerticalAlignment="Center"
                                                                    Text="{l:AppLangResource OnboardingBackendCoWorkTitle}" />
-                                                        <Border Background="#24FF7A38" CornerRadius="999" Padding="8,2" VerticalAlignment="Center">
-                                                            <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="#FF7A38"
+                                                        <Border Background="{DynamicResource OctopusBrandAccentTint}" CornerRadius="999" Padding="8,2" VerticalAlignment="Center">
+                                                            <TextBlock FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource OctopusBrandAccent}"
                                                                        Text="{l:AppLangResource OnboardingBackendCoWorkPriceBadge}" />
                                                         </Border>
                                                         <arc:Badge Size="Small"
@@ -1063,7 +1043,7 @@
                                                     <TextBlock Classes="hint" TextWrapping="Wrap"
                                                                Text="{l:AppLangResource OnboardingBackendCoWorkHint}" />
                                                 </StackPanel>
-                                                <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="16" Foreground="#FF7A38"
+                                                <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="16" Foreground="{DynamicResource OctopusBrandAccent}"
                                                                    VerticalAlignment="Center" IsVisible="{Binding IsNextCoWorkSelected}" />
                                             </Grid>
                                         </Button>
@@ -1077,17 +1057,17 @@
                                             <StackPanel Spacing="10">
                                                 <WrapPanel ItemSpacing="14" LineSpacing="6">
                                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="#FF7A38" VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="{DynamicResource OctopusBrandAccent}" VerticalAlignment="Center" />
                                                         <TextBlock FontSize="11.5" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                    Text="{l:AppLangResource OnboardingBackendCoWorkBenefit1}" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="#FF7A38" VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="{DynamicResource OctopusBrandAccent}" VerticalAlignment="Center" />
                                                         <TextBlock FontSize="11.5" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                    Text="{l:AppLangResource OnboardingBackendCoWorkBenefit2}" />
                                                     </StackPanel>
                                                     <StackPanel Orientation="Horizontal" Spacing="5">
-                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="#FF7A38" VerticalAlignment="Center" />
+                                                        <lucide:LucideIcon Kind="Check" Size="13" Foreground="{DynamicResource OctopusBrandAccent}" VerticalAlignment="Center" />
                                                         <TextBlock FontSize="11.5" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                                                    Text="{l:AppLangResource OnboardingBackendCoWorkBenefit3}" />
                                                     </StackPanel>
