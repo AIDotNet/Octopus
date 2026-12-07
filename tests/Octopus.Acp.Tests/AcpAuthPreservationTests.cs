@@ -7,6 +7,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
+using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Core.Agents;
 
@@ -475,11 +476,16 @@ public class AcpAuthPreservationTests
 
         await using (var session = new AcpRemoteSession(plan, GenericAcpDialect.Instance, new AcpSessionCallbacks()))
         {
+            var firstClosed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            session.EventReceived += evt =>
+            {
+                if (evt is AcpClosedEvent) firstClosed.TrySetResult();
+            };
             var exitedBeforeStart = session.ProcessExited;
             await Assert.ThrowsAsync<AcpAuthRequiredException>(() => session.StartAsync("/tmp", cancellationToken: ct));
             Assert.Same(exitedBeforeStart, session.ProcessExited);
             await session.AuthenticateAsync("terminal", cancellationToken: ct);
-            await WaitForConditionAsync(() => !session.IsConnected, TimeSpan.FromSeconds(2), "first auth WebSocket to close");
+            await firstClosed.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
             Assert.False(exitedBeforeStart.IsCompleted, "A dead auth-pending WebSocket must not complete the reusable session's exit gate.");
 
             var started = await session.StartAsync("/tmp", cancellationToken: ct);
