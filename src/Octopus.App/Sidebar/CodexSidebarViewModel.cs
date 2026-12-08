@@ -57,6 +57,7 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
         ProjectItemKind.Terminal => LucideIconKind.Terminal,
         ProjectItemKind.File => LucideIconKind.FileText,
         ProjectItemKind.Plugin => LucideIconKind.Puzzle,
+        ProjectItemKind.WebPreview => LucideIconKind.Globe,
         _ => LucideIconKind.MessageSquare,
     };
 

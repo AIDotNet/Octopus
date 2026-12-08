@@ -15,6 +15,15 @@
                     <TextBlock Classes="headerMeta" Text="{Binding CursorStatusText}" IsVisible="{Binding HasCursorStatus}" />
                     <TextBlock Classes="headerMeta" Text="{Binding MetaText}" IsVisible="{Binding HasContent}" />
                     <arc:Badge Tone="Warning" Size="Small" Content="{l:AppLangResource MdUnsaved}" IsVisible="{Binding ShowUnsaved}" />
+                    <arc:Button x:Name="PreviewHtmlButton" Size="Small" Variant="Secondary"
+                                IsVisible="{Binding ShowHtmlPreview}" Command="{Binding PreviewHtmlCommand}"
+                                AutomationProperties.Name="{l:AppLangResource WebPreviewHtmlButton}"
+                                arc:Tooltip.Tip="{l:AppLangResource WebPreviewHtmlButtonTip}">
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <lucide:LucideIcon Kind="Globe" Size="13" VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource WebPreviewHtmlButton}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
                     <arc:Button x:Name="SaveButton" Classes="icon header" IsVisible="{Binding ShowSave}" Command="{Binding SaveDocumentCommand}"
                                 AutomationProperties.Name="{l:AppLangResource MdSave}"
                                 arc:Tooltip.Tip="{l:AppLangResource MdSave}">

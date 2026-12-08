@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.App.Workspace;
 using Octopus.Platform;
 using Octopus.Terminal.Avalonia;
@@ -20,7 +21,7 @@ public partial class TerminalTabView : UserControl, ITabContent
         search.Attach(Terminal);
         Terminal.SearchBar = search;
         Terminal.PasteConfirmer = (_, preview) => PasteConfirmation.ShowAsync(this, preview);
-        Terminal.LinkActivated += (_, url) => AppHost.Get<IFileOpener>().OpenUrl(url);
+        Terminal.LinkActivatedDetails += OnLinkActivatedDetails;
         Terminal.PathActivated += OnPathActivated;
         Terminal.LinkExited += OnLinkExited;
         Terminal.StartFailed += OnStartFailed;
@@ -38,6 +39,19 @@ public partial class TerminalTabView : UserControl, ITabContent
                 AppHost.Get<Activity.IItemActivityService>().ReportTitle(model.Item.Id, title);
             }
         };
+    }
+
+    private static void OnLinkActivatedDetails(object? sender, TerminalLinkActivatedEventArgs e)
+    {
+        if (!e.ForceExternal && PreviewUrlPolicy.IsLoopback(e.Url))
+        {
+            var opened = AppHost.Get<Services.IItemOpener>().OpenWebPreview(e.Url);
+            if (opened is not null)
+            {
+                return;
+            }
+        }
+        AppHost.Get<IFileOpener>().OpenUrl(e.Url);
     }
 
     private void OnCommandBlockContextRequested(object? sender, Octopus.Terminal.Avalonia.CommandBlocks.TerminalCommandBlock block)

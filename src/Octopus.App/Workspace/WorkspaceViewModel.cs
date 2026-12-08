@@ -572,6 +572,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
     public void MoveToNewGroup(string itemId) => CurrentController?.MoveToNewGroup(itemId);
 
+    public void SplitItemRightIfShared(string itemId) => CurrentController?.MoveToNewGroupIfShared(itemId);
+
     public void CloseActiveTab()
     {
         if (IsSharedBotMode) SharedBots?.CloseActiveDocument();

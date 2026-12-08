@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Composition;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
@@ -24,6 +25,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     private readonly ISettingsStore _settings;
     private readonly IFileOpener? _fileOpener;
     private readonly ISandboxManager? _sandboxes;
+    private readonly IItemOpener? _itemOpener;
 
     public TerminalTabViewModel(
         Project project,
@@ -34,7 +36,8 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         Octopus.Terminal.Avalonia.TerminalSessionRegistry? sessions = null,
         IFileOpener? fileOpener = null,
         string? homeDirectory = null,
-        ISandboxManager? sandboxes = null)
+        ISandboxManager? sandboxes = null,
+        IItemOpener? itemOpener = null)
     {
         Sessions = sessions;
         _project = project;
@@ -44,6 +47,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         _settings = settings;
         _fileOpener = fileOpener;
         _sandboxes = sandboxes;
+        _itemOpener = itemOpener;
         // A terminal on an SSH host shows how its connection is made, from the log ssh writes (see RemoteFiles). Only ssh
         // writes it: a host that connects with mosh or telnet shows its terminal at once.
         Connect = project.SshHost is { } host && ProtocolOf(host) == SshHostProtocol.Ssh
@@ -80,6 +84,20 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenSandboxPort(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return;
+        }
+        if (PreviewUrlPolicy.IsAllowed(url) && _itemOpener?.OpenWebPreview(url) is not null)
+        {
+            return;
+        }
+        _fileOpener?.OpenUrl(url);
+    }
+
+    [RelayCommand]
+    private void OpenSandboxPortExternal(string? url)
     {
         if (!string.IsNullOrWhiteSpace(url))
         {

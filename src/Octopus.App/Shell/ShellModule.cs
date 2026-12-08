@@ -72,6 +72,7 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
         services.AddSingleton<CloseConfirmation>();
+        services.AddSingleton<Octopus.App.Preview.WebViewAirspaceCoordinator>();
 
         // View models
         services.AddSingleton<EmptyStateViewModel>();

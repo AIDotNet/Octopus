@@ -2684,5 +2684,27 @@
     <unit id="CollabDiagInspect"><segment><source>Inspect</source></segment></unit>
     <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source></segment></unit>
     <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source></segment></unit>
+    <unit id="WebPreview"><segment><source>Web Preview</source></segment></unit>
+    <unit id="NewWebPreview"><segment><source>New Web Preview</source></segment></unit>
+    <unit id="WebPreviewBack"><segment><source>Back</source></segment></unit>
+    <unit id="WebPreviewForward"><segment><source>Forward</source></segment></unit>
+    <unit id="WebPreviewReload"><segment><source>Reload</source></segment></unit>
+    <unit id="WebPreviewOpenExternal"><segment><source>Open in External Browser</source></segment></unit>
+    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter localhost URL (e.g. http://localhost:3000)…</source></segment></unit>
+    <unit id="WebPreviewViewportDesktop"><segment><source>Desktop</source></segment></unit>
+    <unit id="WebPreviewViewportTablet"><segment><source>Tablet (768×1024)</source></segment></unit>
+    <unit id="WebPreviewViewportMobile"><segment><source>Mobile (390×844)</source></segment></unit>
+    <unit id="WebPreviewUnavailableTitle"><segment><source>Built-in Web Preview unavailable</source></segment></unit>
+    <unit id="WebPreviewLoadFailedTitle"><segment><source>Unable to load preview</source></segment></unit>
+    <unit id="WebPreviewLoadFailedHint"><segment><source>Make sure your local dev server is running and reachable.</source></segment></unit>
+    <unit id="WebPreviewRetry"><segment><source>Retry</source></segment></unit>
+    <unit id="WebPreviewEmptyTitle"><segment><source>Preview local web apps</source></segment></unit>
+    <unit id="WebPreviewEmptyHint"><segment><source>Enter a localhost URL above (e.g. http://localhost:5173) or click Preview on an HTML file.</source></segment></unit>
+    <unit id="WebPreviewPolicyBlockedTitle"><segment><source>URL blocked by preview policy</source></segment></unit>
+    <unit id="WebPreviewHtmlButton"><segment><source>Preview</source></segment></unit>
+    <unit id="WebPreviewHtmlButtonTip"><segment><source>Preview HTML in split pane</source></segment></unit>
+    <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source></segment></unit>
+    <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source></segment></unit>
+    <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source></segment></unit>
   </file>
 </xliff>

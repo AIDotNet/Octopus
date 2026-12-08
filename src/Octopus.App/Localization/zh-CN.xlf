@@ -2685,5 +2685,27 @@
     <unit id="CollabDiagInspect"><segment><source>Inspect</source><target state="translated">查看</target></segment></unit>
     <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source><target state="translated">并行派发</target></segment></unit>
     <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source><target state="translated">聚合收敛</target></segment></unit>
+    <unit id="WebPreview"><segment><source>Web Preview</source><target state="translated">网页预览</target></segment></unit>
+    <unit id="NewWebPreview"><segment><source>New Web Preview</source><target state="translated">新建网页预览</target></segment></unit>
+    <unit id="WebPreviewBack"><segment><source>Back</source><target state="translated">后退</target></segment></unit>
+    <unit id="WebPreviewForward"><segment><source>Forward</source><target state="translated">前进</target></segment></unit>
+    <unit id="WebPreviewReload"><segment><source>Reload</source><target state="translated">刷新</target></segment></unit>
+    <unit id="WebPreviewOpenExternal"><segment><source>Open in External Browser</source><target state="translated">在外部浏览器中打开</target></segment></unit>
+    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter localhost URL (e.g. http://localhost:3000)…</source><target state="translated">输入本地预览地址（如 http://localhost:3000）…</target></segment></unit>
+    <unit id="WebPreviewViewportDesktop"><segment><source>Desktop</source><target state="translated">桌面</target></segment></unit>
+    <unit id="WebPreviewViewportTablet"><segment><source>Tablet (768×1024)</source><target state="translated">平板 (768×1024)</target></segment></unit>
+    <unit id="WebPreviewViewportMobile"><segment><source>Mobile (390×844)</source><target state="translated">手机 (390×844)</target></segment></unit>
+    <unit id="WebPreviewUnavailableTitle"><segment><source>Built-in Web Preview unavailable</source><target state="translated">内置网页预览暂不可用</target></segment></unit>
+    <unit id="WebPreviewLoadFailedTitle"><segment><source>Unable to load preview</source><target state="translated">无法加载预览页面</target></segment></unit>
+    <unit id="WebPreviewLoadFailedHint"><segment><source>Make sure your local dev server is running and reachable.</source><target state="translated">请确认本地开发服务器正在运行且端口可访问。</target></segment></unit>
+    <unit id="WebPreviewRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="WebPreviewEmptyTitle"><segment><source>Preview local web apps</source><target state="translated">预览本地 Web 应用</target></segment></unit>
+    <unit id="WebPreviewEmptyHint"><segment><source>Enter a localhost URL above (e.g. http://localhost:5173) or click Preview on an HTML file.</source><target state="translated">在上方地址栏输入本地服务地址（如 http://localhost:5173），或在 HTML 文件中点击预览。</target></segment></unit>
+    <unit id="WebPreviewPolicyBlockedTitle"><segment><source>URL blocked by preview policy</source><target state="translated">预览安全策略已拦截该地址</target></segment></unit>
+    <unit id="WebPreviewHtmlButton"><segment><source>Preview</source><target state="translated">预览</target></segment></unit>
+    <unit id="WebPreviewHtmlButtonTip"><segment><source>Preview HTML in split pane</source><target state="translated">在右侧分屏预览 HTML</target></segment></unit>
+    <unit id="TunnelsPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
+    <unit id="WebPreviewDeferredHint"><segment><source>Restored preview tab — click Load to connect.</source><target state="translated">已恢复的预览标签页 — 点击加载以连接。</target></segment></unit>
+    <unit id="WebPreviewLoadNow"><segment><source>Load Preview</source><target state="translated">加载预览</target></segment></unit>
   </file>
 </xliff>

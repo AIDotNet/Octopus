@@ -3,7 +3,9 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.App.Services.Workspaces;
+using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Git;
@@ -30,7 +32,9 @@ public sealed class ItemOpener(
     IAgentBackendResolver? backends = null,
     ISecretStore? secrets = null,
     IGitService? git = null,
-    ITeamConfigService? teamConfig = null) : IItemOpener
+    ITeamConfigService? teamConfig = null,
+    IFileOpener? fileOpener = null,
+    IServiceProvider? services = null) : IItemOpener
 {
     public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null)
     {
@@ -292,6 +296,130 @@ public sealed class ItemOpener(
         var item = new ProjectItem { Kind = ProjectItemKind.Plugin, ViewId = viewId, Title = title, PluginViewState = state };
         projects.AddItem(project, item);
         return item;
+    }
+
+    public ProjectItem? OpenWebPreview(string urlOrHtmlPath, bool splitRight = false)
+    {
+        var project = projects.Current;
+        if (project is null)
+        {
+            return null;
+        }
+
+        var trimmed = (urlOrHtmlPath ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            var blank = new ProjectItem
+            {
+                Kind = ProjectItemKind.WebPreview,
+                Title = AppLangResources.Get(AppLangResourceKind.WebPreview),
+            };
+            projects.AddItem(project, blank);
+            if (splitRight)
+            {
+                TrySplitItemRight(blank.Id);
+            }
+            return blank;
+        }
+
+        if (IsLocalHtmlTarget(trimmed))
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+
+            var existingHtml = project.Items.FirstOrDefault(i =>
+                i.Kind == ProjectItemKind.WebPreview && paths.Equals(i.PreviewFilePath, fullPath));
+            if (existingHtml is not null)
+            {
+                projects.ActivateItem(existingHtml.Id);
+                if (splitRight)
+                {
+                    TrySplitItemRight(existingHtml.Id);
+                }
+                return existingHtml;
+            }
+
+            var htmlItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.WebPreview,
+                PreviewFilePath = fullPath,
+                Title = Path.GetFileName(fullPath),
+                WorkspaceId = FindContainingWorkspaceId(project, fullPath),
+            };
+            projects.AddItem(project, htmlItem);
+            if (splitRight)
+            {
+                TrySplitItemRight(htmlItem.Id);
+            }
+            return htmlItem;
+        }
+
+        var normalizedInput = PreviewUrlPolicy.NormalizeUserInput(trimmed);
+        var decision = PreviewUrlPolicy.Evaluate(normalizedInput);
+        if (decision.Kind == PreviewUrlDecisionKind.External && decision.NormalizedUri is { } externalUri)
+        {
+            fileOpener?.OpenUrl(externalUri.AbsoluteUri);
+            return null;
+        }
+        if (decision.Kind != PreviewUrlDecisionKind.Allow || decision.NormalizedUri is not { } allowedUri)
+        {
+            return null;
+        }
+
+        var canonicalUrl = PreviewUrlPolicy.NormalizeForDeduplication(allowedUri);
+        var existing = project.Items.FirstOrDefault(i =>
+            i.Kind == ProjectItemKind.WebPreview
+            && string.IsNullOrWhiteSpace(i.PreviewFilePath)
+            && string.Equals(
+                PreviewUrlPolicy.NormalizeForDeduplication(i.PreviewUrl),
+                canonicalUrl,
+                StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            projects.ActivateItem(existing.Id);
+            if (splitRight)
+            {
+                TrySplitItemRight(existing.Id);
+            }
+            return existing;
+        }
+
+        var item = new ProjectItem
+        {
+            Kind = ProjectItemKind.WebPreview,
+            PreviewUrl = allowedUri.AbsoluteUri,
+            Title = PreviewUrlPolicy.FormatTabTitle(allowedUri),
+        };
+        projects.AddItem(project, item);
+        if (splitRight)
+        {
+            TrySplitItemRight(item.Id);
+        }
+        return item;
+    }
+
+    private static bool IsLocalHtmlTarget(string value)
+    {
+        if (value.Contains("://", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        return PreviewUrlPolicy.IsHtmlFilePath(value);
+    }
+
+    private void TrySplitItemRight(string itemId)
+    {
+        if (services?.GetService(typeof(IWorkspaceCommands)) is IWorkspaceCommands commands)
+        {
+            commands.SplitItemRightIfShared(itemId);
+        }
     }
 
     /// <summary>

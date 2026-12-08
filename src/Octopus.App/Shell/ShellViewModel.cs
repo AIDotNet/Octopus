@@ -541,6 +541,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
             }
             case Octopus.Core.Projects.ProjectItemKind.Plugin:
                 return "Plugin";
+            case Octopus.Core.Projects.ProjectItemKind.WebPreview:
+                return "Preview";
             default:
                 return "";
         }

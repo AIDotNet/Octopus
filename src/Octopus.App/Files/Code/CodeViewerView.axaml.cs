@@ -135,6 +135,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             _model.InlineAiOpened -= OnInlineAiOpened;
             _model.InlineAiClosed -= OnInlineAiClosed;
             _model.InlineAiDiffUpdated -= OnInlineAiDiffUpdated;
+            _model.PreviewHtmlRequested -= OnPreviewHtmlRequested;
             _model.ReadEditor = null;
             _model.ReadSelection = null;
             _model.ApplyEditorEdit = null;
@@ -164,6 +165,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         _model.InlineAiOpened += OnInlineAiOpened;
         _model.InlineAiClosed += OnInlineAiClosed;
         _model.InlineAiDiffUpdated += OnInlineAiDiffUpdated;
+        _model.PreviewHtmlRequested += OnPreviewHtmlRequested;
         LoadEditorIfNeeded();
         if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
         {
@@ -197,6 +199,18 @@ public partial class CodeViewerView : UserControl, IFileViewerView
 
     private void OnFindRequested() => OpenFind();
     private void OnReplaceRequested() => OpenReplace();
+
+    private void OnPreviewHtmlRequested()
+    {
+        if (_model is not { ShowHtmlPreview: true, Path.Length: > 0 })
+        {
+            return;
+        }
+        if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener opener)
+        {
+            opener.OpenWebPreview(_model.Path, splitRight: true);
+        }
+    }
 
     private void OnGoToLineOpened()
     {
