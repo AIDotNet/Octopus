@@ -106,6 +106,10 @@ public sealed class RemoteHostRuntime : IDisposable
             {
                 _teamAuthenticator = value;
                 if (_service is { } service) service.TeamAuthenticator = value;
+                if (!string.IsNullOrWhiteSpace(value?.ExpectedTeamId))
+                {
+                    _workspace.HostTeamId = value.ExpectedTeamId;
+                }
             }
         }
     }
@@ -120,6 +124,10 @@ public sealed class RemoteHostRuntime : IDisposable
             {
                 _teamGatewayProxy = value;
                 if (_service is { } service) service.TeamGatewayProxy = value;
+                if (!string.IsNullOrWhiteSpace(value?.TeamId))
+                {
+                    _workspace.HostTeamId = value.TeamId;
+                }
             }
         }
     }
@@ -142,6 +150,8 @@ public sealed class RemoteHostRuntime : IDisposable
     public event Action<string>? RelayDeviceRemoved;
     /// <summary>Raised when the relay reports that a team member was offboarded (<c>(teamId, accountId)</c>).</summary>
     public event Action<string, string>? RelayTeamMemberRevoked;
+    /// <summary>Raised when an authenticated team member presents a ticket with an <c>enforcedPolicyHash</c> (<c>(teamId, enforcedPolicyHash)</c>).</summary>
+    public event Action<string, string?>? TeamPolicyHashObserved;
     /// <summary>Raised when the relay warns that this cloud host is approaching idle auto-hibernation.</summary>
     public event Action<int>? RelayIdleWarning;
     /// <summary>Raised when the relay instructs this cloud host to apply an isolated in-place hot update.</summary>
@@ -190,6 +200,7 @@ public sealed class RemoteHostRuntime : IDisposable
             var devices = new PairedPeerStore(Path.Combine(_identity.Folder, "devices.json"));
             var service = new RemoteHostService(identity, () => new DeviceDescription(DeviceName, DeviceKind.Desktop), devices, _workspace, Hello);
             service.PasswordAccessSuspendedChanged += OnPasswordAccessChanged;
+            service.TeamPolicyHashObserved += OnTeamPolicyHashObserved;
             var password = await LoadAccessPasswordAsync().ConfigureAwait(false);
             if (_settings.Current.Remote.PasswordAccessEnabled) service.SetAccessPassword(password);
             lock (_autoTrustGate)
@@ -310,6 +321,9 @@ public sealed class RemoteHostRuntime : IDisposable
         }
         RelayTeamMemberRevoked?.Invoke(teamId, accountId);
     }
+
+    private void OnTeamPolicyHashObserved(string teamId, string? policyHash) =>
+        TeamPolicyHashObserved?.Invoke(teamId, policyHash);
     private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
     private void OnRelayHostUpdateRequested(RelayHostUpdateRequest request) => RelayHostUpdateRequested?.Invoke(request);
 
@@ -544,7 +558,11 @@ public sealed class RemoteHostRuntime : IDisposable
     {
         // At exit: devices are cut off and the port is given back; nothing waits for them.
         _relay?.Changed -= OnRelayAccessChanged;
-        if (_service is { } running) running.PasswordAccessSuspendedChanged -= OnPasswordAccessChanged;
+        if (_service is { } running)
+        {
+            running.PasswordAccessSuspendedChanged -= OnPasswordAccessChanged;
+            running.TeamPolicyHashObserved -= OnTeamPolicyHashObserved;
+        }
         if (_relayLink is { } link) _ = link.DisposeAsync().AsTask();
         if (_service is { } service) _ = service.DisposeAsync().AsTask();
         _workspace.Dispose();

@@ -224,6 +224,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
         Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
+        TeamConfigSyncService? teamConfigSync = null;
         if (options.TeamMode)
         {
             Uri? signingKeysUri = null;
@@ -240,18 +241,37 @@ internal static class Program
             await teamAuthenticator.RefreshSigningKeysAsync(force: true, cancellationToken).ConfigureAwait(false);
             hostRuntime.TeamAuthenticator = teamAuthenticator;
 
-            if (!string.IsNullOrWhiteSpace(options.TeamId)
-                && !string.IsNullOrWhiteSpace(options.ServerUrl)
-                && Uri.TryCreate(options.ServerUrl, UriKind.Absolute, out var serverUri))
+            Uri? serverUri = null;
+            if (!string.IsNullOrWhiteSpace(options.ServerUrl)
+                && Uri.TryCreate(options.ServerUrl, UriKind.Absolute, out var parsedServerUri))
+            {
+                serverUri = parsedServerUri;
+            }
+
+            if (!string.IsNullOrWhiteSpace(options.TeamId) && serverUri is not null)
             {
                 teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
                 teamProxy.EnsureStarted();
                 hostRuntime.TeamGatewayProxy = teamProxy;
             }
 
+            if (!string.IsNullOrWhiteSpace(options.TeamId))
+            {
+                var teamConfig = AppHost.Get<Octopus.Core.Projects.ITeamConfigService>();
+                teamConfigSync = new TeamConfigSyncService(
+                    options.TeamId,
+                    teamConfig,
+                    ct => relay.GetAsync(cancellationToken: ct),
+                    serverBaseUrlOverride: serverUri);
+                hostRuntime.TeamPolicyHashObserved += (observedTeamId, policyHash) =>
+                    teamConfigSync.NotifyPolicyHashObserved(observedTeamId, policyHash);
+                await teamConfigSync.SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+            }
+
             Console.WriteLine($"[octopus-host] team mode active teamId={options.TeamId ?? "any"} signingKeys={signingKeysUri?.AbsoluteUri ?? "none"} loopbackPort={teamProxy?.Port ?? 0}");
         }
 
+        using var teamConfigSyncScope = teamConfigSync;
         await hostRuntime.ApplyAsync().ConfigureAwait(false);
 
         Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
@@ -264,11 +284,19 @@ internal static class Program
         // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
         _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
 
-        // Keep the 30-day refresh token rotating and report activity heartbeats while the cloud host stays up.
+        // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
         using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
-        await Task.WhenAll(
+        List<Task> backgroundTasks =
+        [
             relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
-            activityReporter.RunAsync(cancellationToken)).ConfigureAwait(false);
+            activityReporter.RunAsync(cancellationToken),
+        ];
+        if (teamConfigSync is not null)
+        {
+            backgroundTasks.Add(teamConfigSync.RunPeriodicLoopAsync(cancellationToken));
+        }
+
+        await Task.WhenAll(backgroundTasks).ConfigureAwait(false);
     }
 
     private static async Task<bool> EnsureSessionUsableAsync(RelayAccess relay, CloudHostOptions options, CancellationToken cancellationToken)
@@ -398,7 +426,31 @@ internal static class Program
         try
         {
             await projects.LoadAsync().ConfigureAwait(false);
-            if (projects.Projects.Count > 0) return;
+            if (projects.Projects.Count > 0)
+            {
+                if (!string.IsNullOrWhiteSpace(teamId))
+                {
+                    var normalizedTeamId = teamId.Trim();
+                    var updated = false;
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        foreach (var existing in projects.Projects)
+                        {
+                            if (Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(existing)
+                                && string.IsNullOrWhiteSpace(existing.TeamId))
+                            {
+                                existing.TeamId = normalizedTeamId;
+                                updated = true;
+                            }
+                        }
+                    });
+                    if (updated)
+                    {
+                        await projects.FlushAsync().ConfigureAwait(false);
+                    }
+                }
+                return;
+            }
 
             var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             if (string.IsNullOrWhiteSpace(home)) home = "/home/octo";

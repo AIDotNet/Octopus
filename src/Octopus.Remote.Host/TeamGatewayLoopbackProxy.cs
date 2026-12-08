@@ -85,6 +85,7 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
     }
 
     public int Port { get; private set; }
+    public string TeamId => _teamId;
 
     /// <summary>Updates the latest short-lived <c>oit1.*</c> inference ticket for <paramref name="accountId"/> across all their active sessions.</summary>
     public void UpdateAccountTicket(string accountId, string inferenceTicket)
@@ -198,6 +199,8 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
     {
         var req = ctx.Request;
         var resp = ctx.Response;
+        CancellationTokenSource? accountCts = null;
+        var responseStarted = false;
         try
         {
             var rawUrl = req.RawUrl ?? "/";
@@ -219,7 +222,7 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
                 return;
             }
 
-            var accountCts = _accountCts.GetOrAdd(grant.AccountId, static _ => new CancellationTokenSource());
+            accountCts = _accountCts.GetOrAdd(grant.AccountId, static _ => new CancellationTokenSource());
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, accountCts.Token);
 
             // Target: <serverBaseUrl>/v1/teams/{teamId}/ai{relativePath}
@@ -277,6 +280,7 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
                 }
             }
             resp.SendChunked = true;
+            responseStarted = true;
 
             await using var upstreamStream = await upstreamResp.Content.ReadAsStreamAsync(linkedCts.Token).ConfigureAwait(false);
             var buffer = new byte[16 * 1024];
@@ -289,7 +293,21 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
         }
         catch (OperationCanceledException)
         {
-            try { resp.Abort(); } catch { }
+            if (!responseStarted && accountCts is { IsCancellationRequested: true } && !shutdownToken.IsCancellationRequested)
+            {
+                try
+                {
+                    await WriteJsonErrorAsync(resp, 401, "grant_revoked", "Team inference grant was revoked.", CancellationToken.None).ConfigureAwait(false);
+                }
+                catch
+                {
+                    try { resp.Abort(); } catch { }
+                }
+            }
+            else
+            {
+                try { resp.Abort(); } catch { }
+            }
         }
         catch (Exception ex)
         {

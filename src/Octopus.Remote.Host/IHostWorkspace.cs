@@ -9,6 +9,19 @@ namespace Octopus.Remote.Host;
 public sealed record PromptSenderContext(string DeviceId, string DeviceName);
 
 /// <summary>
+/// Per-session loopback proxy endpoints allocated by <see cref="TeamGatewayLoopbackProxy"/> for a team member's
+/// agent session (<c>(sessionId, accountId)</c> isolation). Passed from <see cref="HostConnection"/> to
+/// <see cref="IHostWorkspace"/> on <c>item/create</c> and <c>session/restart</c> so the launched agent process
+/// routes all Anthropic/OpenAI traffic through the loopback proxy attributed strictly to <see cref="AccountId"/>.
+/// </summary>
+public sealed record TeamSessionProxyContext(
+    string TeamId,
+    string AccountId,
+    string GrantToken,
+    string AnthropicBaseUrl,
+    string OpenAiBaseUrl);
+
+/// <summary>
 /// This computer's projects, items and terminals as a connected device may use them. The app implements it; calls
 /// arrive on any thread and the implementation goes to wherever its own state lives. An id that does not exist is
 /// answered with a <see cref="RemoteException"/> of <see cref="RemoteMethods.NotFound"/>.
@@ -30,6 +43,8 @@ public interface IHostWorkspace
     Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId);
     /// <summary>Adds a terminal or agent to a project without bringing it to the front of this computer's window.</summary>
     Task<ItemMessage> CreateItemAsync(CreateItemMessage request);
+    /// <summary>Adds a terminal or agent with optional per-session Team Gateway loopback proxy endpoints.</summary>
+    Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy) => CreateItemAsync(request);
     Task RemoveItemAsync(string itemId);
     Task RenameItemAsync(string itemId, string? title);
     /// <summary>Returns git branches and optional GitHub issues/PRs available for creating a branch workspace in a project.</summary>
@@ -98,6 +113,16 @@ public interface IHostWorkspace
 
     /// <summary>Restarts an item's terminal, optionally restoring/refreshing a tunneled local provider before relaunching.</summary>
     Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) => RestartAsync(itemId);
+
+    /// <summary>Restarts an item's terminal with optional per-session Team Gateway loopback proxy endpoints.</summary>
+    Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, TeamSessionProxyContext? teamProxy) =>
+        RestartAsync(itemId, tunnelProvider);
+
+    /// <summary>True when active Team Enforced Policy disallows workspace git bundle export (<c>workspace/export</c>, <c>repo/bundleRead</c>).</summary>
+    bool IsWorkspaceExportDisallowed(string? projectId = null) => false;
+
+    /// <summary>True when active Team Enforced Policy disallows host configuration snapshot export/import.</summary>
+    bool IsHostConfigExportDisallowed() => false;
 
     // Files. A path outside every project's folder is answered with RemoteMethods.NotAllowed.
     Task<string> ResolveAsync(string path);

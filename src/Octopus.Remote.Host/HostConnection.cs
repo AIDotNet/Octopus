@@ -38,6 +38,7 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly RemoteLlmLoopbackProxy? _llmProxy;
     private readonly HostTeamAuthenticator? _teamAuthenticator;
     private readonly TeamGatewayLoopbackProxy? _teamProxy;
+    private readonly Action<string, string?>? _onPolicyHashObserved;
     private readonly Action? _onUserInput;
     private readonly Lock _workspaceNotifyLock = new();
     private readonly Lock _ticketTimerLock = new();
@@ -58,7 +59,8 @@ internal sealed class HostConnection : IAsyncDisposable
         RemoteLlmLoopbackProxy? llmProxy = null,
         Action? onUserInput = null,
         HostTeamAuthenticator? teamAuthenticator = null,
-        TeamGatewayLoopbackProxy? teamProxy = null)
+        TeamGatewayLoopbackProxy? teamProxy = null,
+        Action<string, string?>? onPolicyHashObserved = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -68,6 +70,7 @@ internal sealed class HostConnection : IAsyncDisposable
         _onUserInput = onUserInput;
         _teamAuthenticator = teamAuthenticator;
         _teamProxy = teamProxy;
+        _onPolicyHashObserved = onPolicyHashObserved;
     }
 
     public RemoteConnection Connection => _connection;
@@ -152,8 +155,33 @@ internal sealed class HostConnection : IAsyncDisposable
             async (request, _) => new ItemListMessage { Items = [.. await _workspace.ListItemsAsync(request.ProjectId).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.ItemCreate, json.CreateItemMessage, json.ItemMessage, (request, _) =>
         {
-            PrepareTunnelProvider(request.TunnelProvider);
-            return _workspace.CreateItemAsync(request);
+            TeamSessionProxyContext? teamProxyCtx = null;
+            if (_teamProxy is not null && _principal is { } principal && request.Kind == ItemKinds.Agent)
+            {
+                // In team mode, isolate every agent session by (sessionId, accountId) via TeamGatewayLoopbackProxy
+                // and never let client-supplied controller tunnels override the team inference attribution.
+                request.TunnelProvider = null;
+                var sessionId = "sess_" + Guid.NewGuid().ToString("N")[..12];
+                var (grantToken, anthropicBaseUrl, openAiBaseUrl) = _teamProxy.RegisterSessionGrant(
+                    sessionId,
+                    principal.AccountId,
+                    request.AgentId);
+                teamProxyCtx = new TeamSessionProxyContext(
+                    principal.TeamId,
+                    principal.AccountId,
+                    grantToken,
+                    anthropicBaseUrl,
+                    openAiBaseUrl);
+            }
+            else if (_teamAuthenticator is not null)
+            {
+                request.TunnelProvider = null;
+            }
+            else
+            {
+                PrepareTunnelProvider(request.TunnelProvider);
+            }
+            return _workspace.CreateItemAsync(request, teamProxyCtx);
         });
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
         {
@@ -227,8 +255,26 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.SessionRestart, json.RestartItemMessage, json.Nothing, async (request, _) =>
         {
-            PrepareTunnelProvider(request.TunnelProvider);
-            await _workspace.RestartAsync(request.ItemId, request.TunnelProvider).ConfigureAwait(false);
+            TeamSessionProxyContext? teamProxyCtx = null;
+            var effectiveTunnel = _teamAuthenticator is not null ? null : request.TunnelProvider;
+            if (_teamProxy is not null && _principal is { } principal)
+            {
+                effectiveTunnel = null;
+                var (grantToken, anthropicBaseUrl, openAiBaseUrl) = _teamProxy.RegisterSessionGrant(
+                    request.ItemId,
+                    principal.AccountId);
+                teamProxyCtx = new TeamSessionProxyContext(
+                    principal.TeamId,
+                    principal.AccountId,
+                    grantToken,
+                    anthropicBaseUrl,
+                    openAiBaseUrl);
+            }
+            else
+            {
+                PrepareTunnelProvider(effectiveTunnel);
+            }
+            await _workspace.RestartAsync(request.ItemId, effectiveTunnel, teamProxyCtx).ConfigureAwait(false);
             return new Nothing();
         });
         RegisterFiles(json);
@@ -930,10 +976,12 @@ internal sealed class HostConnection : IAsyncDisposable
         if (!_subscribers.TryAdd(request.Channel, subscriber)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
         try
         {
-            PrepareTunnelProvider(request.TunnelProvider);
+            // In team mode, attaching viewers/co-operators must NEVER overwrite the session's LLM billing attribution.
+            var effectiveTunnel = _teamAuthenticator is not null ? null : request.TunnelProvider;
+            PrepareTunnelProvider(effectiveTunnel);
             // The library's own snapshot only between two builds of the same terminal library (design/12 §4.3).
             var native = request.Snapshot == SnapshotFormats.Native && _theirs?.TerminalBuild is { Length: > 0 } theirs && theirs == _hello.TerminalBuild;
-            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite, request.TunnelProvider).ConfigureAwait(false);
+            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite, effectiveTunnel).ConfigureAwait(false);
             var snapshotLength = attachment.SnapshotLength;
             var resumed = attachment.Resumed;
             subscriber.Begin(attachment);
@@ -1196,6 +1244,10 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private Task<Nothing> StartConfigUploadStreamAsync(ConfigUploadStreamMessage request)
     {
+        if (_workspace.IsHostConfigExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "host_config_export_disallowed_by_policy");
+        }
         PurgeExpiredConfigUploads();
         if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
         if (request.Size is <= 0 or > RemoteMethods.ConfigSnapshotMaxBytes)
@@ -1287,6 +1339,10 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(ConfigPreviewRequestMessage request, CancellationToken cancellationToken)
     {
+        if (_workspace.IsHostConfigExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "host_config_export_disallowed_by_policy");
+        }
         PurgeExpiredConfigUploads();
         if (string.IsNullOrWhiteSpace(request.UploadId)
             || !_configUploads.TryGetValue(request.UploadId, out var entry)
@@ -1305,6 +1361,10 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private async Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(ConfigApplyRequestMessage request, CancellationToken cancellationToken)
     {
+        if (_workspace.IsHostConfigExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "host_config_export_disallowed_by_policy");
+        }
         PurgeExpiredConfigUploads();
         if (string.IsNullOrWhiteSpace(request.UploadId)
             || !_configUploads.TryRemove(request.UploadId, out var entry))
@@ -1341,6 +1401,10 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private async Task<WorkspaceExportMessage> ExportWorkspaceAsync(WorkspaceExportRequestMessage request)
     {
+        if (_workspace.IsWorkspaceExportDisallowed(request.ProjectId))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "workspace_export_disallowed_by_policy");
+        }
         var (result, bundle) = await _workspace.ExportWorkspaceAsync(request).ConfigureAwait(false);
         if (bundle is not null)
         {
@@ -1355,6 +1419,10 @@ internal sealed class HostConnection : IAsyncDisposable
     /// <summary>Streams an exported bundle on the client's channel; the file goes once sent (or when the connection closes).</summary>
     private Task<ReadStreamReadyMessage> StartBundleReadAsync(RepoBundleReadMessage request)
     {
+        if (_workspace.IsWorkspaceExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "workspace_export_disallowed_by_policy");
+        }
         if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
         if (!_bundles.TryRemove(request.UploadId, out var path) || !File.Exists(path))
         {
@@ -1697,6 +1765,7 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             _teamProxy?.UpdateAccountTicket(principal.AccountId, request.InferenceTicket);
         }
+        _onPolicyHashObserved?.Invoke(principal.TeamId, principal.EnforcedPolicyHash);
 
         var untilExpiry = (principal.ExpiresAt + TimeSpan.FromSeconds(30)) - DateTimeOffset.UtcNow;
         if (untilExpiry < TimeSpan.FromSeconds(1)) untilExpiry = TimeSpan.FromSeconds(1);
@@ -1734,11 +1803,6 @@ internal sealed class HostConnection : IAsyncDisposable
     {
         if (_teamAuthenticator is not null && _principal is null) return;
         bool sendNow;
-        lock (_ticketTimerLock)
-        {
-            _ticketExpiryTimer?.Dispose();
-            _ticketExpiryTimer = null;
-        }
         lock (_workspaceNotifyLock)
         {
             if (_released) return;
@@ -1766,11 +1830,6 @@ internal sealed class HostConnection : IAsyncDisposable
     private void OnWorkspaceNotifyCooldownElapsed()
     {
         bool sendTrailing;
-        lock (_ticketTimerLock)
-        {
-            _ticketExpiryTimer?.Dispose();
-            _ticketExpiryTimer = null;
-        }
         lock (_workspaceNotifyLock)
         {
             if (_released) return;
