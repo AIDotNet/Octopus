@@ -117,6 +117,7 @@ internal static class Program
 
     private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, Action requestHotReload, CancellationToken cancellationToken)
     {
+        var paths = AppHost.Get<IAppPaths>();
         var settings = AppHost.Get<ISettingsStore>();
         var relay = AppHost.Get<RelayAccess>();
         var cowork = AppHost.Get<CoWorkIntegrationService>();
@@ -129,16 +130,9 @@ internal static class Program
         // source ~/.bashrc (where manual CLI installers typically append PATH exports).
         EnsureShellProfileFiles();
 
-        // Cloud hosts default to GUI (ACP) conversations and full-access permissions for mobile & desktop Bots.
-        if (settings.Current.Agents.DefaultSurface != Octopus.Core.Agents.AgentSurface.Gui
-            || !string.Equals(settings.Current.Agents.DefaultPermission, Octopus.Core.Agents.PermissionModes.Full, StringComparison.OrdinalIgnoreCase))
-        {
-            settings.Update(s =>
-            {
-                s.Agents.DefaultSurface = Octopus.Core.Agents.AgentSurface.Gui;
-                s.Agents.DefaultPermission = Octopus.Core.Agents.PermissionModes.Full;
-            });
-        }
+        // Cloud hosts default to GUI (ACP) conversations and full-access permissions on initial provisioning only;
+        // subsequent restarts must preserve any remote settings edits made by the user.
+        ApplyFirstBootAgentDefaultsIfNeeded(settings, paths.DataDirectory);
 
         // Ensure projects are loaded and provision a default ~/workspace project on brand-new cloud machines
         // so desktop & mobile clients can immediately open terminals and run agents without manual setup.
@@ -287,6 +281,45 @@ internal static class Program
                 return;
             }
         }
+    }
+
+    internal const string FirstBootDefaultsMarkerFileName = ".cloud-defaults-applied";
+
+    internal static bool ApplyFirstBootAgentDefaultsIfNeeded(ISettingsStore settings, string dataDirectory)
+    {
+        var markerPath = Path.Combine(dataDirectory, FirstBootDefaultsMarkerFileName);
+        if (File.Exists(markerPath))
+        {
+            return false;
+        }
+
+        var settingsPath = Path.Combine(dataDirectory, "settings.json");
+        var hadExistingSettings = File.Exists(settingsPath);
+        if (!hadExistingSettings)
+        {
+            if (settings.Current.Agents.DefaultSurface != Octopus.Core.Agents.AgentSurface.Gui
+                || !string.Equals(settings.Current.Agents.DefaultPermission, Octopus.Core.Agents.PermissionModes.Full, StringComparison.OrdinalIgnoreCase))
+            {
+                settings.Update(s =>
+                {
+                    s.Agents.DefaultSurface = Octopus.Core.Agents.AgentSurface.Gui;
+                    s.Agents.DefaultPermission = Octopus.Core.Agents.PermissionModes.Full;
+                });
+                settings.Flush();
+            }
+        }
+
+        try
+        {
+            Directory.CreateDirectory(dataDirectory);
+            File.WriteAllText(markerPath, "1\n");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"[octopus-host] failed to write first-boot defaults marker: {ex.Message}");
+        }
+
+        return !hadExistingSettings;
     }
 
     private static void EnsureShellProfileFiles()

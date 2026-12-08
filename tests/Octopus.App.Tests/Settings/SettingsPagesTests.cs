@@ -34,6 +34,7 @@ public class SettingsPagesTests
     [InlineData("account-devices")]
     [InlineData("remote")]
     [InlineData("remote-hosts")]
+    [InlineData("remote-host-settings")]
     [InlineData("appearance")]
     [InlineData("shortcuts")]
     [InlineData("plugins")]

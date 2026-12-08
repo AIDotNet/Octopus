@@ -1,0 +1,535 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:settings="using:Octopus.App.Settings"
+             xmlns:remote="using:Octopus.App.Settings.Remote"
+             x:Class="Octopus.App.Settings.Remote.RemoteHostSettingsPageView"
+             x:DataType="remote:RemoteHostSettingsViewModel">
+    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
+        <!-- Header -->
+        <StackPanel Orientation="Horizontal" Spacing="6">
+            <TextBlock Classes="title" Text="{l:AppLangResource RemoteHostSettingsTitle}" VerticalAlignment="Center" />
+            <settings:SettingHelpTip Tip="{l:AppLangResource RemoteHostSettingsSubtitle}" />
+        </StackPanel>
+
+        <!-- Host switcher & toolbar -->
+        <Border IsVisible="{Binding HasHosts}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
+            <StackPanel Spacing="10">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Classes="label" Text="{l:AppLangResource RemoteHostSettingsHostLabel}" VerticalAlignment="Center" />
+                        <arc:Select x:Name="HostSwitcherSelect"
+                                    AutoScrollToSelectedItem="False"
+                                    Size="Small"
+                                    MinWidth="220"
+                                    MaxWidth="320"
+                                    AutomationProperties.Name="{l:AppLangResource RemoteHostSettingsHostLabel}"
+                                    ItemsSource="{Binding HostOptions}"
+                                    SelectedValue="{Binding SelectedHostId, Mode=TwoWay}" />
+                        <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource RemoteHostSettingsCloudBadge}" IsVisible="{Binding ShowCloudBadge}" VerticalAlignment="Center" />
+                        <arc:Badge Size="Small" Tone="Neutral" Content="{l:AppLangResource RemoteHostSettingsHeadlessBadge}" IsVisible="{Binding ShowHeadlessBadge}" VerticalAlignment="Center" />
+                        <arc:Badge Size="Small" Tone="Neutral" Content="{l:AppLangResource RemoteHostSettingsDesktopBadge}" IsVisible="{Binding ShowDesktopBadge}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:ArcSpinner Width="13" Height="13" VerticalAlignment="Center" IsVisible="{Binding IsRefreshing}" />
+                        <arc:Button x:Name="PushConfigButton"
+                                    Variant="Secondary"
+                                    Size="Small"
+                                    IsVisible="{Binding IsLoaded}"
+                                    IsEnabled="{Binding CanPushConfig}"
+                                    Command="{Binding OpenConfigPushCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <lucide:LucideIcon Kind="UploadCloud" Size="14" />
+                                <TextBlock Text="{l:AppLangResource RemoteHostConfigPushButton}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </arc:Button>
+                        <arc:Button x:Name="RefreshHostSettingsButton"
+                                    Variant="Ghost"
+                                    Size="Small"
+                                    IsVisible="{Binding IsLoaded}"
+                                    IsEnabled="{Binding !IsRefreshing}"
+                                    Command="{Binding RefreshCommand}"
+                                    arc:Tooltip.Tip="{l:AppLangResource RemoteHostSettingsRefreshTip}">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                                <TextBlock Text="{l:AppLangResource RemoteHostSettingsRefresh}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </arc:Button>
+                    </StackPanel>
+                </Grid>
+
+                <arc:SearchField x:Name="RemoteSettingsSearch"
+                                 IsVisible="{Binding IsLoaded}"
+                                 Size="Small"
+                                 IsLabelVisible="False"
+                                 Label="{l:AppLangResource RemoteHostSettingsSearchPlaceholder}"
+                                 Placeholder="{l:AppLangResource RemoteHostSettingsSearchPlaceholder}"
+                                 Text="{Binding SearchQuery, Mode=TwoWay}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Inline feedback banners -->
+        <arc:Alert Tone="Success" Content="{Binding StatusNotice}" IsVisible="{Binding HasStatusNotice}" />
+        <arc:Alert Tone="Danger" Content="{Binding UpdateErrorMessage}" IsVisible="{Binding HasUpdateError}" />
+        <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostConfigPushUnsupportedNotice}" IsVisible="{Binding ShowConfigPushUnsupportedNotice}" />
+
+        <!-- State: NoHosts -->
+        <Border x:Name="NoHostsCard"
+                IsVisible="{Binding IsNoHosts}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="20">
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <lucide:LucideIcon Kind="MonitorOff" Size="18" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                    <TextBlock Classes="name" Text="{l:AppLangResource RemoteHostSettingsNoHostsTitle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="hint" Text="{l:AppLangResource RemoteHostSettingsNoHostsBody}" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                    <arc:Button Variant="Primary" Size="Small" Content="{l:AppLangResource RemoteHostSettingsOpenCloudSetup}" Command="{Binding OpenCloudSetupCommand}" />
+                    <arc:Button Variant="Secondary" Size="Small" Content="{l:AppLangResource RemoteHostSettingsOpenRemoteHosts}" Command="{Binding OpenRemoteHostsCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- State: HostOffline -->
+        <Border x:Name="HostOfflineCard"
+                IsVisible="{Binding IsHostOffline}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="20">
+            <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <lucide:LucideIcon Kind="WifiOff" Size="18" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                    <TextBlock Classes="name" Text="{Binding OfflineTitle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="hint" Text="{Binding OfflineBody}" TextWrapping="Wrap" />
+                <arc:Button x:Name="ConnectHostButton"
+                            Variant="Primary"
+                            Size="Small"
+                            HorizontalAlignment="Left"
+                            IsEnabled="{Binding !IsConnectingActionBusy}"
+                            Content="{Binding ConnectActionText}"
+                            Command="{Binding ConnectSelectedHostCommand}" />
+            </StackPanel>
+        </Border>
+
+        <!-- State: HostConnecting -->
+        <Border x:Name="HostConnectingCard"
+                IsVisible="{Binding IsHostConnecting}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="20">
+            <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <arc:ArcSpinner Width="14" Height="14" VerticalAlignment="Center" />
+                    <TextBlock Classes="name" Text="{Binding ConnectingTitle}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Classes="hint" Text="{Binding ConnectingBody}" TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+
+        <!-- State: UnsupportedHost -->
+        <arc:Alert x:Name="UnsupportedHostAlert"
+                   IsVisible="{Binding IsUnsupportedHost}"
+                   Tone="Warning"
+                   Title="{l:AppLangResource RemoteHostSettingsUnsupportedTitle}"
+                   Content="{Binding UnsupportedBody}" />
+
+        <!-- State: Loading -->
+        <Border x:Name="LoadingCard"
+                IsVisible="{Binding IsLoading}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="20">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <arc:ArcSpinner Width="14" Height="14" VerticalAlignment="Center" />
+                <TextBlock Classes="hint" Text="{Binding LoadingText}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+
+        <!-- State: Error -->
+        <Border x:Name="ErrorCard"
+                IsVisible="{Binding IsError}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="16">
+            <StackPanel Spacing="10">
+                <arc:Alert Tone="Danger" Content="{Binding ErrorMessage}" />
+                <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Left"
+                            Content="{l:AppLangResource RemoteHostSettingsRetry}"
+                            Command="{Binding RetryCommand}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Phase 2A: Inline Selective Secret-Free Config Push Flow -->
+        <Border x:Name="ConfigPushCard"
+                IsVisible="{Binding IsConfigPushOpen}"
+                BorderBrush="{arc:ArcDesignTokenResource AccentStrong}"
+                BorderThickness="1"
+                Background="{arc:ArcDesignTokenResource Surface}"
+                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                Padding="{DynamicResource OctopusSettingsSurfaceCardPadding}">
+            <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto">
+                    <StackPanel Spacing="2">
+                        <TextBlock Classes="name" Text="{Binding ConfigPushTitle}" />
+                        <TextBlock Classes="hint" Text="{l:AppLangResource RemoteHostConfigPushSubtitle}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <arc:Button Grid.Column="1" Variant="Ghost" Size="Small"
+                                IsEnabled="{Binding !IsConfigPushBusy}"
+                                Content="{l:AppLangResource RemoteHostConfigPushCancelButton}"
+                                Command="{Binding CloseConfigPushCommand}" />
+                </Grid>
+
+                <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostConfigPushSafetyNotice}" />
+                <arc:Alert Tone="Danger" Content="{Binding ConfigPushError}" IsVisible="{Binding HasConfigPushError}" />
+
+                <!-- Step 1: Select sections & mode -->
+                <StackPanel Spacing="10" IsVisible="{Binding IsConfigPushSelectStep}">
+                    <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostConfigPushPortableGroup}" />
+                    <StackPanel Spacing="6" Margin="4,0">
+                        <arc:Checkbox IsChecked="{Binding PushSettings, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionSettings}" />
+                        <arc:Checkbox IsChecked="{Binding PushProviders, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionProviders}" />
+                        <arc:Checkbox IsChecked="{Binding PushAgentDefinitions, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionAgentDefs}" />
+                        <arc:Checkbox IsChecked="{Binding PushPlugins, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionPlugins}" />
+                    </StackPanel>
+
+                    <TextBlock Classes="group" Margin="0,4,0,0" Text="{l:AppLangResource RemoteHostConfigPushMachineSpecificGroup}" />
+                    <StackPanel Spacing="6" Margin="4,0">
+                        <arc:Checkbox IsChecked="{Binding PushProjects, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionProjects}" />
+                        <arc:Checkbox IsChecked="{Binding PushAccounts, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionAccounts}" />
+                        <arc:Checkbox IsChecked="{Binding PushSandboxes, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionSandboxes}" />
+                        <arc:Checkbox IsChecked="{Binding PushBots, Mode=TwoWay}" Content="{l:AppLangResource RemoteHostConfigPushSectionBots}" />
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="0,4,0,0">
+                        <TextBlock Classes="label" Text="{l:AppLangResource RemoteHostConfigPushModeLabel}" VerticalAlignment="Center" />
+                        <arc:Select Grid.Column="1"
+                                    AutoScrollToSelectedItem="False"
+                                    Size="Small"
+                                    ItemsSource="{Binding PushModeOptions}"
+                                    SelectedValue="{Binding ConfigPushMode, Mode=TwoWay}" />
+                    </Grid>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsConfigPushBusy}">
+                        <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{Binding ConfigPushBusyText}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <arc:Button x:Name="PreviewConfigPushButton"
+                                    Variant="Primary"
+                                    Size="Small"
+                                    IsEnabled="{Binding CanStartConfigPreview}"
+                                    Content="{l:AppLangResource RemoteHostConfigPushPreviewButton}"
+                                    Command="{Binding PreviewConfigPushCommand}" />
+                        <arc:Button Variant="Ghost"
+                                    Size="Small"
+                                    IsEnabled="{Binding !IsConfigPushBusy}"
+                                    Content="{l:AppLangResource RemoteHostConfigPushCancelButton}"
+                                    Command="{Binding CloseConfigPushCommand}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Step 2: Preview & Apply -->
+                <StackPanel Spacing="10" IsVisible="{Binding IsConfigPushPreviewStep}">
+                    <arc:Alert Tone="Success" Title="{l:AppLangResource RemoteHostConfigPushPreviewTitle}" Content="{Binding ConfigPreviewSummaryText}" />
+                    <arc:Alert Tone="Warning" Content="{Binding ConfigPreviewLocalPathsText}" IsVisible="{Binding HasConfigPreviewLocalPaths}" />
+                    <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostConfigPushTunnelTip}" />
+
+                    <StackPanel Spacing="6" IsVisible="{Binding HasConfigPushReauthItems}">
+                        <TextBlock Classes="group" Text="{Binding ConfigPushReauthHeader}" />
+                        <ItemsControl ItemsSource="{Binding ConfigPushReauthItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="remote:RemoteConfigReauthRowViewModel">
+                                    <Border Padding="8,6" Margin="0,2" CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                        <StackPanel Spacing="2">
+                                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Category}" />
+                                                <TextBlock Classes="name" Text="{Binding DisplayName}" />
+                                            </StackPanel>
+                                            <TextBlock Classes="hint" Text="{Binding Reason}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsConfigPushBusy}">
+                        <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" />
+                        <TextBlock Classes="hint" Text="{Binding ConfigPushBusyText}" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <arc:Button x:Name="ApplyConfigPushButton"
+                                    Variant="Primary"
+                                    Size="Small"
+                                    IsEnabled="{Binding CanApplyConfigPush}"
+                                    Content="{l:AppLangResource RemoteHostConfigPushApplyButton}"
+                                    Command="{Binding ApplyConfigPushCommand}" />
+                        <arc:Button Variant="Ghost"
+                                    Size="Small"
+                                    IsEnabled="{Binding !IsConfigPushBusy}"
+                                    Content="{l:AppLangResource RemoteHostConfigPushCancelButton}"
+                                    Command="{Binding CloseConfigPushCommand}" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Step 3: Post-push checklist -->
+                <StackPanel Spacing="10" IsVisible="{Binding IsConfigPushDoneStep}">
+                    <arc:Alert Tone="Success" Title="{Binding ConfigPushResultSummary}" Content="{Binding ConfigPreviewSummaryText}" />
+                    <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostConfigPushTunnelTip}" />
+
+                    <StackPanel Spacing="6" IsVisible="{Binding HasConfigPushReauthItems}">
+                        <TextBlock Classes="group" Text="{Binding ConfigPushReauthHeader}" />
+                        <ItemsControl ItemsSource="{Binding ConfigPushReauthItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="remote:RemoteConfigReauthRowViewModel">
+                                    <Border Padding="8,6" Margin="0,2" CornerRadius="6" Background="{arc:ArcDesignTokenResource SurfaceMuted}">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                            <arc:Checkbox IsChecked="{Binding IsDone, Mode=TwoWay}" VerticalAlignment="Top" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding Category}" />
+                                                    <TextBlock Classes="name" Text="{Binding DisplayName}" />
+                                                </StackPanel>
+                                                <TextBlock Classes="hint" Text="{Binding Reason}" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <arc:Button Variant="Primary" Size="Small" HorizontalAlignment="Left"
+                                Content="{l:AppLangResource RemoteHostConfigPushCloseButton}"
+                                Command="{Binding CloseConfigPushCommand}" />
+                </StackPanel>
+            </StackPanel>
+        </Border>
+
+        <!-- Empty search state -->
+        <TextBlock Classes="hint" Text="{l:AppLangResource RemoteHostSettingsSearchEmpty}" IsVisible="{Binding IsSearchEmpty}" />
+
+        <!-- Section 1: Agents & Collaboration -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowAgentsSection}">
+            <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostSettingsSectionAgents}" />
+            <arc:SettingsGroup Appearance="Plain">
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsDefaultAgent}">
+                    <arc:Select x:Name="DefaultAgentSelect" AutoScrollToSelectedItem="False" Size="Small" Width="220"
+                                ItemsSource="{Binding DefaultAgentOptions}"
+                                SelectedValue="{Binding DefaultAgentId, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsDefaultSurface}">
+                    <arc:Select x:Name="DefaultSurfaceSelect" AutoScrollToSelectedItem="False" Size="Small" Width="220"
+                                ItemsSource="{Binding SurfaceOptions}"
+                                SelectedValue="{Binding DefaultSurface, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsDefaultPermission}">
+                    <arc:Select x:Name="DefaultPermissionSelect" AutoScrollToSelectedItem="False" Size="Small" Width="220"
+                                ItemsSource="{Binding PermissionOptions}"
+                                SelectedValue="{Binding DefaultPermission, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsUseSystemProxy}">
+                    <arc:Switch IsChecked="{Binding UseSystemProxy, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCollabEnabled}">
+                    <arc:Switch IsChecked="{Binding CollabEnabled, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsAllowRemoteHosts}">
+                    <arc:Switch IsChecked="{Binding AllowRemoteHosts, Mode=TwoWay}" />
+                </arc:SettingsRow>
+            </arc:SettingsGroup>
+
+            <TextBlock Classes="label" Margin="2,4,0,0" Text="{l:AppLangResource RemoteHostSettingsInstalledAgents}" />
+            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    ClipToBounds="True">
+                <ItemsControl ItemsSource="{Binding Agents}" Margin="0,-1,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="remote:RemoteAgentSettingRowViewModel">
+                            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="{DynamicResource OctopusSettingsRowPadding}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Name}" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource RemoteHostSettingsAgentAcpBadge}" IsVisible="{Binding SupportsAcp}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" Text="{Binding Subtitle}" />
+                                    </StackPanel>
+                                    <arc:Switch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+        </StackPanel>
+
+        <!-- Section 2: Model Providers -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowProvidersSection}">
+            <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostSettingsSectionProviders}" />
+            <TextBlock Classes="hint" Text="{l:AppLangResource RemoteHostSettingsNoProviders}" IsVisible="{Binding HasNoProviders}" />
+            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    ClipToBounds="True"
+                    IsVisible="{Binding HasProviders}">
+                <ItemsControl ItemsSource="{Binding Providers}" Margin="0,-1,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="remote:RemoteProviderSettingRowViewModel">
+                            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="{DynamicResource OctopusSettingsRowPadding}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Classes="name" Text="{Binding Name}" />
+                                            <arc:Badge Size="Small" Tone="Success" Content="{l:AppLangResource RemoteHostSettingsProviderHasSecret}" IsVisible="{Binding HasSecret}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Warning" Content="{l:AppLangResource RemoteHostSettingsProviderNoSecret}" IsVisible="{Binding !HasSecret}" VerticalAlignment="Center" />
+                                            <arc:Badge Size="Small" Tone="Info" Content="{l:AppLangResource RemoteHostSettingsProviderTunnelAllowed}" IsVisible="{Binding AllowRemoteTunnel}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <TextBlock Classes="hint" Text="{Binding MetaText}" />
+                                        <TextBlock Classes="mono" Text="{Binding BaseUrl}" IsVisible="{Binding HasBaseUrl}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <arc:Switch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+        </StackPanel>
+
+        <!-- Section 3: General & Terminal -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowGeneralSection}">
+            <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostSettingsSectionGeneral}" />
+            <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostSettingsHeadlessHiddenNotice}" IsVisible="{Binding IsHeadlessOrCloudHost}" />
+            <arc:SettingsGroup Appearance="Plain">
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsTheme}" IsVisible="{Binding ShowDesktopGuiRows}">
+                    <arc:Select AutoScrollToSelectedItem="False" Size="Small" Width="200"
+                                ItemsSource="{Binding ThemeOptions}"
+                                SelectedValue="{Binding Theme, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsDensity}" IsVisible="{Binding ShowDesktopGuiRows}">
+                    <arc:Select AutoScrollToSelectedItem="False" Size="Small" Width="200"
+                                ItemsSource="{Binding DensityOptions}"
+                                SelectedValue="{Binding Density, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsLaunchAtLogin}" IsVisible="{Binding ShowDesktopGuiRows}">
+                    <arc:Switch IsChecked="{Binding LaunchAtLogin, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCloseToTray}" IsVisible="{Binding ShowDesktopGuiRows}">
+                    <arc:Switch IsChecked="{Binding CloseToTray, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsTerminalFontSize}" IsVisible="{Binding ShowDesktopGuiRows}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:Button Variant="Secondary" Size="Small" Content="−" IsEnabled="{Binding CanDecreaseTerminalFont}" Command="{Binding DecreaseTerminalFontCommand}" />
+                        <TextBlock Classes="mono" MinWidth="44" TextAlignment="Center" VerticalAlignment="Center" Text="{Binding TerminalFontSizeText}" />
+                        <arc:Button Variant="Secondary" Size="Small" Content="+" IsEnabled="{Binding CanIncreaseTerminalFont}" Command="{Binding IncreaseTerminalFontCommand}" />
+                    </StackPanel>
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsRestoreItemsOnStartup}">
+                    <arc:Switch IsChecked="{Binding RestoreItemsOnStartup, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsResumeAgentsOnRestart}">
+                    <arc:Switch IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsConfirmMultilinePaste}">
+                    <arc:Switch IsChecked="{Binding ConfirmMultilinePaste, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsHostShellInfo}">
+                    <TextBlock Classes="mono" Text="{Binding HostShell}" VerticalAlignment="Center" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsHostScrollbackInfo}">
+                    <TextBlock Classes="mono" Text="{Binding HostScrollbackText}" VerticalAlignment="Center" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsHostUpdateChannelInfo}">
+                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding HostUpdateChannel}" VerticalAlignment="Center" />
+                </arc:SettingsRow>
+            </arc:SettingsGroup>
+        </StackPanel>
+
+        <!-- Section 4: Workspace Auto-Cleanup -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowCleanupSection}">
+            <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostSettingsSectionCleanup}" />
+            <arc:Alert Tone="Info" Content="{l:AppLangResource RemoteHostSettingsCleanupUnsupportedNotice}" IsVisible="{Binding !IsCleanupSupported}" />
+            <arc:SettingsGroup Appearance="Plain">
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCleanupDeleteMerged}">
+                    <arc:Switch IsChecked="{Binding CleanupDeleteMerged, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCleanupDeleteUnchanged}">
+                    <arc:Switch IsChecked="{Binding CleanupDeleteUnchanged, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCleanupDeleteInactive}">
+                    <arc:Switch IsChecked="{Binding CleanupDeleteInactive, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCleanupInactiveDays}">
+                    <arc:Select AutoScrollToSelectedItem="False" Size="Small" Width="120"
+                                ItemsSource="{Binding CleanupInactiveDaysOptions}"
+                                SelectedValue="{Binding CleanupInactiveDays, Mode=TwoWay}" />
+                </arc:SettingsRow>
+                <arc:SettingsRow Header="{l:AppLangResource RemoteHostSettingsCleanupRunNow}" Description="{Binding CleanupSummaryText}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <arc:ArcSpinner Width="12" Height="12" VerticalAlignment="Center" IsVisible="{Binding IsRunningCleanup}" />
+                        <arc:Button x:Name="RunCleanupNowButton"
+                                    Variant="Secondary"
+                                    Size="Small"
+                                    IsEnabled="{Binding CanRunCleanup}"
+                                    Content="{l:AppLangResource RemoteHostSettingsCleanupRunNow}"
+                                    Command="{Binding RunCleanupNowCommand}" />
+                    </StackPanel>
+                </arc:SettingsRow>
+            </arc:SettingsGroup>
+        </StackPanel>
+
+        <!-- Section 5: Plugins -->
+        <StackPanel Spacing="8" IsVisible="{Binding ShowPluginsSection}">
+            <TextBlock Classes="group" Text="{l:AppLangResource RemoteHostSettingsSectionPlugins}" />
+            <TextBlock Classes="hint" Text="{l:AppLangResource RemoteHostSettingsNoPlugins}" IsVisible="{Binding HasNoPlugins}" />
+            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                    ClipToBounds="True"
+                    IsVisible="{Binding HasPlugins}">
+                <ItemsControl ItemsSource="{Binding Plugins}" Margin="0,-1,0,0">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="remote:RemotePluginSettingRowViewModel">
+                            <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="{DynamicResource OctopusSettingsRowPadding}">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Classes="name" Text="{Binding Name}" />
+                                        <TextBlock Classes="hint" Text="{Binding Subtitle}" />
+                                        <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                   Text="{Binding LastError}" IsVisible="{Binding HasError}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <arc:Switch Grid.Column="1" VerticalAlignment="Center" IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Border>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

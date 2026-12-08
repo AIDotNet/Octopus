@@ -339,6 +339,128 @@ public sealed partial class HostWorkspace
         };
     }
 
+    public async Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+        var inspected = await _configBackup.InspectBackupAsync(archivePath, cancellationToken).ConfigureAwait(false);
+        return new ConfigPreviewResponseMessage
+        {
+            IsValid = inspected.IsValid,
+            ChecksumValid = inspected.ChecksumValid,
+            ValidationError = inspected.ValidationError,
+            SchemaVersion = inspected.SchemaVersion,
+            CreatedAtUtc = inspected.CreatedAtUtc,
+            SourceDeviceName = inspected.SourceDeviceName,
+            Counts = ToCountsMessage(inspected.Counts),
+            MachineLocalPaths = [.. inspected.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. inspected.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    public async Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(
+        string archivePath,
+        ConfigApplyRequestMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+
+        var mode = string.Equals(request.Mode, "overwrite", StringComparison.OrdinalIgnoreCase)
+            ? Octopus.Storage.BackupRestoreMode.Overwrite
+            : Octopus.Storage.BackupRestoreMode.Merge;
+        var filter = ToBackupSectionFilter(request.Sections);
+
+        // Defense in depth: always preserve host identity (Remote.*, Workspaces.RootDirectory, Terminal.Shell)
+        // when applying a pushed configuration snapshot over the network.
+        var options = new Octopus.Storage.BackupRestoreOptions(mode, filter, PreserveHostIdentity: true);
+        var result = await _configBackup.RestoreBackupAsync(archivePath, options, cancellationToken).ConfigureAwait(false);
+
+        if (result.Success)
+        {
+            if (filter.Projects)
+            {
+                try { await _projects.LoadAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+            }
+            if (filter.Settings || filter.AgentDefinitions || filter.Providers)
+            {
+                AgentCatalogChanged?.Invoke();
+            }
+            Changed?.Invoke();
+        }
+
+        return new ConfigApplyResponseMessage
+        {
+            Success = result.Success,
+            Mode = mode == Octopus.Storage.BackupRestoreMode.Overwrite ? "overwrite" : "merge",
+            Error = result.Error,
+            RestoredCounts = ToCountsMessage(result.RestoredCounts),
+            MachineLocalPaths = [.. result.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. result.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    private static Octopus.Storage.BackupSectionFilter ToBackupSectionFilter(ConfigSectionFilterMessage? dto) => dto is null
+        ? Octopus.Storage.BackupSectionFilter.PortableDefaults
+        : new Octopus.Storage.BackupSectionFilter(
+            Settings: dto.Settings,
+            Providers: dto.Providers,
+            AgentDefinitions: dto.AgentDefinitions,
+            Plugins: dto.Plugins,
+            Projects: dto.Projects,
+            Accounts: dto.Accounts,
+            Sandboxes: dto.Sandboxes,
+            Bots: dto.Bots,
+            BotGroups: dto.BotGroups);
+
+    private static ConfigSectionCountsMessage ToCountsMessage(Octopus.Storage.BackupSectionCounts counts) => new()
+    {
+        Projects = counts.Projects,
+        ProjectGroups = counts.ProjectGroups,
+        Workspaces = counts.Workspaces,
+        Tunnels = counts.Tunnels,
+        AgentDefinitions = counts.AgentDefinitions,
+        Providers = counts.Providers,
+        PinnedPresets = counts.PinnedPresets,
+        Accounts = counts.Accounts,
+        Bots = counts.Bots,
+        BotConnectors = counts.BotConnectors,
+        BotGroups = counts.BotGroups,
+        Plugins = counts.Plugins,
+        Sandboxes = counts.Sandboxes,
+        McpServers = counts.McpServers,
+        AcpMcpServers = counts.AcpMcpServers,
+    };
+
     private (Project Project, TunnelSpec Spec) FindTunnel(TunnelRefMessage request)
     {
         var project = _projects.Projects.FirstOrDefault(p => p.Id == request.ProjectId)

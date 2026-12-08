@@ -1,7 +1,7 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Runtime.ExceptionServices;
 using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
@@ -74,6 +74,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
     private readonly IAutoStartService? _autoStart;
+    private readonly IConfigBackupService? _configBackup;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
@@ -96,7 +97,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
         IModelDiscovery? modelDiscovery = null,
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
-        IDeviceWorkspaceOperations? deviceWorkspaces = null)
+        IDeviceWorkspaceOperations? deviceWorkspaces = null,
+        IConfigBackupService? configBackup = null)
     {
         _files = files;
         _git = git;
@@ -123,6 +125,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _pluginCatalog = pluginCatalog;
         _pluginManager = pluginManager;
         _autoStart = autoStart;
+        _configBackup = configBackup;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;

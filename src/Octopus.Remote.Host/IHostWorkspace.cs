@@ -165,6 +165,10 @@ public interface IHostWorkspace
     Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default) => throw NoHostSettings();
     Task<CleanupRunResultMessage> RunWorkspaceCleanupAsync(CancellationToken cancellationToken = default) => throw NoHostSettings();
 
+    // Selective secret-free configuration snapshot sync (host.configSync).
+    Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default) => throw NoHostConfigSync();
+    Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(string archivePath, ConfigApplyRequestMessage request, CancellationToken cancellationToken = default) => throw NoHostConfigSync();
+
     /// <summary>
     /// Takes one piece of a picture for a session (<see cref="RemoteMethods.FsUpload"/>): the pieces collect in the
     /// host's temporary folder, and the last one is answered with the picture's full path there; earlier ones with null.
@@ -229,6 +233,8 @@ public interface IHostWorkspace
     private static RemoteException NoSshTunnels() => new(RemoteProtocol.MethodNotFound, "SSH tunnels are not supported by this host.");
 
     private static RemoteException NoHostSettings() => new(RemoteProtocol.MethodNotFound, "Remote host settings are not supported by this host.");
+
+    private static RemoteException NoHostConfigSync() => new(RemoteProtocol.MethodNotFound, "Remote configuration sync is not supported by this host.");
 
     /// <summary>Projects or their items were added, removed or reordered.</summary>
     event Action? Changed;

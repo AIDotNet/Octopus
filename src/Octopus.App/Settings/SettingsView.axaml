@@ -121,6 +121,9 @@
         <DataTemplate DataType="remote:RemoteHostsSettingsViewModel">
             <remote:RemoteHostsPageView />
         </DataTemplate>
+        <DataTemplate DataType="remote:RemoteHostSettingsViewModel">
+            <remote:RemoteHostSettingsPageView />
+        </DataTemplate>
         <DataTemplate DataType="appearance:AppearanceSettingsViewModel">
             <appearance:AppearancePageView />
         </DataTemplate>

@@ -277,3 +277,103 @@ public sealed class CleanupRunResultMessage
     public int SkippedCount { get; set; }
     public string Summary { get; set; } = "";
 }
+
+// ---- Selective Secret-Free Config Snapshot Push (host/config/*) ----
+
+public sealed class ConfigUploadStreamMessage
+{
+    public uint Channel { get; set; }
+    public long Size { get; set; }
+}
+
+public sealed class ConfigUploadFinishedMessage
+{
+    public string UploadId { get; set; } = "";
+    public long Size { get; set; }
+}
+
+public sealed class ConfigPreviewRequestMessage
+{
+    public string UploadId { get; set; } = "";
+}
+
+public sealed class ConfigSectionFilterMessage
+{
+    public bool Settings { get; set; } = true;
+    public bool Providers { get; set; } = true;
+    public bool AgentDefinitions { get; set; } = true;
+    public bool Plugins { get; set; } = true;
+    public bool Projects { get; set; }
+    public bool Accounts { get; set; }
+    public bool Sandboxes { get; set; }
+    public bool Bots { get; set; }
+    public bool BotGroups { get; set; }
+}
+
+public sealed class ConfigSectionCountsMessage
+{
+    public int Projects { get; set; }
+    public int ProjectGroups { get; set; }
+    public int Workspaces { get; set; }
+    public int Tunnels { get; set; }
+    public int AgentDefinitions { get; set; }
+    public int Providers { get; set; }
+    public int PinnedPresets { get; set; }
+    public int Accounts { get; set; }
+    public int Bots { get; set; }
+    public int BotConnectors { get; set; }
+    public int BotGroups { get; set; }
+    public int Plugins { get; set; }
+    public int Sandboxes { get; set; }
+    public int McpServers { get; set; }
+    public int AcpMcpServers { get; set; }
+}
+
+public sealed class ConfigLocalPathMessage
+{
+    public string Section { get; set; } = "";
+    public string ItemName { get; set; } = "";
+    public string Path { get; set; } = "";
+    public string Kind { get; set; } = "";
+}
+
+public sealed class ConfigReauthItemMessage
+{
+    public string Category { get; set; } = "";
+    public string Id { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string Reason { get; set; } = "";
+}
+
+public sealed class ConfigPreviewResponseMessage
+{
+    public bool IsValid { get; set; }
+    public bool ChecksumValid { get; set; }
+    public string? ValidationError { get; set; }
+    public int SchemaVersion { get; set; }
+    public DateTimeOffset? CreatedAtUtc { get; set; }
+    public string? SourceDeviceName { get; set; }
+    public ConfigSectionCountsMessage Counts { get; set; } = new();
+    public List<ConfigLocalPathMessage> MachineLocalPaths { get; set; } = [];
+    public List<ConfigReauthItemMessage> ReauthorizationItems { get; set; } = [];
+}
+
+public sealed class ConfigApplyRequestMessage
+{
+    public string UploadId { get; set; } = "";
+    /// <summary><c>"merge"</c> or <c>"overwrite"</c>.</summary>
+    public string Mode { get; set; } = "merge";
+    public ConfigSectionFilterMessage? Sections { get; set; }
+    /// <summary>Always enforced true on remote/cloud hosts so host network identity, workspace root, and shell are preserved.</summary>
+    public bool PreserveHostIdentity { get; set; } = true;
+}
+
+public sealed class ConfigApplyResponseMessage
+{
+    public bool Success { get; set; }
+    public string Mode { get; set; } = "merge";
+    public string? Error { get; set; }
+    public ConfigSectionCountsMessage RestoredCounts { get; set; } = new();
+    public List<ConfigLocalPathMessage> MachineLocalPaths { get; set; } = [];
+    public List<ConfigReauthItemMessage> ReauthorizationItems { get; set; } = [];
+}

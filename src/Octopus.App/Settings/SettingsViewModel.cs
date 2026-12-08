@@ -58,6 +58,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             new("wallet", LucideIconKind.Wallet, () => SettingsText.Get("钱包", "Wallet"), () => ActivatorUtilities.CreateInstance<WalletSettingsViewModel>(services)),
             new("remote", LucideIconKind.MonitorSmartphone, AppLangResourceKind.SettingsNavRemote, () => ActivatorUtilities.CreateInstance<Remote.RemoteAccessSettingsViewModel>(services)),
             new("remote-hosts", LucideIconKind.Monitor, AppLangResourceKind.SettingsNavRemoteHosts, () => ActivatorUtilities.CreateInstance<Remote.RemoteHostsSettingsViewModel>(services)),
+            new("remote-host-settings", LucideIconKind.SlidersVertical, AppLangResourceKind.SettingsNavRemoteHostSettings, () => ActivatorUtilities.CreateInstance<Remote.RemoteHostSettingsViewModel>(services)),
         ];
         Interface =
         [

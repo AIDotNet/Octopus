@@ -419,6 +419,20 @@ public static class SettingsSearchCatalog
             "Add a host", "添加主机"),
 
         // =====================================================================
+        // 13b. Remote host settings (remote-host-settings)
+        // =====================================================================
+        Section("remote-host-settings", "远程主机设置", "Remote host settings",
+            "远程配置 Octopus Cloud 云电脑或已配对主机的智能体、模型提供商、终端、工作区清理、插件，并推送无密钥配置快照。",
+            "Configure agents, providers, terminal behavior, workspace cleanup, plugins, and push non-secret config snapshots to Octopus Cloud or paired hosts.",
+            "remote host settings cloud cli daemon agents providers cleanup plugins config sync push 远程主机设置 云电脑 同步 推送"),
+        Option("remote-host-settings.config-push", "remote-host-settings", "远程主机设置", "Remote host settings",
+            "推送本地无密钥配置快照到远程主机", "Push Local Non-Secret Config Snapshot to Host",
+            "选择性将本地设置、模型提供商元数据、自定义智能体和插件偏好同步到远程或云主机（零密钥传输，始终保留主机身份）。",
+            "Selectively push local settings, provider metadata, custom agents, and plugin preferences to a remote or cloud host without transmitting secrets.",
+            "config sync push snapshot backup cloud remote host tunnel 配置同步 推送 快照 云主机 反向隧道",
+            "Push Local Config to Host", "推送本地配置到主机"),
+
+        // =====================================================================
         // 14. Appearance (appearance)
         // =====================================================================
         Section("appearance", "外观", "Appearance",

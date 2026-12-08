@@ -8,8 +8,8 @@
              x:DataType="vm:ProjectPanelViewModel">
     <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
-        <StackPanel Grid.Row="0" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
-            <Button x:Name="DeviceEchoButton" Classes="row" HorizontalAlignment="Left" Padding="6,3"
+        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
+            <Button x:Name="DeviceEchoButton" Grid.Column="0" Classes="row" HorizontalAlignment="Left" Padding="6,3"
                     Click="OnDeviceEchoClick"
                     AutomationProperties.Name="{l:AppLangResource DeviceSwitchHeader}"
                     arc:Tooltip.Tip="{l:AppLangResource DeviceSwitchHeader}" arc:Tooltip.Side="Bottom">
@@ -31,7 +31,21 @@
                     <lucide:LucideIcon Kind="ChevronDown" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
-        </StackPanel>
+            <arc:Button x:Name="ConfigureRemoteHostHeaderButton"
+                        Grid.Column="1"
+                        Classes="icon"
+                        Variant="Ghost"
+                        Width="24"
+                        Height="24"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding Devices.CurrentDevice.CanConfigureHost}"
+                        Command="{Binding Devices.ConfigureCurrentRemoteHostCommand}"
+                        AutomationProperties.Name="{l:AppLangResource RemoteHostSettingsConfigureTip}"
+                        arc:Tooltip.Tip="{l:AppLangResource RemoteHostSettingsConfigureTip}"
+                        arc:Tooltip.Side="Bottom">
+                <lucide:LucideIcon Kind="Settings" Size="13" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+            </arc:Button>
+        </Grid>
 
         <!-- Offline remote host banner with quick reconnect -->
         <Border Grid.Row="1" IsVisible="{Binding ShowOfflineBanner}" Margin="10,6,10,0" Padding="8,7"

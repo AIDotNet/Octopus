@@ -24,6 +24,7 @@ internal static class SettingsModule
         services.AddSingleton<IPathPicker, StoragePathPicker>();
         services.AddSingleton<ProviderImportDraftBridge>();
         services.AddSingleton<ProviderDeepLinkImporter>();
+        services.AddSingleton<Remote.RemoteHostSettingsBridge>();
         services.AddTransient<SettingsViewModel>();
         services.AddTransient<AgentsSettingsViewModel>();
         services.AddTransient<ProvidersSettingsViewModel>();
@@ -38,6 +39,7 @@ internal static class SettingsModule
         services.AddTransient<WalletSettingsViewModel>();
         services.AddTransient<Remote.RemoteAccessSettingsViewModel>();
         services.AddTransient<Remote.RemoteHostsSettingsViewModel>();
+        services.AddTransient<Remote.RemoteHostSettingsViewModel>();
         services.AddTransient<AppearanceSettingsViewModel>();
         services.AddTransient<ShortcutsViewModel>();
         services.AddTransient<ExperimentsSettingsViewModel>();
