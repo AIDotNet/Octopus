@@ -30,6 +30,8 @@ public sealed class AppSettingsModel
     public UsageBudgetSettings UsageBudget { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+    /// <summary>Machine-local Workspace Trust approvals mapping project key to approved canonical SHA-256 hash of <c>.octopus/team.json</c> executable entries.</summary>
+    public Dictionary<string, string> TrustedTeamConfigHashes { get; set; } = [];
 
     /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
     public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();

@@ -2579,5 +2579,24 @@
     <unit id="RemoteHostConfigPushTunnelTip"><segment><source>Tip: Instead of copying API keys to a remote or cloud host, enable "Allow Remote Tunnel" on local providers to route LLM requests securely through your Reverse LLM Tunnel.</source></segment></unit>
     <unit id="RemoteHostConfigPushSuccessSummary"><segment><source>Configuration applied to {0} in {1} mode.</source></segment></unit>
     <unit id="RemoteHostConfigPushUnsupportedNotice"><segment><source>Update Octopus on this host to enable selective configuration snapshot push.</source></segment></unit>
+    <unit id="TeamConfigBadge"><segment><source>Team</source></segment></unit>
+    <unit id="TeamConfigTrustBannerSummary"><segment><source>.octopus/team.json defines {0} MCP server(s) and {1} run configuration(s). Trust this workspace to enable executable team entries.</source></segment></unit>
+    <unit id="TeamConfigTrustBannerSecretSuffix"><segment><source>Secret detected in .octopus/team.json — ignored.</source></segment></unit>
+    <unit id="TeamConfigTrustAndEnable"><segment><source>Trust &amp; Enable</source></segment></unit>
+    <unit id="TeamConfigDismiss"><segment><source>Dismiss</source></segment></unit>
+    <unit id="TeamConfigSecretIgnoredBanner"><segment><source>Secret detected in .octopus/team.json — ignored. Replace literal secrets with ${{ENV_VAR}} or octo-secret://team/ placeholders.</source></segment></unit>
+    <unit id="TeamConfigExportAction"><segment><source>Export to .octopus/team.json…</source></segment></unit>
+    <unit id="TeamConfigExportRowHeader"><segment><source>Project team config (.octopus/team.json)</source></segment></unit>
+    <unit id="TeamConfigExportRowTip"><segment><source>Export non-secret defaults, project MCP servers, and run configurations for the active local project to .octopus/team.json. Accounts, secrets, and local home paths are stripped automatically.</source></segment></unit>
+    <unit id="TeamConfigExportPreviewTitle"><segment><source>Export preview (.octopus/team.json)</source></segment></unit>
+    <unit id="TeamConfigExportConfirm"><segment><source>Write .octopus/team.json</source></segment></unit>
+    <unit id="TeamConfigExportSuccess"><segment><source>Exported team configuration to {0}</source></segment></unit>
+    <unit id="TeamConfigExportNoLocalProject"><segment><source>Select a local project to export .octopus/team.json.</source></segment></unit>
+    <unit id="TeamConfigExportStrippedSecrets"><segment><source>{0} secret value(s) were stripped or converted to placeholders.</source></segment></unit>
+    <unit id="TeamConfigExportStrippedPaths"><segment><source>{0} machine-local path(s) were stripped or relativized.</source></segment></unit>
+    <unit id="TeamConfigExportCountsSummary"><segment><source>{0} agent default(s), {1} MCP server(s), {2} run configuration(s)</source></segment></unit>
+    <unit id="TeamConfigUntrustedRunConfigError"><segment><source>This team run configuration requires Workspace Trust before it can run.</source></segment></unit>
+    <unit id="TeamConfigOverrideLocallyTip"><segment><source>Override locally (keeps .octopus/team.json unchanged)</source></segment></unit>
+    <unit id="TeamConfigPendingTrustHint"><segment><source>.octopus/team.json has {0} executable run configuration(s) awaiting Workspace Trust.</source></segment></unit>
   </file>
 </xliff>

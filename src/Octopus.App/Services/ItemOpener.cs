@@ -29,7 +29,8 @@ public sealed class ItemOpener(
     IAgentAccountService? accounts = null,
     IAgentBackendResolver? backends = null,
     ISecretStore? secrets = null,
-    IGitService? git = null) : IItemOpener
+    IGitService? git = null,
+    ITeamConfigService? teamConfig = null) : IItemOpener
 {
     public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null)
     {
@@ -196,10 +197,12 @@ public sealed class ItemOpener(
                 }
             }
         }
+        var effectiveSurfaceOverride = launch?.Surface
+            ?? teamConfig?.ResolveEffectiveAgentDefaults(project, definition.Id, resolvedCwd ?? project.Path, launch).Surface;
         var surface = AgentSurfaceResolver.Resolve(
             definition,
             settings.Current.Agents,
-            launch?.Surface,
+            effectiveSurfaceOverride,
             acpAvailable: ProjectLocation.IsOnThisComputer(project));
         var item = new ProjectItem
         {
@@ -477,7 +480,16 @@ public sealed class ItemOpener(
             var chosen = agents.FirstOrDefault(a => a.IsDefault) ?? agents.FirstOrDefault();
             return chosen is null ? null : OpenAgent(chosen.Id, launch, workspaceId);
         }
-        var id = settings.Current.Agents.DefaultAgentId;
+        var activeWorkspacePath = projects.Current is { } localCurrent
+            ? ResolveTarget(localCurrent, workspaceId, null).WorkingDirectory ?? localCurrent.Path
+            : null;
+        var id = teamConfig is not null
+            ? teamConfig.ResolveEffectiveDefaultAgentId(projects.Current, activeWorkspacePath)
+            : settings.Current.Agents.DefaultAgentId;
+        if (id is null || scanner.Find(id) is null || !settings.Current.Agents.ProfileOf(id).Enabled)
+        {
+            id = settings.Current.Agents.DefaultAgentId;
+        }
         if (id is null || scanner.Find(id) is null || !settings.Current.Agents.ProfileOf(id).Enabled)
         {
             id = scanner.Current.Installations

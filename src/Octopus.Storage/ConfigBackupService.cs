@@ -4,7 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
-using Octopus.Core.Mcp;
+using Octopus.Core.Common;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
@@ -62,51 +62,6 @@ public sealed class ConfigBackupService : IConfigBackupService
         SandboxesEntryName,
         AgentsEntryName,
     };
-
-    private static readonly string[] SecretKeyMarkers =
-    [
-        "API_KEY",
-        "APIKEY",
-        "AUTH_TOKEN",
-        "ACCESS_TOKEN",
-        "REFRESH_TOKEN",
-        "PRIVATE_KEY",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "PASSPHRASE",
-        "CREDENTIAL",
-        "AUTHORIZATION",
-        "X-API-KEY",
-        "X-AUTH-TOKEN",
-        "PROXY-AUTHORIZATION",
-        "BEARER",
-        "COOKIE",
-        "SESSION_TOKEN",
-        "SIGNING_KEY",
-    ];
-
-    private static readonly string[] SecretValuePrefixes =
-    [
-        "octo-secret://",
-        "bearer ",
-        "basic ",
-        "sk-ant-",
-        "sk-proj-",
-        "sk-",
-        "ghp_",
-        "gho_",
-        "ghu_",
-        "ghs_",
-        "ghr_",
-        "github_pat_",
-        "glpat-",
-        "xoxb-",
-        "xoxp-",
-        "aiza",
-        "akia",
-        "-----begin ",
-    ];
 
     private readonly IAppPaths _paths;
     private readonly IProjectStore _projects;
@@ -749,6 +704,9 @@ public sealed class ConfigBackupService : IConfigBackupService
                     "Secret environment variables or references were stripped from agent profile.");
             }
         }
+
+        // Workspace Trust approvals are strictly machine-local and must never travel in backups.
+        settings.TrustedTeamConfigHashes.Clear();
     }
 
     private static void SanitizeProjects(ProjectsDocument projects, List<BackupRedactedNotice> redacted)
@@ -1784,6 +1742,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         target.CoWorkPrompt = source.CoWorkPrompt;
         target.Onboarding = source.Onboarding;
         target.UsageBudget = source.UsageBudget;
+        target.TrustedTeamConfigHashes = source.TrustedTeamConfigHashes;
     }
 
     private static void ThrowIfStoreFailed(object store, string name)
@@ -1814,82 +1773,14 @@ public sealed class ConfigBackupService : IConfigBackupService
         return string.IsNullOrWhiteSpace(Environment.MachineName) ? null : Environment.MachineName;
     }
 
-    private static bool StripAllNonEmptyEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            var value = map[key];
-            if (!string.IsNullOrEmpty(value) || IsSecretKeyName(key))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
+    private static bool StripAllNonEmptyEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripAllNonEmptyEntries(map);
 
-    private static bool StripSecretEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            var value = map[key];
-            if (IsSecretKeyName(key) || IsSecretValue(value))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
+    private static bool StripSecretEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripSecretEntries(map);
 
-    private static bool StripSecretReferenceEntries(Dictionary<string, string> map)
-    {
-        var changed = false;
-        foreach (var key in map.Keys.ToList())
-        {
-            if (IsSecretValue(map[key]))
-            {
-                map.Remove(key);
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
-    private static bool IsSecretKeyName(string key)
-    {
-        if (string.IsNullOrWhiteSpace(key)) return false;
-        var upper = key.Trim().ToUpperInvariant();
-        if (upper is "KEY" or "TOKEN" or "AUTH") return true;
-        if (upper.EndsWith("_KEY", StringComparison.Ordinal)
-            || upper.EndsWith("_TOKEN", StringComparison.Ordinal)
-            || upper.EndsWith("_SECRET", StringComparison.Ordinal)
-            || upper.EndsWith("-KEY", StringComparison.Ordinal)
-            || upper.EndsWith("-TOKEN", StringComparison.Ordinal)
-            || upper.EndsWith("-SECRET", StringComparison.Ordinal))
-        {
-            return true;
-        }
-        foreach (var marker in SecretKeyMarkers)
-        {
-            if (upper.Contains(marker, StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
-
-    private static bool IsSecretValue(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value)) return false;
-        var trimmed = value.Trim();
-        if (McpSecretReference.IsReference(trimmed)) return true;
-        foreach (var prefix in SecretValuePrefixes)
-        {
-            if (trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return true;
-        }
-        return false;
-    }
+    private static bool StripSecretReferenceEntries(Dictionary<string, string> map) =>
+        ConfigSecretScanner.StripSecretReferenceEntries(map);
 
     private static bool LooksLikeFileSystemPath(string? command)
     {
