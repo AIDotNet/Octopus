@@ -4275,6 +4275,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
                 var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
                 _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "auth-required", false, failedSeconds, 0, authMsg);
                 TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
             }
             catch (Exception ex)
@@ -4312,6 +4313,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
                 var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
                 _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
+                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "error", false, failedSeconds, 0, errMsg);
                 TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
             }
             finally
