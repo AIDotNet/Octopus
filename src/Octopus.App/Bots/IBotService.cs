@@ -67,6 +67,9 @@ public interface IBotService
     void DeleteBot(string botId);
 
     BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true);
+    /// <summary>Creates a bot chat seeded with explicit launch options (e.g. forked session or terminal handoff).</summary>
+    BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) =>
+        CreateChat(botId, agentId, title, activate);
     /// <summary>Creates an isolated background chat owned by a bot inside a Bot Group room or thread.</summary>
     BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title);
     /// <summary>Creates a conversation chat bound to an external messaging channel.</summary>
@@ -85,6 +88,9 @@ public interface IBotService
     /// <summary>Persists the live or resumed agent session id of a bot chat and mirrors it into its backing item.</summary>
     /// <returns>false when the id does not belong to a bot chat.</returns>
     bool SetChatSessionId(string chatId, string? sessionId, bool isAcp = false);
+    /// <summary>Persists runtime launch overrides (model, effort, fast, permission, backend, account) for a bot chat.</summary>
+    /// <returns>false when <paramref name="chatId"/> does not belong to a bot chat.</returns>
+    bool UpdateChatLaunch(string chatId, Action<BotChat> mutate) => false;
 
     BotConnectorBinding? AddConnector(string botId, string appId);
     Task<BotConnectorBinding?> AddConnectorWithConfigAsync(string botId, string appId, string? variableValue = null, string? bearerToken = null, string? urlOverride = null, CancellationToken ct = default);

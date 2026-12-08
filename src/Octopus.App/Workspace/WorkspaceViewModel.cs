@@ -32,6 +32,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     private readonly Activity.IItemActivityService? _activity;
     private readonly IBotService? _bots;
     private readonly IBotGroupService? _botGroups;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
     private string? _lastLayoutSubjectId;
     private bool _isWindowVisible = true;
 
@@ -48,11 +49,13 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         IBotService? bots = null,
         IBotGroupService? botGroups = null,
         BotGroupRoomViewModel? groupRoom = null,
-        SharedBotsViewModel? sharedBots = null)
+        SharedBotsViewModel? sharedBots = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _activity = activity;
         _bots = bots;
         _botGroups = botGroups;
+        _detachedWindows = detachedWindows;
         GroupRoom = groupRoom;
         SharedBots = sharedBots;
         _projects = projects;
@@ -735,11 +738,23 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         return !IsBotMode && _projects.FindItem(paneId) is not null;
     }
 
+    /// <summary>True when <paramref name="paneId"/> is currently hosted in an open standalone detached window.</summary>
+    public bool IsPaneDetached(string paneId) =>
+        !string.IsNullOrWhiteSpace(paneId)
+        && ResolveDetachedWindows() is { } detached
+        && detached.IsDetached(Windows.DetachedWindowKeys.ForItem(paneId));
+
+    /// <summary>Focuses (and expands if collapsed) the detached window hosting <paramref name="paneId"/>, if open.</summary>
+    public bool TryFocusDetachedPane(string paneId) =>
+        !string.IsNullOrWhiteSpace(paneId)
+        && ResolveDetachedWindows() is { } detached
+        && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(paneId));
+
     /// <summary>Opens the dock tab with <paramref name="paneId"/> in a standalone detached window.</summary>
     public void OpenPaneInNewWindow(string paneId)
     {
         if (string.IsNullOrWhiteSpace(paneId)) return;
-        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is not Windows.IDetachedWindowService detached) return;
+        if (ResolveDetachedWindows() is not { } detached) return;
         if (IsBotMode && !IsSharedBotMode && _bots?.CurrentBot is { } bot)
         {
             detached.OpenBotItem(bot.Id, paneId);
@@ -750,6 +765,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             detached.OpenProjectItem(paneId);
         }
     }
+
+    private Windows.IDetachedWindowService? ResolveDetachedWindows() =>
+        _detachedWindows ?? Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) as Windows.IDetachedWindowService;
 
     /// <summary>True when the dock tab with <paramref name="paneId"/> represents a renameable session or bot chat.</summary>
     public bool CanRenamePane(string paneId)

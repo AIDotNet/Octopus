@@ -510,7 +510,10 @@ public sealed class BotService : IBotService
             isPermanentlyDeleted: _ => FindBot(botId) is null);
     }
 
-    public BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true)
+    public BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true) =>
+        CreateChat(botId, agentId, title, activate, launch: null);
+
+    public BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch)
     {
         EnsureLoaded();
         var bot = FindBot(botId);
@@ -520,13 +523,23 @@ public sealed class BotService : IBotService
         var agentName = _catalog.Find(resolvedAgentId)?.Name ?? resolvedAgentId;
         var chatTitle = string.IsNullOrWhiteSpace(title) ? $"{agentName} Chat" : title.Trim();
         var now = DateTimeOffset.UtcNow;
+        var surface = launch?.Surface ?? ResolveSurface(resolvedAgentId);
         var chat = new BotChat
         {
             Id = Guid.NewGuid().ToString("N"),
             Kind = BotChatKind.Chat,
             Title = chatTitle,
             AgentId = resolvedAgentId,
-            Surface = ResolveSurface(resolvedAgentId),
+            Model = string.IsNullOrWhiteSpace(launch?.Model) ? null : launch!.Model.Trim(),
+            Effort = string.IsNullOrWhiteSpace(launch?.Effort) ? null : launch!.Effort.Trim(),
+            Fast = launch?.Fast,
+            Permission = string.IsNullOrWhiteSpace(launch?.Permission) ? null : launch!.Permission.Trim(),
+            AccountId = string.IsNullOrWhiteSpace(launch?.AccountId) ? null : launch!.AccountId.Trim(),
+            BackendRef = launch?.BackendRef is { } br && AgentBackendRefs.TryParseTunnel(br, out _) ? null : launch?.BackendRef,
+            Env = launch?.Env is { Count: > 0 } launchEnv ? new Dictionary<string, string>(launchEnv, StringComparer.Ordinal) : null,
+            AcpSessionId = surface == AgentSurface.Gui && !string.IsNullOrWhiteSpace(launch?.SessionId) ? launch!.SessionId.Trim() : null,
+            SessionId = surface == AgentSurface.Terminal && !string.IsNullOrWhiteSpace(launch?.SessionId) ? launch!.SessionId.Trim() : null,
+            Surface = surface,
             Status = BotChatStatus.Idle,
             IsOpen = true,
             CreatedAt = now,
@@ -558,6 +571,22 @@ public sealed class BotService : IBotService
         {
             backingItem = ToProjectItem(updated, chat);
             backing.Items.Add(backingItem);
+        }
+        if (launch is not null)
+        {
+            // Preserve transient runtime-only fields (draft text, tunnel spec, resume/pinned flags) on the live backing item.
+            backingItem.Launch ??= new AgentLaunchOptions();
+            backingItem.Launch.Surface = launch.Surface ?? backingItem.Launch.Surface;
+            backingItem.Launch.ModelPinned = launch.ModelPinned;
+            backingItem.Launch.EffortPinned = launch.EffortPinned;
+            backingItem.Launch.BackendPinned = launch.BackendPinned;
+            backingItem.Launch.Resume = launch.Resume;
+            if (!string.IsNullOrWhiteSpace(launch.SessionId)) backingItem.Launch.SessionId = launch.SessionId;
+            if (!string.IsNullOrWhiteSpace(launch.Prompt)) backingItem.Launch.Prompt = launch.Prompt;
+            if (!string.IsNullOrWhiteSpace(launch.DraftText)) backingItem.Launch.DraftText = launch.DraftText;
+            if (!string.IsNullOrWhiteSpace(launch.DraftSourceItemId)) backingItem.Launch.DraftSourceItemId = launch.DraftSourceItemId;
+            if (launch.TunnelProvider is not null) backingItem.Launch.TunnelProvider = launch.TunnelProvider;
+            if (!string.IsNullOrWhiteSpace(launch.TunnelLoopbackBaseUrl)) backingItem.Launch.TunnelLoopbackBaseUrl = launch.TunnelLoopbackBaseUrl;
         }
         if (activate)
         {
@@ -999,6 +1028,30 @@ public sealed class BotService : IBotService
         if (FindItem(chatId) is { } item)
         {
             ApplySessionIdToBackingItem(item, normalized, isAcp);
+        }
+        return true;
+    }
+
+    public bool UpdateChatLaunch(string chatId, Action<BotChat> mutate)
+    {
+        if (string.IsNullOrWhiteSpace(chatId) || mutate is null) return false;
+        EnsureLoaded();
+        var owner = FindBotByChatId(chatId);
+        if (owner is null) return false;
+
+        _store.Update(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == owner.Id)?.Chats.FirstOrDefault(c => c.Id == chatId) is { } target)
+            {
+                mutate(target);
+            }
+        });
+
+        var updatedBot = FindBot(owner.Id);
+        var updatedChat = updatedBot?.Chats.FirstOrDefault(c => c.Id == chatId);
+        if (updatedBot is not null && updatedChat is not null && FindItem(chatId) is { } item)
+        {
+            SyncBackingItemLaunch(updatedBot, updatedChat, item);
         }
         return true;
     }
@@ -2076,11 +2129,7 @@ public sealed class BotService : IBotService
     private ProjectItem ToProjectItem(BotDefinition bot, BotChat chat)
     {
         var agentId = ResolveAgentId(chat.AgentId ?? bot.AgentId);
-        var homePath = Home.GetHomePath(bot);
-        var effectiveModel = ResolveEffectiveModel(bot, chat, agentId);
-        var effectivePermission = BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
-        var sessionId = string.IsNullOrWhiteSpace(chat.SessionId) ? null : chat.SessionId;
-        return new ProjectItem
+        var item = new ProjectItem
         {
             Id = chat.Id,
             Kind = ProjectItemKind.Agent,
@@ -2090,16 +2139,65 @@ public sealed class BotService : IBotService
             WorkingDirectory = EffectiveWorkingDirectory(bot),
             Surface = chat.Surface ?? ResolveSurface(agentId),
             AcpSessionId = chat.AcpSessionId,
-            Launch = effectiveModel is not null || sessionId is not null || effectivePermission is not null
-                ? new AgentLaunchOptions
-                {
-                    Model = effectiveModel,
-                    SessionId = sessionId,
-                    Permission = effectivePermission,
-                }
-                : null,
             CreatedAt = chat.CreatedAt,
         };
+        SyncBackingItemLaunch(bot, chat, item);
+        return item;
+    }
+
+    private void SyncBackingItemLaunch(BotDefinition bot, BotChat chat, ProjectItem item)
+    {
+        var agentId = ResolveAgentId(item.AgentId ?? chat.AgentId ?? bot.AgentId);
+        var effectiveModel = ResolveEffectiveModel(bot, chat, agentId);
+        var effectivePermission = !string.IsNullOrWhiteSpace(chat.Permission)
+            ? chat.Permission.Trim()
+            : BotGroupPermissionModes.ToAgentPermissionMode(bot.PermissionMode);
+        var sessionId = string.IsNullOrWhiteSpace(chat.SessionId) ? null : chat.SessionId;
+        var effort = string.IsNullOrWhiteSpace(chat.Effort) ? null : chat.Effort.Trim();
+        var accountId = string.IsNullOrWhiteSpace(chat.AccountId) ? null : chat.AccountId.Trim();
+        var backendRef = chat.BackendRef;
+        var env = chat.Env is { Count: > 0 } ? new Dictionary<string, string>(chat.Env, StringComparer.Ordinal) : null;
+
+        var hasPersistedFields = effectiveModel is not null
+            || effort is not null
+            || chat.Fast is not null
+            || effectivePermission is not null
+            || accountId is not null
+            || backendRef is not null
+            || sessionId is not null
+            || env is not null;
+
+        if (!hasPersistedFields && item.Launch is null)
+        {
+            return;
+        }
+
+        item.Launch ??= new AgentLaunchOptions();
+        item.Launch.Model = effectiveModel;
+        item.Launch.Effort = effort;
+        item.Launch.Fast = chat.Fast;
+        item.Launch.Permission = effectivePermission;
+        item.Launch.AccountId = accountId;
+        item.Launch.BackendRef = backendRef;
+        if (sessionId is not null)
+        {
+            item.Launch.SessionId = sessionId;
+        }
+        if (env is not null)
+        {
+            item.Launch.Env = env;
+        }
+        if (!hasPersistedFields
+            && item.Launch.Surface is null
+            && item.Launch.Env is null
+            && item.Launch.TunnelProvider is null
+            && string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
+            && !item.Launch.ModelPinned
+            && !item.Launch.EffortPinned
+            && !item.Launch.BackendPinned)
+        {
+            item.Launch = null;
+        }
     }
 
     private string EffectiveWorkingDirectory(BotDefinition bot) =>
@@ -2183,8 +2281,10 @@ public sealed class BotService : IBotService
                 && item.Launch.Fast is null
                 && item.Launch.Permission is null
                 && item.Launch.AccountId is null
+                && item.Launch.BackendRef is null
                 && item.Launch.Surface is null
-                && item.Launch.Env is null)
+                && item.Launch.Env is null
+                && item.Launch.TunnelProvider is null)
             {
                 item.Launch = null;
             }

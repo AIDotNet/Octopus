@@ -54,6 +54,8 @@ public partial class WorkspaceView : UserControl
     private MenuSurface? _tabContextMenu;
     private string? _renamingPaneId;
     private bool _dockDragSuppressed;
+    private string? _pressedDetachedTabPaneId;
+    private Point _pressedDetachedTabPoint;
 
     internal bool IsRenamingTab => _renamingPaneId is not null;
 
@@ -119,15 +121,22 @@ public partial class WorkspaceView : UserControl
             && PaneOf(doubleClickedTab) is { } doubleClickedPane
             && _model?.CanRenamePane(doubleClickedPane.Id) == true)
         {
+            _pressedDetachedTabPaneId = null;
             e.Handled = true;
             BeginTabRename(doubleClickedTab, doubleClickedPane);
             return;
         }
+        _pressedDetachedTabPaneId = null;
         if (e.ClickCount == 1
             && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
-            && FindDockTab(source) is not null)
+            && FindDockTab(source) is { } pressedTab)
         {
             SetDockDragAirspaceSuppressed(true);
+            if (PaneOf(pressedTab) is { } pressedPane && _model?.IsPaneDetached(pressedPane.Id) == true)
+            {
+                _pressedDetachedTabPaneId = pressedPane.Id;
+                _pressedDetachedTabPoint = e.GetPosition(this);
+            }
         }
         if (CurrentLayoutOrNull() is not { IsLocked: false } layout)
         {
@@ -248,8 +257,9 @@ public partial class WorkspaceView : UserControl
 
         if (_model?.CanOpenPaneInNewWindow(pane.Id) == true)
         {
+            var isDetached = _model.IsPaneDetached(pane.Id);
             var openWindowRow = TabMenuRow(
-                AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                AppLangResources.Get(isDetached ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
                 enabled: true,
                 () => _model.OpenPaneInNewWindow(pane.Id),
                 TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.ExternalLink));
@@ -330,10 +340,22 @@ public partial class WorkspaceView : UserControl
         {
             SetDockDragAirspaceSuppressed(false);
         }
+        if (_pressedDetachedTabPaneId is { } paneId)
+        {
+            _pressedDetachedTabPaneId = null;
+            var delta = e.GetPosition(this) - _pressedDetachedTabPoint;
+            if (e.InitialPressMouseButton == MouseButton.Left
+                && Math.Abs(delta.X) < 6
+                && Math.Abs(delta.Y) < 6)
+            {
+                _model?.TryFocusDetachedPane(paneId);
+            }
+        }
     }
 
     private void OnWorkspacePointerCaptureLostTunnel(object? sender, PointerCaptureLostEventArgs e)
     {
+        _pressedDetachedTabPaneId = null;
         if (_dockDragSuppressed)
         {
             SetDockDragAirspaceSuppressed(false);

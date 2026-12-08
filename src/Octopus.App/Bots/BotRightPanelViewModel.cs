@@ -1666,7 +1666,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                     schedule,
                     now,
                     _scheduler,
-                    openChat: chatId => _bots.OpenChat(bot.Id, chatId)));
+                    openChat: chatId => OpenLocalBotChat(bot.Id, chatId)));
             }
             ScheduledTasksHint = AppLangResources.Format(AppLangResourceKind.BotScheduledTasksHint, bot.Name);
         }
@@ -1678,8 +1678,18 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
     private void OpenRowChat(string botId, string chatId, SharedBotRowViewModel? owner)
     {
-        if (owner is null) _bots.OpenChat(botId, chatId);
+        if (owner is null) OpenLocalBotChat(botId, chatId);
         else RemoteChat(owner, chatId)?.OpenCommand.Execute(null);
+    }
+
+    private void OpenLocalBotChat(string botId, string chatId)
+    {
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+            && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(chatId)))
+        {
+            return;
+        }
+        _bots.OpenChat(botId, chatId);
     }
 
     private void LoadHomeTree()

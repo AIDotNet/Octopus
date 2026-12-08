@@ -177,6 +177,7 @@ internal sealed class PinnedBotService : IBotService, IDisposable
     public void UpdateBotSettings(string botId, Action<BotDefinition> mutate, bool modelExplicit = false) => _inner.UpdateBotSettings(botId, mutate, modelExplicit);
     public void DeleteBot(string botId) => _inner.DeleteBot(botId);
     public BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true) => _inner.CreateChat(botId, agentId, title, activate);
+    public BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) => _inner.CreateChat(botId, agentId, title, activate, launch);
     public BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title) => _inner.CreateGroupMemberChat(botId, groupId, threadId, title);
     public BotChat? CreateChannelChat(string botId, string bindingId, string conversationKey, string title, bool activate = false) => _inner.CreateChannelChat(botId, bindingId, conversationKey, title, activate);
     public bool MutateChannels(string botId, Func<List<BotChannelBinding>, bool> mutate) => _inner.MutateChannels(botId, mutate);
@@ -187,6 +188,7 @@ internal sealed class PinnedBotService : IBotService, IDisposable
     public bool SetChatTitle(string chatId, string title) => _inner.SetChatTitle(chatId, title);
     public void DeleteChat(string botId, string chatId) => _inner.DeleteChat(botId, chatId);
     public bool SetChatSessionId(string chatId, string? sessionId, bool isAcp = false) => _inner.SetChatSessionId(chatId, sessionId, isAcp);
+    public bool UpdateChatLaunch(string chatId, Action<BotChat> mutate) => _inner.UpdateChatLaunch(chatId, mutate);
     public BotConnectorBinding? AddConnector(string botId, string appId) => _inner.AddConnector(botId, appId);
     public Task<BotConnectorBinding?> AddConnectorWithConfigAsync(string botId, string appId, string? variableValue = null, string? bearerToken = null, string? urlOverride = null, CancellationToken ct = default) => _inner.AddConnectorWithConfigAsync(botId, appId, variableValue, bearerToken, urlOverride, ct);
     public BotConnectorBinding? AddCustomUrlConnector(string botId, string name, string url) => _inner.AddCustomUrlConnector(botId, name, url);

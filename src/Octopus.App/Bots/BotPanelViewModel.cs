@@ -1069,6 +1069,14 @@ public sealed partial class BotPanelViewModel : ObservableObject, IDisposable
         }
         if (!string.Equals(_botGroups.CurrentGroup?.Id, node.GroupId, StringComparison.Ordinal))
         {
+            if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForBotGroup(node.GroupId, null)) == true)
+            {
+                if (!node.IsExpanded)
+                {
+                    _botGroups.SetGroupExpanded(node.GroupId, true);
+                }
+                return;
+            }
             _botGroups.SelectGroup(node.GroupId);
             if (!node.IsExpanded)
             {

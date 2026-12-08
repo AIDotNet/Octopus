@@ -50,7 +50,8 @@ public sealed partial class FileMentionSuggestion : ObservableObject
         string displayName,
         string? agentId = null,
         string? subtitle = null,
-        string? status = null)
+        string? status = null,
+        IReadOnlyList<string>? aliases = null)
     {
         Kind = kind;
         TargetId = targetId;
@@ -59,6 +60,7 @@ public sealed partial class FileMentionSuggestion : ObservableObject
         AgentId = agentId;
         Subtitle = subtitle;
         Status = status;
+        Aliases = aliases;
     }
 
     /// <summary><c>session</c>, <c>agent</c>, <c>device-agent</c>, or <c>file</c>.</summary>
@@ -69,6 +71,7 @@ public sealed partial class FileMentionSuggestion : ObservableObject
     public string? AgentId { get; }
     public string? Subtitle { get; }
     public string? Status { get; }
+    public IReadOnlyList<string>? Aliases { get; }
 
     public bool IsSession => Kind == "session";
     /// <summary>An agent to start, of this computer or (<c>device-agent</c>) of another one.</summary>

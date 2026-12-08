@@ -287,7 +287,7 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
             switchToWorkspace: wsId =>
             {
                 var target = project.Items.FirstOrDefault(i => string.Equals(i.WorkspaceId, wsId, StringComparison.Ordinal));
-                if (target is not null) _projects?.ActivateItem(target.Id);
+                if (target is not null) FocusSession(target.Id);
             },
             collab: _collab,
             telemetry: _telemetry,
@@ -322,6 +322,11 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
     private void FocusSession(string itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+            && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)))
+        {
+            return;
+        }
         _projects?.ActivateItem(itemId);
     }
 

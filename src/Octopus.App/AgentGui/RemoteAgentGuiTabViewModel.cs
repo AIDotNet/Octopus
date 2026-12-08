@@ -307,6 +307,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (ResolvedParentItem is { } parent && _projects is not null)
         {
+            if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+                && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(parent.Id)))
+            {
+                return;
+            }
             _projects.ActivateItem(parent.Id);
         }
     }
@@ -1099,9 +1104,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void InsertMention(FileMentionSuggestion? suggestion)
     {
         if (suggestion is null) return;
-        var query = MentionText.FindQuery(InputText, ComposerCaretIndex, _mentionSpans);
-        var start = query?.Start ?? ComposerCaretIndex;
-        var end = query?.End ?? ComposerCaretIndex;
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        var query = MentionText.FindQuery(InputText, caret, _mentionSpans);
+        var start = query?.Start ?? caret;
+        var end = query?.End ?? caret;
 
         var label = MentionText.BuildLabel(suggestion.RelativePath, suggestion.Subtitle, suggestion.Kind, suggestion.TargetId, _draftMentions);
         var token = new MentionToken(suggestion.Kind, suggestion.TargetId, label, suggestion.AgentId);
@@ -1243,7 +1249,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             IsMentionPopupOpen = false;
             return;
         }
-        var query = MentionText.FindQuery(InputText, ComposerCaretIndex, _mentionSpans);
+        var caret = Math.Clamp(_caretForPickers, 0, InputText.Length);
+        var query = MentionText.FindQuery(InputText, caret, _mentionSpans);
         if (query is null)
         {
             _mentionCts?.Cancel();

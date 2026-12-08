@@ -234,6 +234,9 @@ public interface ICollabCoordinator
     /// <summary>Resolves well-known aliases (e.g. <c>反重力</c> -> <c>agy</c>, <c>cc</c> -> <c>claude</c>).</summary>
     string? ResolveAgentAlias(string input);
 
+    /// <summary>Returns well-known mention aliases for <paramref name="agentId"/> (e.g. <c>agy</c> -> <c>反重力</c>, <c>antigravity</c>).</summary>
+    IReadOnlyList<string> GetAgentAliases(string agentId) => [];
+
     /// <summary>
     /// Dispatches a human-initiated fan-out across 2–4 isolated local worktree candidates backed by a human-owned batch.
     /// Does not alter agent-to-agent MCP ownership rules.
@@ -2272,6 +2275,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         return list;
     }
+
+    public IReadOnlyList<string> GetAgentAliases(string agentId) =>
+        !string.IsNullOrWhiteSpace(agentId) && ExtraAliases.TryGetValue(agentId, out var aliases)
+            ? aliases
+            : [];
 
     public string? ResolveAgentAlias(string input)
     {

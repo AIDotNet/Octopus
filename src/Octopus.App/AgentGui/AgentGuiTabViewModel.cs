@@ -1613,6 +1613,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void ActivateCollabItem(string itemId)
     {
+        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+            && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)))
+        {
+            return;
+        }
         if (_projects.FindItem(itemId) is not null)
         {
             _projects.ActivateItem(itemId);
@@ -2488,12 +2493,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ? authEnv
                     : null;
 
-            var effectiveInitialModel = !string.IsNullOrWhiteSpace(_desiredModelId)
-                && !string.IsNullOrWhiteSpace(resolvedModelPrefix)
-                && !_desiredModelId.StartsWith(resolvedModelPrefix, StringComparison.OrdinalIgnoreCase)
-                    ? resolvedModelPrefix + _desiredModelId
-                    : _desiredModelId;
-
             var installation = _scanner.Find(_definition.Id);
             var perm = Composer.SelectedPermissionId ?? PermissionModes.Default;
             var launchedWithFullArgs = perm == PermissionModes.Full
@@ -2548,14 +2547,50 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 && !_settings.Current.Terminal.ResumeAgentsOnRestart;
             var requestedResumeId = skipRestoredResume ? null : (_item.AcpSessionId ?? _item.Launch?.SessionId);
             var effectiveForceUnsetEnv = defaultAccountEnv;
-            mergedLaunchEnv = WithTranscriptConfigDir(
+            var transcriptAlignment = await AlignWithTranscriptConfigDirAsync(
                 mergedLaunchEnv,
                 requestedResumeId,
-                profile.Env,
+                profile,
+                agentSettings.DefaultModel,
                 accountEnv,
-                ref unsetEnv,
-                ref effectiveForceUnsetEnv,
-                resolvedProvider is not null);
+                unsetEnv,
+                effectiveForceUnsetEnv,
+                resolvedProvider,
+                ct).ConfigureAwait(false);
+            mergedLaunchEnv = transcriptAlignment.LaunchEnv;
+            effectiveForceUnsetEnv = transcriptAlignment.ForceUnsetEnv;
+            if (transcriptAlignment.ReResolvedBackend is { } reResolved)
+            {
+                accountEnv = reResolved.Environment;
+                unsetEnv = reResolved.UnsetEnvironment;
+                resolvedProvider = reResolved.Provider;
+                resolvedModelPrefix = reResolved.ModelPrefix;
+                resolvedAccountId = reResolved.Account?.Id;
+                resolvedBackendRef = reResolved.BackendRef;
+                resolvedAccountRecord = reResolved.Account;
+                resolvedExtraArgs = reResolved.ExtraArgs;
+            }
+            else if (transcriptAlignment.ClearManagedProviderEnv)
+            {
+                accountEnv = null;
+                unsetEnv = null;
+                resolvedProvider = null;
+                resolvedModelPrefix = null;
+                resolvedAccountId = null;
+                resolvedBackendRef = transcriptAlignment.RedirectedBackendRef;
+                resolvedAccountRecord = null;
+                resolvedExtraArgs = null;
+            }
+            else
+            {
+                unsetEnv = transcriptAlignment.UnsetEnv;
+            }
+
+            var effectiveInitialModel = !string.IsNullOrWhiteSpace(_desiredModelId)
+                && !string.IsNullOrWhiteSpace(resolvedModelPrefix)
+                && !_desiredModelId.StartsWith(resolvedModelPrefix, StringComparison.OrdinalIgnoreCase)
+                    ? resolvedModelPrefix + _desiredModelId
+                    : _desiredModelId;
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 installation,
@@ -2752,6 +2787,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 AuthMethods.Clear();
                 OnPropertyChanged(nameof(HasAuthMethods));
                 PersistAcpSessionId(started.SessionId);
+                PersistBotChatResolvedBackend(resolvedBackendRef, resolvedAccountId);
                 EnsureHandoffAfterExpiredHydratedSession(requestedResumeId, started.Kind);
                 InitAgyTranscriptMonitor(started.SessionId);
                 if (!string.IsNullOrWhiteSpace(requestedResumeId) && started.Kind == "new" && _acceptReplay)
@@ -4622,6 +4658,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(ShowJumpToBottom));
     }
 
+    private sealed record TranscriptAlignmentResult(
+        IReadOnlyDictionary<string, string>? LaunchEnv,
+        IReadOnlyList<string>? UnsetEnv,
+        string? ForceUnsetEnv,
+        Octopus.Agents.Providers.ResolvedAgentBackend? ReResolvedBackend = null,
+        bool ClearManagedProviderEnv = false,
+        string? RedirectedBackendRef = null);
+
+    private bool HasExplicitBackendPin() =>
+        _item.Launch?.BackendPinned == true
+        || !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
+        || _item.Launch?.BackendRef is not null
+        || _item.Launch?.TunnelProvider is not null;
+
     /// <summary>
     /// Locates the configuration directory holding a resumed session's transcript when the default or active backend
     /// directory does not contain it:
@@ -4633,121 +4683,172 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <c>session/load</c> with <c>no rollout found</c> if the active default backend points <c>CODEX_HOME</c>
     /// elsewhere.</item>
     /// </list>
-    /// Explicit per-tab / profile environment overrides are always respected.
+    /// When the transcript resides in a managed <c>provider-homes/&lt;agent&gt;/&lt;providerId&gt;</c> directory, the
+    /// owning provider is re-resolved through <see cref="IAgentBackendResolver"/> so its overlay config (including
+    /// live loopback proxy ports) and API key stay in sync; stale ephemeral <c>tunnel_*</c> homes and deleted
+    /// providers are never raw-injected. When redirecting away from a managed provider back to a native/account
+    /// directory, mismatched managed provider environment variables are cleared so credentials never collide.
+    /// Explicit per-tab / profile environment overrides and explicit backend pins are always respected.
     /// </summary>
-    private IReadOnlyDictionary<string, string>? WithTranscriptConfigDir(
+    private async Task<TranscriptAlignmentResult> AlignWithTranscriptConfigDirAsync(
         IReadOnlyDictionary<string, string>? launchEnv,
         string? resumeSessionId,
-        IReadOnlyDictionary<string, string> profileEnv,
+        AgentProfile profile,
+        string? defaultModel,
         IReadOnlyDictionary<string, string>? accountEnv,
-        ref IReadOnlyList<string>? unsetEnv,
-        ref string? forceUnsetEnv,
-        bool isManagedProvider)
+        IReadOnlyList<string>? unsetEnv,
+        string? forceUnsetEnv,
+        ModelProviderRecord? resolvedProvider,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(resumeSessionId) || forceUnsetEnv is not null)
         {
-            return launchEnv;
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
         }
 
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        bool HasExplicitBackendPin() =>
-            !string.IsNullOrWhiteSpace(_item.Launch?.AccountId)
-            || !string.IsNullOrWhiteSpace(_item.Launch?.BackendRef);
-
-        if (string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase))
+        var isClaude = string.Equals(AgentId, "claude", StringComparison.OrdinalIgnoreCase);
+        var isCodex = string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase);
+        if (!isClaude && !isCodex)
         {
-            const string variable = "CLAUDE_CONFIG_DIR";
-            bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => comparer.Equals(k, variable));
-            string? Get(IReadOnlyDictionary<string, string>? env) =>
-                env?.FirstOrDefault(kv => comparer.Equals(kv.Key, variable)).Value;
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
+        }
 
-            if (Has(launchEnv) || Has(profileEnv) || HasExplicitBackendPin())
+        var variable = isClaude ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+        bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => comparer.Equals(k, variable));
+        string? Get(IReadOnlyDictionary<string, string>? env) =>
+            env?.FirstOrDefault(kv => comparer.Equals(kv.Key, variable)).Value;
+
+        // Respect explicit per-tab / profile directory overrides or explicit per-tab account/provider/tunnel pins.
+        if (Has(launchEnv) || Has(profile.Env) || HasExplicitBackendPin())
+        {
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
+        }
+
+        string? found;
+        string home;
+        try
+        {
+            home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var currentDir = Get(accountEnv) ?? Environment.GetEnvironmentVariable(variable);
+            found = isClaude
+                ? ClaudeSessionLocator.FindOtherDirectory(home, currentDir, WorkingDirectory, resumeSessionId, _appPaths?.DataDirectory)
+                : CodexSessionLocator.FindOtherDirectory(home, _appPaths?.DataDirectory, currentDir, resumeSessionId);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
+        }
+
+        if (found is null)
+        {
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
+        }
+
+        // If the transcript lives under <DataDirectory>/provider-homes/<agent>/<dirKey>, never raw-point the agent
+        // at it without re-materializing its live config + API key (otherwise Codex reads a dead loopback port or
+        // misses OCTOPUS_PROVIDER_KEY, and Claude mixes credentials across providers).
+        if (TryExtractProviderHomeKey(found, isClaude ? "claude" : "codex", out var providerKey))
+        {
+            if (providerKey.StartsWith("tunnel_", StringComparison.OrdinalIgnoreCase) || _backends is null)
             {
-                return launchEnv;
+                return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
             }
 
             try
             {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                var currentConfigDir = Get(accountEnv) ?? Environment.GetEnvironmentVariable(variable);
-                var found = ClaudeSessionLocator.FindOtherDirectory(
-                    home,
-                    currentConfigDir,
-                    WorkingDirectory,
-                    resumeSessionId,
-                    _appPaths?.DataDirectory);
-                if (found is null) return launchEnv;
-
-                var defaultClaudeDir = Path.Combine(home, ".claude");
-                var sameAsDefault = string.Equals(
-                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(found)),
-                    Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultClaudeDir)),
-                    OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
-
-                if (isManagedProvider)
+                var probeLaunch = new AgentLaunchOptions
                 {
-                    unsetEnv = null;
-                }
-
-                // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset: when redirecting back to ~/.claude
-                // from an active account or provider overlay, force-unset CLAUDE_CONFIG_DIR instead of setting it.
-                if (sameAsDefault)
+                    Model = _desiredModelId ?? _item.Launch?.Model,
+                    Effort = _desiredEffortId ?? _item.Launch?.Effort,
+                    ModelPinned = _item.Launch?.ModelPinned == true,
+                    EffortPinned = _item.Launch?.EffortPinned == true,
+                    Fast = _desiredFast ?? _item.Launch?.Fast,
+                    Permission = _item.Launch?.Permission,
+                    BackendRef = AgentBackendRefs.Provider(providerKey),
+                    Surface = _item.Launch?.Surface,
+                    SessionId = resumeSessionId,
+                };
+                var reResolved = await _backends.ResolveAsync(_definition, profile, _project, probeLaunch, ct, defaultModel).ConfigureAwait(false);
+                if (reResolved.Provider is not null
+                    && string.Equals(reResolved.Provider.Id, providerKey, StringComparison.Ordinal))
                 {
-                    forceUnsetEnv = variable;
-                    return launchEnv;
+                    return new TranscriptAlignmentResult(launchEnv, reResolved.UnsetEnvironment, forceUnsetEnv, ReResolvedBackend: reResolved);
                 }
-
-                var combined = launchEnv is null
-                    ? new Dictionary<string, string>(StringComparer.Ordinal)
-                    : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
-                combined[variable] = found;
-                return combined;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                return launchEnv;
+                throw;
             }
+            catch (Exception)
+            {
+                // Provider unavailable/expired/disallowed by policy: stay on the active resolved backend.
+            }
+
+            return new TranscriptAlignmentResult(launchEnv, unsetEnv, forceUnsetEnv);
         }
 
-        if (string.Equals(AgentId, "codex", StringComparison.OrdinalIgnoreCase))
+        var clearManaged = resolvedProvider is not null;
+        var defaultNativeDir = Path.Combine(home, isClaude ? ".claude" : ".codex");
+        var sameAsDefault = string.Equals(
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(found)),
+            Path.TrimEndingDirectorySeparator(Path.GetFullPath(defaultNativeDir)),
+            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+        var redirectedBackendRef = sameAsDefault ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId) : null;
+        if (isClaude && sameAsDefault)
         {
-            const string variable = "CODEX_HOME";
-            bool Has(IReadOnlyDictionary<string, string>? env) => env is not null && env.Keys.Any(k => comparer.Equals(k, variable));
-            string? Get(IReadOnlyDictionary<string, string>? env) =>
-                env?.FirstOrDefault(kv => comparer.Equals(kv.Key, variable)).Value;
-
-            // Respect explicit per-tab / profile CODEX_HOME or explicit per-tab account/provider selection.
-            if (Has(launchEnv) || Has(profileEnv) || HasExplicitBackendPin())
-            {
-                return launchEnv;
-            }
-
-            try
-            {
-                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                var currentCodexHome = Get(accountEnv) ?? Environment.GetEnvironmentVariable(variable);
-                var found = CodexSessionLocator.FindOtherDirectory(home, _appPaths?.DataDirectory, currentCodexHome, resumeSessionId);
-                if (found is null) return launchEnv;
-
-                var combined = launchEnv is null
-                    ? new Dictionary<string, string>(StringComparer.Ordinal)
-                    : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
-                combined[variable] = found;
-                // When redirecting away from a managed provider overlay home back to the session's own CODEX_HOME,
-                // keep native OPENAI_* credentials intact instead of stripping them.
-                if (isManagedProvider)
-                {
-                    unsetEnv = null;
-                }
-                return combined;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                return launchEnv;
-            }
+            // Claude reads ~/.claude.json only while CLAUDE_CONFIG_DIR is unset: when redirecting back to ~/.claude
+            // from an active account or provider overlay, force-unset CLAUDE_CONFIG_DIR instead of setting it.
+            return new TranscriptAlignmentResult(
+                launchEnv,
+                clearManaged ? null : unsetEnv,
+                variable,
+                ClearManagedProviderEnv: clearManaged,
+                RedirectedBackendRef: redirectedBackendRef);
         }
 
-        return launchEnv;
+        var combined = launchEnv is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : new Dictionary<string, string>(launchEnv, StringComparer.Ordinal);
+        combined[variable] = found;
+        return new TranscriptAlignmentResult(
+            combined,
+            clearManaged ? null : unsetEnv,
+            forceUnsetEnv,
+            ClearManagedProviderEnv: clearManaged,
+            RedirectedBackendRef: redirectedBackendRef);
+    }
+
+    private bool TryExtractProviderHomeKey(string directory, string agentId, out string key)
+    {
+        key = "";
+        var dataDir = _appPaths?.DataDirectory;
+        if (string.IsNullOrWhiteSpace(dataDir) || string.IsNullOrWhiteSpace(directory))
+        {
+            return false;
+        }
+        try
+        {
+            var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.Combine(dataDir, "provider-homes", agentId)));
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+            var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+            var parent = Path.GetDirectoryName(full);
+            if (parent is null || !string.Equals(Path.TrimEndingDirectorySeparator(parent), root, comparison))
+            {
+                return false;
+            }
+            var name = Path.GetFileName(full);
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                return false;
+            }
+            key = name;
+            return true;
+        }
+        catch (Exception e) when (e is ArgumentException or IOException or NotSupportedException or UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -4915,6 +5016,82 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
         _projects.SetItemSessionId(_item.Id, sessionId, isAcp: true);
+    }
+
+    private void PersistBotChatResolvedBackend(string? resolvedBackendRef, string? resolvedAccountId)
+    {
+        if (_bots is null || string.IsNullOrWhiteSpace(resolvedBackendRef))
+        {
+            return;
+        }
+        // Never persist ephemeral tunnel refs or the anonymous default-account fallback (so a bot chat created before
+        // CoWork / provider configuration can still pick up a newly configured default provider).
+        if (AgentBackendRefs.TryParseTunnel(resolvedBackendRef, out _))
+        {
+            return;
+        }
+        if (AgentBackendRefs.TryParseAccount(resolvedBackendRef, out var accId)
+            && string.Equals(accId, AgentAccountRecord.DefaultId, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (_item.Launch?.BackendRef is not null || !string.IsNullOrWhiteSpace(_item.Launch?.AccountId))
+        {
+            return;
+        }
+        _bots.UpdateChatLaunch(_item.Id, chat =>
+        {
+            if (chat.BackendRef is null && string.IsNullOrWhiteSpace(chat.AccountId))
+            {
+                chat.BackendRef = resolvedBackendRef;
+                if (!string.IsNullOrWhiteSpace(resolvedAccountId))
+                {
+                    chat.AccountId = resolvedAccountId;
+                }
+            }
+        });
+    }
+
+    private AgentLaunchOptions BuildInheritedLaunchOptions(
+        AgentSurface surface,
+        string? sessionId,
+        bool resume = false,
+        string? draftText = null,
+        string? draftSourceItemId = null)
+    {
+        var launch = _item.Launch;
+        var evidence = _launchedEvidence;
+        var rawBackendRef = launch?.BackendRef is not null ? launch.BackendRef : evidence?.BackendRef;
+        // Ephemeral tunnel refs are only valid for the live loopback grant (carried transiently via TunnelProvider).
+        var effectiveBackendRef = !string.IsNullOrEmpty(rawBackendRef) && AgentBackendRefs.TryParseTunnel(rawBackendRef, out _)
+            ? null
+            : rawBackendRef;
+        var effectiveAccountId = effectiveBackendRef is null
+            ? (launch?.AccountId ?? evidence?.AccountId)
+            : launch?.AccountId;
+        var effectivePermission = !string.IsNullOrWhiteSpace(Composer.SelectedPermissionId)
+            ? Composer.SelectedPermissionId
+            : launch?.Permission;
+        return new AgentLaunchOptions
+        {
+            Surface = surface,
+            Model = Composer.SelectedModelId ?? _desiredModelId ?? launch?.Model,
+            Effort = Composer.SelectedEffortId ?? _desiredEffortId ?? launch?.Effort,
+            Fast = Composer.ShowFastToggle ? Composer.FastMode : (_desiredFast ?? launch?.Fast),
+            Permission = effectivePermission,
+            ModelPinned = launch?.ModelPinned == true,
+            EffortPinned = launch?.EffortPinned == true,
+            BackendPinned = launch?.BackendPinned == true,
+            AccountId = effectiveAccountId,
+            BackendRef = effectiveBackendRef,
+            Env = launch?.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.Ordinal) : null,
+            TunnelProvider = launch?.TunnelProvider,
+            TunnelLoopbackBaseUrl = launch?.TunnelLoopbackBaseUrl,
+            SessionId = sessionId,
+            Resume = resume,
+            DraftText = draftText,
+            DraftSourceItemId = draftSourceItemId,
+        };
     }
 
     /// <summary>
@@ -5490,16 +5667,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var resumeSupported = _definition.Capabilities.Resume?.ById is { Count: > 0 }
             || _definition.Capabilities.Resume?.ContinueLatest is { Count: > 0 };
-        var opts = new AgentLaunchOptions
+        var opts = BuildInheritedLaunchOptions(
+            AgentSurface.Terminal,
+            sessionId: _definition.Capabilities.Resume?.ById is { Count: > 0 } ? _item.AcpSessionId : null,
+            resume: resumeSupported && _definition.Capabilities.Resume?.ById is null);
+        if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
-            Surface = AgentSurface.Terminal,
-            Model = Composer.SelectedModelId,
-            Effort = Composer.SelectedEffortId,
-            Fast = Composer.ShowFastToggle ? Composer.FastMode : null,
-            AccountId = _item.Launch?.AccountId,
-            SessionId = _definition.Capabilities.Resume?.ById is { Count: > 0 } ? _item.AcpSessionId : null,
-            Resume = resumeSupported && _definition.Capabilities.Resume?.ById is null,
-        };
+            _bots.CreateChat(ownerBot.Id, _definition.Id, title: null, activate: true, launch: opts);
+            return;
+        }
         _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory);
     }
 
@@ -6441,10 +6617,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             foreach (var peer in _collab.ListPeers(_item.Id))
             {
                 if (peer.ItemId == _item.Id) continue;
+                var peerAliases = _collab.GetAgentAliases(peer.AgentId);
                 var matches = string.IsNullOrEmpty(q)
                     || peer.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peer.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peer.AgentName.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || peerAliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase))
                     || (!string.IsNullOrEmpty(peer.Branch) && peer.Branch.Contains(q, StringComparison.OrdinalIgnoreCase));
                 if (!matches) continue;
                 var sub = peer.Host is { } peerHost
@@ -6452,35 +6630,49 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     : peer.ParentItemId == _item.Id
                         ? $"↳ {peer.Status}"
                         : string.IsNullOrEmpty(peer.Branch) ? $"{peer.Surface} · {peer.Status}" : $"{peer.Branch} · {peer.Status}";
-                result.Add(new FileMentionSuggestion("session", peer.ItemId, peer.Title, peer.AgentId, sub, peer.Status));
-                if (result.Count >= 6) break;
+                result.Add(new FileMentionSuggestion("session", peer.ItemId, peer.Title, peer.AgentId, sub, peer.Status, peerAliases));
             }
 
             // 2. Installed coding agents eligible for delegation (e.g. @codex, @agy / @反重力, @claude).
-            var agentCount = 0;
+            // Never truncate installed agents: the picker is scrollable and remote/mobile clients cache the empty-query list.
+            List<(int Rank, int Order, FileMentionSuggestion Item)>? matchedAgents = null;
+            var agentOrder = 0;
             foreach (var ag in _collab.ListAvailableAgents())
             {
-                var matches = string.IsNullOrEmpty(q)
-                    || ag.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || ag.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || ag.Aliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase));
-                if (!matches) continue;
-                result.Add(new FileMentionSuggestion("agent", ag.AgentId, ag.Name, ag.AgentId, ag.DefaultSurface));
-                if (++agentCount >= 5) break;
+                var rank = ScoreAgentMentionMatch(ag.AgentId, ag.Name, ag.Aliases, q);
+                if (rank < 0) continue;
+                var suggestion = new FileMentionSuggestion("agent", ag.AgentId, ag.Name, ag.AgentId, ag.DefaultSurface, aliases: ag.Aliases);
+                if (string.IsNullOrEmpty(q))
+                {
+                    result.Add(suggestion);
+                }
+                else
+                {
+                    (matchedAgents ??= []).Add((rank, agentOrder++, suggestion));
+                }
+            }
+            if (matchedAgents is not null)
+            {
+                matchedAgents.Sort(static (a, b) =>
+                {
+                    var byRank = a.Rank.CompareTo(b.Rank);
+                    return byRank != 0 ? byRank : a.Order.CompareTo(b.Order);
+                });
+                foreach (var entry in matchedAgents) result.Add(entry.Item);
             }
 
             // 3. Agents of other computers whose switch is on (design/27 §7.2): run there in a new branch workspace.
-            var deviceCount = 0;
-        collectDeviceAgents:
             foreach (var device in _collab.ListDevices())
             {
                 if (!device.Online) continue;
                 var deviceMatches = string.IsNullOrEmpty(q) || device.Name.Contains(q, StringComparison.OrdinalIgnoreCase);
                 foreach (var ag in device.Agents.OrderByDescending(a => a.IsDefault))
                 {
+                    var aliases = _collab.GetAgentAliases(ag.AgentId);
                     if (!deviceMatches
                         && !ag.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
-                        && !ag.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                        && !ag.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        && !aliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
@@ -6489,12 +6681,36 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Octopus.Core.Agents.CollabMentionKinds.DeviceAgentTarget(device.DeviceId, ag.AgentId),
                         $"{device.Name}/{ag.Name}",
                         ag.AgentId,
-                        AppLangResources.Format(AppLangResourceKind.CollabMentionDeviceNewBranchHint, device.Name)));
-                    if (++deviceCount >= 6) break collectDeviceAgents;
+                        AppLangResources.Format(AppLangResourceKind.CollabMentionDeviceNewBranchHint, device.Name),
+                        aliases: aliases));
                 }
             }
         }
         return result;
+    }
+
+    private static int ScoreAgentMentionMatch(string agentId, string name, IReadOnlyList<string> aliases, string query)
+    {
+        if (string.IsNullOrEmpty(query)) return 0;
+        if (string.Equals(agentId, query, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(name, query, StringComparison.OrdinalIgnoreCase)
+            || aliases.Any(a => string.Equals(a, query, StringComparison.OrdinalIgnoreCase)))
+        {
+            return 0;
+        }
+        if (agentId.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+            || aliases.Any(a => a.StartsWith(query, StringComparison.OrdinalIgnoreCase)))
+        {
+            return 1;
+        }
+        if (agentId.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)))
+        {
+            return 2;
+        }
+        return -1;
     }
 
     private void FilterFiles(string query)
@@ -9671,18 +9887,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides);
             }
             if (string.IsNullOrWhiteSpace(forked.SessionId)) return;
-            var opts = new AgentLaunchOptions
+            var opts = BuildInheritedLaunchOptions(
+                AgentSurface.Gui,
+                sessionId: forked.SessionId,
+                draftText: draftText,
+                draftSourceItemId: draftText is null ? null : _item.Id);
+            if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
-                Surface = AgentSurface.Gui,
-                Model = Composer.SelectedModelId,
-                Effort = Composer.SelectedEffortId,
-                Fast = Composer.ShowFastToggle ? Composer.FastMode : null,
-                AccountId = _item.Launch?.AccountId,
-                SessionId = forked.SessionId,
-                DraftText = draftText,
-                DraftSourceItemId = draftText is null ? null : _item.Id,
-            };
-            _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: draftText is null ? null : _item.Id);
+                _bots.CreateChat(ownerBot.Id, _definition.Id, title: null, activate: true, launch: opts);
+            }
+            else
+            {
+                _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: draftText is null ? null : _item.Id);
+            }
         }
         catch (Exception ex)
         {
@@ -10159,6 +10376,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
                 return;
             }
+            _item.Launch ??= new AgentLaunchOptions();
+            _item.Launch.Permission = unifiedMode;
+            SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat => chat.Permission = unifiedMode));
             if (wasRestoreBlocked)
             {
                 SetUi(() =>
@@ -10230,6 +10450,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _desiredEffortId = value;
                 _item.Launch ??= new AgentLaunchOptions();
                 _item.Launch.Effort = value;
+                SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat => chat.Effort = value));
             }
         }
         catch (Exception ex)
@@ -10272,6 +10493,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _item.Launch.Model = modelId;
             SetUi(() =>
             {
+                _bots?.UpdateChatLaunch(_item.Id, chat => chat.Model = modelId);
                 if (!string.IsNullOrEmpty(ErrorBanner))
                 {
                     ErrorBanner = null;
@@ -10308,6 +10530,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _desiredModelId = modelId;
         _item.Launch ??= new AgentLaunchOptions();
         _item.Launch.Model = modelId;
+        SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat => chat.Model = modelId));
         try
         {
             await ConnectAsync();
@@ -10401,6 +10624,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _desiredFast = value;
                 _item.Launch ??= new AgentLaunchOptions();
                 _item.Launch.Fast = value;
+                SetUi(() => _bots?.UpdateChatLaunch(_item.Id, chat => chat.Fast = value));
             }
         }
         catch { }

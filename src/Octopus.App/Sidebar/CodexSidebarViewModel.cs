@@ -196,6 +196,7 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
     private readonly PluginMarketplaceViewModel? _marketplace;
     private readonly PluginMenus? _pluginMenus;
     private readonly PluginSidebarService? _pluginSidebar;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
 
     private readonly HashSet<string> _collapsedProjects = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedPluginSections = new(StringComparer.Ordinal);
@@ -237,7 +238,8 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         IBotService? bots = null,
         PluginMarketplaceViewModel? marketplace = null,
         PluginMenus? pluginMenus = null,
-        PluginSidebarService? pluginSidebar = null)
+        PluginSidebarService? pluginSidebar = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _projects = projects;
         _layout = layout;
@@ -250,6 +252,7 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         _marketplace = marketplace;
         _pluginMenus = pluginMenus;
         _pluginSidebar = pluginSidebar;
+        _detachedWindows = detachedWindows;
 
         _projects.Changed += OnProjectsChanged;
         _layout.Changed += OnLayoutChanged;
@@ -512,6 +515,10 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
 
     private void ActivateSession(string projectId, string itemId)
     {
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)) == true)
+        {
+            return;
+        }
         if (_projects.Current?.Id != projectId)
         {
             _projects.SetCurrent(projectId);

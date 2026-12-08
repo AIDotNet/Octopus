@@ -778,7 +778,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 var target = project.Items.FirstOrDefault(i => string.Equals(i.WorkspaceId, wsId, StringComparison.Ordinal));
                 if (target is not null)
                 {
-                    _projects.ActivateItem(target.Id);
+                    ActivateOrFocusItem(target.Id);
                 }
             },
             collab: _collab,
@@ -1025,14 +1025,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     item,
                     SubtitleOf(project, item),
                     item.Id == project.ActiveItemId,
-                    r =>
-                    {
-                        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(r.Id)) == true)
-                        {
-                            return;
-                        }
-                        _projects.ActivateItem(r.Id);
-                    },
+                    r => ActivateOrFocusItem(r.Id),
                     (r, title) => _projects.RenameItem(r.Id, title),
                     r => _workspace.RestartItemAsync(r.Id),
                     r => _workspace.MoveToNewGroup(r.Id),
@@ -1069,11 +1062,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                         child,
                         SubtitleOf(other, child),
                         false,
-                        r => _projects.ActivateItem(r.Id),
+                        r => ActivateOrFocusItem(r.Id),
                         (r, title) => _projects.RenameItem(r.Id, title),
                         r => _workspace.RestartItemAsync(r.Id),
                         r => _workspace.MoveToNewGroup(r.Id),
-                        r => _workspace.CloseItemAsync(r.Id));
+                        r => _workspace.CloseItemAsync(r.Id),
+                        openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                    ghost.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(child.Id)) == true;
                     var host = _collab?.HostNameOf(child.Id) ?? other.Name;
                     var isCloud = other.RemoteHost is { Length: > 0 } rh && IsCloudHost(rh);
                     ghost.HostBadge = host;
@@ -1426,7 +1421,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var targetItem = localProject.Items.FirstOrDefault(i => i.WorkspaceId == localWorkspace.Id && ProjectItemOrder.IsSession(i));
         if (targetItem is not null)
         {
-            _projects.ActivateItem(targetItem.Id);
+            ActivateOrFocusItem(targetItem.Id);
         }
     }
 
@@ -1702,7 +1697,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 return;
             }
             list = new SubagentListViewModel(
-                () => _projects.ActivateItem(itemId),
+                () => ActivateOrFocusItem(itemId),
                 subId => WeakReferenceMessenger.Default.Send(new FocusSubagentRequested(itemId, subId)));
             _subagentLists[itemId] = list;
         }
@@ -1711,6 +1706,15 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             row.Subagents = list;
         }
+    }
+
+    private void ActivateOrFocusItem(string itemId)
+    {
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)) == true)
+        {
+            return;
+        }
+        _projects.ActivateItem(itemId);
     }
 
     private ItemRowViewModel? FindRowRecursive(string itemId)

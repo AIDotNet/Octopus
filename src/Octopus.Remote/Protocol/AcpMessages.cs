@@ -580,6 +580,8 @@ public sealed class AcpMentionTargetMessage
     public string? AgentId { get; set; }
     /// <summary>A second line for the list: a session's branch and status.</summary>
     public string? Subtitle { get; set; }
+    /// <summary>Optional search aliases (e.g. <c>antigravity</c>, <c>反重力</c>) for client-side mention filtering.</summary>
+    public List<string>? Aliases { get; set; }
 }
 
 /// <summary>An answer to a card: <see cref="OptionId"/> for a permission; <see cref="Answers"/> for a question.</summary>

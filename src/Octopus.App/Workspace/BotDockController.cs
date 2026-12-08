@@ -614,7 +614,7 @@ public sealed class BotDockController : IDisposable
         }
         Dispatcher.UIThread.Post(() =>
         {
-            if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
+            if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }

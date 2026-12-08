@@ -102,6 +102,18 @@ public sealed class BotChat
     public string? AgentId { get; set; }
     /// <summary>Optional model id for this chat; null falls back to the parent bot's default model.</summary>
     public string? Model { get; set; }
+    /// <summary>Optional persisted reasoning effort id for this chat.</summary>
+    public string? Effort { get; set; }
+    /// <summary>Optional persisted fast-mode toggle for this chat.</summary>
+    public bool? Fast { get; set; }
+    /// <summary>Optional per-chat permission mode override; null falls back to the parent bot's permission mode.</summary>
+    public string? Permission { get; set; }
+    /// <summary>Optional persisted subscription account id for this chat.</summary>
+    public string? AccountId { get; set; }
+    /// <summary>Optional persisted backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>""</c> for explicit default opt-out) for this chat.</summary>
+    public string? BackendRef { get; set; }
+    /// <summary>Optional per-chat environment overrides.</summary>
+    public Dictionary<string, string>? Env { get; set; }
     /// <summary>Short preview or status line shown under the chat title.</summary>
     public string? Subtitle { get; set; }
     public string? SessionId { get; set; }

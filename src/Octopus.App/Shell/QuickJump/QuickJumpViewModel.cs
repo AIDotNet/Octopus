@@ -50,6 +50,7 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     private readonly IAgentScanner? _agentScanner;
     private readonly RemoteClientRuntime? _remoteRuntime;
     private readonly ISshHostCatalog? _sshCatalog;
+    private readonly Windows.IDetachedWindowService? _detachedWindows;
 
     private Action<AppCommand>? _executeAppCommand;
     private Func<bool>? _isBotMode;
@@ -92,9 +93,11 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
         IAgentScanner? agentScanner = null,
         RemoteClientRuntime? remoteRuntime = null,
         ISshHostCatalog? sshCatalog = null,
-        Onboarding.IOnboardingLauncher? onboarding = null)
+        Onboarding.IOnboardingLauncher? onboarding = null,
+        Windows.IDetachedWindowService? detachedWindows = null)
     {
         _onboarding = onboarding;
+        _detachedWindows = detachedWindows;
         _projects = projects;
         _keymap = keymap;
         _opener = opener;
@@ -963,6 +966,10 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     private void ActivateProjectItem(string itemId)
     {
         Close();
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(itemId)) == true)
+        {
+            return;
+        }
         _marketplace?.SetActive(false);
         _bots?.SetBotMode(false);
         _projects.ActivateItem(itemId);
@@ -971,6 +978,10 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     private void OpenBotChat(string botId, string chatId)
     {
         Close();
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(chatId)) == true)
+        {
+            return;
+        }
         _marketplace?.SetActive(false);
         _bots?.SetBotMode(true);
         _bots?.OpenChat(botId, chatId);
@@ -1061,6 +1072,10 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
     private void SelectBotGroup(string groupId)
     {
         Close();
+        if (_detachedWindows?.FocusIfOpen(Windows.DetachedWindowKeys.ForBotGroup(groupId, null)) == true)
+        {
+            return;
+        }
         _marketplace?.SetActive(false);
         _bots?.SetBotMode(true);
         _botGroups?.SelectGroup(groupId);

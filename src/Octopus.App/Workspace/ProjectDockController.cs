@@ -909,7 +909,7 @@ public sealed class ProjectDockController : IDisposable
         finally { _syncing = false; }
         Dispatcher.UIThread.Post(() =>
         {
-            if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
+            if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }

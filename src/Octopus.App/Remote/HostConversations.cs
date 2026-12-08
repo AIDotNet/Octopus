@@ -157,6 +157,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Detail = suggestion.IsSession ? suggestion.RelativePath : null,
                 AgentId = suggestion.AgentId,
                 Subtitle = suggestion.Subtitle,
+                Aliases = suggestion.Aliases is { Count: > 0 } ? [.. suggestion.Aliases] : null,
             });
         }
         return result;

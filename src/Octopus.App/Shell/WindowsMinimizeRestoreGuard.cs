@@ -117,6 +117,28 @@ internal static partial class WindowsMinimizeRestoreGuard
         window.Closed += (_, _) => Win32Properties.RemoveWndProcHookCallback(window, callback);
     }
 
+    /// <summary>
+    /// Ensures a native Win32 window is restored if minimized (even when Avalonia 12.2.x misreads its state as Normal)
+    /// and requests foreground activation. No-op on non-Windows platforms.
+    /// </summary>
+    public static void EnsureRestoredAndForeground(Window window)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+        var hWnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        if (hWnd == IntPtr.Zero)
+        {
+            return;
+        }
+        if (IsIconic(hWnd) != 0)
+        {
+            _ = ShowWindow(hWnd, SwRestore);
+        }
+        _ = SetForegroundWindow(hWnd);
+    }
+
     private static void ApplyMinimizedSystemMenu(IntPtr hWnd, bool canMaximize)
     {
         var menu = GetSystemMenu(hWnd, false);
