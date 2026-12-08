@@ -26,6 +26,8 @@ public sealed class AcpDialectRequestHandling
     public string? ApprovalNotice { get; init; }
 }
 
+public sealed record AcpNonJsonLineHandling(bool RedactFromDiagnostics, string? DiagnosticReplacement, string? FatalErrorMessage);
+
 /// <summary>How an agent spells inline skill tokens and where its local <c>SKILL.md</c> roots live.</summary>
 public sealed record AcpSkillProfile(char SkillPrefix, IReadOnlyList<string> LocalSkillRoots);
 
@@ -106,6 +108,9 @@ public interface IAcpDialect
 
     /// <summary>Translates a non-standard / extension notification outside <c>session/update</c> into a runtime event.</summary>
     AcpRuntimeEvent? TryTranslateNotification(string method, JsonElement? parameters) => null;
+
+    /// <summary>Classifies agent-specific non-JSON stdout lines for redaction or fatal startup errors.</summary>
+    AcpNonJsonLineHandling? ClassifyNonJsonStdoutLine(string line) => null;
 
     /// <summary>Detects whether an RPC error means authentication is required.</summary>
     bool IsAuthenticationRequired(AcpRpcException error) => error.Code == -32000;
