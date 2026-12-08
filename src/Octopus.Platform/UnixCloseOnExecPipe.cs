@@ -40,7 +40,8 @@ internal static partial class UnixCloseOnExecPipe
         out UnixFd writeFd,
         int minimumAllowedFd = 3)
     {
-        for (var attempt = 0; attempt < 4; attempt++)
+        var maxAttempts = Math.Max(4, minimumAllowedFd + 2);
+        for (var attempt = 0; attempt < maxAttempts; attempt++)
         {
             CreatePipeOnce(usePipe2, out var rawRead, out var rawWrite);
             if (rawRead >= minimumAllowedFd && rawWrite >= minimumAllowedFd)

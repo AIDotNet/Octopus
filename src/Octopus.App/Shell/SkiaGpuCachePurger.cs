@@ -19,6 +19,7 @@ public sealed class SkiaGpuCachePurger : Control
     private const int AggressivePurge = 2;
 
     private int _pendingPurge;
+    private int _requestGeneration;
 
     public SkiaGpuCachePurger()
     {
@@ -32,18 +33,36 @@ public sealed class SkiaGpuCachePurger : Control
 
     public void RequestPurge(bool aggressive)
     {
+        var generation = Volatile.Read(ref _requestGeneration);
         if (Dispatcher.UIThread.CheckAccess())
         {
-            QueuePurge(aggressive);
+            QueuePurge(aggressive, generation);
         }
         else
         {
-            Dispatcher.UIThread.Post(() => QueuePurge(aggressive));
+            Dispatcher.UIThread.Post(() => QueuePurge(aggressive, generation));
         }
     }
 
-    private void QueuePurge(bool aggressive)
+    /// <summary>
+    /// Cancels any pending purge request (including one queued while the window was hidden/minimized)
+    /// so restoring or activating the window never purges the GPU cache on the first visible frame.
+    /// </summary>
+    public void CancelPendingPurge()
     {
+        Interlocked.Increment(ref _requestGeneration);
+        Interlocked.Exchange(ref _pendingPurge, NoPurge);
+    }
+
+    internal bool IsGenerationCurrent(int expectedGeneration) =>
+        Volatile.Read(ref _requestGeneration) == expectedGeneration;
+
+    private void QueuePurge(bool aggressive, int expectedGeneration)
+    {
+        if (Volatile.Read(ref _requestGeneration) != expectedGeneration)
+        {
+            return;
+        }
         var requested = aggressive ? AggressivePurge : LightPurge;
         while (true)
         {
@@ -58,27 +77,25 @@ public sealed class SkiaGpuCachePurger : Control
 
     public override void Render(DrawingContext context)
     {
+        var generation = Volatile.Read(ref _requestGeneration);
         var purge = Interlocked.Exchange(ref _pendingPurge, NoPurge);
         if (purge == NoPurge) return;
         GpuPurgeOperationCountForTests++;
-        context.Custom(new GpuPurgeDrawOperation(new Rect(0, 0, 1, 1), aggressive: purge == AggressivePurge, owner: this));
-    }
-
-    private void ClearRetainedOperation()
-    {
-        if (Volatile.Read(ref _pendingPurge) == NoPurge)
-        {
-            InvalidateVisual();
-        }
+        context.Custom(new GpuPurgeDrawOperation(
+            new Rect(0, 0, 1, 1),
+            aggressive: purge == AggressivePurge,
+            owner: this,
+            expectedGeneration: generation));
     }
 
     internal static GpuPurgeDrawOperation CreateOperationForTests(bool aggressive, Action<bool> onExecute) =>
-        new(new Rect(0, 0, 1, 1), aggressive, owner: null, onExecuteForTests: onExecute);
+        new(new Rect(0, 0, 1, 1), aggressive, owner: null, expectedGeneration: 0, onExecuteForTests: onExecute);
 
     internal sealed class GpuPurgeDrawOperation(
         Rect bounds,
         bool aggressive,
         SkiaGpuCachePurger? owner,
+        int expectedGeneration,
         Action<bool>? onExecuteForTests = null) : ICustomDrawOperation
     {
         private int _executed;
@@ -91,14 +108,17 @@ public sealed class SkiaGpuCachePurger : Control
         internal void ExecuteForTests()
         {
             if (Interlocked.Exchange(ref _executed, 1) != 0) return;
+            if (owner is not null && !owner.IsGenerationCurrent(expectedGeneration)) return;
             onExecuteForTests?.Invoke(aggressive);
         }
 
         public void Render(ImmediateDrawingContext context)
         {
             // Avalonia's compositor retains the draw list until the visual is invalidated again;
-            // execute each purge operation at most once across any retained replays.
+            // execute each purge operation at most once across any retained replays without triggering
+            // a redundant follow-up InvalidateVisual() pass that would immediately refill the GPU cache.
             if (Interlocked.Exchange(ref _executed, 1) != 0) return;
+            if (owner is not null && !owner.IsGenerationCurrent(expectedGeneration)) return;
             try
             {
                 if (onExecuteForTests is not null)
@@ -127,13 +147,6 @@ public sealed class SkiaGpuCachePurger : Control
             catch (Exception ex)
             {
                 StartupTrace.LogException("skia:purge-gpu-cache:error", ex);
-            }
-            finally
-            {
-                if (owner is not null)
-                {
-                    Dispatcher.UIThread.Post(owner.ClearRetainedOperation, DispatcherPriority.Background);
-                }
             }
         }
     }

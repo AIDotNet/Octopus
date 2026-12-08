@@ -614,7 +614,8 @@ public sealed class TabContentRegistry(
         }
 
         List<TerminalTabView>? terminals = null;
-        List<AgentGuiTabViewModel>? agentModels = null;
+        List<(Control Control, AgentGuiTabViewModel Model)>? attachedAgents = null;
+        List<AgentGuiTabViewModel>? detachedAgents = null;
         lock (_gate)
         {
             foreach (var entry in _controls.Values)
@@ -624,16 +625,15 @@ public sealed class TabContentRegistry(
                     terminals ??= [];
                     terminals.Add(terminal);
                 }
-                if (entry.AgentModel is { } attachedAgent)
+                else if (entry.AgentModel is { } attachedAgent)
                 {
-                    agentModels ??= [];
-                    agentModels.Add(attachedAgent);
+                    attachedAgents ??= [];
+                    attachedAgents.Add((entry.Control, attachedAgent));
                 }
             }
-            foreach (var detachedAgent in _detached.Values)
+            if (_detached.Count > 0)
             {
-                agentModels ??= [];
-                if (!agentModels.Contains(detachedAgent)) agentModels.Add(detachedAgent);
+                detachedAgents = [.. _detached.Values];
             }
         }
         if (terminals is not null)
@@ -643,9 +643,21 @@ public sealed class TabContentRegistry(
                 terminal.TrimVisualCaches();
             }
         }
-        if (agentModels is not null)
+        if (attachedAgents is not null)
         {
-            foreach (var agent in agentModels)
+            foreach (var (control, agent) in attachedAgents)
+            {
+                // Never collapse or truncate a tab currently hosted in a visible window (main window or DetachedSessionWindow),
+                // or an attached active tab without a hidden host window; only trim attached views whose window is hidden/minimized.
+                if (TopLevel.GetTopLevel(control) is Window window && (!window.IsVisible || window.WindowState == WindowState.Minimized))
+                {
+                    agent.TrimBackgroundMemory();
+                }
+            }
+        }
+        if (detachedAgents is not null)
+        {
+            foreach (var agent in detachedAgents)
             {
                 agent.TrimBackgroundMemory();
             }
@@ -947,6 +959,7 @@ public sealed class TabContentRegistry(
             finally
             {
                 ReleaseCredentialLease(itemId);
+                ViewReleased?.Invoke();
             }
         });
 
@@ -961,6 +974,7 @@ public sealed class TabContentRegistry(
             finally
             {
                 ReleaseCredentialLease(itemId);
+                ViewReleased?.Invoke();
             }
         });
 

@@ -22,8 +22,26 @@ namespace Octopus.App.Tests;
 /// batches keep their single aggregate wake; standalone tasks get one interruption reply. A second restart never
 /// duplicates either the inbox event or the wake.
 /// </summary>
-public sealed class CollabRestartRecoveryTests
+public sealed class CollabRestartRecoveryTests : IDisposable
 {
+    private readonly List<string> _workspaceDirs = [];
+
+    public void Dispose()
+    {
+        foreach (var dir in _workspaceDirs)
+        {
+            try
+            {
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+    }
     private sealed class RecordingBridge(string itemId, string agentId, string title, string cwd) : ICollabSessionBridge
     {
         private readonly object _gate = new();
@@ -125,9 +143,10 @@ public sealed class CollabRestartRecoveryTests
         ProjectItem Stranger,
         ProjectItem[] Workers);
 
-    private static Workspace CreateWorkspace(int workerCount)
+    private Workspace CreateWorkspace(int workerCount)
     {
         var dir = Directory.CreateTempSubdirectory("octopus-restart-recovery-").FullName;
+        _workspaceDirs.Add(dir);
         var projects = AppHost.Get<IProjectService>();
         var project = projects.AddProject(dir);
         var parent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Parent", Surface = AgentSurface.Gui };
@@ -1231,10 +1250,8 @@ public sealed class CollabRestartRecoveryTests
             .GetField("_batchWakeAttemptsInFlight", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(coordinator)!;
 
-    private static HashSet<string> DeferredRecoveryItems(CollabCoordinator coordinator) =>
-        (HashSet<string>)typeof(CollabCoordinator)
-            .GetField("_restartRecoveryDeferred", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(coordinator)!;
+    private static IReadOnlyCollection<string> DeferredRecoveryItems(CollabCoordinator coordinator) =>
+        coordinator.SnapshotDeferredRestartRecoveryItems();
 
     private static CollabLedger LedgerOf(CollabCoordinator coordinator) =>
         (CollabLedger)typeof(CollabCoordinator)
@@ -1631,14 +1648,20 @@ public sealed class CollabRestartRecoveryTests
             var closing = NewBridge(w, w.Parent);
             paths.BlockNextDataRead(1);
             restarted.RegisterGuiSession(closing);
-            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5))));
+            Assert.True(await Task.Run(() => paths.BlockEntered.Wait(TimeSpan.FromSeconds(5)), ct));
 
-            await Task.Run(() => restarted.UnregisterGuiSession(closing)).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            lock (ledger.Gate)
+            {
+                var state = ledger.Inbox
+                    .First(e => string.Equals(e.TaskId, taskId, StringComparison.Ordinal)).State;
+                Assert.Equal("dispatching", state);
+            }
+
+            await Task.Run(() => restarted.UnregisterGuiSession(closing), ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
             paths.BlockRelease.Set();
 
             // Keep storage failing until the pass has rolled its staged claim back; a successful save would re-drive
             // the deferred set and hide what the pass left behind.
-            var staged = false;
             await WaitUntilAsync(
                 () =>
                 {
@@ -1646,8 +1669,7 @@ public sealed class CollabRestartRecoveryTests
                     {
                         var state = ledger.Inbox
                             .First(e => string.Equals(e.TaskId, taskId, StringComparison.Ordinal)).State;
-                        if (string.Equals(state, "dispatching", StringComparison.Ordinal)) staged = true;
-                        return staged && string.Equals(state, "recorded", StringComparison.Ordinal);
+                        return string.Equals(state, "recorded", StringComparison.Ordinal);
                     }
                 },
                 ct);
@@ -2456,19 +2478,14 @@ public sealed class CollabRestartRecoveryTests
         var rollback = typeof(CollabCoordinator)
             .GetMethods(BindingFlags.NonPublic | BindingFlags.Instance)
             .Single(m => m.Name == "RollbackBatchTriggerForMissingOwner");
-        object?[] args = rollback.GetParameters().Length == 3
-            ? [batch, CollabBatchState.Sealed, true]
-            : [batch, CollabBatchState.Sealed];
+        object?[] args = [batch, CollabBatchState.Sealed, true];
         rollback.Invoke(coordinator, args);
 
         lock (ledger.Gate)
         {
             Assert.DoesNotContain(batchId, inFlight);
         }
-        if (args.Length == 3)
-        {
-            Assert.False((bool)args[2]!);
-        }
+        Assert.False((bool)args[2]!);
     }
 
     [AvaloniaFact, FreshApp]
@@ -2541,5 +2558,63 @@ public sealed class CollabRestartRecoveryTests
 
         await WaitUntilAsync(() => BatchWakeState(store, batchId) == "failed", ct);
         Assert.DoesNotContain("[Octopus Collab Batch", TerminalText(pty), StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Pr257_Aged_out_projection_blocked_final_replay_does_not_corrupt_thread()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var w = CreateWorkspace(1);
+        using var paths = new TempPaths(Directory.CreateTempSubdirectory("octopus-pr257-aged-blocked-store-").FullName);
+        var store = new CollabStateStore(paths);
+
+        string taskId;
+        string threadId;
+        using (var coordinator = NewCoordinator(store))
+        {
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(NewBridge(w, w.Parent));
+            coordinator.RegisterGuiSession(NewBridge(w, w.Workers[0]));
+            var delegated = await DelegateAsync(coordinator, w.Parent, w.Workers[0], "Long-running work.", batchId: null, ct);
+            taskId = delegated["task_id"]!.GetValue<string>();
+            threadId = delegated["thread_id"]!.GetValue<string>();
+            await ReportAsync(
+                coordinator,
+                w.Workers[0],
+                threadId,
+                "Blocked final.",
+                ct,
+                status: "agreed",
+                idempotencyKey: "pr257-aged-blocked-final");
+        }
+
+        RevertReportToCrashBeforeProjection(store, "pr257-aged-blocked-final", taskId, threadId, w.Workers[0].Id);
+        MarkReportProjectionBlocked(store, "pr257-aged-blocked-final");
+        ReplaceThreadWithAgedOutTail(store, threadId, w.Parent.Id, w.Workers[0].Id);
+
+        using var restarted = NewCoordinator(store);
+        restarted.Server.Start();
+
+        var replay = await ReportAsync(
+            restarted,
+            w.Workers[0],
+            threadId,
+            "Blocked final.",
+            ct,
+            status: "agreed",
+            idempotencyKey: "pr257-aged-blocked-final");
+        Assert.True(replay["deduplicated"]!.GetValue<bool>());
+
+        var thread = restarted.FindThread(threadId)!;
+        Assert.Equal(CollabThreadStatus.Interrupted, thread.Status);
+        Assert.Equal(40, thread.Messages.Count);
+        Assert.Equal(49, thread.Hops);
+        Assert.DoesNotContain(thread.Messages, m => string.Equals(m.Text, "Blocked final.", StringComparison.Ordinal));
+        var ledger = LedgerOf(restarted);
+        lock (ledger.Gate)
+        {
+            Assert.Equal(CollabTaskStatus.Cancelled, ledger.Tasks[taskId].Status);
+        }
+        Assert.Equal("Cancelled", TaskStatusOf(store, taskId));
     }
 }

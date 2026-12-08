@@ -389,25 +389,22 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
     {
         var timeout = _handlers.EofDescriptionTimeout;
         if (timeout <= TimeSpan.Zero) timeout = TimeSpan.FromMilliseconds(250);
-        var eofCts = new CancellationTokenSource();
+        var eofCancel = new EofDescriptionCancellation();
 
         Task<string?> descriptionTask;
         try
         {
-            descriptionTask = Task.Factory.StartNew(
-                () => describeEof(eofCts.Token),
-                eofCts.Token,
-                TaskCreationOptions.DenyChildAttach | TaskCreationOptions.LongRunning,
-                TaskScheduler.Default).Unwrap();
+            var token = eofCancel.Token;
+            descriptionTask = Task.Run(() => describeEof(token), token);
         }
         catch (OperationCanceledException)
         {
-            try { eofCts.Dispose(); } catch { }
+            eofCancel.Release();
             return null;
         }
         catch (Exception ex)
         {
-            try { eofCts.Dispose(); } catch { }
+            eofCancel.Release();
             Diagnose($"ACP EOF description failed: {ex.Message}");
             return null;
         }
@@ -416,9 +413,9 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
             static (task, state) =>
             {
                 _ = task.Exception;
-                try { ((CancellationTokenSource)state!).Dispose(); } catch { }
+                ((EofDescriptionCancellation)state!).Release();
             },
-            eofCts,
+            eofCancel,
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
             TaskScheduler.Default);
@@ -430,11 +427,11 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         catch (TimeoutException)
         {
             Diagnose("ACP EOF description timed out; closing transport with the fallback reason.");
-            CancelEofDescriptionOffReadLoop(eofCts);
+            CancelEofDescriptionOffReadLoop(eofCancel);
         }
         catch (OperationCanceledException)
         {
-            CancelEofDescriptionOffReadLoop(eofCts);
+            CancelEofDescriptionOffReadLoop(eofCancel);
         }
         catch (Exception ex)
         {
@@ -443,16 +440,64 @@ public sealed class AcpJsonRpcPeer : IAsyncDisposable
         return null;
     }
 
-    private static void CancelEofDescriptionOffReadLoop(CancellationTokenSource eofCts)
+    private static void CancelEofDescriptionOffReadLoop(EofDescriptionCancellation eofCancel)
     {
-        _ = Task.Factory.StartNew(
-            () =>
+        if (!eofCancel.TryAddRef()) return;
+        _ = Task.Run(() =>
+        {
+            try
             {
-                try { eofCts.Cancel(); } catch { }
-            },
-            CancellationToken.None,
-            TaskCreationOptions.DenyChildAttach | TaskCreationOptions.LongRunning,
-            TaskScheduler.Default);
+                eofCancel.Cancel();
+            }
+            finally
+            {
+                eofCancel.Release();
+            }
+        });
+    }
+
+    private sealed class EofDescriptionCancellation
+    {
+        private readonly CancellationTokenSource _cts = new();
+        private readonly object _gate = new();
+        private int _references = 1;
+        private bool _disposed;
+
+        public CancellationToken Token => _cts.Token;
+
+        public bool TryAddRef()
+        {
+            lock (_gate)
+            {
+                if (_disposed || _references <= 0) return false;
+                _references++;
+                return true;
+            }
+        }
+
+        public void Cancel()
+        {
+            try { _cts.Cancel(); }
+            catch { }
+        }
+
+        public void Release()
+        {
+            var shouldDispose = false;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                if (--_references == 0)
+                {
+                    _disposed = true;
+                    shouldDispose = true;
+                }
+            }
+            if (shouldDispose)
+            {
+                try { _cts.Dispose(); } catch { }
+            }
+        }
     }
 
     private void OnOtherLine(string line)

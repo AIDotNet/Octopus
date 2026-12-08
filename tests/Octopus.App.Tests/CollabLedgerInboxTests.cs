@@ -1447,6 +1447,164 @@ public sealed class CollabLedgerInboxTests
     }
 
     [Fact]
+    public void Pr257_Finished_or_manually_cancelled_task_is_not_blocked_by_older_unprojected_report()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var completedThread = new CollabThreadRecord
+            {
+                ThreadId = "thread_completed",
+                Title = "Completed via newer delivery",
+                InitiatorItemId = "owner",
+            };
+            completedThread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(completedThread);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "task_completed",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Completed",
+                Goal = "Completed",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread_completed",
+                DeliveryId = "dlv_2",
+                ResultDeliveryId = "dlv_2",
+                Outcome = "agreed",
+                Status = CollabTaskStatus.Completed,
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread_completed",
+                "task_completed",
+                "dlv_1",
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_old"}""");
+
+            Assert.False(ledger.HasUnconfirmedReportForTask("task_completed"));
+
+            var cancelledThread = new CollabThreadRecord
+            {
+                ThreadId = "thread_cancelled",
+                Title = "Manually cancelled",
+                InitiatorItemId = "owner",
+            };
+            cancelledThread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(cancelledThread);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "task_cancelled",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Cancelled",
+                Goal = "Cancelled",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread_cancelled",
+                DeliveryId = "dlv_3",
+                Status = CollabTaskStatus.Cancelled,
+                LatestActivity = "Cancelled by caller",
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread_cancelled",
+                "task_cancelled",
+                "dlv_3",
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_cancelled"}""");
+
+            Assert.False(ledger.HasUnconfirmedReportForTask("task_cancelled"));
+        }
+    }
+
+    [Fact]
+    public void Pr257_Null_delivery_ids_never_falsely_mark_an_unprojected_report_as_projected()
+    {
+        using var ledger = new CollabLedger(store: null);
+        lock (ledger.Gate)
+        {
+            var thread = new CollabThreadRecord
+            {
+                ThreadId = "thread_null_dlv",
+                Title = "Null delivery",
+                InitiatorItemId = "owner",
+            };
+            thread.ParticipantItemIds.AddRange(["owner", "worker"]);
+            ledger.Add(thread);
+            ledger.Add(new CollabTaskRecord
+            {
+                TaskId = "task_null_dlv",
+                CallerItemId = "owner",
+                TargetItemId = "worker",
+                TargetAgentId = "codex",
+                Title = "Null delivery",
+                Goal = "Null delivery",
+                Isolation = CollabIsolationMode.Shared,
+                ThreadId = "thread_null_dlv",
+                DeliveryId = null,
+                ResultDeliveryId = null,
+                Outcome = "agreed",
+                Status = CollabTaskStatus.Cancelled,
+                LatestActivity = "Interrupted by restart",
+            });
+            ledger.AppendEvent(
+                "owner",
+                "worker",
+                "report",
+                "thread_null_dlv",
+                "task_null_dlv",
+                deliveryId: null,
+                "recorded",
+                """{"outcome":"agreed","status":"agreed","message_id":"msg_unprojected"}""");
+
+            Assert.True(ledger.HasUnconfirmedReportForTask("task_null_dlv"));
+        }
+    }
+
+    [Fact]
+    public void Pr257_Human_fan_out_task_interrupted_by_restart_writes_no_orphan_inbox_event()
+    {
+        using var paths = NewPaths();
+        var store = new CollabStateStore(paths);
+        var humanOwner = CollabFanOut.HumanOwnerKey("proj-1");
+        WriteDocument(store, new JsonObject
+        {
+            ["version"] = 1,
+            ["event_seq"] = 4,
+            ["tasks"] = new JsonArray(new JsonObject
+            {
+                ["task_id"] = "task_fanout",
+                ["caller"] = humanOwner,
+                ["target"] = "worker",
+                ["agent"] = "codex",
+                ["title"] = "Fan-out candidate",
+                ["goal"] = "Candidate work",
+                ["status"] = "Running",
+                ["seq"] = 4,
+            }),
+            ["threads"] = new JsonArray(),
+            ["seen"] = new JsonObject(),
+        }.ToJsonString());
+
+        using var ledger = new CollabLedger(store);
+        ledger.Restore();
+
+        lock (ledger.Gate)
+        {
+            var task = Assert.Single(ledger.Tasks.Values);
+            Assert.Equal(CollabTaskStatus.Cancelled, task.Status);
+            Assert.True(ledger.WasInterruptedByRestart(task));
+            Assert.Empty(ledger.Inbox);
+        }
+    }
+
+    [Fact]
     public void Progress_on_the_same_delivery_never_makes_a_later_final_look_projected()
     {
         using var ledger = new CollabLedger(store: null);

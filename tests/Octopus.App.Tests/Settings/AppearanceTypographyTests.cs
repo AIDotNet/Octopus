@@ -17,6 +17,7 @@ using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal.Avalonia;
+using SkiaSharp;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Localization;
@@ -48,7 +49,7 @@ public sealed class AppearanceTypographyTests
     }
 
     [AvaloniaFact]
-    public void Monospaced_catalog_uses_fixed_pitch_metrics_and_leaves_interface_catalog_unrestricted()
+    public void Monospaced_catalog_uses_skia_monospace_probe_and_leaves_interface_catalog_unrestricted()
     {
         var catalog = new SystemFontCatalog();
         var monospaced = catalog.GetMonospacedFontFamilies();
@@ -58,10 +59,22 @@ public sealed class AppearanceTypographyTests
         Assert.All(monospaced, font =>
         {
             Assert.Contains(font, installed);
-            Assert.True(FontManager.Current!.TryGetGlyphTypeface(new Typeface(font), out var glyph));
-            Assert.True(glyph!.Metrics.IsFixedPitch);
+            using var typeface = SKFontManager.Default.MatchFamily(font);
+            Assert.NotNull(typeface);
+            Assert.True(SystemFontCatalog.IsMonospacedTypeface(typeface));
         });
         Assert.Contains(installed, font => !monospaced.Contains(font, StringComparer.OrdinalIgnoreCase));
+    }
+
+    [AvaloniaFact]
+    public void Geist_mono_family_name_resolves_to_bundled_geist_mono_instead_of_default_inter()
+    {
+        var manager = FontManager.Current;
+        Assert.NotNull(manager);
+        Assert.True(manager.TryGetGlyphTypeface(new Typeface(new FontFamily("Geist Mono")), out var glyph));
+        Assert.NotNull(glyph);
+        Assert.Equal("Geist Mono", glyph.FamilyName, ignoreCase: true);
+        Assert.False(string.Equals(glyph.FamilyName, "Inter", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
@@ -360,6 +373,46 @@ public sealed class AppearanceTypographyTests
 
             var fonts = WindowsTerminalFontCatalog.ReadFromFiles(settings, [fragment]);
             Assert.Equal(["JetBrainsMono Nerd Font Mono", "Cascadia Code", "Ubuntu Mono"], fonts);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Windows_terminal_catalog_handles_duplicate_keys_array_profiles_and_legacy_font_face()
+    {
+        var root = Directory.CreateTempSubdirectory("octopus-windows-terminal-fonts-").FullName;
+        try
+        {
+            var settings = Path.Combine(root, "settings.json");
+            File.WriteAllText(settings, """
+                {
+                  "copyOnSelect": true,
+                  "copyOnSelect": false,
+                  "profiles": [
+                    { "name": "Legacy", "fontFace": "Consolas" },
+                    { "name": "ModernOverridesLegacy", "fontFace": "Courier New", "font": { "face": "Cascadia Mono" } },
+                    { "name": "BlankModernFallsBack", "fontFace": "Fira Code", "font": { "face": "   " } },
+                    { "name": "DuplicateCase", "fontFace": "consolas" }
+                  ]
+                }
+                """);
+            var fragmentDir = Path.Combine(root, "Fragments", "Sub");
+            Directory.CreateDirectory(fragmentDir);
+            File.WriteAllText(Path.Combine(fragmentDir, "extra.json"), """
+                {
+                  "extra": 1,
+                  "extra": 2,
+                  "profiles": [
+                    { "fontFace": "Hack Nerd Font" }
+                  ]
+                }
+                """);
+
+            var fonts = WindowsTerminalFontCatalog.ReadFromFiles(settings, [Path.Combine(root, "Fragments")]);
+            Assert.Equal(["Consolas", "Cascadia Mono", "Fira Code", "Hack Nerd Font"], fonts);
         }
         finally
         {

@@ -278,8 +278,7 @@ public sealed partial class OwnedProcess
                 _exitRegistration = null;
                 _exitWaitHandle = null;
             }
-            try { exitRegistration?.Unregister(null); } catch { }
-            try { exitWaitHandle?.Dispose(); } catch { }
+            UnregisterAndDisposeExitWaiter(exitRegistration, exitWaitHandle);
             CloseJob(terminate: true);
             CloseStandardInput();
             try { _standardOutput.Dispose(); } catch { }
@@ -297,15 +296,19 @@ public sealed partial class OwnedProcess
             ProcessExitWaitHandle? waitHandle = new(DuplicateProcessWaitHandle(_processHandle));
             try
             {
-                var registration = ThreadPool.RegisterWaitForSingleObject(
-                    waitHandle,
-                    static (state, _) => ((WindowsOwnedProcessBackend)state!).OnProcessWaitSignaled(),
-                    this,
-                    Infinite,
-                    executeOnlyOnce: true);
-                _exitWaitHandle = waitHandle;
-                waitHandle = null;
-                _exitRegistration = registration;
+                lock (_exitGate)
+                {
+                    if (Volatile.Read(ref _disposed) != 0) return;
+                    var registration = ThreadPool.RegisterWaitForSingleObject(
+                        waitHandle,
+                        static (state, _) => ((WindowsOwnedProcessBackend)state!).OnProcessWaitSignaled(),
+                        this,
+                        Infinite,
+                        executeOnlyOnce: true);
+                    _exitWaitHandle = waitHandle;
+                    waitHandle = null;
+                    _exitRegistration = registration;
+                }
             }
             finally
             {
@@ -315,7 +318,42 @@ public sealed partial class OwnedProcess
 
         private void OnProcessWaitSignaled()
         {
+            RegisteredWaitHandle? exitRegistration;
+            ProcessExitWaitHandle? exitWaitHandle;
+            lock (_exitGate)
+            {
+                exitRegistration = _exitRegistration;
+                exitWaitHandle = _exitWaitHandle;
+                _exitRegistration = null;
+                _exitWaitHandle = null;
+            }
+            if (exitRegistration is not null || exitWaitHandle is not null)
+            {
+                _ = ThreadPool.QueueUserWorkItem(
+                    static state => UnregisterAndDisposeExitWaiter(state.Registration, state.WaitHandle),
+                    (Registration: exitRegistration, WaitHandle: exitWaitHandle),
+                    preferLocal: false);
+            }
             CompleteExit(TryGetExitCodeProcess(_processHandle, out var exitCode) ? (int)exitCode : null);
+        }
+
+        private static void UnregisterAndDisposeExitWaiter(
+            RegisteredWaitHandle? exitRegistration,
+            ProcessExitWaitHandle? exitWaitHandle)
+        {
+            if (exitRegistration is not null)
+            {
+                try
+                {
+                    using var unregistered = new ManualResetEvent(false);
+                    if (exitRegistration.Unregister(unregistered))
+                    {
+                        _ = unregistered.WaitOne();
+                    }
+                }
+                catch { }
+            }
+            try { exitWaitHandle?.Dispose(); } catch { }
         }
 
         private void CompleteExit(int? exitCode)
@@ -409,18 +447,6 @@ public sealed partial class OwnedProcess
             {
                 if (added) processHandle.DangerousRelease();
             }
-        }
-
-        private static TimeSpan BoundedExitWaitTimeout(TimeSpan gracePeriod)
-        {
-            const int maximumCancellationMilliseconds = int.MaxValue;
-            var maximumGrace = TimeSpan.FromMilliseconds(maximumCancellationMilliseconds - 500);
-            var grace = gracePeriod < TimeSpan.Zero ? TimeSpan.Zero : gracePeriod;
-            if (grace > maximumGrace)
-            {
-                return TimeSpan.FromMilliseconds(maximumCancellationMilliseconds);
-            }
-            return grace + TimeSpan.FromMilliseconds(500);
         }
 
         private sealed class ProcessExitWaitHandle : WaitHandle

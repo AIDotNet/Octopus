@@ -345,12 +345,17 @@ public class AcpHardeningTests
 
     [Theory]
     [InlineData("https://accounts.google.com/o/oauth2/auth?client_id=secret123")]
+    [InlineData("http://accounts.google.com/o/oauth2/auth?client_id=secret123")]
     [InlineData("https:\\/\\/accounts.google.com\\/o\\/oauth2\\/auth?client_id=secret123")]
     [InlineData("https:\\/\\/accounts.google.com")]
+    [InlineData("https:\\u002f\\u002faccounts.google.com/o/oauth2/auth?client_id=secret123")]
+    [InlineData("https:\\u002F\\u002Faccounts.google.com\\u002Fo\\u002Foauth2\\u003Fclient_id=secret123")]
     public void Google_signin_url_redactor_matches_literal_and_json_slash_escaped_urls(string url)
     {
-        var redacted = AcpSignInUrlRedactor.Redact($"authenticate at {url} now");
+        var input = $"authenticate at {url} now";
+        var redacted = AcpSignInUrlRedactor.Redact(input);
 
+        Assert.True(AcpSignInUrlRedactor.ContainsSignInUrl(input));
         Assert.DoesNotContain("accounts.google.com", redacted);
         Assert.DoesNotContain("secret123", redacted);
         Assert.Contains("[REDACTED_GOOGLE_SIGN_IN_URL]", redacted);

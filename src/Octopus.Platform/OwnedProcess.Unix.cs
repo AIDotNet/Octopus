@@ -35,7 +35,7 @@ public sealed partial class OwnedProcess
         private static bool s_usePipe2;
 
         private readonly object _exitGate = new();
-        private readonly object _reapGate = new();
+        private readonly object _pgidGate = new();
         private readonly SemaphoreSlim _groupCleanupGate = new(1, 1);
         private readonly TaskCompletionSource _exitedCompletion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Stream _standardInput;
@@ -86,7 +86,7 @@ public sealed partial class OwnedProcess
             var processGroupId = Id;
             if (!IsSafeUnixProcessGroup(processGroupId))
             {
-                SignalProcess(Id, SigKill);
+                SignalOwnedProcess(SigKill);
                 await WaitForExitBoundedAsync(cancellationToken).ConfigureAwait(false);
                 ReapLeaderAfterExit();
                 return;
@@ -98,12 +98,13 @@ public sealed partial class OwnedProcess
             {
                 if (Volatile.Read(ref _groupTerminated) != 0) return;
 
-                SignalUnixProcessGroup(processGroupId, SigTerm);
-                var deadline = Stopwatch.GetTimestamp() + (long)(Math.Max(0, gracePeriod.TotalMilliseconds) * Stopwatch.Frequency / 1000.0);
+                SignalOwnedProcessGroup(SigTerm);
+                var boundedGraceMs = Math.Clamp(gracePeriod.TotalMilliseconds, 0, int.MaxValue - 1);
+                var deadline = Stopwatch.GetTimestamp() + (long)(boundedGraceMs * Stopwatch.Frequency / 1000.0);
                 var completed = false;
                 while (true)
                 {
-                    if (!IsUnixProcessGroupAlive(processGroupId) && HasExited)
+                    if (HasExited && !IsUnixProcessGroupAlive(processGroupId))
                     {
                         completed = true;
                         break;
@@ -115,23 +116,37 @@ public sealed partial class OwnedProcess
 
                 if (!completed)
                 {
-                    if (IsUnixProcessGroupAlive(processGroupId) || !HasExited)
+                    if (!HasExited || IsUnixProcessGroupAlive(processGroupId))
                     {
-                        SignalUnixProcessGroup(processGroupId, SigKill);
+                        SignalOwnedProcessGroup(SigKill);
                         var killDeadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 2;
                         while (Stopwatch.GetTimestamp() < killDeadline)
                         {
-                            if (!IsUnixProcessGroupAlive(processGroupId) && HasExited)
+                            if (HasExited && !IsUnixProcessGroupAlive(processGroupId))
                             {
+                                completed = true;
                                 break;
                             }
                             await Task.Delay(15, CancellationToken.None).ConfigureAwait(false);
                         }
                     }
+                    else
+                    {
+                        completed = true;
+                    }
                 }
 
-                Volatile.Write(ref _groupTerminated, 1);
-                ReapLeaderAfterExit();
+                if (!completed
+                    && ((HasExited && !IsUnixProcessGroupAlive(processGroupId)) || Volatile.Read(ref _leaderReaped) != 0))
+                {
+                    completed = true;
+                }
+
+                if (completed)
+                {
+                    Volatile.Write(ref _groupTerminated, 1);
+                    ReapLeaderAfterExit();
+                }
             }
             finally
             {
@@ -315,7 +330,10 @@ public sealed partial class OwnedProcess
                         if (error == EIntr) continue;
                         if (error == EChild)
                         {
-                            Volatile.Write(ref _leaderReaped, 1);
+                            lock (_pgidGate)
+                            {
+                                Volatile.Write(ref _leaderReaped, 1);
+                            }
                         }
                     }
                     break;
@@ -356,7 +374,7 @@ public sealed partial class OwnedProcess
         private void ReapLeaderAfterExit()
         {
             if (!HasExited || Volatile.Read(ref _leaderReaped) != 0) return;
-            lock (_reapGate)
+            lock (_pgidGate)
             {
                 if (Volatile.Read(ref _leaderReaped) != 0 || !HasExited) return;
                 while (true)
@@ -552,18 +570,22 @@ public sealed partial class OwnedProcess
         private bool IsUnixProcessGroupAlive(int processGroupId)
         {
             if (!IsSafeUnixProcessGroup(processGroupId)) return false;
-            if (UnixKill(-processGroupId, 0) == 0)
+            lock (_pgidGate)
             {
-                if (OperatingSystem.IsLinux() && HasExited && TryLinuxProcessGroupHasLiveMember(processGroupId, out var liveMember))
+                if (Volatile.Read(ref _leaderReaped) != 0) return false;
+                if (UnixKill(-processGroupId, 0) == 0)
                 {
-                    return liveMember;
+                    if (OperatingSystem.IsLinux() && HasExited && TryLinuxProcessGroupHasLiveMember(processGroupId, out var liveMember))
+                    {
+                        return liveMember;
+                    }
+                    return true;
                 }
+                var error = Marshal.GetLastPInvokeError();
+                if (error == ESrch) return false;
+                if (OperatingSystem.IsMacOS() && error == EPERM && HasExited) return false;
                 return true;
             }
-            var error = Marshal.GetLastPInvokeError();
-            if (error == ESrch) return false;
-            if (OperatingSystem.IsMacOS() && error == EPERM && HasExited) return false;
-            return true;
         }
 
         private bool TryLinuxProcessGroupHasLiveMember(int processGroupId, out bool liveMember)
@@ -602,17 +624,36 @@ public sealed partial class OwnedProcess
             }
         }
 
+        private void SignalOwnedProcessGroup(int signal)
+        {
+            if (!IsSafeUnixProcessGroup(Id)) return;
+            lock (_pgidGate)
+            {
+                if (Volatile.Read(ref _leaderReaped) != 0) return;
+                SignalUnixProcessGroup(Id, signal);
+            }
+        }
+
+        private void SignalOwnedProcess(int signal)
+        {
+            lock (_pgidGate)
+            {
+                if (Volatile.Read(ref _leaderReaped) != 0) return;
+                SignalProcess(Id, signal);
+            }
+        }
+
         private static void SignalUnixProcessGroup(int processGroupId, int signal)
         {
             if (!IsSafeUnixProcessGroup(processGroupId)) return;
-            try { UnixKill(-processGroupId, signal); }
+            try { _ = UnixKill(-processGroupId, signal); }
             catch { }
         }
 
         private static void SignalProcess(int pid, int signal)
         {
             if (pid <= 1 || pid == Environment.ProcessId) return;
-            try { UnixKill(pid, signal); }
+            try { _ = UnixKill(pid, signal); }
             catch { }
         }
 

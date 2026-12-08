@@ -61,6 +61,18 @@ public sealed partial class OwnedProcess : IDisposable
         _backend.Dispose();
     }
 
+    private static TimeSpan BoundedExitWaitTimeout(TimeSpan gracePeriod)
+    {
+        const int maximumCancellationMilliseconds = int.MaxValue - 1;
+        var maximumGrace = TimeSpan.FromMilliseconds(maximumCancellationMilliseconds - 500);
+        var grace = gracePeriod < TimeSpan.Zero ? TimeSpan.Zero : gracePeriod;
+        if (grace > maximumGrace)
+        {
+            return TimeSpan.FromMilliseconds(maximumCancellationMilliseconds);
+        }
+        return grace + TimeSpan.FromMilliseconds(500);
+    }
+
     private interface IOwnedProcessBackend : IDisposable
     {
         event Action? Exited;
@@ -147,7 +159,7 @@ public sealed partial class OwnedProcess : IDisposable
         public async Task TerminateGroupAsync(TimeSpan gracePeriod, CancellationToken cancellationToken)
         {
             KillProcessTree();
-            using var timeout = new CancellationTokenSource(gracePeriod + TimeSpan.FromMilliseconds(500));
+            using var timeout = new CancellationTokenSource(BoundedExitWaitTimeout(gracePeriod));
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancellationToken);
             try { await _process.WaitForExitAsync(linked.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { }

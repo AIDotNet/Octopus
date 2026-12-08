@@ -13,9 +13,9 @@ namespace Octopus.App.Services;
 /// Reclaims transient GUI memory while the desktop window is hidden in the system tray/minimized or after
 /// background agent views are evicted:
 /// <list type="number">
-/// <item><description><b>Light trim</b> (default 20 s hidden): clears the L1 Markdown bitmap RAM cache (L2 disk cache stays intact), clears decoded terminal inline-image bitmaps, detaches inactive projects' and hidden tabs' Agent GUI views while keeping the single active front view warm for instant wake, trims off-screen resident dock layouts, unrealizes inactive <see cref="Common.DeferredContent"/> panels, trims non-current explorer LRU caches, purges Skia's GPU resource cache, and runs an off-UI-thread Gen2 GC + OS working-set trim.</description></item>
+/// <item><description><b>Light trim</b> (default 20 s hidden): clears the L1 Markdown bitmap RAM cache (L2 disk cache stays intact), clears decoded terminal inline-image bitmaps, detaches inactive projects' and hidden tabs' Agent GUI views while keeping the single active front view warm for instant wake, trims off-screen resident dock layouts, unrealizes inactive <see cref="Common.DeferredContent"/> panels, trims non-current explorer LRU caches, purges Skia's GPU resource cache, and runs an off-UI-thread Gen2 GC + safe native allocator trim.</description></item>
 /// <item><description><b>Deep trim</b> (default 3 min hidden): also detaches active Agent GUI views, releases clean unmodified file tabs back to deferred placeholders, detaches all resident layouts, clears all explorer and workspace file-index caches, purges Skia's font cache, runs an off-UI-thread LOH-compacting Gen2 GC, and hints the OS allocator/working set to release freed pages.</description></item>
-/// <item><description><b>Post-detach foreground compaction</b>: when cross-project LRU eviction, close/release, or idle timers detach an off-screen Agent GUI view in the foreground, schedules a debounced off-UI-thread compacting Gen2 GC plus OS working-set trim so dead visual trees do not accumulate on large-RAM hosts.</description></item>
+/// <item><description><b>Post-detach foreground compaction</b>: when cross-project LRU eviction, close/release, or idle timers detach an off-screen Agent GUI view in the foreground, schedules a debounced non-blocking background Gen2 GC so dead visual trees do not accumulate on large-RAM hosts without freezing the foreground UI or evicting the active working set.</description></item>
 /// </list>
 /// Restoring the window cancels all pending trim timers and re-hydrates active panes immediately.
 /// </summary>
@@ -47,15 +47,16 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     private DispatcherTimer? _timer;
     private TrimStage? _pendingStage;
     private DispatcherTimer? _inactiveTimer;
-    private bool _isWindowVisible = true;
-    private bool _isWindowActive = true;
+    private volatile bool _isWindowVisible = true;
+    private volatile bool _isWindowActive = true;
     private int _visibilityGeneration;
     private int _activeGeneration;
     private int _postStartupCompactionScheduled;
     private int _postDetachGeneration;
     private long _lastPostDetachTimestamp;
     private int _postDetachCompactionCount;
-    private bool _disposed;
+    private bool _suppressPostDetachCompaction;
+    private volatile bool _disposed;
 
     public BackgroundMemoryTrimService(
         WorkspaceViewModel workspace,
@@ -106,7 +107,9 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         _collectAndTrimNative = collectAndTrimNative ?? DefaultCollectAndTrimNative;
         _collectAndTrimNativeLight = collectAndTrimNativeLight ?? collectAndTrimNative ?? DefaultCollectAndTrimNativeLight;
         _collectBackground = collectBackground ?? DefaultCollectBackground;
-        _workspace.ForegroundAgentViewDetached += OnForegroundAgentViewDetached;
+        // Subscribe to ViewReleased rather than both ViewReleased and ForegroundAgentViewDetached:
+        // every dock detach already goes through TabContentRegistry.Detach, so listening to both
+        // would double-schedule post-detach compaction on every single view detach.
         _tabs.ViewReleased += OnTabViewReleased;
     }
 
@@ -167,6 +170,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
 
         if (visible)
         {
+            _shellView?.CancelPendingSkiaGpuPurge();
             _shellView?.RestoreFromBackground();
             _workspace.SetWindowVisible(true);
             if (!_isWindowActive)
@@ -192,6 +196,10 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         Interlocked.Increment(ref _activeGeneration);
         var hadPendingInactiveTimer = _inactiveTimer is not null;
         StopInactiveTimer();
+        if (active)
+        {
+            _shellView?.CancelPendingSkiaGpuPurge();
+        }
         if (!active && _isWindowVisible)
         {
             StartupTrace.Log("memory-trim:inactive:armed", $"delayMs={(int)_inactiveTrimDelay.TotalMilliseconds}");
@@ -212,12 +220,12 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     }
 
     /// <summary>
-    /// Schedules a debounced off-UI-thread compacting Gen2 GC after a foreground agent GUI view is detached so dead
-    /// visual trees do not pile up in Gen2 on large-RAM hosts.
+    /// Schedules a debounced non-blocking background Gen2 GC after a foreground tab view is detached or released
+    /// so dead visual trees do not pile up in Gen2 on large-RAM hosts.
     /// </summary>
     public void SchedulePostDetachCompaction(TimeSpan? delay = null)
     {
-        if (_disposed || !_isWindowVisible)
+        if (_disposed || !_isWindowVisible || _suppressPostDetachCompaction)
         {
             return;
         }
@@ -225,8 +233,6 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         var generation = Interlocked.Increment(ref _postDetachGeneration);
         _ = RunPostDetachCompactionAsync(generation, wait);
     }
-
-    private void OnForegroundAgentViewDetached() => SchedulePostDetachCompaction();
 
     private void OnTabViewReleased() => SchedulePostDetachCompaction();
 
@@ -257,16 +263,6 @@ public sealed class BackgroundMemoryTrimService : IDisposable
             _collectBackground();
             Interlocked.Increment(ref _postDetachCompactionCount);
             StartupTrace.Log("memory-trim:post-detach:end", $"ms={sw.ElapsedMilliseconds}");
-            if (!_disposed && _isWindowVisible)
-            {
-                Dispatcher.UIThread.Post(() =>
-                {
-                    if (!_disposed && _isWindowVisible)
-                    {
-                        _purgeSkia(false);
-                    }
-                });
-            }
         }
         catch (Exception ex)
         {
@@ -298,7 +294,6 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _workspace.ForegroundAgentViewDetached -= OnForegroundAgentViewDetached;
         _tabs.ViewReleased -= OnTabViewReleased;
         Interlocked.Increment(ref _visibilityGeneration);
         Interlocked.Increment(ref _activeGeneration);
@@ -397,10 +392,20 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         try
         {
             _markdownImages?.ClearMemoryCache();
+            int detached;
+            _suppressPostDetachCompaction = true;
+            try
+            {
+                // Detach inactive background tabs FIRST so TrimVisualCaches() trims only detached/background tabs
+                // and never collapses or truncates currently visible active tabs.
+                detached = _workspace.TrimInactiveForIdle();
+            }
+            finally
+            {
+                _suppressPostDetachCompaction = false;
+            }
             _tabs.TrimVisualCaches();
-            var detached = _workspace.TrimInactiveForIdle();
-            // Inactive trim runs full compacting GC + native trim below; cancel any redundant post-detach compaction
-            // scheduled by the views detached above.
+            // Inactive trim runs compaction below; cancel any redundant post-detach compaction.
             Interlocked.Increment(ref _postDetachGeneration);
             Interlocked.Exchange(ref _lastPostDetachTimestamp, Stopwatch.GetTimestamp());
             _shellView?.TrimForBackground(deep: false);
@@ -438,7 +443,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         {
             StartupTrace.Log("memory-trim:inactive-gc:begin");
             var sw = Stopwatch.StartNew();
-            _collectAndTrimNative();
+            _collectAndTrimNativeLight();
             StartupTrace.Log("memory-trim:inactive-gc:end", $"ms={sw.ElapsedMilliseconds}");
             if (!_disposed && _isWindowVisible && !_isWindowActive
                 && Volatile.Read(ref _activeGeneration) == expectedGeneration)
@@ -466,8 +471,8 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         try
         {
             _markdownImages?.ClearMemoryCache();
-            _tabs.TrimVisualCaches();
             var detached = _workspace.TrimForBackground(includeCleanFiles: false, includeActiveAgentViews: false);
+            _tabs.TrimVisualCaches();
             _shellView?.TrimForBackground(deep: false);
             _purgeSkia(false);
             LightTrimCount++;
@@ -496,8 +501,8 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         try
         {
             _markdownImages?.ClearMemoryCache();
-            _tabs.TrimVisualCaches();
             var detached = _workspace.TrimForBackground(includeCleanFiles: true, includeActiveAgentViews: true);
+            _tabs.TrimVisualCaches();
             _shellView?.TrimForBackground(deep: true);
             _fileIndex.Trim(keepRoot: null);
             _purgeSkia(true);
@@ -581,7 +586,13 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         GC.WaitForPendingFinalizers();
         GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-        _memoryTrimmer.TrimProcessMemory();
+        // On Windows, TrimProcessMemory() invokes SetProcessWorkingSetSizeEx(-1, -1), which evicts the entire
+        // working set of a still-visible window; reserve that for deep hidden trim while keeping macOS/Linux
+        // allocator pressure relief (malloc_zone_pressure_relief / malloc_trim) active on light/inactive trim.
+        if (!OperatingSystem.IsWindows())
+        {
+            _memoryTrimmer.TrimProcessMemory();
+        }
     }
 
     private void DefaultCollectAndTrimNative()
@@ -595,10 +606,8 @@ public sealed class BackgroundMemoryTrimService : IDisposable
 
     private void DefaultCollectBackground()
     {
-        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
-        GC.WaitForPendingFinalizers();
-        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
-        _memoryTrimmer.TrimProcessMemory();
+        // Keep foreground post-detach collection strictly non-blocking: never run stop-the-world LOH-compacting
+        // Gen2 GCs or OS working-set eviction while the window is visible and active.
+        GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: false);
     }
 }

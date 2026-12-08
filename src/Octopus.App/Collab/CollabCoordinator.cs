@@ -790,6 +790,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         lock (_restartRecoveryGate) _restartRecoveryDeferred.Remove(itemId);
     }
 
+    internal IReadOnlyCollection<string> SnapshotDeferredRestartRecoveryItems()
+    {
+        lock (_restartRecoveryGate) return [.. _restartRecoveryDeferred];
+    }
+
     /// <summary>
     /// Registers deferred recovery the moment a save fails. A concurrent successful save may already have raised
     /// <see cref="CollabLedger.PersistenceRecovered"/> before this item was in the deferred set, so a success version
@@ -1016,7 +1021,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     // The owner closed after the prompt was handed to the bridge. Acceptance is uncertain, so the
                     // receipt must stay ambiguous; releasing it would let the next registration resend the wake.
                     SetDurableEventState(candidate.EventId, "ambiguous");
-                    if (!IsCurrentBridge(bridge)) HandOffRestartRecovery(bridge);
+                    if (!IsCurrentBridge(bridge))
+                    {
+                        HandOffRestartRecovery(bridge);
+                        return;
+                    }
                     continue;
                 }
                 if (!delivered && !attempted)
@@ -7607,10 +7616,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 // The bridge may have accepted part or all of the aggregate before failing; never resend it. The
                 // batch stays triggered with an ambiguous wake, and the caller still learns that the wake failed.
                 SetBatchWakeState(batch, "ambiguous");
-                if (requiredExistingBridge is not null && !IsCurrentBridge(requiredExistingBridge))
-                {
-                    HandOffRestartRecovery(requiredExistingBridge);
-                }
                 throw;
             }
             if (delivery.Uncertain)
@@ -7627,7 +7632,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 // The tab closed before the aggregate was accepted. Nothing was delivered, so the batch must stay
                 // eligible for the next registration instead of permanently exhausting its one-shot wake.
                 RollbackBatchTriggerForMissingOwner(batch, previousState, ref wakeAttemptInFlight);
-                HandOffRestartRecovery(requiredExistingBridge);
                 return new BatchSettlementResult(false, false, false, false, null, evaluation, false);
             }
             SetBatchWakeState(batch, delivery.Delivered ? "delivered" : delivery.Deferred ? "queued_for_idle" : "failed");
@@ -8423,6 +8427,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             bool CanRestoreInterruptedTask(CollabTaskRecord task) =>
                 durableEventId is not null
                 && !dispatch
+                && !pureConversation
+                && !taskProjectionBlocked
                 && (recordOutcome is CollabResults.Agreed or CollabResults.Blocked
                     || status is CollabResults.Agreed or CollabResults.Blocked)
                 && _ledger.WasInterruptedByRestart(task)

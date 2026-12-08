@@ -189,13 +189,22 @@ public partial class ItemRowView : UserControl
         // Only initiate top-level drag from the primary RowButton (excluding SpawnedChildren gutter, SubagentListView, and Editor).
         if (!ReferenceEquals(source, RowButton) && !RowButton.IsVisualAncestorOf(source)) return true;
 
-        // Ignore secondary toggle buttons inside the row (children pill / subagent pill), but allow RowButton and DragHandle.
+        // Ignore secondary action/toggle buttons inside the row (children pill / subagent pill / pop-out / close),
+        // while allowing RowButton and DragHandle.
+        return IsFromNestedButton(source);
+    }
+
+    /// <summary>
+    /// Returns true when a double-tap originated inside a nested action/toggle button
+    /// (such as close, pop-out, children toggle, or subagents toggle) rather than the row body.
+    /// </summary>
+    internal bool ShouldIgnoreDoubleTap(object? source) =>
+        source is Visual visual && IsFromNestedButton(visual);
+
+    private bool IsFromNestedButton(Visual source)
+    {
         var button = source.FindAncestorOfType<Avalonia.Controls.Button>(includeSelf: true);
-        if (button is not null && !ReferenceEquals(button, RowButton))
-        {
-            return true;
-        }
-        return false;
+        return button is not null && !ReferenceEquals(button, RowButton);
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -279,7 +288,14 @@ public partial class ItemRowView : UserControl
         }
     }
 
-    private void OnDoubleTapped(object? sender, TappedEventArgs e) => _model?.BeginRenameCommand.Execute(null);
+    private void OnDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (ShouldIgnoreDoubleTap(e.Source))
+        {
+            return;
+        }
+        _model?.BeginRenameCommand.Execute(null);
+    }
 
     private void OnTextCommitted(object? sender, InlineEditCommittedEventArgs e) => _model?.CommitRename(e.NewValue);
 

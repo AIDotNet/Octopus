@@ -870,12 +870,16 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
             v2Turn ??= Volatile.Read(ref _v2PromptTurn);
         }
-        if (v2Turn is not null && Volatile.Read(ref v2Turn.CancelSent) != 0)
+        if (v2Turn is not null && Interlocked.CompareExchange(ref v2Turn.CancelSent, 1, 0) != 0)
         {
             return Task.CompletedTask;
         }
         if (!_cancelDeliveryTracker.TryBegin(cancelScope, out var releaseDeliveryDeadline))
         {
+            if (v2Turn is not null)
+            {
+                Volatile.Write(ref v2Turn.CancelSent, 0);
+            }
             return Task.CompletedTask;
         }
         Task notifyTask;
@@ -885,13 +889,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 "session/cancel",
                 new JsonObject { ["sessionId"] = _started.SessionId },
                 releaseDeliveryDeadline);
-            if (v2Turn is not null)
-            {
-                Interlocked.Exchange(ref v2Turn.CancelSent, 1);
-            }
         }
         catch
         {
+            if (v2Turn is not null)
+            {
+                Volatile.Write(ref v2Turn.CancelSent, 0);
+            }
             _cancelDeliveryTracker.CancelScope(cancelScope);
             throw;
         }
@@ -899,7 +903,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             if (v2Turn is not null)
             {
-                Interlocked.Exchange(ref v2Turn.CancelSent, 0);
+                Volatile.Write(ref v2Turn.CancelSent, 0);
             }
             _cancelDeliveryTracker.CancelScope(cancelScope);
         }
@@ -1478,7 +1482,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        _cancelDeliveryTracker.CancelPending();
+        _cancelDeliveryTracker.Dispose();
         await _peer.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -2493,8 +2497,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         catch { /* Listeners cannot break notification dispatch. */ }
     }
 
-    private sealed class CancelDeliveryTracker
+    private sealed class CancelDeliveryTracker : IDisposable
     {
+        private const int MaxTimerDelayMilliseconds = int.MaxValue - 1;
+
         private sealed class PendingCancel(int scope, long dueAtTimestamp)
         {
             public int Scope { get; } = scope;
@@ -2503,16 +2509,22 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
         private readonly object _gate = new();
         private readonly Dictionary<int, PendingCancel> _pending = [];
-        private readonly ManualResetEventSlim _changed = new(false);
         private readonly TimeSpan _timeout;
         private readonly bool _trackingTime;
-        private Thread? _timerThread;
+        private readonly long _timeoutTimestampDelta;
+        private Timer? _timer;
         private bool _stopped;
+        private bool _disposed;
 
         public CancelDeliveryTracker(TimeSpan timeout)
         {
             _timeout = timeout;
             _trackingTime = timeout > TimeSpan.Zero;
+            if (_trackingTime)
+            {
+                var clampedMs = ClampDelayMilliseconds(timeout.TotalMilliseconds);
+                _timeoutTimestampDelta = (long)Math.Ceiling(clampedMs * (Stopwatch.Frequency / 1000.0));
+            }
         }
 
         public event Action<Exception>? Expired;
@@ -2523,23 +2535,25 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             PendingCancel pending;
             lock (_gate)
             {
-                if (_stopped || _pending.ContainsKey(scope)) return false;
-                var dueAt = _trackingTime
-                    ? Stopwatch.GetTimestamp() + (long)(_timeout.TotalSeconds * Stopwatch.Frequency)
-                    : 0;
+                if (_stopped || _disposed || _pending.ContainsKey(scope)) return false;
+                var dueAt = 0L;
+                if (_trackingTime)
+                {
+                    var now = Stopwatch.GetTimestamp();
+                    dueAt = now <= long.MaxValue - _timeoutTimestampDelta ? now + _timeoutTimestampDelta : long.MaxValue;
+                }
                 pending = new PendingCancel(scope, dueAt);
                 _pending.Add(scope, pending);
-                if (_trackingTime && _timerThread is null)
+                if (_trackingTime)
                 {
-                    _timerThread = new Thread(TimerLoop)
-                    {
-                        IsBackground = true,
-                        Name = "AcpCancelDeliveryTimer",
-                    };
-                    _timerThread.Start();
+                    _timer ??= new Timer(
+                        static state => ((CancelDeliveryTracker)state!).OnTimer(),
+                        this,
+                        Timeout.Infinite,
+                        Timeout.Infinite);
+                    RescheduleTimerLocked();
                 }
             }
-            _changed.Set();
             onWritten = () => Complete(pending);
             return true;
         }
@@ -2549,8 +2563,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_gate)
             {
                 if (!_pending.Remove(scope)) return;
+                RescheduleTimerLocked();
             }
-            _changed.Set();
         }
 
         public void CancelPending()
@@ -2559,8 +2573,23 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 _pending.Clear();
                 _stopped = true;
+                TryChangeTimerLocked(Timeout.Infinite);
             }
-            _changed.Set();
+        }
+
+        public void Dispose()
+        {
+            Timer? timer;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _stopped = true;
+                _pending.Clear();
+                timer = _timer;
+                _timer = null;
+            }
+            timer?.Dispose();
         }
 
         private void Complete(PendingCancel pending)
@@ -2568,55 +2597,89 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             lock (_gate)
             {
                 if (!_pending.Remove(pending.Scope, out var current) || !ReferenceEquals(current, pending)) return;
+                RescheduleTimerLocked();
             }
-            _changed.Set();
         }
 
-        private void TimerLoop()
+        private void RescheduleTimerLocked()
         {
-            while (true)
+            if (_timer is null) return;
+            if (_stopped || _disposed || _pending.Count == 0)
             {
-                PendingCancel? expired = null;
-                var waitMilliseconds = Timeout.Infinite;
-                lock (_gate)
+                TryChangeTimerLocked(Timeout.Infinite);
+                return;
+            }
+            var now = Stopwatch.GetTimestamp();
+            var earliest = _pending.Values.MinBy(item => item.DueAtTimestamp);
+            if (earliest is null)
+            {
+                TryChangeTimerLocked(Timeout.Infinite);
+                return;
+            }
+            var remainingMs = earliest.DueAtTimestamp <= now
+                ? 0
+                : Math.Max(1, ClampDelayMilliseconds((earliest.DueAtTimestamp - now) * 1000.0 / Stopwatch.Frequency));
+            TryChangeTimerLocked(remainingMs);
+        }
+
+        private void TryChangeTimerLocked(int dueTimeMs)
+        {
+            if (_timer is null) return;
+            try
+            {
+                _ = _timer.Change(dueTimeMs, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        private void OnTimer()
+        {
+            List<PendingCancel>? expired = null;
+            lock (_gate)
+            {
+                if (_stopped || _disposed) return;
+                var now = Stopwatch.GetTimestamp();
+                foreach (var item in _pending.Values)
                 {
-                    if (_stopped) return;
-                    if (_pending.Count > 0)
+                    if (item.DueAtTimestamp <= now)
                     {
-                        var now = Stopwatch.GetTimestamp();
-                        var earliest = _pending.Values.MinBy(item => item.DueAtTimestamp);
-                        if (earliest is not null)
-                        {
-                            if (earliest.DueAtTimestamp <= now)
-                            {
-                                if (_pending.Remove(earliest.Scope, out var current) && ReferenceEquals(current, earliest))
-                                {
-                                    expired = current;
-                                }
-                            }
-                            else
-                            {
-                                var remainingSeconds = (double)(earliest.DueAtTimestamp - now) / Stopwatch.Frequency;
-                                waitMilliseconds = Math.Max(1, (int)Math.Ceiling(remainingSeconds * 1000));
-                            }
-                        }
+                        expired ??= [];
+                        expired.Add(item);
                     }
                 }
-
                 if (expired is not null)
                 {
-                    try
+                    foreach (var item in expired)
                     {
-                        Expired?.Invoke(new AcpConnectionClosedException(
-                            $"Cancel request could not be delivered to the ACP transport within {_timeout.TotalSeconds:0.#} seconds; closing the session process."));
+                        _pending.Remove(item.Scope);
                     }
-                    catch { }
-                    continue;
                 }
-
-                _changed.Wait(waitMilliseconds);
-                _changed.Reset();
+                RescheduleTimerLocked();
             }
+
+            if (expired is null) return;
+            foreach (var _ in expired)
+            {
+                try
+                {
+                    Expired?.Invoke(new AcpConnectionClosedException(
+                        $"Cancel request could not be delivered to the ACP transport within {_timeout.TotalSeconds:0.#} seconds; closing the session process."));
+                }
+                catch { }
+            }
+        }
+
+        private static int ClampDelayMilliseconds(double milliseconds)
+        {
+            if (double.IsNaN(milliseconds) || milliseconds <= 0) return 0;
+            if (double.IsPositiveInfinity(milliseconds) || milliseconds >= MaxTimerDelayMilliseconds)
+            {
+                return MaxTimerDelayMilliseconds;
+            }
+            var ceiled = Math.Ceiling(milliseconds);
+            return ceiled >= MaxTimerDelayMilliseconds ? MaxTimerDelayMilliseconds : (int)ceiled;
         }
     }
 }

@@ -399,8 +399,13 @@ internal sealed class CollabLedger : IDisposable
         {
             return false;
         }
-        if (string.Equals(task.ResultDeliveryId, report.DeliveryId, StringComparison.Ordinal)
-            && (IsTerminalOutcome(task.Outcome) || (task.IsFinished && !WasInterruptedByRestart(task))))
+        if (task.IsFinished && !WasInterruptedByRestart(task))
+        {
+            return false;
+        }
+        if (!string.IsNullOrWhiteSpace(report.DeliveryId)
+            && string.Equals(task.ResultDeliveryId, report.DeliveryId, StringComparison.Ordinal)
+            && IsTerminalOutcome(task.Outcome))
         {
             return false;
         }
@@ -3893,7 +3898,8 @@ internal sealed class CollabLedger : IDisposable
             // strictly greater positive sequence exists, so no interruption receipt is published in that case.
             if (_eventSeq >= long.MaxValue) break;
             if (string.IsNullOrWhiteSpace(task.CallerItemId)
-                || string.Equals(task.CallerItemId, "user", StringComparison.Ordinal))
+                || string.Equals(task.CallerItemId, "user", StringComparison.Ordinal)
+                || CollabFanOut.IsHumanOwnerKey(task.CallerItemId))
             {
                 continue;
             }

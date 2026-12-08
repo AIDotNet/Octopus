@@ -24,7 +24,6 @@
              x:Class="Octopus.App.Shell.ShellView"
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{DynamicResource OctopusThemeWindowBackground}">
-        <vm:SkiaGpuCachePurger x:Name="GpuCachePurger" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <appearance:ThemeAmbientGridOverlay />
         <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto,Auto">
         <Grid x:Name="Main" Grid.Row="0">
@@ -480,5 +479,8 @@
                 <updates:UpdateCardView x:Name="UpdateCard" DataContext="{Binding UpdateCard}" />
             </DataTemplate>
         </common:DeferredContent>
+
+        <!-- Placed last in Root so a GPU cache purge runs after the shell frame draws, never before. -->
+        <vm:SkiaGpuCachePurger x:Name="GpuCachePurger" HorizontalAlignment="Left" VerticalAlignment="Top" />
     </Grid>
 </UserControl>

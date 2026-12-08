@@ -4562,18 +4562,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (!IsSessionHistoryOpen)
         {
+            CancelPendingSessionFetch();
+            CancelPendingSessionEnrichment();
+            IsEnrichingSessionHistory = false;
             RemoteSessions.Clear();
-            FilteredSessionGroups.Clear();
             _sessionMetadataCache.Clear();
             SessionHistoryRefreshedAt = null;
+            SessionHistoryNextCursor = null;
+            RebuildFilteredSessionGroups();
         }
         if (!IsCommandPopupOpen)
         {
             FilteredCommands.Clear();
+            _lastCommandFilterQuery = "\u0000";
         }
         if (!IsFilePopupOpen)
         {
             FilteredFiles.Clear();
+            _lastFileFilterQuery = "\u0000";
         }
         return frozen;
     }

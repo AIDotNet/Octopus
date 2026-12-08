@@ -50,7 +50,8 @@
                     <arc:Input x:Name="TerminalFontInput"
                                Text="{Binding FontFamily, Mode=TwoWay}"
                                Size="Small"
-                               Label="{l:AppLangResource SettingsFont}"
+                               Label="{l:AppLangResource SettingsFontStack}"
+                               AutomationProperties.Name="{l:AppLangResource SettingsFontStack}"
                                IsLabelVisible="False"
                                Placeholder="{l:AppLangResource SettingsFontPlaceholder}"
                                FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}" />

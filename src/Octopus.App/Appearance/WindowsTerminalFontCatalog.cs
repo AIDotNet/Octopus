@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 namespace Octopus.App.Appearance;
 
@@ -13,11 +12,20 @@ public interface IWindowsTerminalFontCatalog
 public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
 {
     private const string PackageStatePath = "Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState";
+    private const string PreviewPackageStatePath = "Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState";
     private const string LegacyStatePath = "Microsoft/Windows Terminal";
+    private const string ProgramDataFragmentsPath = "Microsoft/Windows Terminal/Fragments";
+
     private static readonly JsonDocumentOptions JsoncOptions = new()
     {
         CommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
+    };
+
+    private static readonly EnumerationOptions FragmentEnumerationOptions = new()
+    {
+        IgnoreInaccessible = true,
+        RecurseSubdirectories = true,
     };
 
     public IReadOnlyList<string> GetPreferredFontFamilies()
@@ -29,19 +37,27 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
 
         try
         {
+            var fonts = new List<string>();
             var localData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            if (string.IsNullOrWhiteSpace(localData))
+            if (!string.IsNullOrWhiteSpace(localData))
             {
-                return [];
+                var packagedState = Path.Combine(localData, PackageStatePath);
+                var previewState = Path.Combine(localData, PreviewPackageStatePath);
+                var legacyState = Path.Combine(localData, LegacyStatePath);
+                AddSettingsFonts(fonts, Path.Combine(packagedState, "settings.json"));
+                AddSettingsFonts(fonts, Path.Combine(previewState, "settings.json"));
+                AddSettingsFonts(fonts, Path.Combine(legacyState, "settings.json"));
+                AddFragmentFonts(fonts, Path.Combine(packagedState, "Fragments"));
+                AddFragmentFonts(fonts, Path.Combine(previewState, "Fragments"));
+                AddFragmentFonts(fonts, Path.Combine(legacyState, "Fragments"));
             }
 
-            var fonts = new List<string>();
-            var packagedState = Path.Combine(localData, PackageStatePath);
-            var legacyState = Path.Combine(localData, LegacyStatePath);
-            AddSettingsFonts(fonts, Path.Combine(packagedState, "settings.json"));
-            AddSettingsFonts(fonts, Path.Combine(legacyState, "settings.json"));
-            AddFragmentFonts(fonts, Path.Combine(packagedState, "Fragments"));
-            AddFragmentFonts(fonts, Path.Combine(legacyState, "Fragments"));
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+            if (!string.IsNullOrWhiteSpace(programData))
+            {
+                AddFragmentFonts(fonts, Path.Combine(programData, ProgramDataFragmentsPath));
+            }
+
             return fonts;
         }
         catch (Exception)
@@ -63,13 +79,32 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
 
     private static void AddSettingsFonts(List<string> fonts, string? settingsPath)
     {
-        var root = ReadJson(settingsPath);
-        if (root?["profiles"] is not JsonObject profiles)
+        using var document = ReadJson(settingsPath);
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
             return;
         }
-        AddFace(fonts, profiles["defaults"]);
-        AddProfiles(fonts, profiles["list"]);
+        if (!document.RootElement.TryGetProperty("profiles", out var profiles))
+        {
+            return;
+        }
+
+        if (profiles.ValueKind == JsonValueKind.Object)
+        {
+            if (profiles.TryGetProperty("defaults", out var defaults))
+            {
+                AddFace(fonts, defaults);
+            }
+            if (profiles.TryGetProperty("list", out var list))
+            {
+                AddProfiles(fonts, list);
+            }
+        }
+        else if (profiles.ValueKind == JsonValueKind.Array)
+        {
+            // Older Windows Terminal settings.json files stored "profiles" directly as an array.
+            AddProfiles(fonts, profiles);
+        }
     }
 
     private static void AddFragmentFonts(List<string> fonts, string? fragmentPath)
@@ -83,7 +118,7 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
         {
             try
             {
-                foreach (var file in Directory.EnumerateFiles(fragmentPath, "*.json", SearchOption.AllDirectories)
+                foreach (var file in Directory.EnumerateFiles(fragmentPath, "*.json", FragmentEnumerationOptions)
                              .Order(StringComparer.OrdinalIgnoreCase))
                 {
                     AddFragmentFonts(fonts, file);
@@ -96,31 +131,53 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
             return;
         }
 
-        AddProfiles(fonts, ReadJson(fragmentPath)?["profiles"]);
-    }
-
-    private static void AddProfiles(List<string> fonts, JsonNode? profiles)
-    {
-        if (profiles is not JsonArray list)
+        using var document = ReadJson(fragmentPath);
+        if (document is null || document.RootElement.ValueKind != JsonValueKind.Object)
         {
             return;
         }
-        foreach (var profile in list)
+        if (document.RootElement.TryGetProperty("profiles", out var profiles))
         {
-            if (profile is JsonObject item)
-            {
-                AddFace(fonts, item);
-            }
+            AddProfiles(fonts, profiles);
         }
     }
 
-    private static void AddFace(List<string> fonts, JsonNode? profile)
+    private static void AddProfiles(List<string> fonts, JsonElement profiles)
     {
-        if (profile is not JsonObject item
-            || item["font"] is not JsonObject font
-            || font["face"] is not JsonValue value
-            || !value.TryGetValue<string>(out var face)
-            || string.IsNullOrWhiteSpace(face))
+        if (profiles.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+        foreach (var profile in profiles.EnumerateArray())
+        {
+            AddFace(fonts, profile);
+        }
+    }
+
+    private static void AddFace(List<string> fonts, JsonElement profile)
+    {
+        if (profile.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+
+        string? face = null;
+        if (profile.TryGetProperty("font", out var font)
+            && font.ValueKind == JsonValueKind.Object
+            && font.TryGetProperty("face", out var faceElement)
+            && faceElement.ValueKind == JsonValueKind.String)
+        {
+            face = faceElement.GetString();
+        }
+
+        if (string.IsNullOrWhiteSpace(face)
+            && profile.TryGetProperty("fontFace", out var legacyFace)
+            && legacyFace.ValueKind == JsonValueKind.String)
+        {
+            face = legacyFace.GetString();
+        }
+
+        if (string.IsNullOrWhiteSpace(face))
         {
             return;
         }
@@ -133,7 +190,7 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
         fonts.Add(name);
     }
 
-    private static JsonObject? ReadJson(string? path)
+    private static JsonDocument? ReadJson(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
         {
@@ -144,8 +201,7 @@ public sealed class WindowsTerminalFontCatalog : IWindowsTerminalFontCatalog
         {
             // Windows Terminal may rewrite its settings while the picker is open.
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using var reader = new StreamReader(stream);
-            return JsonNode.Parse(reader.ReadToEnd(), documentOptions: JsoncOptions) as JsonObject;
+            return JsonDocument.Parse(stream, JsoncOptions);
         }
         catch (Exception)
         {

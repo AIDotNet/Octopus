@@ -137,19 +137,55 @@ public sealed class WorkTickerViewport : Panel
 
     private static readonly object WindowStateGate = new();
     private static readonly List<WeakReference<TickerTargetText>> WindowTargets = [];
+    private static WeakReference<Window>? s_mainWindow;
     private static bool s_windowVisible = true;
     private static bool s_windowActive = true;
 
     internal static bool IsWindowEffectivelyActive => s_windowVisible && s_windowActive;
 
-    internal static void SetWindowState(bool visible, bool active)
+    internal static bool IsTrackedSecondaryWindow(Window host)
+    {
+        lock (WindowStateGate)
+        {
+            return s_mainWindow is not null
+                && s_mainWindow.TryGetTarget(out var main)
+                && !ReferenceEquals(main, host);
+        }
+    }
+
+    internal static void SetWindowState(bool visible, bool active, Window? mainWindow = null)
     {
         List<TickerTargetText> targets;
         lock (WindowStateGate)
         {
-            if (s_windowVisible == visible && s_windowActive == active) return;
+            var mainChanged = mainWindow is not null
+                && (s_mainWindow is null || !s_mainWindow.TryGetTarget(out var existing) || !ReferenceEquals(existing, mainWindow));
+            if (mainWindow is not null)
+            {
+                s_mainWindow = new WeakReference<Window>(mainWindow);
+            }
+            if (s_windowVisible == visible && s_windowActive == active && !mainChanged) return;
             s_windowVisible = visible;
             s_windowActive = active;
+            targets = LiveWindowTargetsLocked();
+        }
+        foreach (var target in targets)
+        {
+            target.UpdateShimmerLoop();
+        }
+    }
+
+    internal static void ClearMainWindow(Window mainWindow)
+    {
+        List<TickerTargetText> targets;
+        lock (WindowStateGate)
+        {
+            if (s_mainWindow is not null && s_mainWindow.TryGetTarget(out var existing) && ReferenceEquals(existing, mainWindow))
+            {
+                s_mainWindow = null;
+            }
+            s_windowVisible = true;
+            s_windowActive = true;
             targets = LiveWindowTargetsLocked();
         }
         foreach (var target in targets)
@@ -683,6 +719,7 @@ public sealed class TickerTargetText : Control
     private bool _shimmerStarted;
     private IBrush? _highlightBrush;
     private IBrush? _highlightSourceBrush;
+    private Window? _hostWindow;
 
     static TickerTargetText()
     {
@@ -766,6 +803,7 @@ public sealed class TickerTargetText : Control
     {
         base.OnAttachedToVisualTree(e);
         WorkTickerViewport.RegisterWindowTarget(this);
+        AttachHostWindow(TopLevel.GetTopLevel(this) as Window);
         _displayedStepKey = StepKey;
         _currentText = Text ?? "";
         _layoutDirty = true;
@@ -775,12 +813,54 @@ public sealed class TickerTargetText : Control
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
+        DetachHostWindow();
         WorkTickerViewport.UnregisterWindowTarget(this);
         CancelTransitions();
         _shimmerLoop.Stop();
         DisposeLayouts();
         _measuredHeight = 0;
         base.OnDetachedFromVisualTree(e);
+    }
+
+    private void AttachHostWindow(Window? window)
+    {
+        if (ReferenceEquals(_hostWindow, window)) return;
+        DetachHostWindow();
+        _hostWindow = window;
+        if (_hostWindow is not null)
+        {
+            _hostWindow.Activated += OnHostWindowStateChanged;
+            _hostWindow.Deactivated += OnHostWindowStateChanged;
+            _hostWindow.PropertyChanged += OnHostWindowPropertyChanged;
+        }
+    }
+
+    private void DetachHostWindow()
+    {
+        if (_hostWindow is null) return;
+        _hostWindow.Activated -= OnHostWindowStateChanged;
+        _hostWindow.Deactivated -= OnHostWindowStateChanged;
+        _hostWindow.PropertyChanged -= OnHostWindowPropertyChanged;
+        _hostWindow = null;
+    }
+
+    private void OnHostWindowStateChanged(object? sender, EventArgs e) => UpdateShimmerLoop();
+
+    private void OnHostWindowPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty || e.Property == Window.WindowStateProperty)
+        {
+            UpdateShimmerLoop();
+        }
+    }
+
+    private bool IsHostWindowEffectivelyActive()
+    {
+        if (_hostWindow is { } host && WorkTickerViewport.IsTrackedSecondaryWindow(host))
+        {
+            return host.IsVisible && host.WindowState != WindowState.Minimized && host.IsActive;
+        }
+        return WorkTickerViewport.IsWindowEffectivelyActive;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -977,7 +1057,7 @@ public sealed class TickerTargetText : Control
 
     internal void UpdateShimmerLoop()
     {
-        if (AnimateUpdates && IsVisible && WorkTickerViewport.IsWindowEffectivelyActive && ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Full)
+        if (AnimateUpdates && IsVisible && IsHostWindowEffectivelyActive() && ArcMotion.GetEffectiveLevel(this) == ArcMotionLevel.Full)
         {
             _shimmerLoop.Start();
         }

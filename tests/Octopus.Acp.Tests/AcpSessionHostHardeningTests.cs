@@ -538,6 +538,164 @@ public sealed class AcpSessionHostHardeningTests
         }
     }
 
+    [Fact]
+    public async Task Cancel_during_startup_observation_window_cancels_and_disposes_process_session()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var tmpDir = Directory.CreateTempSubdirectory("octopus-acp-cancel-startup-window-").FullName;
+        var scriptPath = Path.Combine(tmpDir, "cancel-window-agent.sh");
+        var pidPath = Path.Combine(tmpDir, "leader.pid");
+        var script = """
+            #!/bin/sh
+            printf '%s\n' "$$" > '__PID_PATH__'
+            IFS= read -r _init || exit 1
+            printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"cancel-window","version":"1.0.0"},"agentCapabilities":{}}}\n'
+            IFS= read -r _new || exit 1
+            printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"cancel-window-process-session"}}\n'
+            sleep 20
+            """
+            .Replace("__PID_PATH__", pidPath, StringComparison.Ordinal);
+        await File.WriteAllTextAsync(scriptPath, script, new UTF8Encoding(false), ct);
+
+        AcpProcessSession? session = null;
+        var leaderPid = -1;
+        try
+        {
+            var sessionNewSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var callbacks = new AcpSessionCallbacks
+            {
+                EnableWireLogging = true,
+                StartupCloseObservationWindowOverride = TimeSpan.FromSeconds(5),
+                OnWireLog = line =>
+                {
+                    if (line.Contains("cancel-window-process-session", StringComparison.Ordinal))
+                    {
+                        sessionNewSeen.TrySetResult();
+                    }
+                },
+            };
+            session = new AcpProcessSession(CreatePlan(tmpDir, scriptPath), GenericAcpDialect.Instance, callbacks);
+            using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var startTask = session.StartAsync(tmpDir, cancellationToken: startCts.Token);
+
+            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await Task.Delay(30, ct);
+            startCts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+            Assert.False(session.IsConnected);
+            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            Assert.True(File.Exists(pidPath), "The leader pid file was not written.");
+            Assert.True(int.TryParse((await File.ReadAllTextAsync(pidPath, ct)).Trim(), out leaderPid));
+            await WaitForConditionAsync(() => !IsUnixProcessAlive(leaderPid), TimeSpan.FromSeconds(2), "cancelled startup leader to be reaped");
+        }
+        finally
+        {
+            if (session is not null)
+            {
+                await session.DisposeAsync();
+            }
+            if (leaderPid > 0 && IsUnixProcessAlive(leaderPid))
+            {
+                _ = UnixKill(leaderPid, 9);
+            }
+            try { Directory.Delete(tmpDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Cancel_during_startup_observation_window_cancels_and_disposes_remote_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var port = GetFreePort();
+        using var http = new HttpListener();
+        http.Prefixes.Add($"http://127.0.0.1:{port}/acp/");
+        http.Start();
+
+        var serverDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var serverTask = Task.Run(async () =>
+        {
+            var context = await http.GetContextAsync();
+            using var socket = (await context.AcceptWebSocketAsync(subProtocol: null)).WebSocket;
+            using (var initialize = await ReceiveJsonAsync(socket))
+            {
+                await SendJsonAsync(socket, new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = initialize.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject
+                    {
+                        ["protocolVersion"] = 1,
+                        ["agentInfo"] = new JsonObject { ["name"] = "cancel-window-remote-agent", ["version"] = "1.0.0" },
+                        ["agentCapabilities"] = new JsonObject(),
+                    },
+                });
+            }
+            using (var sessionNew = await ReceiveJsonAsync(socket))
+            {
+                await SendJsonAsync(socket, new JsonObject
+                {
+                    ["jsonrpc"] = "2.0",
+                    ["id"] = sessionNew.RootElement.GetProperty("id").GetInt32(),
+                    ["result"] = new JsonObject { ["sessionId"] = "cancel-window-remote-session" },
+                });
+            }
+            await serverDone.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        });
+
+        var plan = new AcpLaunchPlan(
+            Executable: "remote",
+            Arguments: [],
+            Environment: new Dictionary<string, string>(),
+            UnsetEnvironment: [],
+            WorkingDirectory: "/tmp",
+            DialectId: "generic",
+            PermissionStrategy: AcpPermissionStrategy.ClientApproval,
+            SourceLabel: "cancel-window-remote-agent",
+            Transport: "ws",
+            Endpoint: $"ws://127.0.0.1:{port}/acp/");
+
+        AcpRemoteSession? session = null;
+        try
+        {
+            var sessionNewSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var callbacks = new AcpSessionCallbacks
+            {
+                EnableWireLogging = true,
+                StartupCloseObservationWindowOverride = TimeSpan.FromSeconds(5),
+                OnWireLog = line =>
+                {
+                    if (line.Contains("cancel-window-remote-session", StringComparison.Ordinal))
+                    {
+                        sessionNewSeen.TrySetResult();
+                    }
+                },
+            };
+            session = new AcpRemoteSession(plan, GenericAcpDialect.Instance, callbacks);
+            using var startCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var startTask = session.StartAsync("/tmp", cancellationToken: startCts.Token);
+
+            await sessionNewSeen.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            await Task.Delay(30, ct);
+            startCts.Cancel();
+
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => startTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+            Assert.False(session.IsConnected);
+            await session.ProcessExited.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        }
+        finally
+        {
+            serverDone.TrySetResult();
+            if (session is not null)
+            {
+                await session.DisposeAsync();
+            }
+            try { http.Stop(); } catch { }
+            try { await serverTask.WaitAsync(TimeSpan.FromSeconds(2)); } catch { }
+        }
+    }
+
     private static AcpLaunchPlan CreatePlan(string workingDirectory, string scriptPath) => new(
         Executable: "/bin/sh",
         Arguments: [scriptPath],

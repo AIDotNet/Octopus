@@ -82,7 +82,7 @@ public class MainWindow : ArcWindow
             _memoryTrim.NotifyWindowActive(true);
             Workspace.ProjectDockController.SetWindowSpinState(visible: true, active: true);
             Common.CalmActivityIndicator.SetWindowState(visible: true, active: true);
-            Ticker.WorkTickerViewport.SetWindowState(visible: true, active: true);
+            Ticker.WorkTickerViewport.ClearMainWindow(this);
             var accessor = AppHost.Get<IWindowAccessor>();
             if (ReferenceEquals(accessor.Window, this))
             {
@@ -257,9 +257,13 @@ public class MainWindow : ArcWindow
     {
         var visible = IsVisible && WindowState != WindowState.Minimized;
         var active = activeOverride ?? IsActive;
+        if (visible && active)
+        {
+            _shellView.CancelPendingSkiaGpuPurge();
+        }
         Workspace.ProjectDockController.SetWindowSpinState(visible: visible, active: active);
         Common.CalmActivityIndicator.SetWindowState(visible: visible, active: active);
-        Ticker.WorkTickerViewport.SetWindowState(visible: visible, active: active);
+        Ticker.WorkTickerViewport.SetWindowState(visible: visible, active: active, mainWindow: this);
         _memoryTrim.NotifyWindowVisible(visible);
         _memoryTrim.NotifyWindowActive(active);
     }

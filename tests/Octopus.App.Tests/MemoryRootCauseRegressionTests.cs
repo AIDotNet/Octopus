@@ -181,6 +181,33 @@ public sealed class MemoryRootCauseRegressionTests
         }
     }
 
+    [AvaloniaFact]
+    public void SkiaGpuCachePurger_CancelPendingPurge_drops_queued_purge_before_next_frame()
+    {
+        var purger = new SkiaGpuCachePurger();
+        var window = new Window { Width = 100, Height = 100, Content = purger };
+        window.Show();
+        try
+        {
+            PumpRender();
+            Assert.Equal(0, purger.GpuPurgeOperationCountForTests);
+
+            purger.RequestPurge(aggressive: true);
+            purger.CancelPendingPurge();
+            PumpRender();
+            Assert.Equal(0, purger.GpuPurgeOperationCountForTests);
+
+            purger.RequestPurge(aggressive: false);
+            PumpRender();
+            Assert.Equal(1, purger.GpuPurgeOperationCountForTests);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
     [Fact]
     public void SkiaGpuCachePurger_draw_operation_executes_at_most_once_across_retained_compositor_replays()
     {
@@ -230,7 +257,7 @@ public sealed class MemoryRootCauseRegressionTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task Registry_detach_and_release_raise_ViewReleased_and_schedule_compacting_native_trim()
+    public async Task Registry_detach_and_release_raise_ViewReleased_and_schedule_non_blocking_background_gc()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-view-released-").FullName;
         try
@@ -238,31 +265,32 @@ public sealed class MemoryRootCauseRegressionTests
             var workspace = AppHost.Get<WorkspaceViewModel>();
             var tabs = AppHost.Get<ITabContentRegistry>();
             var backgroundCollections = 0;
-            var nativeTrimCalls = 0;
             var skiaPurges = 0;
-            var trimmer = new CountingMemoryTrimmer(() => Interlocked.Increment(ref nativeTrimCalls));
             using var service = new BackgroundMemoryTrimService(
                 workspace,
                 tabs,
                 AppHost.Get<MarkdownImageCacheService>(),
                 null,
-                trimmer,
+                NoMemoryTrimmer.Instance,
                 TimeSpan.FromHours(1),
                 TimeSpan.FromHours(2),
                 purgeSkia: _ => Interlocked.Increment(ref skiaPurges),
-                collectBackground: () =>
-                {
-                    Interlocked.Increment(ref backgroundCollections);
-                    trimmer.TrimProcessMemory();
-                },
+                collectBackground: () => Interlocked.Increment(ref backgroundCollections),
                 postDetachDelay: TimeSpan.Zero,
                 postDetachCooldown: TimeSpan.Zero);
 
             var (_, firstItem, _, _) = CreateAgentGuiTab(dir, "detach-me");
             tabs.Detach(firstItem.Id);
             await WaitUntilAsync(() => Volatile.Read(ref backgroundCollections) >= 1);
-            await WaitUntilAsync(() => Volatile.Read(ref skiaPurges) >= 1);
-            Assert.True(Volatile.Read(ref nativeTrimCalls) >= 1);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0, Volatile.Read(ref skiaPurges));
+
+            // Releasing an already-detached agent must also raise ViewReleased consistently.
+            var beforeDetachedRelease = Volatile.Read(ref backgroundCollections);
+            await tabs.ReleaseAsync(firstItem.Id);
+            await WaitUntilAsync(() => Volatile.Read(ref backgroundCollections) > beforeDetachedRelease);
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal(0, Volatile.Read(ref skiaPurges));
 
             var secondDir = Directory.CreateTempSubdirectory("octopus-view-release-").FullName;
             try
@@ -271,6 +299,8 @@ public sealed class MemoryRootCauseRegressionTests
                 var before = Volatile.Read(ref backgroundCollections);
                 await tabs.ReleaseAsync(secondItem.Id);
                 await WaitUntilAsync(() => Volatile.Read(ref backgroundCollections) > before);
+                Dispatcher.UIThread.RunJobs();
+                Assert.Equal(0, Volatile.Read(ref skiaPurges));
             }
             finally
             {
@@ -280,6 +310,108 @@ public sealed class MemoryRootCauseRegressionTests
         finally
         {
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Inactive_window_trim_does_not_compact_visible_active_or_detached_window_tabs()
+    {
+        var dirActive = Directory.CreateTempSubdirectory("octopus-visible-keep-").FullName;
+        Window? mainWindow = null;
+        Window? detachedWindow = null;
+        string? popoutItemId = null;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var workspace = AppHost.Get<WorkspaceViewModel>();
+            var tabs = AppHost.Get<ITabContentRegistry>();
+
+            var activeProject = projects.AddProject(dirActive);
+            var hiddenItem = AddAgentItem(activeProject, "hidden-bg-agent");
+            var frontItem = AddAgentItem(activeProject, "visible-front-agent");
+            projects.SetCurrent(activeProject.Id);
+            projects.ActivateItem(hiddenItem.Id);
+            Dispatcher.UIThread.RunJobs();
+            var hiddenView = Assert.IsType<AgentGuiTabView>(tabs.Find(hiddenItem.Id));
+            var hiddenModel = Assert.IsType<AgentGuiTabViewModel>(hiddenView.DataContext);
+
+            projects.ActivateItem(frontItem.Id);
+            Dispatcher.UIThread.RunJobs();
+            var frontView = Assert.IsType<AgentGuiTabView>(tabs.Find(frontItem.Id));
+            var frontModel = Assert.IsType<AgentGuiTabViewModel>(frontView.DataContext);
+
+            // Simulate a tab hosted in a visible standalone DetachedSessionWindow (kept in _controls, not detached by dock).
+            var popoutItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "opencode",
+                Title = "detached-window-agent",
+                Surface = AgentSurface.Gui,
+            };
+            popoutItemId = popoutItem.Id;
+            var popoutView = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(activeProject, popoutItem));
+            var popoutModel = Assert.IsType<AgentGuiTabViewModel>(popoutView.DataContext);
+
+            static void SeedCompletedTurns(AgentGuiTabViewModel vm)
+            {
+                for (var i = 0; i < AgentTimelineView.DefaultRecentExpandedTurns + 2; i++)
+                {
+                    var turn = new AssistantTurnItem("opencode", "OpenCode");
+                    turn.AppendMessage($"completed turn {i}");
+                    turn.Complete(showDuration: false);
+                    vm.Timeline.Add(turn);
+                }
+            }
+
+            SeedCompletedTurns(hiddenModel);
+            SeedCompletedTurns(frontModel);
+            SeedCompletedTurns(popoutModel);
+
+            mainWindow = new Window { Width = 400, Height = 300, Content = frontView };
+            detachedWindow = new Window { Width = 400, Height = 300, Content = popoutView };
+            mainWindow.Show();
+            detachedWindow.Show();
+            PumpRender();
+
+            using var service = new BackgroundMemoryTrimService(
+                workspace,
+                tabs,
+                AppHost.Get<MarkdownImageCacheService>(),
+                null,
+                NoMemoryTrimmer.Instance,
+                TimeSpan.FromHours(1),
+                TimeSpan.FromHours(2),
+                purgeSkia: _ => { },
+                collectAndTrimNative: () => { },
+                inactiveTrimDelay: TimeSpan.FromHours(1));
+
+            service.NotifyWindowActive(false);
+            service.RunInactiveTrimNow(runCompactionSynchronously: true);
+            Dispatcher.UIThread.RunJobs();
+
+            // Hidden tab was detached and compacted; visible active front tab and visible detached-window tab stay untouched.
+            Assert.True(hiddenModel.Timeline.OfType<AssistantTurnItem>().Take(2).All(t => t.IsFrozen));
+            Assert.True(frontModel.Timeline.OfType<AssistantTurnItem>().All(t => !t.IsFrozen));
+            Assert.True(popoutModel.Timeline.OfType<AssistantTurnItem>().All(t => !t.IsFrozen));
+        }
+        finally
+        {
+            if (mainWindow is not null)
+            {
+                mainWindow.Content = null;
+                mainWindow.Close();
+            }
+            if (detachedWindow is not null)
+            {
+                detachedWindow.Content = null;
+                detachedWindow.Close();
+            }
+            Dispatcher.UIThread.RunJobs();
+            if (popoutItemId is not null)
+            {
+                await AppHost.Get<ITabContentRegistry>().ReleaseAsync(popoutItemId);
+            }
+            try { Directory.Delete(dirActive, recursive: true); } catch (IOException) { }
         }
     }
 
@@ -377,6 +509,98 @@ public sealed class MemoryRootCauseRegressionTests
         Assert.True(compactDiffLines!.Count <= ToolCallItemViewModel.MaxDiffLines);
     }
 
+    [Fact]
+    public void FreezeForHistory_does_not_spill_small_diffs_or_mark_them_truncated()
+    {
+        var spillDir = Path.Combine(Path.GetTempPath(), "octopus-small-diff-" + Guid.NewGuid().ToString("N"));
+        using var spill = new ToolOutputSpillStore(spillDir);
+        var turn = new AssistantTurnItem("opencode", "OpenCode", spillStore: spill);
+        turn.UpsertToolCall(new AcpToolCallUpdate
+        {
+            ToolCallId = "small-diff-tool",
+            Kind = "edit",
+            Title = "tiny edit",
+            Status = "completed",
+            Diffs = [new AcpToolDiff { Path = "small.txt", OldText = "hello\n", NewText = "world\n" }],
+        });
+        turn.Complete(showDuration: false);
+
+        var tool = Assert.Single(turn.ToolCalls);
+        var fullDiffBefore = tool.ReadFullDiff();
+        turn.FreezeForHistory();
+
+        Assert.True(turn.IsFrozen);
+        Assert.False(tool.IsDiffTruncated);
+        Assert.Null(tool.FullDiffPath);
+        Assert.Equal(fullDiffBefore, tool.ReadFullDiff());
+        Assert.NotEmpty(tool.GetRemoteDiffLines(100)!);
+    }
+
+    [Fact]
+    public void Late_StdoutDelta_after_CompactForHistory_does_not_throw_or_corrupt_spill_file()
+    {
+        var spillDir = Path.Combine(Path.GetTempPath(), "octopus-late-delta-" + Guid.NewGuid().ToString("N"));
+        using var spill = new ToolOutputSpillStore(spillDir);
+
+        // 1) Mid-size stdout (> HistoryPreviewChars, < MaxOutputChars) compacted by FreezeForHistory, then late deltas arrive.
+        var midTurn = new AssistantTurnItem("opencode", "OpenCode", spillStore: spill);
+        var midOutput = string.Concat(Enumerable.Range(0, 220).Select(i => $"mid line {i:D4}: 0123456789abcdef0123456789abcdef\n"));
+        Assert.True(midOutput.Length > ToolCallItemViewModel.HistoryPreviewChars);
+        Assert.True(midOutput.Length < ToolCallItemViewModel.MaxOutputChars);
+        midTurn.UpsertToolCall(new AcpToolCallUpdate
+        {
+            ToolCallId = "mid-tool",
+            Kind = "execute",
+            Title = "mid output",
+            Status = "completed",
+            Stdout = midOutput,
+        });
+        midTurn.Complete(showDuration: false);
+        midTurn.FreezeForHistory();
+
+        var midTool = Assert.Single(midTurn.ToolCalls);
+        Assert.True(midTool.Stdout!.Length <= ToolCallItemViewModel.HistoryPreviewChars);
+
+        const string lateSmall = "late-small-delta\n";
+        var lateLarge = new string('L', 25_000);
+        midTool.Apply(new AcpToolCallUpdate { ToolCallId = "mid-tool", StdoutDelta = lateSmall });
+        midTool.Apply(new AcpToolCallUpdate { ToolCallId = "mid-tool", StdoutDelta = lateLarge });
+
+        Assert.Equal(midOutput + lateSmall + lateLarge, midTool.ReadFullOutput());
+        Assert.True(midTool.Stdout!.Length <= ToolCallItemViewModel.HistoryPreviewChars);
+
+        // 2) Pre-spilled stdout (> MaxOutputChars) compacted by FreezeForHistory, then a small late delta arrives.
+        var bigTurn = new AssistantTurnItem("opencode", "OpenCode", spillStore: spill);
+        var bigOutput = string.Concat(Enumerable.Range(0, 1_100).Select(i => $"big line {i:D4}: abcdefghijklmnopqrstuvwxyz0123456789\n"));
+        Assert.True(bigOutput.Length > ToolCallItemViewModel.MaxOutputChars);
+        bigTurn.UpsertToolCall(new AcpToolCallUpdate
+        {
+            ToolCallId = "big-tool",
+            Kind = "execute",
+            Title = "big output",
+            Status = "completed",
+            Stdout = bigOutput,
+        });
+        bigTurn.Complete(showDuration: false);
+        bigTurn.FreezeForHistory();
+
+        var bigTool = Assert.Single(bigTurn.ToolCalls);
+        Assert.True(bigTool.Stdout!.Length <= ToolCallItemViewModel.HistoryPreviewChars);
+        // True omitted count must reflect the full ~57K stream, not just the 32K pre-truncated inline string.
+        var markerStart = bigTool.Stdout.IndexOf("\n… (", StringComparison.Ordinal);
+        var markerEnd = bigTool.Stdout.IndexOf(" chars truncated) …\n", StringComparison.Ordinal);
+        Assert.True(markerStart >= 0 && markerEnd > markerStart);
+        var digits = new string(bigTool.Stdout[(markerStart + 4)..markerEnd].Where(char.IsDigit).ToArray());
+        Assert.True(long.Parse(digits, System.Globalization.CultureInfo.InvariantCulture) > ToolCallItemViewModel.MaxOutputChars,
+            $"expected omitted count > {ToolCallItemViewModel.MaxOutputChars}, got {digits}");
+
+        const string lateTail = "late-after-prespill\n";
+        bigTool.Apply(new AcpToolCallUpdate { ToolCallId = "big-tool", StdoutDelta = lateTail });
+
+        Assert.Equal(bigOutput + lateTail, bigTool.ReadFullOutput());
+        Assert.True(bigTool.Stdout!.Length <= ToolCallItemViewModel.HistoryPreviewChars);
+    }
+
     [AvaloniaFact, FreshApp]
     public async Task AgentGuiTrimBackgroundMemory_freezes_only_old_turns_and_clears_closed_popover_caches()
     {
@@ -408,6 +632,7 @@ public sealed class MemoryRootCauseRegressionTests
             vm.FilteredCommands.Add(new SlashCommandSuggestion("help", "help", null, false));
             vm.FilteredFiles.Add(new FileMentionSuggestion("a.txt", Path.Combine(dir, "a.txt")));
             SetPrivateProperty(vm, nameof(AgentGuiTabViewModel.SessionHistoryRefreshedAt), DateTimeOffset.UtcNow);
+            SetPrivateProperty(vm, nameof(AgentGuiTabViewModel.SessionHistoryNextCursor), "cursor-page-2");
             var metadataCache = GetPrivateField<System.Collections.IDictionary>(vm, "_sessionMetadataCache");
             metadataCache[(AgentId: "opencode", SessionId: "session-trim")] = new AgentSessionInfo("opencode", "", "session-trim", "trim cache", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, 1, null, null, "session.jsonl");
 
@@ -420,8 +645,13 @@ public sealed class MemoryRootCauseRegressionTests
             Assert.Empty(vm.FilteredSessionGroups);
             Assert.Empty(metadataCache);
             Assert.Null(vm.SessionHistoryRefreshedAt);
+            Assert.Null(vm.SessionHistoryNextCursor);
+            Assert.Equal(0, vm.TotalSessionCount);
+            Assert.Equal(0, vm.FilteredSessionCount);
             Assert.Empty(vm.FilteredCommands);
             Assert.Empty(vm.FilteredFiles);
+            Assert.Equal("\u0000", GetPrivateField<string>(vm, "_lastCommandFilterQuery"));
+            Assert.Equal("\u0000", GetPrivateField<string>(vm, "_lastFileFilterQuery"));
             Assert.False(activeTurn.IsFrozen);
             Assert.Equal(AgentTimelineView.DefaultRecentExpandedTurns + 3, vm.Timeline.Count);
 

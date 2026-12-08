@@ -11,8 +11,6 @@ internal static partial class AcpSignInUrlRedactor
     public static bool ContainsSignInUrl(string? text) =>
         text is not null && GoogleSignInUrlRegex().IsMatch(text);
 
-    public static bool ContainsGoogleSignInUrl(string? text) => ContainsSignInUrl(text);
-
     public static string Redact(string? text) =>
         string.IsNullOrEmpty(text) ? text ?? "" : GoogleSignInUrlRegex().Replace(text, Redacted);
 
@@ -74,6 +72,6 @@ internal static partial class AcpSignInUrlRedactor
         }
     }
 
-    [GeneratedRegex(@"https:(?:\\/|/){2}accounts\.google\.com(?::\d+)?(?=$|[?#""'<>}\]\s]|\\/|/|\\[""']|\\u00(?:2[fF]|3[fF]|23|22|20|09|0[aAdD]|3[cCeE]))(?:(?:\\/|/|\?|\#|\\u00(?:2[fF]|3[fF]|23))(?:\\/|\\u(?!(?:0022|0020|0009|000[aAdD]|003[cCeE]))[0-9a-fA-F]{4}|[^\\\s""'<>}\]])*)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"https?:(?:\\/|/|\\u002[fF]){2}accounts\.google\.com(?::\d+)?(?=$|[?#""'<>}\]\s]|\\/|/|\\[""']|\\u00(?:2[fF]|3[fF]|23|22|20|09|0[aAdD]|3[cCeE]))(?:(?:\\/|/|\?|\#|\\u00(?:2[fF]|3[fF]|23))(?:\\/|\\u(?!(?:0022|0020|0009|000[aAdD]|003[cCeE]))[0-9a-fA-F]{4}|[^\\\s""'<>}\]])*)?", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex GoogleSignInUrlRegex();
 }

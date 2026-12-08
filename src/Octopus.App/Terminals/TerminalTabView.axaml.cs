@@ -268,15 +268,32 @@ public partial class TerminalTabView : UserControl, ITabContent
             exitReason: exitReason, kind: Collab.CollabAbortKind.ProcessExit);
     }
 
+    internal static FontFamily? TryParseFontFamily(string? family)
+    {
+        if (string.IsNullOrWhiteSpace(family))
+        {
+            return null;
+        }
+        try
+        {
+            var parsed = new FontFamily(family.Trim());
+            return !string.IsNullOrWhiteSpace(parsed.Name) && parsed.FamilyNames.Count > 0 ? parsed : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or FormatException or UriFormatException)
+        {
+            return null;
+        }
+    }
+
     private void ApplyFont()
     {
-        if (Model?.TerminalFontFamily is { } family)
+        if (TryParseFontFamily(Model?.TerminalFontFamily) is { } font)
         {
-            Terminal.FontFamily = new FontFamily(family);
+            Terminal.FontFamily = font;
         }
         else
         {
-            Terminal.ClearValue(Octopus.Terminal.Avalonia.TerminalControl.FontFamilyProperty);
+            Terminal.ClearValue(TerminalControl.FontFamilyProperty);
         }
     }
 
