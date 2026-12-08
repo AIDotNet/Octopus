@@ -1095,6 +1095,54 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal(["low", "medium"], saved.Models.Single(m => m.Id == "deepseek-chat").SupportedEfforts);
     }
 
+    [Fact]
+    public void Materialize_claude_maps_builtin_slot_aliases_to_configured_provider_models_without_leaking_alias()
+    {
+        var claude = _catalog.Find("claude")!;
+        var untieredProvider = new ModelProviderRecord
+        {
+            Id = "routin-gw",
+            Name = "Routin.ai",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gw.routin.example/anthropic",
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-opus-5-5", Tier = ModelSlotTier.None, Enabled = true },
+                new ManagedModelSpec { Id = "claude-fable-5-2", Tier = ModelSlotTier.None, Enabled = true },
+            ],
+        };
+
+        // Built-in Claude alias ("opus") must not leak into ANTHROPIC_MODEL or tier slot env vars.
+        var fromAlias = _materializer.Materialize(claude, untieredProvider, "sk-test", selectedModelId: "opus");
+        Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+        Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
+        Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"]);
+
+        // Explicit third-party model selection overrides ANTHROPIC_MODEL and untiered slot fallbacks.
+        var fromExplicit = _materializer.Materialize(claude, untieredProvider, "sk-test", selectedModelId: "claude-fable-5-2");
+        Assert.Equal("claude-fable-5-2", fromExplicit.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-fable-5-2", fromExplicit.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+
+        // Tiered provider maps sonnet/opus aliases to their configured tier models.
+        var tieredProvider = new ModelProviderRecord
+        {
+            Id = "routin-tiered",
+            Name = "Routin Tiered",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gw.routin.example/anthropic",
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-opus-5-5", Tier = ModelSlotTier.Flagship, Enabled = true },
+                new ManagedModelSpec { Id = "claude-fable-5-2", Tier = ModelSlotTier.Balanced, Enabled = true },
+            ],
+        };
+        var fromSonnetAlias = _materializer.Materialize(claude, tieredProvider, "sk-test", selectedModelId: "sonnet");
+        Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-opus-5-5", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
+        Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
+    }
+
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
     {
         public bool IsSignedIn => signedIn;

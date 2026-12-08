@@ -993,7 +993,32 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
     public string Id => "claude-acp";
     public bool AdvertiseFormElicitation => true;
     public bool ReactiveWakeups => true;
+    public bool ReconnectOnCustomModelSwitch => true;
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout", "exit"];
+
+    public void ApplyLaunchPreferences(IDictionary<string, string> env, string? modelId, string? effortId)
+    {
+        var model = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
+        if (model is null || string.Equals(model, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        // Preserve a concrete provider model materialized into ANTHROPIC_MODEL when the launch profile only holds a
+        // built-in slot alias (opus/sonnet/haiku/fable); otherwise write the explicit model id so custom third-party
+        // models take effect on start/reconnect.
+        var baseAlias = model.IndexOf('[') is var idx and > 0 ? model[..idx] : model;
+        var isBuiltInAlias = baseAlias.Equals("opus", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("sonnet", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("haiku", StringComparison.OrdinalIgnoreCase)
+            || baseAlias.Equals("fable", StringComparison.OrdinalIgnoreCase);
+        if (isBuiltInAlias && env.ContainsKey("ANTHROPIC_MODEL"))
+        {
+            return;
+        }
+
+        env["ANTHROPIC_MODEL"] = model;
+    }
 
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {

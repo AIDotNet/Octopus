@@ -2842,6 +2842,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await ApplyInitialLaunchPreferencesAsync(session, ct).ConfigureAwait(false);
                 syncedInitialPreferences = true;
             }
+            if (session.Dialect.ReconnectOnCustomModelSwitch
+                && !string.IsNullOrWhiteSpace(_desiredModelId)
+                && !IsSessionAdvertisedModel(session, _desiredModelId))
+            {
+                var desiredCustomModel = _desiredModelId;
+                var hasCustomChoice = await Dispatcher.UIThread.InvokeAsync(() =>
+                    Composer.ModelChoices.Any(c => string.Equals(c.Id, desiredCustomModel, StringComparison.OrdinalIgnoreCase)));
+                if (hasCustomChoice)
+                {
+                    await TrySelectDefaultSlotForEnvModelAsync(session, ct).ConfigureAwait(false);
+                    SetUi(() =>
+                    {
+                        Composer.SyncModelSelectionSilently(desiredCustomModel);
+                        _confirmedModelId = desiredCustomModel;
+                    });
+                }
+            }
 
             var becameReady = false;
             var needsConnectorReconnect = false;
@@ -10233,6 +10250,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 await session.SetModelAsync(modelId);
             }
+            if (WasModelSwitchRejectedByAdapter(session, modelId, configId)
+                && session.Dialect.ReconnectOnCustomModelSwitch
+                && !IsTurnActive
+                && !_reconnectingForModel)
+            {
+                await ReconnectForCustomModelAsync(modelId);
+                return;
+            }
             _confirmedModelId = modelId;
             _desiredModelId = modelId;
             _item.Launch ??= new AgentLaunchOptions();
@@ -10249,20 +10274,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         catch (AcpRpcException) when (session.Dialect.ReconnectOnCustomModelSwitch && !IsTurnActive && !_reconnectingForModel)
         {
-            // Adapters like codex-acp reject session/set_config_option for third-party model ids outside their
-            // built-in catalog, but honor custom models via launch config (CODEX_CONFIG) on start/resume.
-            _reconnectingForModel = true;
-            _desiredModelId = modelId;
-            _item.Launch ??= new AgentLaunchOptions();
-            _item.Launch.Model = modelId;
-            try
-            {
-                await ConnectAsync();
-            }
-            finally
-            {
-                _reconnectingForModel = false;
-            }
+            // Adapters like codex-acp and claude-agent-acp reject session/set_config_option (or session/set_model)
+            // for third-party model ids outside their built-in catalog, but honor custom models via launch config
+            // (CODEX_CONFIG / ANTHROPIC_MODEL) on start/resume.
+            await ReconnectForCustomModelAsync(modelId);
         }
         catch (Exception ex)
         {
@@ -10276,6 +10291,94 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 OnPropertyChanged(nameof(HasErrorBanner));
                 OnPropertyChanged(nameof(ShowEmptyState));
             });
+        }
+    }
+
+    private async Task ReconnectForCustomModelAsync(string modelId)
+    {
+        _reconnectingForModel = true;
+        _desiredModelId = modelId;
+        _item.Launch ??= new AgentLaunchOptions();
+        _item.Launch.Model = modelId;
+        try
+        {
+            await ConnectAsync();
+        }
+        finally
+        {
+            _reconnectingForModel = false;
+        }
+    }
+
+    private static bool IsSessionAdvertisedModel(IAcpSession session, string modelId)
+    {
+        var modelOpt = FindSessionModelConfigOption(session, configId: null);
+        if (modelOpt is not null)
+        {
+            if (modelOpt.Options.Any(o => string.Equals(o.Value, modelId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            if (session.Dialect.ResolveModelConfigValue(modelId, modelOpt.Options) is { Length: > 0 } resolved
+                && modelOpt.Options.Any(o => string.Equals(o.Value, resolved, StringComparison.OrdinalIgnoreCase)))
+            {
+                return true;
+            }
+            return false;
+        }
+        if (session.Models?.AvailableModels is { Count: > 0 } available)
+        {
+            return available.Any(m => string.Equals(m.ModelId, modelId, StringComparison.OrdinalIgnoreCase));
+        }
+        return false;
+    }
+
+    private static AcpSessionConfigOption? FindSessionModelConfigOption(IAcpSession session, string? configId) =>
+        configId is not null
+            ? session.ConfigOptions.FirstOrDefault(o => string.Equals(o.Id, configId, StringComparison.OrdinalIgnoreCase))
+            : session.ConfigOptions.FirstOrDefault(o =>
+                string.Equals(o.Category, "model", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(o.Id, "model", StringComparison.OrdinalIgnoreCase));
+
+    private static bool WasModelSwitchRejectedByAdapter(IAcpSession session, string requestedModelId, string? configId)
+    {
+        var modelOpt = FindSessionModelConfigOption(session, configId);
+        if (modelOpt is not null && !string.IsNullOrWhiteSpace(modelOpt.CurrentValue))
+        {
+            var expected = session.Dialect.ResolveModelConfigValue(requestedModelId, modelOpt.Options) ?? requestedModelId;
+            return !string.Equals(modelOpt.CurrentValue, requestedModelId, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(modelOpt.CurrentValue, expected, StringComparison.OrdinalIgnoreCase);
+        }
+        if (session.Models is { CurrentModelId.Length: > 0 } models
+            && models.AvailableModels.Count > 0
+            && !models.AvailableModels.Any(m => string.Equals(m.ModelId, requestedModelId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return !string.Equals(models.CurrentModelId, requestedModelId, StringComparison.OrdinalIgnoreCase);
+        }
+        return false;
+    }
+
+    private async Task TrySelectDefaultSlotForEnvModelAsync(IAcpSession session, CancellationToken ct)
+    {
+        var modelOpt = FindSessionModelConfigOption(session, Composer.ModelConfigId);
+        if (modelOpt is not null)
+        {
+            var defaultOpt = modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, "default", StringComparison.OrdinalIgnoreCase));
+            if (defaultOpt is not null && !string.Equals(modelOpt.CurrentValue, defaultOpt.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                try { await session.SetConfigOptionAsync(modelOpt.Id, defaultOpt.Value, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) when (session.IsConnected) { }
+            }
+            return;
+        }
+        if (session.Models is { AvailableModels.Count: > 0 } models
+            && models.AvailableModels.Any(m => string.Equals(m.ModelId, "default", StringComparison.OrdinalIgnoreCase))
+            && !string.Equals(models.CurrentModelId, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            try { await session.SetModelAsync("default", ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception) when (session.IsConnected) { }
         }
     }
 

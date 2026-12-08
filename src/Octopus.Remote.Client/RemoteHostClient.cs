@@ -585,11 +585,18 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
-        AttachConversationAsync(itemId, tunnelProvider: null, cancellationToken);
+        AttachConversationAsync(itemId, tunnelProvider: null, reconnect: false, cancellationToken);
 
     /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation, optionally restoring/refreshing a tunneled local provider.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
+        AttachConversationAsync(itemId, tunnelProvider, reconnect: false, cancellationToken);
+
+    /// <summary>
+    /// Starts receiving <see cref="AcpUpdated"/> for a GUI conversation, optionally restoring/refreshing a tunneled
+    /// local provider and requesting the host to reconnect an errored/disconnected/auth-required ACP session.
+    /// </summary>
+    public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, bool reconnect, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider, Reconnect = reconnect }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
 
     /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,

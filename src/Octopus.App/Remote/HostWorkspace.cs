@@ -920,26 +920,35 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     // ---- GUI conversations (AcpMessages.cs) ----
 
     public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
-        AttachConversationAsync(itemId, updated, tunnelProvider: null);
+        AttachConversationAsync(itemId, updated, tunnelProvider: null, reconnect: false);
 
-    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) => OnUi(() =>
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider, reconnect: false);
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) => OnUi(() =>
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
-        ApplyTunnelProvider(item, tunnelProvider);
-        return _conversations.Attach(project, item, updated);
+        var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
+        return _conversations.Attach(project, item, updated, reconnect: reconnect, tunnelUpdated: tunnelUpdated);
     });
 
-    private static void ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
+    private static bool ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
     {
         if (item.Kind != ProjectItemKind.Agent
             || tunnel is null
             || string.IsNullOrWhiteSpace(tunnel.LoopbackBaseUrl))
         {
-            return;
+            return false;
         }
+        var previousLoopback = item.Launch?.TunnelLoopbackBaseUrl;
+        var previousGrant = item.Launch?.TunnelProvider?.GrantToken;
+        var changed = item.Launch?.TunnelProvider is null
+            || !string.Equals(previousLoopback, tunnel.LoopbackBaseUrl, StringComparison.Ordinal)
+            || !string.Equals(previousGrant, tunnel.GrantToken, StringComparison.Ordinal);
         item.Launch ??= new AgentLaunchOptions();
         item.Launch.TunnelLoopbackBaseUrl = tunnel.LoopbackBaseUrl;
         item.Launch.TunnelProvider = ToTunnelSpec(tunnel);
+        return changed;
     }
 
     private static RemoteTunnelProviderSpec ToTunnelSpec(LlmTunnelProviderMessage tp) => new()
@@ -1617,7 +1626,11 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                 changed = true;
             }
         }
-        if (changed) Changed?.Invoke();
+        if (changed)
+        {
+            _conversations.NotifyAgentsChanged();
+            Changed?.Invoke();
+        }
     }
 
     private string ComputeExposedAgentsSignature()

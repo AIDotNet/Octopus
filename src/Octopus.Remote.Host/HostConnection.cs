@@ -414,7 +414,7 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
         {
             PrepareTunnelProvider(request.TunnelProvider);
-            return AttachConversationAsync(request.ItemId, request.TunnelProvider);
+            return AttachConversationAsync(request.ItemId, request.TunnelProvider, request.Reconnect);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
             (request, _) => _workspace.ReadConversationHistoryAsync(request));
@@ -611,7 +611,7 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider = null)
+    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider = null, bool reconnect = false)
     {
         if (string.IsNullOrEmpty(itemId)) throw new RemoteException(RemoteProtocol.InvalidParams, "An item is needed.");
         // Attaching again replaces the earlier view (a device that saw a gap wants a fresh snapshot): the old one stops
@@ -621,7 +621,7 @@ internal sealed class HostConnection : IAsyncDisposable
         IAcpAttachment attachment;
         try
         {
-            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider).ConfigureAwait(false);
+            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider, reconnect).ConfigureAwait(false);
         }
         catch
         {
@@ -756,7 +756,10 @@ internal sealed class HostConnection : IAsyncDisposable
             State = raw.State,
             StatusDetail = raw.StatusDetail,
             ErrorText = raw.ErrorText,
+            AgentId = raw.AgentId,
             AgentName = raw.AgentName,
+            SwitchableAgents = raw.SwitchableAgents,
+            PendingHandoffBanner = raw.PendingHandoffBanner,
             Entries = supportsV2 ? raw.Entries : StripBlocks(raw.Entries),
             HasEarlier = raw.HasEarlier,
             QueuedCount = raw.QueuedCount,
@@ -779,6 +782,10 @@ internal sealed class HostConnection : IAsyncDisposable
                     State = update.State,
                     StatusDetail = update.StatusDetail,
                     ErrorText = update.ErrorText,
+                    AgentId = update.AgentId,
+                    AgentName = update.AgentName,
+                    SwitchableAgents = update.SwitchableAgents,
+                    PendingHandoffBanner = update.PendingHandoffBanner,
                     QueuedCount = update.QueuedCount,
                     QueuedPrompts = update.QueuedPrompts,
                     Composer = update.Composer,
@@ -815,6 +822,10 @@ internal sealed class HostConnection : IAsyncDisposable
                 State = update.State,
                 StatusDetail = update.StatusDetail,
                 ErrorText = update.ErrorText,
+                AgentId = update.AgentId,
+                AgentName = update.AgentName,
+                SwitchableAgents = update.SwitchableAgents,
+                PendingHandoffBanner = update.PendingHandoffBanner,
                 QueuedCount = update.QueuedCount,
                 QueuedPrompts = update.QueuedPrompts,
                 Composer = update.Composer,

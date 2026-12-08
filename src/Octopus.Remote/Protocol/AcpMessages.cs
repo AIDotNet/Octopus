@@ -35,6 +35,8 @@ public sealed class AcpAttachMessage
     public string ItemId { get; set; } = "";
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote conversation.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>When true, requests the host to reconnect an errored/disconnected/auth-required ACP conversation before returning.</summary>
+    public bool Reconnect { get; set; }
 }
 
 /// <summary>Reads entries before a stable timeline id; null starts at the newest entry.</summary>

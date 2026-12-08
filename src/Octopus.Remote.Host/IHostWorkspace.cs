@@ -141,6 +141,13 @@ public interface IHostWorkspace
     /// </summary>
     Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) =>
         AttachConversationAsync(itemId, updated);
+
+    /// <summary>
+    /// Shows a GUI conversation to a device, optionally restoring/refreshing a tunneled local provider and requesting
+    /// reconnection when the host's ACP session is disconnected, errored, or waiting for auth.
+    /// </summary>
+    Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider);
     /// <summary>Reads an older page of the conversation without changing its live subscription.</summary>
     Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => throw NoConversations();
     /// <summary>Sends a prompt as if typed at this computer; queued by the conversation while a turn runs.</summary>

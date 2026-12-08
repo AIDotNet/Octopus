@@ -307,9 +307,9 @@ public sealed class RemoteProjects : IDisposable
         if (target.IsDeviceWorkspace) await SyncDeviceWorkspacesAsync(hostId, client);
         else await SyncAsync(project);
         if (_projects.FindItem(created.Id) is not { } item) return null;
-        if (tunnelProvider is not null && item.Launch is not null)
+        if (tunnelProvider is not null)
         {
-            item.Launch.BackendRef = effectiveRef;
+            _projects.SetItemBackendRef(item.Id, effectiveRef);
         }
         _projects.ActivateItem(item.Id);
         return item;
@@ -388,7 +388,7 @@ public sealed class RemoteProjects : IDisposable
                         {
                             if (_projects.FindItem(message.Id) is null)
                             {
-                                _projects.AddItem(project, NewMirror(message, workspace.Id, workspace.Path, suppressSelfOrigin: true), activate: false);
+                                _projects.AddItem(project, NewMirror(project, message, workspace.Id, workspace.Path, suppressSelfOrigin: true), activate: false);
                                 _customTitles[message.Id] = null;
                             }
                             Apply(message, suppressSelfOrigin: true, activityBaselineSeq: fetchBaseline);
@@ -422,11 +422,16 @@ public sealed class RemoteProjects : IDisposable
         return null;
     }
 
-    private ProjectItem NewMirror(ItemMessage message, string? workspaceId, string? workingDirectory, bool suppressSelfOrigin = false)
+    private ProjectItem NewMirror(Project project, ItemMessage message, string? workspaceId, string? workingDirectory, bool suppressSelfOrigin = false)
     {
         var surface = ParseSurface(message.Surface);
         var isSelfOrigin = suppressSelfOrigin && Octopus.Core.Agents.CollabOrigin.IsSameDevice(
             message.OriginDeviceId, message.OriginDevice, _runtime.LocalDeviceId, _runtime.LocalDeviceName);
+        string? savedBackendRef = null;
+        if (message.Kind == ItemKinds.Agent && project.RemoteItemBackends is { Count: > 0 })
+        {
+            project.RemoteItemBackends.TryGetValue(message.Id, out savedBackendRef);
+        }
         return new ProjectItem
         {
             Id = message.Id,
@@ -434,7 +439,15 @@ public sealed class RemoteProjects : IDisposable
             Title = message.Title,
             AgentId = message.AgentId,
             Surface = surface,
-            Launch = message.Kind == ItemKinds.Agent ? new AgentLaunchOptions { Model = message.Model, Effort = message.Effort, Surface = surface } : null,
+            Launch = message.Kind == ItemKinds.Agent
+                ? new AgentLaunchOptions
+                {
+                    Model = message.Model,
+                    Effort = message.Effort,
+                    Surface = surface,
+                    BackendRef = savedBackendRef,
+                }
+                : null,
             ParentItemId = message.ParentItemId,
             CollabOriginDevice = isSelfOrigin ? null : message.OriginDevice,
             CollabOriginDeviceId = isSelfOrigin ? null : message.OriginDeviceId,
@@ -990,10 +1003,17 @@ public sealed class RemoteProjects : IDisposable
         {
             if (_projects.FindItem(message.Id) is null)
             {
-                _projects.AddItem(project, NewMirror(message, message.WorkspaceId, null), activate: project.ActiveItemId is null);
+                _projects.AddItem(project, NewMirror(project, message, message.WorkspaceId, null), activate: project.ActiveItemId is null);
                 _customTitles[message.Id] = null;
             }
             Apply(message, activityBaselineSeq: activityBaselineSeq);
+        }
+        if (project.RemoteItemBackends is { Count: > 0 })
+        {
+            foreach (var staleKey in project.RemoteItemBackends.Keys.Where(id => !known.Contains(id)).ToList())
+            {
+                project.RemoteItemBackends.Remove(staleKey);
+            }
         }
         _projects.ReconcileRemoteItemOrder(project, items.Select(i => i.Id).ToList());
     }

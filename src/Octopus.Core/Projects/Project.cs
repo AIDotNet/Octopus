@@ -56,6 +56,12 @@ public sealed class Project
     public Dictionary<string, string> AgentAccounts { get; set; } = [];
     /// <summary>Project-level default backend ref (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) per agent id (design/20-模型提供商与模型托管.md §3.2).</summary>
     public Dictionary<string, string> AgentBackends { get; set; } = [];
+    /// <summary>
+    /// Persisted per-item backend ref (<c>tunnel:*</c>, etc.) keyed by remote item id. Mirrored items on remote/Cloud
+    /// projects are transient on disk and recreated on sync, so keeping item-level tunnel bindings here ensures they
+    /// survive client restarts and upgrades without falling back to unauthenticated remote defaults.
+    /// </summary>
+    public Dictionary<string, string> RemoteItemBackends { get; set; } = [];
     /// <summary>Project-level sandbox execution configuration and per-worktree isolation mode (design/22-沙盒与Worktree隔离执行环境.md §3.1).</summary>
     public Sandboxes.ProjectSandboxConfig? Sandbox { get; set; }
     /// <summary>Named Run/Test command configurations for this project, launched relative to the active worktree.</summary>
