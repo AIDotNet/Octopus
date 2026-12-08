@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using Octopus.App.Bots;
 using Octopus.App.Collab.Tools;
 using Octopus.Core.Agents;
@@ -12,6 +13,76 @@ public sealed partial class CollabCoordinator
     private readonly Func<IBotService?>? _botsFactory;
     private readonly ConcurrentDictionary<string, string> _botDelegationCallers = new(StringComparer.Ordinal);
     private IBotService? _subscribedDelegationBots;
+    private readonly object _botSubscriptionGate = new();
+    private readonly KeyedAsyncGate _botDispatchGate = new();
+    private const string BotLaunchOptionsError =
+        "Bot tasks use the target Bot's configured GUI agent, workspace and permissions. Overrides, attached files, remote targets and snapshots are not supported. Pass explicit shared isolation if the global default is not Shared.";
+
+    private static bool IsBotProject(Octopus.Core.Projects.Project? project) =>
+        project?.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal) == true;
+
+    // Unindexed sessions (including a Bot's home chat before its first delegation)
+    // have no project authority; never substitute the selected desktop project.
+    public bool CanUseProjectTools(string callerItemId) =>
+        _index.FindProjectOf(callerItemId) is { } project && !IsBotProject(project);
+
+    private bool IsDirectBotTask(string callerItemId, string targetItemId) =>
+        IsBotProject(_index.FindProjectOf(callerItemId)) && IsBotProject(_index.FindProjectOf(targetItemId))
+        && _botDelegationCallers.TryGetValue(targetItemId, out var owner)
+        && string.Equals(owner, callerItemId, StringComparison.Ordinal);
+
+    private bool AllowsBotChatRequest(CollabDelegateRequest request, bool continuing = false) =>
+        !request.SourceSnapshotSpecified && !request.ExpectIndependentJudge && !request.StrictIsolation
+        && request.Device is null && request.ProjectId is null && request.RemoteGuarantees is not { Count: > 0 }
+        && request.Model is null && request.Effort is null && request.Account is null && request.Permission is null
+        && request.ContextFiles.Count == 0
+        && (request.Surface is null || string.Equals(request.Surface, "gui", StringComparison.OrdinalIgnoreCase))
+        && (request.Isolation is null ? continuing || DefaultIsolation == CollabIsolationMode.Shared
+            : string.Equals(request.Isolation, "shared", StringComparison.OrdinalIgnoreCase));
+
+    private JsonObject? FindPriorBotDispatch(string callerItemId, CollabDelegateRequest request, string key)
+    {
+        lock (_ledger.Gate)
+        {
+            var prior = _ledger.Tasks.Values.FirstOrDefault(task => task.CallerItemId == callerItemId && task.DedupKey == key);
+            if (prior is null) return null;
+            if (prior.TargetItemId is not { } sessionId || !IsDirectBotTask(callerItemId, sessionId)
+                || _index.FindProjectOf(sessionId)?.Id != request.Target || prior.Goal != request.Goal
+                || request.BatchId is not null)
+            {
+                return ToolError("This Bot task dedup_key is already in use. Inspect its task status before submitting new work.");
+            }
+            return ToolOk(new JsonObject
+            {
+                ["task_id"] = prior.TaskId,
+                ["session_id"] = sessionId,
+                ["thread_id"] = prior.ThreadId,
+                ["delivery_id"] = prior.DeliveryId,
+                ["bot_id"] = request.Target[BotTargetPrefix.Length..],
+                ["status"] = prior.Status.ToString().ToLowerInvariant(),
+                ["reused_existing_session"] = true,
+                ["isolation_enforced"] = false,
+            });
+        }
+    }
+
+    // Own only the chat created for this invocation, never a reused or home chat.
+    private sealed class BotChatRollback(CollabCoordinator owner) : IAsyncDisposable
+    {
+        private string? _botId;
+        private string? _itemId;
+
+        public void Own(string botId, string itemId) => (_botId, _itemId) = (botId, itemId);
+        public void Commit() => _itemId = null;
+
+        public async ValueTask DisposeAsync()
+        {
+            if (_botId is { } botId && _itemId is { } itemId)
+            {
+                await InvokeOnUiAsync(() => owner._subscribedDelegationBots?.DeleteChat(botId, itemId)).ConfigureAwait(false);
+            }
+        }
+    }
 
     public async Task<IReadOnlyList<(string Id, string Name)>> ListDelegatableBotsAsync(string callerItemId, CancellationToken ct)
     {
@@ -46,10 +117,10 @@ public sealed partial class CollabCoordinator
     private static bool HasLocalBotHost(BotDefinition bot) =>
         string.Equals(bot.HostDeviceKey, "local", StringComparison.OrdinalIgnoreCase);
 
-    private static BotDefinition? LocalPrivateCaller(IBotService bots, string itemId)
+    private static BotDefinition? LocalPrivateCaller(IBotService bots, string itemId, bool allowPaused = false)
     {
         var bot = bots.FindBotByChatId(itemId);
-        if (bot is null || bot.IsPaused || !HasLocalBotHost(bot)) return null;
+        if (bot is null || (!allowPaused && bot.IsPaused) || !HasLocalBotHost(bot)) return null;
         return bot.Chats.Any(chat => chat.Id == itemId && chat.IsOpen
             && chat.Status != BotChatStatus.Closed && chat.Kind is BotChatKind.Home or BotChatKind.Chat)
             && bots.FindItem(itemId) is { Surface: AgentSurface.Gui } ? bot : null;
@@ -65,14 +136,57 @@ public sealed partial class CollabCoordinator
 
     private void OnDelegationBotsChanged(object? sender, BotChangedEventArgs e)
     {
-        if (sender is not IBotService bots || e.Kind is not (BotChangeKind.Bots or BotChangeKind.Chats)) return;
+        if (_disposed || sender is not IBotService bots || e.Kind is not (BotChangeKind.Bots or BotChangeKind.Chats)) return;
         foreach (var (itemId, callerId) in _botDelegationCallers)
         {
-            if (LocalPrivateCaller(bots, itemId) is not null && LocalPrivateCaller(bots, callerId) is not null) continue;
-            _botDelegationCallers.TryRemove(itemId, out _);
-            if (LocalPrivateCaller(bots, itemId) is null) _index.UntrackBotItem(itemId);
-            if (LocalPrivateCaller(bots, callerId) is null) _index.UntrackBotItem(callerId);
+            var targetOpen = LocalPrivateCaller(bots, itemId, allowPaused: true) is not null;
+            var callerOpen = LocalPrivateCaller(bots, callerId, allowPaused: true) is not null;
+            if (targetOpen && callerOpen) continue;
+            if (!_botDelegationCallers.TryRemove(itemId, out _)) continue;
+            if (!targetOpen) RetireClosedBotItem(itemId);
+            if (!callerOpen) RetireClosedBotItem(callerId);
+
+            // Cancel work whose owner is gone; keep the target chat's history intact.
+            if (!callerOpen)
+            {
+                string[] owned;
+                lock (_ledger.Gate)
+                {
+                    owned = _ledger.Tasks.Values.Where(t => t.CallerItemId == callerId && t.TargetItemId == itemId && !t.IsFinished)
+                        .Select(t => t.TaskId).ToArray();
+                }
+                _ = CancelOrphanedBotTasksAsync(owned);
+            }
+            foreach (var possibleOrphan in new[] { itemId, callerId })
+            {
+                if (!_botDelegationCallers.ContainsKey(possibleOrphan) && !_botDelegationCallers.Values.Contains(possibleOrphan))
+                {
+                    _index.UntrackBotItem(possibleOrphan);
+                }
+            }
         }
+    }
+
+    private void RetireClosedBotItem(string itemId)
+    {
+        if (_index.FindItem(itemId) is { } item)
+        {
+            CleanupRemovedItem(item, notifyParent: true);
+            _index.UntrackBotItem(itemId);
+        }
+    }
+
+    private async Task CancelOrphanedBotTasksAsync(string[] taskIds)
+    {
+        try
+        {
+            foreach (var taskId in taskIds)
+            {
+                if (_disposed) return;
+                await CancelTaskTreeCoreAsync(taskId, "The delegating Bot chat was closed.", CancellationToken.None).ConfigureAwait(false);
+            }
+        }
+        catch (ObjectDisposedException) when (_disposed) { }
     }
 
     private async Task<(string? BotId, string? SessionId, string? Error)> PrepareBotDelegationAsync(
@@ -82,17 +196,6 @@ public sealed partial class CollabCoordinator
         {
             return (null, null, "Local Bot delegation requires collaboration to be enabled.");
         }
-        if (request.SourceSnapshotSpecified || request.ExpectIndependentJudge || request.StrictIsolation
-            || request.Device is not null || request.ProjectId is not null || request.RemoteGuarantees is { Count: > 0 }
-            || request.Model is not null || request.Effort is not null || request.Account is not null
-            || request.Permission is not null || request.ContextFiles.Count > 0
-            || (request.Surface is not null && !string.Equals(request.Surface, "gui", StringComparison.OrdinalIgnoreCase))
-            || (request.Isolation is null ? DefaultIsolation != CollabIsolationMode.Shared
-                : !string.Equals(request.Isolation, "shared", StringComparison.OrdinalIgnoreCase)))
-        {
-            return (null, null, "A Bot task uses its own configured GUI agent, workspace and permissions. It does not accept launch overrides, attached caller files, remote targets, snapshots, or non-shared isolation.");
-        }
-
         var botId = request.Target[BotTargetPrefix.Length..];
         (string? BotId, string? SessionId, string? Error) prepared = (null, null,
             "Target Bot is not eligible; choose an opted-in local Bot from list_peers.available_bots.");
@@ -107,11 +210,16 @@ public sealed partial class CollabCoordinator
             {
                 return;
             }
-            if (_subscribedDelegationBots is null)
+            lock (_botSubscriptionGate)
             {
-                _subscribedDelegationBots = bots;
-                bots.Changed += OnDelegationBotsChanged;
+                if (_disposed) return;
+                if (_subscribedDelegationBots is null)
+                {
+                    _subscribedDelegationBots = bots;
+                    bots.Changed += OnDelegationBotsChanged;
+                }
             }
+
             var targetProject = bots.GetBackingProject(target);
             var path = string.IsNullOrWhiteSpace(target.WorkingDirectory) ? targetProject.Path : target.WorkingDirectory;
             if (_budgetGuard is not null
@@ -124,6 +232,7 @@ public sealed partial class CollabCoordinator
             var chat = bots.CreateChat(target.Id, title: request.Title ?? TruncateTitle(request.Goal), activate: false);
             if (chat is null || bots.FindItem(chat.Id) is not { Surface: AgentSurface.Gui } item)
             {
+                if (chat is not null) bots.DeleteChat(target.Id, chat.Id);
                 prepared = (null, null, "Could not create the target Bot's background GUI chat.");
                 return;
             }

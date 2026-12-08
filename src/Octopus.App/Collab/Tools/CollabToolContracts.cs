@@ -27,6 +27,7 @@ public interface ICollabTool
 /// <remarks>The heavier ones still return MCP results (<see cref="CollabToolResult"/>) rather than typed values.</remarks>
 public interface ICollabOperations
 {
+    bool CanUseProjectTools(string callerItemId) => true;
     IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group");
     IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents(string? callerItemId = null);
     Task<JsonObject> ReadDelegatedArtifactAsync(string callerItemId, string taskId, string path, int? maxBytes, CancellationToken ct);

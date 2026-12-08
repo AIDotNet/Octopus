@@ -820,6 +820,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     public IReadOnlyList<ProjectItem> GetSpawnedChildren(string parentItemId)
     {
         if (_index.FindProjectOf(parentItemId) is not { } home) return [];
+        if (IsBotProject(home))
+        {
+            return _botDelegationCallers.Keys.Where(id => IsDirectBotTask(parentItemId, id))
+                .Select(_index.FindItem).OfType<ProjectItem>().ToList();
+        }
         // Children in the parent's own project first (sidebar order), then delegates on other computers.
         return _index.ItemsOf(home)
             .Concat(_index.Projects.Where(p => !ReferenceEquals(p, home)).SelectMany(_index.ItemsOf))
@@ -1482,6 +1487,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     public IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group")
     {
+        // Synthetic Bot backing projects do not participate in ordinary workspace discovery.
         var visibleProjects = ResolveVisibleProjects(callerItemId, scope);
         var result = new List<CollabPeerInfo>();
         foreach (var project in visibleProjects)
@@ -1525,6 +1531,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     BackendRefKind: vendor.BackendKind));
             }
         }
+        if (!CanUseProjectTools(callerItemId)) return result;
         var remotes = RemoteHosts;
         foreach (var project in VisibleRemoteProjects())
         {
@@ -1741,6 +1748,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     public IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents(string? callerItemId = null)
     {
+        if (callerItemId is not null && !CanUseProjectTools(callerItemId)) return [];
         var callerProject = callerItemId is null ? null : _index.FindProjectOf(callerItemId);
         var installedIds = new HashSet<string>(_scanner.Current.Installations.Select(i => i.AgentId), StringComparer.OrdinalIgnoreCase);
         var settings = _settings.Current.Agents;
@@ -2165,6 +2173,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     public async Task<JsonObject> PrepareSourceSnapshotAsync(string callerItemId, bool includeUncommitted, CancellationToken ct)
     {
+        if (!CanUseProjectTools(callerItemId))
+        {
+            return ToolError(SourceSnapshotError("source_snapshot_unavailable", "Source snapshots require a regular project session."));
+        }
         var callerProject = _index.FindProjectOf(callerItemId);
         var callerItem = _index.FindItem(callerItemId);
         if (callerProject is null || callerItem is null)
@@ -2314,7 +2326,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
 
         var isBotTarget = target.StartsWith(BotTargetPrefix, StringComparison.Ordinal);
-        if (!isBotTarget && _budgetGuard is not null)
+        if (!isBotTarget && !CanUseProjectTools(callerItemId)
+            && (!IsDirectBotTask(callerItemId, target) || !AllowsBotChatRequest(request, continuing: true)))
+        {
+            return ToolError("Bot sessions can only delegate to an opted-in Bot or their own task chat without launch overrides.");
+        }
+        if (!isBotTarget && CanUseProjectTools(callerItemId) && _budgetGuard is not null)
         {
             var callerProjectPath = _index.FindProjectOf(callerItemId)?.Path;
             var budgetDecision = _budgetGuard.CheckLaunch(ResolveAgentAlias(target) ?? target, callerProjectPath, isBackground: true, consumeOneTimeBypass: false);
@@ -2352,12 +2369,18 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var callerTerminalLinkId = callerTerminal?.CurrentLinkId;
 
         string? delegatedBotId = null;
+        var botDedupKey = isBotTarget && !string.IsNullOrWhiteSpace(request.DedupKey) ? request.DedupKey.Trim() : null;
+        using var botGate = isBotTarget ? await _botDispatchGate.AcquireAsync(callerItemId, ct).ConfigureAwait(false) : null;
+        await using var newBotChat = new BotChatRollback(this);
         if (isBotTarget)
         {
+            if (!AllowsBotChatRequest(request)) return ToolError(BotLaunchOptionsError);
+            if (botDedupKey is not null && FindPriorBotDispatch(callerItemId, request, botDedupKey) is { } prior) return prior;
             var prepared = await PrepareBotDelegationAsync(callerItemId, request, ct).ConfigureAwait(false);
             if (prepared.Error is not null) return ToolError(prepared.Error);
             target = prepared.SessionId!;
             delegatedBotId = prepared.BotId;
+            newBotChat.Own(delegatedBotId!, target);
         }
 
         // An agent of another computer, in a new branch workspace of the caller's project there (design/27 §7.4).
@@ -2477,6 +2500,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 TargetAgentId = existingItem.AgentId ?? "terminal",
                 Title = title,
                 Goal = goal,
+                DedupKey = botDedupKey,
                 Isolation = CollabIsolationMode.Shared,
                 ThreadId = threadId,
                 DeliveryId = reusedDeliveryId,
@@ -2534,6 +2558,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
             catch
             {
+                if (delegatedBotId is not null)
+                {
+                    // A bridge exception after dispatch does not prove the prompt was never accepted.
+                    newBotChat.Commit();
+                    AbortTasksForTarget(existingItem.Id, "The first delivery outcome is uncertain; inspect the task chat before retrying.", failed: true, allOpenTasks: true, wakeCaller: false);
+                    return ToolError("First delivery outcome is uncertain. Inspect the created task chat before retrying; it was retained.");
+                }
                 var rolledBack = false;
                 lock (_ledger.Gate)
                 {
@@ -2559,6 +2590,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         wasCancelled = existing.Status == CollabTaskStatus.Cancelled;
                     }
                     else
+                    {
+                        rolledBack = true;
+                    }
+                    if (rolledBack || delegatedBotId is not null)
                     {
                         _ledger.RemoveTask(taskId);
                         _ledger.RemoveThread(threadId);
@@ -2601,7 +2636,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     .Distinct(StringComparer.Ordinal)
                     .Select(g => (JsonNode)JsonValue.Create(g))]);
             }
-            if (delegatedBotId is not null) existingResponse["bot_id"] = delegatedBotId;
+            if (delegatedBotId is not null)
+            {
+                newBotChat.Commit();
+                existingResponse["bot_id"] = delegatedBotId;
+            }
             return ToolOk(existingResponse);
         }
 
@@ -7409,6 +7448,12 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             if (!string.IsNullOrWhiteSpace(threadId) && _ledger.Threads.TryGetValue(threadId, out var existing))
             {
+                if ((IsBotProject(_index.FindProjectOf(callerItemId)) || IsBotProject(_index.FindProjectOf(targetItemId)))
+                    && (existing.InitiatorItemId != callerItemId || existing.ParticipantItemIds.Count != 2
+                        || !existing.ParticipantItemIds.Contains(callerItemId) || !existing.ParticipantItemIds.Contains(targetItemId)))
+                {
+                    return (false, null, "This thread does not belong to this Bot delegation.");
+                }
                 thread = existing;
                 _ledger.AddThreadParticipant(thread, callerItemId);
                 _ledger.AddThreadParticipant(thread, targetItemId);
@@ -10186,8 +10231,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private IReadOnlyList<Project> ResolveVisibleProjects(string callerItemId, string scope)
     {
-        var current = _index.FindProjectOf(callerItemId) ?? _index.Current;
-        if (current is null) return [];
+        var current = _index.FindProjectOf(callerItemId);
+        if (current is null || IsBotProject(current)) return [];
         if (string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase) || current.GroupId is null)
         {
             return [current];
@@ -10204,8 +10249,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private bool IsPeerVisible(string callerItemId, string targetItemId)
     {
-        if (_botDelegationCallers.TryGetValue(targetItemId, out var ownerId))
-            return string.Equals(ownerId, callerItemId, StringComparison.Ordinal);
+        if (IsBotProject(_index.FindProjectOf(targetItemId)) || !CanUseProjectTools(callerItemId))
+        {
+            return IsDirectBotTask(callerItemId, targetItemId);
+        }
         var visibleProjects = ResolveVisibleProjects(callerItemId, "group");
         // One lookup instead of scanning every visible project's items.
         return _index.FindProjectOf(targetItemId) is { } owner
@@ -11644,7 +11691,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             _itemObservers.Clear();
         }
-        _subscribedDelegationBots?.Changed -= OnDelegationBotsChanged;
+        lock (_botSubscriptionGate)
+        {
+            _subscribedDelegationBots?.Changed -= OnDelegationBotsChanged;
+            _subscribedDelegationBots = null;
+        }
         _index.Dispose();
         _ledger.SignalWaiters();
         _ledger.Dispose();

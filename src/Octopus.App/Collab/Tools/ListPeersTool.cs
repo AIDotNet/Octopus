@@ -76,7 +76,7 @@ public sealed class ListPeersTool : ICollabTool
             ["active_sessions"] = peersArr,
             ["available_agents"] = agentsArr,
         };
-        var remoteProjects = ops.ListRemoteProjects();
+        var remoteProjects = ops.CanUseProjectTools(callerItemId) ? ops.ListRemoteProjects() : [];
         if (remoteProjects.Count > 0)
         {
             var arr = new JsonArray();
@@ -93,7 +93,7 @@ public sealed class ListPeersTool : ICollabTool
             payload["remote_projects"] = arr;
             payload["remote_hint"] = "Pass a remote project_id to delegate_task to start an agent on that computer; send_message/read_session/cancel_task work on remote sessions too.";
         }
-        var devices = ops.ListDevices();
+        var devices = ops.CanUseProjectTools(callerItemId) ? ops.ListDevices() : [];
         if (devices.Count > 0)
         {
             var arr = new JsonArray();
@@ -122,7 +122,7 @@ public sealed class ListPeersTool : ICollabTool
             foreach (var bot in bots)
                 array.Add((JsonNode)new JsonObject { ["target"] = $"bot:{bot.Id}", ["name"] = bot.Name });
             payload["available_bots"] = array;
-            payload["bot_hint"] = "Use the exact target from available_bots in delegate_task to open a new chat in that Bot.";
+            payload["bot_hint"] = "Use an exact target from available_bots to open a new chat in that Bot. Pass isolation=shared explicitly if the global default is different; the target uses its own Bot settings. Use the returned session and thread for follow-up.";
         }
         return CollabToolResult.Ok(payload);
     }

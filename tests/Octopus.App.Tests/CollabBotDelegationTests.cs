@@ -2,6 +2,7 @@ using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Collab.Tools;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Services;
@@ -38,10 +39,11 @@ public sealed class CollabBotDelegationTests
             coordinator.RegisterGuiSession(socialBridge);
             foreach (var bot in new[] { manager, worker, other })
                 coordinator.RegisterGuiSession(new RecordingBridge(bot.HomeChatId!, bot.AgentId, home.FullName));
+            var rejectFirstDelivery = false;
             bots.Changed += (_, e) =>
             {
                 if (e is not { Kind: BotChangeKind.Chats, Chat: not null, Item: not null } || bridges.ContainsKey(e.Chat.Id)) return;
-                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!);
+                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!) { Reject = rejectFirstDelivery };
                 bridges.Add(e.Chat.Id, bridge);
                 coordinator.RegisterGuiSession(bridge);
             };
@@ -55,7 +57,13 @@ public sealed class CollabBotDelegationTests
             Assert.True(IsError(await coordinator.DelegateTaskAsync(source,
                 new($"bot:{manager.Id}", "deny override") { Account = "different" }, default)));
 
-            var first = Payload(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "first assignment"), default));
+            Assert.Empty(coordinator.ListPeers(source));
+            Assert.Empty(coordinator.ListAvailableAgents(source));
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(source, new("codex", "no generic spawn"), default)));
+            Assert.True(IsError(await coordinator.PrepareSourceSnapshotAsync(source, false, default)));
+
+            var request = new CollabDelegateRequest($"bot:{manager.Id}", "first assignment") { DedupKey = "dispatch-once" };
+            var first = Payload(await coordinator.DelegateTaskAsync(source, request, default));
             var managerSession = first["session_id"]!.GetValue<string>();
             Assert.Equal(manager.Id, first["bot_id"]!.GetValue<string>());
             Assert.False(first["reused_existing_session"]!.GetValue<bool>());
@@ -63,6 +71,12 @@ public sealed class CollabBotDelegationTests
             Assert.Equal("manager-model", bots.FindItem(managerSession)!.Launch!.Model);
             Assert.Equal(active, bots.CurrentBot?.Id);
             Assert.Contains("first assignment", Assert.Single(bridges[managerSession].Prompts));
+            var retry = Payload(await coordinator.DelegateTaskAsync(source, request, default));
+            Assert.Equal(managerSession, retry["session_id"]!.GetValue<string>());
+            Assert.Single(bridges[managerSession].Prompts);
+            Assert.Contains(coordinator.GetSpawnedChildren(source), item => item.Id == managerSession);
+            Assert.True(IsError(await coordinator.ReadSessionAsync(managerSession, manager.HomeChatId!, 5, default)));
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new("codex", "not a Bot chat"), default)));
 
             Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{social.Id}", "cycle"), default)));
             var second = Payload(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{worker.Id}", "research task"), default));
@@ -84,6 +98,8 @@ public sealed class CollabBotDelegationTests
             Assert.Contains("amended requirements", bridges[managerSession].Prompts.Last());
             Assert.Equal(2, bridges.Count);
 
+            bots.SetBotPaused(worker.Id, true);
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{worker.Id}", "paused target"), default)));
             var reply = await coordinator.ReplyThreadAsync(workerSession,
                 new(second["thread_id"]!.GetValue<string>(), "research result")
                 { Status = "agreed", DeliveryId = second["delivery_id"]!.GetValue<string>() }, default);
@@ -94,8 +110,19 @@ public sealed class CollabBotDelegationTests
                 { Status = "agreed", DeliveryId = first["delivery_id"]!.GetValue<string>() }, default);
             Assert.False(IsError(final), final.ToJsonString());
             Assert.Contains("consolidated result", Assert.Single(socialBridge.Prompts), StringComparison.Ordinal);
+            bots.SetBotPaused(worker.Id, false);
             bots.CloseChat(manager.Id, managerSession);
             Assert.True(IsError(await coordinator.SendMessageAsync(source, new(managerSession, "closed"), default)));
+
+            var taskCount = coordinator.GetTasksForItem(source).Count;
+            var firstChatCount = bots.Bots.Single(b => b.Id == manager.Id).Chats.Count;
+            settings.Update(s => s.Agents.Collab.DefaultIsolation = CollabIsolationMode.Worktree);
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "cannot imply shared"), default)));
+            Assert.Equal(firstChatCount, bots.Bots.Single(b => b.Id == manager.Id).Chats.Count);
+            rejectFirstDelivery = true;
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "failed dispatch") { Isolation = "shared" }, default)));
+            Assert.Equal(firstChatCount, bots.Bots.Single(b => b.Id == manager.Id).Chats.Count);
+            Assert.Equal(taskCount, coordinator.GetTasksForItem(source).Count);
         }
         finally
         {
@@ -122,8 +149,10 @@ public sealed class CollabBotDelegationTests
         public bool IsConnected => true;
         public string? CurrentStatusDetail => null;
         public List<string> Prompts { get; } = [];
+        public bool Reject { get; init; }
         public Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
         {
+            if (Reject) return Task.FromResult(false);
             Prompts.Add(request.PromptText);
             return Task.FromResult(true);
         }
