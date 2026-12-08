@@ -318,7 +318,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Starts an item's program again on the host; a view attached to it sees its terminal cleared.</summary>
     public Task RestartItemAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.SessionRestart, new ItemRefMessage { ItemId = itemId }, RemoteJsonContext.Default.ItemRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+        RestartItemAsync(itemId, tunnelProvider: null, cancellationToken);
+
+    /// <summary>Starts an item's program again on the host, optionally restoring/refreshing a tunneled local provider.</summary>
+    public Task RestartItemAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.SessionRestart, new RestartItemMessage { ItemId = itemId, TunnelProvider = tunnelProvider }, RemoteJsonContext.Default.RestartItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
     public Task RenameItemAsync(string itemId, string? title, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ItemRename, new RenameItemMessage { ItemId = itemId, Title = title }, RemoteJsonContext.Default.RenameItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
@@ -571,7 +575,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpAttach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
+        AttachConversationAsync(itemId, tunnelProvider: null, cancellationToken);
+
+    /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation, optionally restoring/refreshing a tunneled local provider.</summary>
+    public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
 
     /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,
@@ -1057,8 +1065,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// The terminal of an item on the host, as what a terminal control starts with. Each start attaches to the session
     /// (the launch spec is ignored: the host runs the program); a start after the program ended restarts it there.
     /// </summary>
-    public ITerminalConnectionFactory OpenTerminal(string itemId, bool supportsClipboardWrite = false) =>
-        new TerminalFactory(this, itemId, claimSize: true, supportsClipboardWrite, null);
+    public ITerminalConnectionFactory OpenTerminal(
+        string itemId,
+        bool supportsClipboardWrite = false,
+        Func<LlmTunnelProviderMessage?>? tunnelProviderFactory = null) =>
+        new TerminalFactory(this, itemId, claimSize: true, supportsClipboardWrite, null, tunnelProviderFactory);
 
     /// <summary>
     /// A terminal of the host to look at without taking its size (a phone, design/12 §6.5): it is shown at the size it
@@ -1089,7 +1100,13 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     internal void Unregister(uint channel) => _terminals.TryRemove(channel, out _);
 
-    internal sealed class TerminalFactory(RemoteHostClient client, string itemId, bool claimSize, bool supportsClipboardWrite, Action<RemoteTerminalConnection>? started) : ITerminalConnectionFactory
+    internal sealed class TerminalFactory(
+        RemoteHostClient client,
+        string itemId,
+        bool claimSize,
+        bool supportsClipboardWrite,
+        Action<RemoteTerminalConnection>? started,
+        Func<LlmTunnelProviderMessage?>? tunnelProviderFactory = null) : ITerminalConnectionFactory
     {
         private RemoteTerminalConnection? _last;
 
@@ -1099,7 +1116,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
         {
             // The previous connection saw the program end: starting again means running it again on the host.
             var restart = _last is { ProgramExited: true };
-            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize, supportsClipboardWrite);
+            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize, supportsClipboardWrite, tunnelProviderFactory);
             started?.Invoke(connection);
             return connection;
         }

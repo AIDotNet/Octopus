@@ -25,6 +25,18 @@ public sealed class AcpRefMessage
     public string ItemId { get; set; } = "";
 }
 
+/// <summary>
+/// Parameters for <see cref="RemoteMethods.AcpAttach"/>; wire-compatible with <see cref="AcpRefMessage"/>.
+/// Optionally supplies a non-secret tunnel provider descriptor so restored remote GUI conversations re-inject the
+/// controller's local provider after a host restart.
+/// </summary>
+public sealed class AcpAttachMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote conversation.</summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+}
+
 /// <summary>Reads entries before a stable timeline id; null starts at the newest entry.</summary>
 public sealed class AcpHistoryRequestMessage
 {

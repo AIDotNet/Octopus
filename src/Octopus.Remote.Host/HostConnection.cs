@@ -99,10 +99,7 @@ internal sealed class HostConnection : IAsyncDisposable
             async (request, _) => new ItemListMessage { Items = [.. await _workspace.ListItemsAsync(request.ProjectId).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.ItemCreate, json.CreateItemMessage, json.ItemMessage, (request, _) =>
         {
-            if (request.TunnelProvider is { } tunnel && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
-            {
-                tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
-            }
+            PrepareTunnelProvider(request.TunnelProvider);
             return _workspace.CreateItemAsync(request);
         });
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
@@ -175,9 +172,10 @@ internal sealed class HostConnection : IAsyncDisposable
             var (columns, rows) = subscriber.Attachment!.ReleaseSize();
             return Task.FromResult(new ResizedMessage { Applied = false, Columns = columns, Rows = rows });
         });
-        _connection.Handle(RemoteMethods.SessionRestart, json.ItemRefMessage, json.Nothing, async (request, _) =>
+        _connection.Handle(RemoteMethods.SessionRestart, json.RestartItemMessage, json.Nothing, async (request, _) =>
         {
-            await _workspace.RestartAsync(request.ItemId).ConfigureAwait(false);
+            PrepareTunnelProvider(request.TunnelProvider);
+            await _workspace.RestartAsync(request.ItemId, request.TunnelProvider).ConfigureAwait(false);
             return new Nothing();
         });
         RegisterFiles(json);
@@ -346,7 +344,11 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterConversations(RemoteJsonContext json)
     {
-        _connection.Handle(RemoteMethods.AcpAttach, json.AcpRefMessage, json.AcpSnapshotMessage, (request, _) => AttachConversationAsync(request.ItemId));
+        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
+        {
+            PrepareTunnelProvider(request.TunnelProvider);
+            return AttachConversationAsync(request.ItemId, request.TunnelProvider);
+        });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
             (request, _) => _workspace.ReadConversationHistoryAsync(request));
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
@@ -526,7 +528,15 @@ internal sealed class HostConnection : IAsyncDisposable
             (_, ct) => _workspace.RunWorkspaceCleanupAsync(ct));
     }
 
-    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId)
+    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel)
+    {
+        if (tunnel is not null && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        {
+            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
+        }
+    }
+
+    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider = null)
     {
         if (string.IsNullOrEmpty(itemId)) throw new RemoteException(RemoteProtocol.InvalidParams, "An item is needed.");
         // Attaching again replaces the earlier view (a device that saw a gap wants a fresh snapshot): the old one stops
@@ -536,7 +546,7 @@ internal sealed class HostConnection : IAsyncDisposable
         IAcpAttachment attachment;
         try
         {
-            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated).ConfigureAwait(false);
+            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider).ConfigureAwait(false);
         }
         catch
         {
@@ -785,9 +795,10 @@ internal sealed class HostConnection : IAsyncDisposable
         if (!_subscribers.TryAdd(request.Channel, subscriber)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
         try
         {
+            PrepareTunnelProvider(request.TunnelProvider);
             // The library's own snapshot only between two builds of the same terminal library (design/12 §4.3).
             var native = request.Snapshot == SnapshotFormats.Native && _theirs?.TerminalBuild is { Length: > 0 } theirs && theirs == _hello.TerminalBuild;
-            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite).ConfigureAwait(false);
+            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite, request.TunnelProvider).ConfigureAwait(false);
             var snapshotLength = attachment.SnapshotLength;
             var resumed = attachment.Resumed;
             subscriber.Begin(attachment);

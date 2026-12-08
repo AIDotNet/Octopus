@@ -87,7 +87,17 @@ public interface IHostWorkspace
     /// </summary>
     Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) =>
         AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom);
+
+    /// <summary>
+    /// Attaches to an item's terminal, optionally restoring/refreshing a tunneled local provider before starting a restored session.
+    /// </summary>
+    Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite);
+
     Task RestartAsync(string itemId);
+
+    /// <summary>Restarts an item's terminal, optionally restoring/refreshing a tunneled local provider before relaunching.</summary>
+    Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) => RestartAsync(itemId);
 
     // Files. A path outside every project's folder is answered with RemoteMethods.NotAllowed.
     Task<string> ResolveAsync(string path);
@@ -119,6 +129,13 @@ public interface IHostWorkspace
     /// <see cref="RemoteMethods.NotAllowed"/>.
     /// </summary>
     Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) => throw NoConversations();
+
+    /// <summary>
+    /// Shows a GUI conversation to a device, optionally restoring/refreshing a tunneled local provider before starting or
+    /// resuming the underlying ACP agent process.
+    /// </summary>
+    Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) =>
+        AttachConversationAsync(itemId, updated);
     /// <summary>Reads an older page of the conversation without changing its live subscription.</summary>
     Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => throw NoConversations();
     /// <summary>Sends a prompt as if typed at this computer; queued by the conversation while a turn runs.</summary>

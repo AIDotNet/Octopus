@@ -812,6 +812,18 @@ public sealed class ItemRefMessage
     public string ItemId { get; set; } = "";
 }
 
+/// <summary>
+/// Parameters for <see cref="RemoteMethods.SessionRestart"/>; wire-compatible with <see cref="ItemRefMessage"/>.
+/// Optionally supplies a fresh non-secret tunnel provider descriptor so restored or previously exited sessions
+/// re-inject the controller's local provider on restart.
+/// </summary>
+public sealed class RestartItemMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+}
+
 public sealed class RenameItemMessage
 {
     public string ItemId { get; set; } = "";
@@ -882,6 +894,11 @@ public sealed class AttachMessage
     /// Older clients omit this (defaults to false), so the host only advertises OSC 52 when a write channel exists.
     /// </summary>
     public bool SupportsClipboardWrite { get; set; }
+    /// <summary>
+    /// Optional non-secret tunnel provider descriptor when the attaching controller owns a local tunneled provider for
+    /// this item. Allows the host to restore tunnel injection when starting a restored or restarted remote session.
+    /// </summary>
+    public LlmTunnelProviderMessage? TunnelProvider { get; set; }
 }
 
 public sealed class AttachedMessage

@@ -74,6 +74,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
     private readonly IAutoStartService? _autoStart;
+    private readonly IAppPaths? _appPaths;
+    private readonly CoWorkIntegrationService? _cowork;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
@@ -96,7 +98,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         IPluginCatalog? pluginCatalog = null, PluginManager? pluginManager = null, IAutoStartService? autoStart = null,
         IModelDiscovery? modelDiscovery = null,
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
-        IDeviceWorkspaceOperations? deviceWorkspaces = null)
+        IDeviceWorkspaceOperations? deviceWorkspaces = null,
+        IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null)
     {
         _files = files;
         _git = git;
@@ -123,6 +126,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _pluginCatalog = pluginCatalog;
         _pluginManager = pluginManager;
         _autoStart = autoStart;
+        _appPaths = appPaths;
+        _cowork = cowork;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -305,26 +310,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             if (request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
             {
                 tunnelLoopback = tp.LoopbackBaseUrl;
-                tunnelSpec = new RemoteTunnelProviderSpec
-                {
-                    GrantToken = tp.GrantToken,
-                    DisplayName = tp.DisplayName,
-                    Protocol = ParseTunnelProtocol(tp.Protocol),
-                    AuthEnvPreference = tp.AuthEnvPreference,
-                    IsolateConfigDir = tp.IsolateConfigDir,
-                    EnableAutoModeServer = tp.EnableAutoModeServer,
-                    Models =
-                    [
-                        .. tp.Models.Select(m => new ManagedModelSpec
-                        {
-                            Id = m.Id,
-                            DisplayName = m.DisplayName,
-                            Enabled = true,
-                            Tier = Enum.TryParse<ModelSlotTier>(m.Tier, ignoreCase: true, out var tier) ? tier : ModelSlotTier.None,
-                            SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
-                        }),
-                    ],
-                };
+                tunnelSpec = ToTunnelSpec(tp);
             }
             var requestedPermission = ResolveRemotePermission(definition, request.Permission);
             item = new ProjectItem
@@ -881,14 +867,18 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false, tunnelProvider: null);
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false, tunnelProvider: null);
 
-    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) => OnUi<ISessionAttachment>(() =>
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite, tunnelProvider: null);
+
+    public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider) => OnUi<ISessionAttachment>(() =>
     {
         var (project, item) = FindItem(itemId, reopenClosedBotChat: true, requireGui: false);
+        ApplyTunnelProvider(item, tunnelProvider);
         var size = new TerminalSize(columns, rows, 0, 0);
         TerminalSession session;
         try
@@ -911,11 +901,14 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return new SessionAttachment(session, sink, nativeSnapshot, claimSize, size, resumeFrom);
     });
 
-    public async Task RestartAsync(string itemId)
+    public Task RestartAsync(string itemId) => RestartAsync(itemId, tunnelProvider: null);
+
+    public async Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider)
     {
         var session = await OnUi(() =>
         {
-            FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
+            var (_, item) = FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
+            ApplyTunnelProvider(item, tunnelProvider);
             return _sessions.Find(itemId) ?? throw new RemoteException(RemoteMethods.NotFound, "The item has no terminal yet.");
         }).ConfigureAwait(false);
         await OnUiAsync(session.RestartAsync).ConfigureAwait(false);
@@ -923,11 +916,49 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     // ---- GUI conversations (AcpMessages.cs) ----
 
-    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) => OnUi(() =>
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider: null);
+
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider) => OnUi(() =>
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
+        ApplyTunnelProvider(item, tunnelProvider);
         return _conversations.Attach(project, item, updated);
     });
+
+    private static void ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
+    {
+        if (item.Kind != ProjectItemKind.Agent
+            || tunnel is null
+            || string.IsNullOrWhiteSpace(tunnel.LoopbackBaseUrl))
+        {
+            return;
+        }
+        item.Launch ??= new AgentLaunchOptions();
+        item.Launch.TunnelLoopbackBaseUrl = tunnel.LoopbackBaseUrl;
+        item.Launch.TunnelProvider = ToTunnelSpec(tunnel);
+    }
+
+    private static RemoteTunnelProviderSpec ToTunnelSpec(LlmTunnelProviderMessage tp) => new()
+    {
+        GrantToken = tp.GrantToken,
+        DisplayName = tp.DisplayName,
+        Protocol = ParseTunnelProtocol(tp.Protocol),
+        AuthEnvPreference = tp.AuthEnvPreference,
+        IsolateConfigDir = tp.IsolateConfigDir,
+        EnableAutoModeServer = tp.EnableAutoModeServer,
+        Models =
+        [
+            .. tp.Models.Select(m => new ManagedModelSpec
+            {
+                Id = m.Id,
+                DisplayName = m.DisplayName,
+                Enabled = true,
+                Tier = Enum.TryParse<ModelSlotTier>(m.Tier, ignoreCase: true, out var tier) ? tier : ModelSlotTier.None,
+                SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+            }),
+        ],
+    };
 
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => OnUi(() =>
     {

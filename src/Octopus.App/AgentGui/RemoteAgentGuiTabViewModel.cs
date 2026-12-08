@@ -40,6 +40,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly ICollabCoordinator? _collab;
     private readonly IProjectService? _projects;
     private readonly Services.Workspaces.IWorkspaceManager? _workspaces;
+    private readonly Func<RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private readonly string _hostId;
     private readonly bool _isCloudHost;
 
@@ -92,7 +93,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         string? hostId = null,
         ICollabCoordinator? collab = null,
         IProjectService? projects = null,
-        Services.Workspaces.IWorkspaceManager? workspaces = null)
+        Services.Workspaces.IWorkspaceManager? workspaces = null,
+        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
     {
         _project = project;
         _item = item;
@@ -102,6 +104,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _collab = collab;
         _projects = projects;
         _workspaces = workspaces;
+        _tunnelProviderFactory = tunnelProviderFactory;
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
@@ -1268,7 +1271,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             await UiAsync(() => AttachListener(client)).ConfigureAwait(false);
 
             using var cts = new CancellationTokenSource(CallTimeout);
-            var snapshot = await client.AttachConversationAsync(_item.Id, cts.Token).ConfigureAwait(false);
+            var tunnelProvider = _tunnelProviderFactory?.Invoke(client);
+            var snapshot = await client.AttachConversationAsync(_item.Id, tunnelProvider, cts.Token).ConfigureAwait(false);
             if (_disposed) return;
 
             var needReattach = false;
