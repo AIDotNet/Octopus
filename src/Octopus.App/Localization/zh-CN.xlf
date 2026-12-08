@@ -2461,5 +2461,11 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
+    <unit id="SidebarFilterAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
+    <unit id="SidebarFilterWorking"><segment><source>Working</source><target state="translated">工作中</target></segment></unit>
+    <unit id="SidebarFilterCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="SidebarFilterEmptyWorking"><segment><source>No sessions are currently working.</source><target state="translated">当前没有工作中的会话。</target></segment></unit>
+    <unit id="SidebarFilterEmptyCompleted"><segment><source>No completed sessions yet.</source><target state="translated">还没有已完成的会话。</target></segment></unit>
+    <unit id="SidebarFilterShowAll"><segment><source>Show all</source><target state="translated">查看全部</target></segment></unit>
   </file>
 </xliff>

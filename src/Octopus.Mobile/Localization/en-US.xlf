@@ -1360,5 +1360,22 @@
     <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source></segment></unit>
     <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source></segment></unit>
     <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source></segment></unit>
+    <unit id="SessionSortNewest"><segment><source>Newest</source></segment></unit>
+    <unit id="SessionSortOldest"><segment><source>Oldest</source></segment></unit>
+    <unit id="SessionSortToggleTip"><segment><source>Toggle session sort order</source></segment></unit>
+    <unit id="RecentActivityTitle"><segment><source>Activity</source></segment></unit>
+    <unit id="RecentActivityWorkingTab"><segment><source>In Progress</source></segment></unit>
+    <unit id="RecentActivityCompletedTab"><segment><source>Recently Completed</source></segment></unit>
+    <unit id="RecentActivityMarkAllRead"><segment><source>Mark all read</source></segment></unit>
+    <unit id="RecentActivityUnreadBadge"><segment><source>{0} new</source></segment></unit>
+    <unit id="RecentActivityEmptyWorking"><segment><source>No sessions currently in progress.</source></segment></unit>
+    <unit id="RecentActivityEmptyCompleted"><segment><source>No completed sessions in the last 7 days.</source></segment></unit>
+    <unit id="RecentActivityShowMore"><segment><source>Show all ({0})</source></segment></unit>
+    <unit id="RecentActivityShowLess"><segment><source>Show less</source></segment></unit>
+    <unit id="RecentActivityOutcomeCompleted"><segment><source>Completed</source></segment></unit>
+    <unit id="RecentActivityTimeJustNow"><segment><source>Just now</source></segment></unit>
+    <unit id="RecentActivityTimeMinutes"><segment><source>{0}m ago</source></segment></unit>
+    <unit id="RecentActivityTimeHours"><segment><source>{0}h ago</source></segment></unit>
+    <unit id="RecentActivityTimeDays"><segment><source>{0}d ago</source></segment></unit>
   </file>
 </xliff>

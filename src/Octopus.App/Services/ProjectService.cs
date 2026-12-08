@@ -1991,6 +1991,45 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
     }
 
+    public void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || !ProjectItemOrder.IsSession(item))
+        {
+            return;
+        }
+
+        var changed = item.LastOutcome != outcome;
+        item.LastOutcome = outcome;
+
+        if (outcome is SessionOutcome.Completed or SessionOutcome.Error)
+        {
+            if (item.LastCompletedAt is null || timestamp > item.LastCompletedAt.Value)
+            {
+                item.LastCompletedAt = timestamp;
+                changed = true;
+            }
+            if (item.LastActivityAt is null || timestamp > item.LastActivityAt.Value)
+            {
+                item.LastActivityAt = timestamp;
+                changed = true;
+            }
+        }
+
+        if (project.ItemSortMode == ProjectItemSortMode.Auto
+            && ProjectItemOrder.ReapplyAutoOrder(project))
+        {
+            Raise(ProjectChangeKind.Order, project, item, save: true);
+            return;
+        }
+
+        if (changed)
+        {
+            ScheduleSave();
+        }
+    }
+
     public void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds)
     {
         if (orderedItemIds.Count == 0 || project.Items.Count < 2) return;

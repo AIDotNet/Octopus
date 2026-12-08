@@ -1360,5 +1360,22 @@
     <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source><target state="translated">{0} 尚未添加项目，请先在设备上添加项目</target></segment></unit>
     <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source><target state="translated">发送时将直接派发到所选设备</target></segment></unit>
     <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source><target state="translated">将同步派发到其他设备并在当前会话协作</target></segment></unit>
+    <unit id="SessionSortNewest"><segment><source>Newest</source><target state="translated">最新优先</target></segment></unit>
+    <unit id="SessionSortOldest"><segment><source>Oldest</source><target state="translated">最早优先</target></segment></unit>
+    <unit id="SessionSortToggleTip"><segment><source>Toggle session sort order</source><target state="translated">切换会话排序</target></segment></unit>
+    <unit id="RecentActivityTitle"><segment><source>Activity</source><target state="translated">会话动态</target></segment></unit>
+    <unit id="RecentActivityWorkingTab"><segment><source>In Progress</source><target state="translated">进行中</target></segment></unit>
+    <unit id="RecentActivityCompletedTab"><segment><source>Recently Completed</source><target state="translated">近期完成</target></segment></unit>
+    <unit id="RecentActivityMarkAllRead"><segment><source>Mark all read</source><target state="translated">全部已读</target></segment></unit>
+    <unit id="RecentActivityUnreadBadge"><segment><source>{0} new</source><target state="translated">{0} 条未读</target></segment></unit>
+    <unit id="RecentActivityEmptyWorking"><segment><source>No sessions currently in progress.</source><target state="translated">当前没有进行中的会话。</target></segment></unit>
+    <unit id="RecentActivityEmptyCompleted"><segment><source>No completed sessions in the last 7 days.</source><target state="translated">近 7 天暂无已完成会话。</target></segment></unit>
+    <unit id="RecentActivityShowMore"><segment><source>Show all ({0})</source><target state="translated">展开全部（{0}）</target></segment></unit>
+    <unit id="RecentActivityShowLess"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
+    <unit id="RecentActivityOutcomeCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="RecentActivityTimeJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
+    <unit id="RecentActivityTimeMinutes"><segment><source>{0}m ago</source><target state="translated">{0} 分钟前</target></segment></unit>
+    <unit id="RecentActivityTimeHours"><segment><source>{0}h ago</source><target state="translated">{0} 小时前</target></segment></unit>
+    <unit id="RecentActivityTimeDays"><segment><source>{0}d ago</source><target state="translated">{0} 天前</target></segment></unit>
   </file>
 </xliff>

@@ -27,6 +27,13 @@ public enum MobileLanguageMode
     EnUS = 2,
 }
 
+/// <summary>Session list sort direction on mobile host &amp; project pages.</summary>
+public enum MobileSessionSortOrder
+{
+    NewestFirst = 0,
+    OldestFirst = 1,
+}
+
 /// <summary>
 /// Persisted mobile app preferences (appearance, background anti-freeze stream protection, terminal defaults).
 /// Uses source-generated JSON serialization so it stays 100% NativeAOT-safe.
@@ -46,6 +53,7 @@ public sealed class MobilePreferences
     private bool _terminalPasteConfirm = true;
     private bool _diagnosticsCollectionEnabled;
     private int _markdownImageCacheMaxMb = DefaultImageCacheMaxMb;
+    private MobileSessionSortOrder _sessionSortOrder = MobileSessionSortOrder.NewestFirst;
 
     public const int DefaultImageCacheMaxMb = 128;
     public const int MinImageCacheMaxMb = 32;
@@ -166,6 +174,18 @@ public sealed class MobilePreferences
         }
     }
 
+    /// <summary>Session list sort direction (defaults to newest first).</summary>
+    public MobileSessionSortOrder SessionSortOrder
+    {
+        get => _sessionSortOrder;
+        set
+        {
+            if (_sessionSortOrder == value) return;
+            _sessionSortOrder = value;
+            SaveAndNotify();
+        }
+    }
+
     /// <summary>Loads persisted preferences from <paramref name="dataDirectory"/> if present and applies theme.</summary>
     public void Load(string? dataDirectory)
     {
@@ -190,6 +210,7 @@ public sealed class MobilePreferences
                         _markdownImageCacheMaxMb = data.MarkdownImageCacheMaxMb is >= MinImageCacheMaxMb and <= MaxImageCacheMaxMb
                             ? data.MarkdownImageCacheMaxMb
                             : DefaultImageCacheMaxMb;
+                        _sessionSortOrder = Enum.IsDefined(data.SessionSortOrder) ? data.SessionSortOrder : MobileSessionSortOrder.NewestFirst;
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -256,6 +277,7 @@ public sealed class MobilePreferences
             _terminalPasteConfirm = true;
             _diagnosticsCollectionEnabled = false;
             _markdownImageCacheMaxMb = DefaultImageCacheMaxMb;
+            _sessionSortOrder = MobileSessionSortOrder.NewestFirst;
         }
         Diagnostics.MobileDiagnostics.SetCollectionEnabled(false);
         ApplyThemeToApplication(_themeMode);
@@ -281,6 +303,7 @@ public sealed class MobilePreferences
                 TerminalPasteConfirm = _terminalPasteConfirm,
                 DiagnosticsCollectionEnabled = _diagnosticsCollectionEnabled,
                 MarkdownImageCacheMaxMb = _markdownImageCacheMaxMb,
+                SessionSortOrder = _sessionSortOrder,
             };
         }
         if (path is not null)
@@ -406,6 +429,7 @@ internal sealed class MobilePreferencesData
     public bool TerminalPasteConfirm { get; set; } = true;
     public bool DiagnosticsCollectionEnabled { get; set; }
     public int MarkdownImageCacheMaxMb { get; set; } = MobilePreferences.DefaultImageCacheMaxMb;
+    public MobileSessionSortOrder SessionSortOrder { get; set; } = MobileSessionSortOrder.NewestFirst;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]

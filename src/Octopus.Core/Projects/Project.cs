@@ -78,6 +78,14 @@ public enum ProjectItemSortMode
     Manual,
 }
 
+/// <summary>Outcome of the most recent finished or cancelled turn for a session item.</summary>
+public enum SessionOutcome
+{
+    Completed,
+    Error,
+    Cancelled,
+}
+
 public enum ProjectItemKind
 {
     Terminal,
@@ -99,6 +107,10 @@ public sealed class ProjectItem
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Latest live activity timestamp used when ordering sessions in <see cref="ProjectItemSortMode.Auto"/> mode.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished.</summary>
+    public DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>Outcome of the latest finished or cancelled turn; null when never finished.</summary>
+    public SessionOutcome? LastOutcome { get; set; }
     /// <summary>
     /// Terminal and agent: its tab was closed, but the item was not. It keeps its sidebar row and keeps running; only
     /// its tab (and the controls drawing it) is gone. Activating the item opens the tab again.

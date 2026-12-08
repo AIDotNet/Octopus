@@ -2460,5 +2460,11 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source></segment></unit>
+    <unit id="SidebarFilterAll"><segment><source>All</source></segment></unit>
+    <unit id="SidebarFilterWorking"><segment><source>Working</source></segment></unit>
+    <unit id="SidebarFilterCompleted"><segment><source>Completed</source></segment></unit>
+    <unit id="SidebarFilterEmptyWorking"><segment><source>No sessions are currently working.</source></segment></unit>
+    <unit id="SidebarFilterEmptyCompleted"><segment><source>No completed sessions yet.</source></segment></unit>
+    <unit id="SidebarFilterShowAll"><segment><source>Show all</source></segment></unit>
   </file>
 </xliff>

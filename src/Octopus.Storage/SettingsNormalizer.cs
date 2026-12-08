@@ -92,10 +92,24 @@ internal static class SettingsNormalizer
             profile.Features ??= [];
         }
         settings.Sidebar.Width = Clamp(settings.Sidebar.Width, 200, 480);
+        settings.Sidebar.ProjectStatusFilters = NormalizeProjectStatusFilters(settings.Sidebar.ProjectStatusFilters);
         settings.Terminal.FontSize = Clamp(settings.Terminal.FontSize, 8, 32);
         settings.Terminal.ScrollbackLines = (int)Clamp(settings.Terminal.ScrollbackLines, 100, 100_000);
         settings.ShortcutOverrides = NormalizeShortcutOverrides(settings.ShortcutOverrides);
         return settings;
+    }
+
+    private static Dictionary<string, SessionStatusFilter> NormalizeProjectStatusFilters(Dictionary<string, SessionStatusFilter>? source)
+    {
+        var result = new Dictionary<string, SessionStatusFilter>(StringComparer.Ordinal);
+        if (source is null) return result;
+        foreach (var (key, value) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key)) continue;
+            if (!Enum.IsDefined(value) || value == SessionStatusFilter.All) continue;
+            result[key.Trim()] = value;
+        }
+        return result;
     }
 
     private static Dictionary<string, string> NormalizeShortcutOverrides(Dictionary<string, string>? source)

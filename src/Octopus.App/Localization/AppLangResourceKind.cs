@@ -2510,4 +2510,11 @@ public enum AppLangResourceKind
     DetachedWaitingApproval,
     DetachedWorking,
     DetachedCloseWindowTip,
+    // Sidebar quick status filter (#266).
+    SidebarFilterAll,
+    SidebarFilterWorking,
+    SidebarFilterCompleted,
+    SidebarFilterEmptyWorking,
+    SidebarFilterEmptyCompleted,
+    SidebarFilterShowAll,
 }
