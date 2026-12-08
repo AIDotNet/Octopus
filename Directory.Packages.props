@@ -57,5 +57,7 @@
         <!-- Avalonia.Headless.XUnit 12.2.x is built against xunit.v3 3.2.2; xunit.v3 4.x breaks IXunitTestAssembly at run time. -->
         <PackageVersion Include="xunit.v3" Version="3.2.2" />
         <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
+        <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
+        <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.260930003" />
     </ItemGroup>
 </Project>
