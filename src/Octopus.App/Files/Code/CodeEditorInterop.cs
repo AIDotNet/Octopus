@@ -36,6 +36,29 @@ internal static class CodeEditorInterop
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetSelection")]
     internal static extern void SetSelection(CodeEditor editor, TextSelection selection, string source);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Commands.ReplaceCommand, TKCode.Arc.Editor")]
+    private static extern object CreateReplaceCommandCore(TextRange range, string? text, bool insertsAutoWhitespace);
+
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ExecuteCommand")]
+    private static extern void ExecuteActionHostCommandCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Contrib.EditorActionHostExtensions, TKCode.Arc.Editor")] object? target,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Contrib.IEditorActionHost, TKCode.Arc.Editor")] object host,
+        string source,
+        [UnsafeAccessorType("TKCode.Arc.Editor.Commands.ICommand, TKCode.Arc.Editor")] object command);
+
+    internal static bool ExecuteSingleEdit(
+        CodeEditor editor,
+        string source,
+        TextRange range,
+        string? text)
+    {
+        if (editor.IsReadOnly) return false;
+        var command = CreateReplaceCommandCore(range, text, insertsAutoWhitespace: false);
+        ExecuteActionHostCommandCore(null, editor, source, command);
+        return true;
+    }
+
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GoToLine")]
     private static extern void GoToLineCore(
         [UnsafeAccessorType("TKCode.Arc.FoldingActions, TKCode.Arc.Editor.Controls")] object? target,

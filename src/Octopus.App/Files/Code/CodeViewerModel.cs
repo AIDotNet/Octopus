@@ -275,6 +275,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
         OnPropertyChanged(nameof(ShowSave));
@@ -286,6 +287,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
     }
@@ -330,13 +332,16 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     public override void Dispose()
     {
+        DisposeInlineAi();
         if (Context.Settings is { } settings) settings.Changed -= OnSettingsChanged;
         base.Dispose();
     }
 
     partial void OnIsEditingChanged(bool value)
     {
+        if (!value && IsInlineAiOpen) DiscardInlineAi();
         OnPropertyChanged(nameof(IsReadOnly));
+        OnPropertyChanged(nameof(ShowInlineAiButton));
         OnPropertyChanged(nameof(ShowUnsaved));
         OnPropertyChanged(nameof(ShowSave));
         OnPropertyChanged(nameof(HasUnsavedChanges));
@@ -486,12 +491,14 @@ public sealed partial class CodeViewerModel : FileViewerModel
         _baseline = loadedText;
         _editorLoading = false;
         IsDirty = _convertedToUtf8PendingSave;
+        OnDocumentModifiedForInlineAi();
     }
 
     /// <summary>The editor's content changed (typing, paste, undo, redo).</summary>
     public void EditorChanged()
     {
         if (_editorLoading || _baseline is null || !IsEditing) return;
+        OnDocumentModifiedForInlineAi();
         if (Banner == CodeBanner.SaveFailed) SetBanner(CodeBanner.None, "");
         if (Text.Length <= ExactDirtyLimit)
         {

@@ -2599,5 +2599,26 @@
     <unit id="TeamConfigUntrustedRunConfigError"><segment><source>This team run configuration requires Workspace Trust before it can run.</source><target state="translated">此团队运行配置需要先授予工作区信任才能执行。</target></segment></unit>
     <unit id="TeamConfigOverrideLocallyTip"><segment><source>Override locally (keeps .octopus/team.json unchanged)</source><target state="translated">创建本地覆盖（不修改 .octopus/team.json）</target></segment></unit>
     <unit id="TeamConfigPendingTrustHint"><segment><source>.octopus/team.json has {0} executable run configuration(s) awaiting Workspace Trust.</source><target state="translated">.octopus/team.json 中有 {0} 个可执行运行配置等待工作区信任。</target></segment></unit>
+    <unit id="InlineAiTooltip"><segment><source>Inline AI (⌘K / Ctrl+K)</source><target state="translated">行内 AI 编辑与问答 (⌘K / Ctrl+K)</target></segment></unit>
+    <unit id="InlineAiShortcutTitle"><segment><source>Inline AI edit / ask</source><target state="translated">编辑器内 AI 编辑 / 问答</target></segment></unit>
+    <unit id="InlineAiModeEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="InlineAiModeAsk"><segment><source>Ask</source><target state="translated">问答</target></segment></unit>
+    <unit id="InlineAiEditPlaceholder"><segment><source>Describe the edit… (Enter to generate, Esc to cancel)</source><target state="translated">描述想要的修改…（Enter 生成，Esc 取消）</target></segment></unit>
+    <unit id="InlineAiAskPlaceholder"><segment><source>Ask a question about this code… (Enter to ask, Esc to cancel)</source><target state="translated">就这段代码提问…（Enter 发送，Esc 取消）</target></segment></unit>
+    <unit id="InlineAiSubmit"><segment><source>Generate</source><target state="translated">生成</target></segment></unit>
+    <unit id="InlineAiAskSubmit"><segment><source>Ask</source><target state="translated">提问</target></segment></unit>
+    <unit id="InlineAiStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="InlineAiStreaming"><segment><source>Generating…</source><target state="translated">生成中…</target></segment></unit>
+    <unit id="InlineAiReviewTitle"><segment><source>Review proposed edit</source><target state="translated">审查建议修改</target></segment></unit>
+    <unit id="InlineAiAnswerTitle"><segment><source>AI Answer</source><target state="translated">AI 回答</target></segment></unit>
+    <unit id="InlineAiAccept"><segment><source>Accept</source><target state="translated">接受</target></segment></unit>
+    <unit id="InlineAiAcceptTip"><segment><source>Accept edit (⌘↵ / Ctrl+Enter)</source><target state="translated">接受修改 (⌘↵ / Ctrl+Enter)</target></segment></unit>
+    <unit id="InlineAiRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="InlineAiDiscard"><segment><source>Discard</source><target state="translated">放弃</target></segment></unit>
+    <unit id="InlineAiCopy"><segment><source>Copy</source><target state="translated">复制</target></segment></unit>
+    <unit id="InlineAiCopied"><segment><source>Copied</source><target state="translated">已复制</target></segment></unit>
+    <unit id="InlineAiNoProviderHint"><segment><source>No model provider or CoWork backend is configured yet.</source><target state="translated">尚未配置可用的模型提供商或 CoWork 账号。</target></segment></unit>
+    <unit id="InlineAiOpenProviders"><segment><source>Open Providers Settings</source><target state="translated">打开提供商设置</target></segment></unit>
+    <unit id="InlineAiDocumentStaleWarning"><segment><source>The file changed after this suggestion was generated. Retry to regenerate or discard to avoid overwriting your edits.</source><target state="translated">文件在生成建议后已被修改。请点击重试以基于最新内容重新生成，或放弃本次建议以避免覆盖你的编辑。</target></segment></unit>
   </file>
 </xliff>

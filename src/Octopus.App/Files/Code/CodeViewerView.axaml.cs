@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -40,11 +41,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         Editor.AddHandler(KeyUpEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         Editor.AddHandler(PointerReleasedEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         GoToLineInputBox.AddHandler(KeyDownEvent, OnGoToLineKeyDown, RoutingStrategies.Tunnel);
+        InlineAiPromptBox.AddHandler(KeyDownEvent, OnInlineAiPromptKeyDown, RoutingStrategies.Tunnel);
+        InlineAiAnswerMarkdown.Services = MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices;
+        AddHandler(KeyDownEvent, OnViewerTunnelKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnViewerKeyDown, RoutingStrategies.Bubble);
     }
 
     public CodeEditor EditorControl => Editor;
     public CodeSurface FallbackSurface => Fallback;
+    public DiffEditor InlineAiDiffControl => InlineAiDiff;
 
     public bool OpenFind() => RunEditorAction(CodeEditorInterop.ActionStartFind);
     public bool OpenReplace() => RunEditorAction(CodeEditorInterop.ActionStartFindReplace);
@@ -112,6 +117,8 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     {
         base.OnUnloaded(e);
         DetachLanguageServer();
+        InlineAiDiff.OriginalText = "";
+        InlineAiDiff.ModifiedText = "";
     }
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -125,7 +132,13 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             _model.ReplaceRequested -= OnReplaceRequested;
             _model.GoToLineOpened -= OnGoToLineOpened;
             _model.GoToLineRequested -= GoToLine;
+            _model.InlineAiOpened -= OnInlineAiOpened;
+            _model.InlineAiClosed -= OnInlineAiClosed;
+            _model.InlineAiDiffUpdated -= OnInlineAiDiffUpdated;
             _model.ReadEditor = null;
+            _model.ReadSelection = null;
+            _model.ApplyEditorEdit = null;
+            _model.CopyTextAsync = null;
         }
         _loadedId = 0;
         _model = DataContext as CodeViewerModel;
@@ -133,15 +146,24 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         {
             Editor.Text = "";
             Editor.ClearValue(FontFamilyProperty);
+            InlineAiDiff.OriginalText = "";
+            InlineAiDiff.ModifiedText = "";
+            InlineAiDiff.ClearValue(FontFamilyProperty);
             return;
         }
         ApplyFont(_model.MonoFontFamily);
         _model.ReadEditor = () => Editor.Text ?? "";
+        _model.ReadSelection = () => CodeEditorInterop.GetSelection(Editor);
+        _model.ApplyEditorEdit = ApplyInlineAiEdit;
+        _model.CopyTextAsync = CopyTextToClipboardAsync;
         _model.PropertyChanged += OnModelPropertyChanged;
         _model.FindRequested += OnFindRequested;
         _model.ReplaceRequested += OnReplaceRequested;
         _model.GoToLineOpened += OnGoToLineOpened;
         _model.GoToLineRequested += GoToLine;
+        _model.InlineAiOpened += OnInlineAiOpened;
+        _model.InlineAiClosed += OnInlineAiClosed;
+        _model.InlineAiDiffUpdated += OnInlineAiDiffUpdated;
         LoadEditorIfNeeded();
         if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
         {
@@ -152,8 +174,17 @@ public partial class CodeViewerView : UserControl, IFileViewerView
 
     private void ApplyFont(string? family)
     {
-        if (!string.IsNullOrWhiteSpace(family)) Editor.FontFamily = new FontFamily(family);
-        else Editor.ClearValue(FontFamilyProperty);
+        if (!string.IsNullOrWhiteSpace(family))
+        {
+            var font = new FontFamily(family);
+            Editor.FontFamily = font;
+            InlineAiDiff.FontFamily = font;
+        }
+        else
+        {
+            Editor.ClearValue(FontFamilyProperty);
+            InlineAiDiff.ClearValue(FontFamilyProperty);
+        }
     }
 
     private void OnEditorSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -170,6 +201,114 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private void OnGoToLineOpened()
     {
         Dispatcher.UIThread.Post(() => GoToLineInputBox.Focus(), DispatcherPriority.Input);
+    }
+
+    private void OnInlineAiOpened()
+    {
+        Dispatcher.UIThread.Post(() => InlineAiPromptBox.Focus(), DispatcherPriority.Input);
+    }
+
+    private void OnInlineAiClosed()
+    {
+        InlineAiDiff.OriginalText = "";
+        InlineAiDiff.ModifiedText = "";
+        Editor.Focus();
+    }
+
+    private void OnInlineAiDiffUpdated()
+    {
+        if (_model is null) return;
+        InlineAiDiff.OriginalText = _model.InlineAiOriginalText;
+        InlineAiDiff.ModifiedText = _model.InlineAiProposedText;
+    }
+
+    private bool ApplyInlineAiEdit(TextRange range, string replacementText)
+    {
+        if (_model is not { ShowCodeEditor: true, IsEditing: true }) return false;
+        Editor.PushUndoStop();
+        var applied = CodeEditorInterop.ExecuteSingleEdit(
+            Editor,
+            "inline-ai",
+            range,
+            replacementText);
+        Editor.PushUndoStop();
+        if (applied)
+        {
+            RefreshCursorStatus();
+            Editor.Focus();
+        }
+        return applied;
+    }
+
+    private async Task CopyTextToClipboardAsync(string text)
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void OnInlineAiPromptKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_model is null) return;
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+
+        if (e.Key == Key.Enter && e.KeyModifiers == primary && _model.CanAcceptInlineAi)
+        {
+            _model.AcceptInlineAiCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None)
+        {
+            var liveText = InlineAiPromptBox.Text;
+            if (!string.IsNullOrEmpty(liveText))
+            {
+                _model.InlineAiPrompt = liveText;
+            }
+            if (_model.CanSubmitInlineAi)
+            {
+                _model.SubmitInlineAiCommand.Execute(null);
+            }
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape)
+        {
+            _model.DiscardInlineAiCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void OnViewerTunnelKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || _model is not { ShowCodeEditor: true }) return;
+        var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        var mods = e.KeyModifiers;
+
+        if (e.Key == Key.K && mods == primary && _model.IsEditing)
+        {
+            _model.OpenInlineAiCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        if (_model.IsInlineAiOpen)
+        {
+            if (e.Key == Key.Enter && mods == primary && _model.CanAcceptInlineAi)
+            {
+                _model.AcceptInlineAiCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key == Key.Escape)
+            {
+                _model.DiscardInlineAiCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
     }
 
     private void OnGoToLineKeyDown(object? sender, KeyEventArgs e)
@@ -217,6 +356,12 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         var primary = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
         var mods = e.KeyModifiers;
 
+        if (e.Key == Key.K && mods == primary && _model.IsEditing)
+        {
+            _model.OpenInlineAiCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.F && mods == primary)
         {
             e.Handled = OpenFind();
