@@ -1662,9 +1662,9 @@ public sealed class BotService : IBotService
         return list;
     }
 
-    public ProjectItem? OpenFile(string botId, string filePath) => OpenFile(botId, filePath, null, null);
+    public ProjectItem? OpenFile(string botId, string filePath) => OpenFile(botId, filePath, null, null, null);
 
-    public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null)
+    public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null, int? length = null)
     {
         EnsureLoaded();
         var bot = FindBot(botId);
@@ -1680,7 +1680,7 @@ public sealed class BotService : IBotService
                 SelectBot(botId);
             }
             Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: existing));
-            if (line is >= 1) Files.FileLineNavigation.Request(existing.Id, line.Value, column);
+            if (line is >= 1) Files.FileLineNavigation.Request(existing.Id, line.Value, column, length);
             return existing;
         }
 
@@ -1690,7 +1690,7 @@ public sealed class BotService : IBotService
             FilePath = filePath,
             Title = Path.GetFileName(filePath),
         };
-        if (line is >= 1) Files.FileLineNavigation.Request(item.Id, line.Value, column);
+        if (line is >= 1) Files.FileLineNavigation.Request(item.Id, line.Value, column, length);
         backing.Items.Add(item);
         backing.ActiveItemId = item.Id;
 

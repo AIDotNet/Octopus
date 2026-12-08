@@ -218,4 +218,30 @@ public sealed class FileSearchReplaceTests : IDisposable
         public Task<bool> AnyRunningChildAsync() => Task.FromResult(false);
         public Task<bool> AnyUnsavedChangesAsync() => Task.FromResult(false);
     }
+
+    [Fact]
+    public async Task RequestOpen_OnContentMatch_ReportsLineColumnAndLength()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var file = Path.Combine(_root, "sample.cs");
+        await File.WriteAllTextAsync(file, "foo();\nbar();\nfoo();\n", ct);
+
+        var vm = new FileSearchViewModel(_service);
+        vm.SetRoot(_root);
+        vm.ModeKey = "content";
+        vm.Query = "foo";
+        await vm.SearchNowAsync();
+
+        SearchOpenRequest? opened = null;
+        vm.OpenMatchRequested += (_, request) => opened = request;
+        var match = vm.Results.First(row => row.IsMatch && row.Line == 3);
+        vm.RequestOpen(match);
+
+        Assert.NotNull(opened);
+        Assert.Equal(file, opened!.Path);
+        Assert.Equal(3, opened.Line);
+        Assert.Equal(1, opened.Column);
+        Assert.Equal(3, opened.Length);
+    }
+
 }

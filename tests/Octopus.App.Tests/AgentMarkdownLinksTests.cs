@@ -299,7 +299,7 @@ public class AgentMarkdownLinksTests
         public ProjectItem? OpenTerminal(string? workspaceId = null, string? workingDirectory = null) => null;
         public ProjectItem? OpenAgent(string agentId, AgentLaunchOptions? launch = null, string? workspaceId = null, string? workingDirectory = null, string? parentItemId = null) => null;
         public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
-        public ProjectItem? OpenFile(string path, int? line, int? column = null)
+        public ProjectItem? OpenFile(string path, int? line, int? column = null, int? length = null)
         {
             OpenedFiles.Add(path);
             OpenedTargets.Add((path, line, column));

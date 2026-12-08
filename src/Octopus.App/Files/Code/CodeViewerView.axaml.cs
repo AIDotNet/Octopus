@@ -53,7 +53,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     public bool InsertCursorAbove() => RunEditorAction(CodeEditorInterop.ActionInsertCursorAbove);
     public bool InsertCursorBelow() => RunEditorAction(CodeEditorInterop.ActionInsertCursorBelow);
 
-    public void GoToLine(int line, int? column = null)
+    public void GoToLine(int line, int? column = null, int? length = null)
     {
         if (_model is not { ShowCodeEditor: true } model || line < 1) return;
         var clampedLine = model.LineCount > 0 ? Math.Clamp(line, 1, model.LineCount) : line;
@@ -61,7 +61,8 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         CodeEditorInterop.GoToLine(Editor, clampedLine);
         if (column is { } col and >= 1)
         {
-            var clamped = new TextSelection(clampedLine, col, clampedLine, col);
+            var endColumn = length is { } len and >= 1 ? col + len : col;
+            var clamped = new TextSelection(clampedLine, col, clampedLine, endColumn);
             CodeEditorInterop.SetSelection(Editor, clamped, "goToLine");
         }
         RevealTarget(clampedLine, column is >= 1 ? targetCol : null);
@@ -143,9 +144,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         _model.GoToLineOpened += OnGoToLineOpened;
         _model.GoToLineRequested += GoToLine;
         LoadEditorIfNeeded();
-        if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
+        if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol, out var navLength))
         {
-            GoToLine(navLine, navCol);
+            GoToLine(navLine, navCol, navLength);
         }
         SyncLanguageServer();
     }
@@ -296,9 +297,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
 
-        if (model.TryConsumePendingNavigation(out var pendingLine, out var pendingCol))
+        if (model.TryConsumePendingNavigation(out var pendingLine, out var pendingCol, out var pendingLength))
         {
-            GoToLine(pendingLine, pendingCol);
+            GoToLine(pendingLine, pendingCol, pendingLength);
         }
         else if (reloading)
         {

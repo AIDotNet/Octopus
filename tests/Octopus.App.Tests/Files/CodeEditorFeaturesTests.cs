@@ -48,6 +48,15 @@ public sealed class CodeEditorFeaturesTests
         Assert.Equal(3, sel.Value.PositionLineNumber);
         Assert.Equal(5, sel.Value.PositionColumn);
 
+        // A search hit can select the matched text, not just place a zero-length caret.
+        h.Code.NavigateToLine(2, 5, 4);
+        Dispatcher.UIThread.RunJobs();
+        var ranged = CodeEditorInterop.GetSelection(h.CodeEditor);
+        Assert.NotNull(ranged);
+        Assert.Equal(2, ranged.Value.StartLineNumber);
+        Assert.Equal(5, ranged.Value.StartColumn);
+        Assert.Equal(9, ranged.Value.EndColumn);
+
         // 3) Find & Replace actions reveal the Monaco FindWidget.
         Assert.True(h.CodeView.OpenFind());
         Dispatcher.UIThread.RunJobs();

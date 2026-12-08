@@ -46,7 +46,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private bool _fileIsUtf8;
     private byte[]? _rawNonUtf8Bytes;
     private bool _convertedToUtf8PendingSave;
-    private (int Line, int? Column)? _pendingNavigation;
+    private (int Line, int? Column, int? Length)? _pendingNavigation;
 
     public CodeViewerModel(FileViewerContext context) : base(context)
     {
@@ -123,7 +123,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? FindRequested;
     public event Action? ReplaceRequested;
     public event Action? GoToLineOpened;
-    public event Action<int, int?>? GoToLineRequested;
+    public event Action<int, int?, int?>? GoToLineRequested;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
@@ -167,33 +167,36 @@ public sealed partial class CodeViewerModel : FileViewerModel
         if (!TryParseGoToLine(GoToLineInput, out var line, out var column)) return;
         IsGoToLineOpen = false;
         GoToLineInput = "";
-        GoToLineRequested?.Invoke(line, column);
+        GoToLineRequested?.Invoke(line, column, null);
     }
 
-    public override void NavigateToLine(int line, int? column = null)
+    public override void NavigateToLine(int line, int? column = null, int? length = null)
     {
         if (Disposed || line < 1) return;
         var col = column is >= 1 ? column : null;
+        var len = length is >= 1 ? length : null;
         if (ShowCodeEditor && LoadId > 0 && GoToLineRequested is not null)
         {
             _pendingNavigation = null;
-            GoToLineRequested.Invoke(line, col);
+            GoToLineRequested.Invoke(line, col, len);
             return;
         }
-        _pendingNavigation = (line, col);
+        _pendingNavigation = (line, col, len);
     }
 
-    internal bool TryConsumePendingNavigation(out int line, out int? column)
+    internal bool TryConsumePendingNavigation(out int line, out int? column, out int? length)
     {
         if (_pendingNavigation is { } target)
         {
             _pendingNavigation = null;
             line = target.Line;
             column = target.Column;
+            length = target.Length;
             return true;
         }
         line = 0;
         column = null;
+        length = null;
         return false;
     }
 

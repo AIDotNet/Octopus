@@ -59,7 +59,7 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         WeakReferenceMessenger.Default.Register(this);
         if (FileLineNavigation.TryConsumePending(_itemId, out var pendingNav))
         {
-            Viewer.NavigateToLine(pendingNav.Line, pendingNav.Column);
+            Viewer.NavigateToLine(pendingNav.Line, pendingNav.Column, pendingNav.Length);
         }
         _ = Viewer.LoadAsync();
     }
@@ -70,7 +70,7 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         FileLineNavigation.ClearPending(_itemId);
         _ui.Post(() =>
         {
-            if (!_disposed) Viewer.NavigateToLine(message.Line, message.Column);
+            if (!_disposed) Viewer.NavigateToLine(message.Line, message.Column, message.Length);
         });
     }
 

@@ -216,9 +216,9 @@ public sealed class ItemOpener(
         return item;
     }
 
-    public ProjectItem? OpenFile(string path) => OpenFile(path, null, null);
+    public ProjectItem? OpenFile(string path) => OpenFile(path, null, null, null);
 
-    public ProjectItem? OpenFile(string path, int? line, int? column = null)
+    public ProjectItem? OpenFile(string path, int? line, int? column = null, int? length = null)
     {
         var project = projects.Current;
         if (project is null)
@@ -231,7 +231,7 @@ public sealed class ItemOpener(
             projects.ActivateItem(existing.Id);
             if (line is >= 1)
             {
-                Files.FileLineNavigation.Request(existing.Id, line.Value, column);
+                Files.FileLineNavigation.Request(existing.Id, line.Value, column, length);
             }
             return existing;
         }
@@ -241,7 +241,7 @@ public sealed class ItemOpener(
         var item = new ProjectItem { Kind = ProjectItemKind.File, FilePath = path, Title = Path.GetFileName(path), WorkspaceId = workspaceId };
         if (line is >= 1)
         {
-            Files.FileLineNavigation.Request(item.Id, line.Value, column);
+            Files.FileLineNavigation.Request(item.Id, line.Value, column, length);
         }
         projects.AddItem(project, item);
         return item;

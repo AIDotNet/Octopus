@@ -655,6 +655,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
         Files.OpenRequested += (_, path) => OpenBotFile(path);
         Search.OpenRequested += (_, path) => OpenBotFile(path);
+        Search.OpenMatchRequested += (_, request) => OpenBotFile(request.Path, request.Line, request.Column, request.Length);
 
         _bots.Changed += OnBotsChanged;
         _activity?.Changed += OnActivityChanged;
@@ -1701,11 +1702,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         Files.Load(BotHomePath, tree);
     }
 
-    private void OpenBotFile(string path)
+    private void OpenBotFile(string path, int? line = null, int? column = null, int? length = null)
     {
         if (CurrentBot is not { } bot) return;
         if (_remoteRow is { } row) _ = _shared!.OpenPanelFileAsync(row, path);
-        else _bots.OpenFile(bot.Id, path);
+        else _bots.OpenFile(bot.Id, path, line, column, length);
     }
 
     private async Task RenameChatAsync(BotChatRowViewModel row)
