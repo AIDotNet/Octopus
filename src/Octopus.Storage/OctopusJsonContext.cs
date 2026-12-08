@@ -38,6 +38,7 @@ namespace Octopus.Storage;
 [JsonSerializable(typeof(BackupManifest))]
 [JsonSerializable(typeof(BackupAgentsDocument))]
 [JsonSerializable(typeof(AgentDefinition))]
+[JsonSerializable(typeof(TeamConfigDocument))]
 public sealed partial class OctopusJsonContext : JsonSerializerContext
 {
     /// <summary>Writes <see cref="ProjectItemKind"/> as a camelCase string.</summary>

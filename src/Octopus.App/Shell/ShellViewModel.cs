@@ -18,6 +18,7 @@ using Octopus.App.Shell.Chrome;
 using Octopus.App.Shell.Keymap;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
+using Octopus.Core.Projects;
 using Octopus.Storage;
 
 namespace Octopus.App.Shell;
@@ -48,6 +49,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly WorkbenchLayoutService? _layout;
     private readonly Activity.IItemActivityService? _activity;
     private readonly Octopus.Agents.IAgentCatalog? _agentCatalog;
+    private readonly ITeamConfigService? _teamConfig;
+    private readonly HashSet<string> _dismissedTeamBanners = new(StringComparer.Ordinal);
+    private string? _pendingTeamTrustKey;
+    private string? _pendingTeamTrustHash;
+    private string? _pendingTeamDismissToken;
     private string? _lastProjectId;
     private bool _isSettingsOverlayOpen;
 
@@ -86,7 +92,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         RunConfigsViewModel? runConfigs = null,
         Activity.IItemActivityService? activity = null,
         Octopus.Agents.IAgentCatalog? agentCatalog = null,
-        Octopus.App.Onboarding.OnboardingViewModel? onboarding = null)
+        Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
+        ITeamConfigService? teamConfig = null)
     {
         _settings = settings;
         _theme = theme;
@@ -104,10 +111,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         _layout = layout;
         _activity = activity;
         _agentCatalog = agentCatalog;
+        _teamConfig = teamConfig;
         CodexSidebar = codexSidebar;
         PluginMarketplace = pluginMarketplace;
         _layout?.Changed += OnLayoutOrSettingsChanged;
         _settings.Changed += OnLayoutOrSettingsChanged;
+        _teamConfig?.Changed += OnTeamConfigChanged;
         _keymap.Changed += OnKeymapChanged;
         _activity?.Changed += OnActivityChanged;
         if (PluginMarketplace is not null)
@@ -191,6 +200,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     }
 
     private void OnLayoutOrSettingsChanged(object? sender, EventArgs e) => UiContext.Run(SyncLayoutState);
+
+    private void OnTeamConfigChanged(object? sender, EventArgs e) => UiContext.Run(RefreshTeamConfigBanner);
 
     private void OnKeymapChanged(object? sender, EventArgs e) => UiContext.Run(NotifyShortcutHintsChanged);
 
@@ -303,6 +314,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         _layout?.Changed -= OnLayoutOrSettingsChanged;
         _settings.Changed -= OnLayoutOrSettingsChanged;
+        _teamConfig?.Changed -= OnTeamConfigChanged;
         _keymap.Changed -= OnKeymapChanged;
         _activity?.Changed -= OnActivityChanged;
         PluginMarketplace?.ActiveChanged -= OnPluginMarketplaceActiveChanged;
@@ -650,6 +662,107 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     [RelayCommand]
     private void OpenBudgetSettings() => _navigator.OpenSettings("budget");
 
+    [ObservableProperty] public partial bool ShowTeamConfigBanner { get; private set; }
+    [ObservableProperty] public partial bool ShowTeamConfigTrustAction { get; private set; }
+    [ObservableProperty] public partial string TeamConfigBannerText { get; private set; } = "";
+    public string TeamConfigTrustLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigTrustAndEnable);
+    public string TeamConfigDismissLabel => AppLangResources.Get(AppLangResourceKind.TeamConfigDismiss);
+
+    public void RefreshTeamConfigBanner()
+    {
+        var project = _projects.Current;
+        if (_teamConfig is null || IsBotMode || project is null || !ProjectLocation.IsOnThisComputer(project))
+        {
+            HideTeamConfigBanner();
+            return;
+        }
+
+        var loaded = _teamConfig.Load(project, CurrentProjectPath);
+        if (!loaded.Exists || !loaded.IsValid)
+        {
+            HideTeamConfigBanner();
+            return;
+        }
+
+        if (loaded.RequiresTrust && !string.IsNullOrWhiteSpace(loaded.TrustKey) && !string.IsNullOrWhiteSpace(loaded.ExecutableHash))
+        {
+            var token = $"trust:{loaded.TrustKey}:{loaded.ExecutableHash}";
+            if (_dismissedTeamBanners.Contains(token))
+            {
+                HideTeamConfigBanner();
+                return;
+            }
+            _pendingTeamTrustKey = loaded.TrustKey;
+            _pendingTeamTrustHash = loaded.ExecutableHash;
+            _pendingTeamDismissToken = token;
+            var summary = AppLangResources.Format(
+                AppLangResourceKind.TeamConfigTrustBannerSummary,
+                loaded.ExecutableMcpCount,
+                loaded.ExecutableRunConfigCount);
+            if (loaded.HasSecretWarnings)
+            {
+                summary += " " + AppLangResources.Get(AppLangResourceKind.TeamConfigTrustBannerSecretSuffix);
+            }
+            TeamConfigBannerText = summary;
+            ShowTeamConfigTrustAction = true;
+            ShowTeamConfigBanner = true;
+            return;
+        }
+
+        if (loaded.HasSecretWarnings && !string.IsNullOrWhiteSpace(loaded.TrustKey))
+        {
+            var warnCount = loaded.Warnings.Count(w => w.Kind == TeamConfigWarningKind.SecretDetected);
+            var token = $"secret:{loaded.TrustKey}:{loaded.FilePath}:{warnCount}";
+            if (_dismissedTeamBanners.Contains(token))
+            {
+                HideTeamConfigBanner();
+                return;
+            }
+            _pendingTeamTrustKey = null;
+            _pendingTeamTrustHash = null;
+            _pendingTeamDismissToken = token;
+            TeamConfigBannerText = AppLangResources.Get(AppLangResourceKind.TeamConfigSecretIgnoredBanner);
+            ShowTeamConfigTrustAction = false;
+            ShowTeamConfigBanner = true;
+            return;
+        }
+
+        HideTeamConfigBanner();
+    }
+
+    private void HideTeamConfigBanner()
+    {
+        ShowTeamConfigBanner = false;
+        ShowTeamConfigTrustAction = false;
+        TeamConfigBannerText = "";
+        _pendingTeamTrustKey = null;
+        _pendingTeamTrustHash = null;
+        _pendingTeamDismissToken = null;
+    }
+
+    [RelayCommand]
+    private void TrustTeamConfig()
+    {
+        if (_teamConfig is null
+            || string.IsNullOrWhiteSpace(_pendingTeamTrustKey)
+            || string.IsNullOrWhiteSpace(_pendingTeamTrustHash))
+        {
+            return;
+        }
+        _teamConfig.ApproveTrust(_pendingTeamTrustKey, _pendingTeamTrustHash);
+        RefreshTeamConfigBanner();
+    }
+
+    [RelayCommand]
+    private void DismissTeamConfigBanner()
+    {
+        if (!string.IsNullOrWhiteSpace(_pendingTeamDismissToken))
+        {
+            _dismissedTeamBanners.Add(_pendingTeamDismissToken);
+        }
+        HideTeamConfigBanner();
+    }
+
     public GridLength RightColumnWidth => IsRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
     public string ToggleRightPanelHint => _keymap.Hint(AppCommand.ToggleRightPanel);
 
@@ -800,6 +913,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         CurrentProjectSshHost = project?.SshHost;
         OnPropertyChanged(nameof(ShowRunConfigsButton));
         RefreshCollapsedLead();
+        RefreshTeamConfigBanner();
 
         if (forceContextNotify
             || !string.Equals(prevRootPath, CurrentProjectRootPath, StringComparison.Ordinal)

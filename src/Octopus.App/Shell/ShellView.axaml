@@ -25,7 +25,7 @@
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{DynamicResource OctopusThemeWindowBackground}">
         <appearance:ThemeAmbientGridOverlay />
-        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto">
+        <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto,Auto">
         <Grid x:Name="Main" Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="0" />
@@ -307,8 +307,33 @@
             </Border>
         </Grid>
 
+        <!-- Compact Workspace Trust warning banner for untrusted .octopus/team.json executable entries (Issue #81 P0). -->
+        <Border x:Name="TeamConfigTrustBar" Grid.Row="1"
+                IsVisible="{Binding ShowTeamConfigBanner}"
+                Background="{arc:ArcDesignTokenResource WarningSubtle}"
+                BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                BorderThickness="0,1,0,0"
+                Padding="10,4">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" VerticalAlignment="Center">
+                    <lucide:LucideIcon Grid.Column="0" Kind="ShieldAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Warning}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" FontSize="12" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               Text="{Binding TeamConfigBannerText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                </Grid>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:Button x:Name="TrustTeamConfigButton" Size="Small" Variant="Primary"
+                                IsVisible="{Binding ShowTeamConfigTrustAction}"
+                                Content="{Binding TeamConfigTrustLabel}"
+                                Command="{Binding TrustTeamConfigCommand}" />
+                    <arc:Button x:Name="DismissTeamConfigButton" Size="Small" Variant="Ghost"
+                                Content="{Binding TeamConfigDismissLabel}"
+                                Command="{Binding DismissTeamConfigBannerCommand}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
         <!-- Persistent visible banner whenever the hard usage budget circuit breaker is tripped (Issue #78). -->
-        <Border x:Name="BudgetTrippedBar" Grid.Row="1"
+        <Border x:Name="BudgetTrippedBar" Grid.Row="2"
                 IsVisible="{Binding ShowBudgetTrippedBanner}"
                 Background="{arc:ArcDesignTokenResource DangerSubtle}"
                 BorderBrush="{arc:ArcDesignTokenResource Danger}"
@@ -329,7 +354,7 @@
         </Border>
 
         <!-- Optional full-width 24px status bar (hidden by default; spans full window width when enabled so sidebar and workspace stay flush). -->
-        <Border x:Name="StatusBar" Grid.Row="2" Height="24"
+        <Border x:Name="StatusBar" Grid.Row="3" Height="24"
                 IsVisible="{Binding ShowStatusBar}"
                 Background="{DynamicResource OctopusThemeStatusBarBackground}"
                 BorderBrush="{DynamicResource OctopusThemeStatusBarBorder}"

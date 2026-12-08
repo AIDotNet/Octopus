@@ -95,7 +95,20 @@ internal static class SettingsNormalizer
         settings.Terminal.FontSize = Clamp(settings.Terminal.FontSize, 8, 32);
         settings.Terminal.ScrollbackLines = (int)Clamp(settings.Terminal.ScrollbackLines, 100, 100_000);
         settings.ShortcutOverrides = NormalizeShortcutOverrides(settings.ShortcutOverrides);
+        settings.TrustedTeamConfigHashes = NormalizeTrustedTeamConfigHashes(settings.TrustedTeamConfigHashes);
         return settings;
+    }
+
+    private static Dictionary<string, string> NormalizeTrustedTeamConfigHashes(Dictionary<string, string>? source)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (source is null) return result;
+        foreach (var (key, value) in source)
+        {
+            if (string.IsNullOrWhiteSpace(key) || string.IsNullOrWhiteSpace(value)) continue;
+            result[key.Trim()] = value.Trim().ToLowerInvariant();
+        }
+        return result;
     }
 
     private static Dictionary<string, string> NormalizeShortcutOverrides(Dictionary<string, string>? source)

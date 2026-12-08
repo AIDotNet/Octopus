@@ -2461,5 +2461,24 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
+    <unit id="TeamConfigBadge"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="TeamConfigTrustBannerSummary"><segment><source>.octopus/team.json defines {0} MCP server(s) and {1} run configuration(s). Trust this workspace to enable executable team entries.</source><target state="translated">.octopus/team.json 定义了 {0} 个 MCP 服务和 {1} 个运行配置。信任此工作区后才会启用可执行团队条目。</target></segment></unit>
+    <unit id="TeamConfigTrustBannerSecretSuffix"><segment><source>Secret detected in .octopus/team.json — ignored.</source><target state="translated">检测到 .octopus/team.json 中包含明文密钥，已自动忽略。</target></segment></unit>
+    <unit id="TeamConfigTrustAndEnable"><segment><source>Trust &amp; Enable</source><target state="translated">信任并启用</target></segment></unit>
+    <unit id="TeamConfigDismiss"><segment><source>Dismiss</source><target state="translated">忽略</target></segment></unit>
+    <unit id="TeamConfigSecretIgnoredBanner"><segment><source>Secret detected in .octopus/team.json — ignored. Replace literal secrets with ${{ENV_VAR}} or octo-secret://team/ placeholders.</source><target state="translated">检测到 .octopus/team.json 中包含明文密钥，已自动忽略。请改用 ${{ENV_VAR}} 或 octo-secret://team/ 占位符。</target></segment></unit>
+    <unit id="TeamConfigExportAction"><segment><source>Export to .octopus/team.json…</source><target state="translated">导出到 .octopus/team.json…</target></segment></unit>
+    <unit id="TeamConfigExportRowHeader"><segment><source>Project team config (.octopus/team.json)</source><target state="translated">项目团队配置 (.octopus/team.json)</target></segment></unit>
+    <unit id="TeamConfigExportRowTip"><segment><source>Export non-secret defaults, project MCP servers, and run configurations for the active local project to .octopus/team.json. Accounts, secrets, and local home paths are stripped automatically.</source><target state="translated">将当前本地项目的非密钥默认配置、项目 MCP 服务和运行配置导出到 .octopus/team.json。账户、密钥和本机主目录路径会自动剔除。</target></segment></unit>
+    <unit id="TeamConfigExportPreviewTitle"><segment><source>Export preview (.octopus/team.json)</source><target state="translated">导出预览 (.octopus/team.json)</target></segment></unit>
+    <unit id="TeamConfigExportConfirm"><segment><source>Write .octopus/team.json</source><target state="translated">写入 .octopus/team.json</target></segment></unit>
+    <unit id="TeamConfigExportSuccess"><segment><source>Exported team configuration to {0}</source><target state="translated">已导出团队配置到 {0}</target></segment></unit>
+    <unit id="TeamConfigExportNoLocalProject"><segment><source>Select a local project to export .octopus/team.json.</source><target state="translated">请先选择一个本地项目以导出 .octopus/team.json。</target></segment></unit>
+    <unit id="TeamConfigExportStrippedSecrets"><segment><source>{0} secret value(s) were stripped or converted to placeholders.</source><target state="translated">已自动剔除或转换为占位符 {0} 处密钥值。</target></segment></unit>
+    <unit id="TeamConfigExportStrippedPaths"><segment><source>{0} machine-local path(s) were stripped or relativized.</source><target state="translated">已自动剔除或相对化 {0} 处本机路径。</target></segment></unit>
+    <unit id="TeamConfigExportCountsSummary"><segment><source>{0} agent default(s), {1} MCP server(s), {2} run configuration(s)</source><target state="translated">{0} 项智能体默认设置、{1} 个 MCP 服务、{2} 个运行配置</target></segment></unit>
+    <unit id="TeamConfigUntrustedRunConfigError"><segment><source>This team run configuration requires Workspace Trust before it can run.</source><target state="translated">此团队运行配置需要先授予工作区信任才能执行。</target></segment></unit>
+    <unit id="TeamConfigOverrideLocallyTip"><segment><source>Override locally (keeps .octopus/team.json unchanged)</source><target state="translated">创建本地覆盖（不修改 .octopus/team.json）</target></segment></unit>
+    <unit id="TeamConfigPendingTrustHint"><segment><source>.octopus/team.json has {0} executable run configuration(s) awaiting Workspace Trust.</source><target state="translated">.octopus/team.json 中有 {0} 个可执行运行配置等待工作区信任。</target></segment></unit>
   </file>
 </xliff>
