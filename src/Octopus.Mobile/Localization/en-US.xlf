@@ -1360,5 +1360,24 @@
     <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source></segment></unit>
     <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source></segment></unit>
     <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source></segment></unit>
+    <unit id="SettingsSectionNotifications"><segment><source>Notifications</source></segment></unit>
+    <unit id="SettingsBackgroundNotifications"><segment><source>Background notifications</source></segment></unit>
+    <unit id="SettingsBackgroundNotificationsHint"><segment><source>Alert when remote agents need approval, finish, or fail while Octopus is in the background.</source></segment></unit>
+    <unit id="SettingsNotificationPermissionDenied"><segment><source>System notification permission is off. Enable notifications for Octopus in system settings.</source></segment></unit>
+    <unit id="SettingsNotifyApprovals"><segment><source>Approval requests</source></segment></unit>
+    <unit id="SettingsNotifyApprovalsHint"><segment><source>Notify when an agent pauses and waits for your decision.</source></segment></unit>
+    <unit id="SettingsNotifyCompleted"><segment><source>Task completed</source></segment></unit>
+    <unit id="SettingsNotifyCompletedHint"><segment><source>Notify when a running agent finishes its task.</source></segment></unit>
+    <unit id="SettingsNotifyFailed"><segment><source>Task failed</source></segment></unit>
+    <unit id="SettingsNotifyFailedHint"><segment><source>Notify when an agent stops with an error.</source></segment></unit>
+    <unit id="NotificationApprovalTitle"><segment><source>{0} · Approval needed</source></segment></unit>
+    <unit id="NotificationApprovalTitleGeneric"><segment><source>Approval needed</source></segment></unit>
+    <unit id="NotificationCompletedTitle"><segment><source>{0} · Task completed</source></segment></unit>
+    <unit id="NotificationCompletedTitleGeneric"><segment><source>Task completed</source></segment></unit>
+    <unit id="NotificationFailedTitle"><segment><source>{0} · Task failed</source></segment></unit>
+    <unit id="NotificationFailedTitleGeneric"><segment><source>Task failed</source></segment></unit>
+    <unit id="NotificationApprovalExpired"><segment><source>Approval already handled or expired</source></segment></unit>
+    <unit id="NotificationSessionClosed"><segment><source>Session is no longer open</source></segment></unit>
+    <unit id="NotificationHostOffline"><segment><source>{0} is currently offline</source></segment></unit>
   </file>
 </xliff>

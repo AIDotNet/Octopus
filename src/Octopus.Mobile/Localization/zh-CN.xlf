@@ -1360,5 +1360,24 @@
     <unit id="MentionDispatchNoProject"><segment><source>{0} has no project yet</source><target state="translated">{0} 尚未添加项目，请先在设备上添加项目</target></segment></unit>
     <unit id="MentionDirectDispatchBanner"><segment><source>Will dispatch directly to selected devices</source><target state="translated">发送时将直接派发到所选设备</target></segment></unit>
     <unit id="MentionDirectDispatchMixedBanner"><segment><source>Will dispatch to remote devices and coordinate here</source><target state="translated">将同步派发到其他设备并在当前会话协作</target></segment></unit>
+    <unit id="SettingsSectionNotifications"><segment><source>Notifications</source><target state="translated">通知</target></segment></unit>
+    <unit id="SettingsBackgroundNotifications"><segment><source>Background notifications</source><target state="translated">后台系统通知</target></segment></unit>
+    <unit id="SettingsBackgroundNotificationsHint"><segment><source>Alert when remote agents need approval, finish, or fail while Octopus is in the background.</source><target state="translated">App 处于后台时，远程智能体需要审批、任务完成或出错时发送本地系统通知。</target></segment></unit>
+    <unit id="SettingsNotificationPermissionDenied"><segment><source>System notification permission is off. Enable notifications for Octopus in system settings.</source><target state="translated">系统通知权限已关闭，请在系统设置中为 Octopus 开启通知。</target></segment></unit>
+    <unit id="SettingsNotifyApprovals"><segment><source>Approval requests</source><target state="translated">审批请求</target></segment></unit>
+    <unit id="SettingsNotifyApprovalsHint"><segment><source>Notify when an agent pauses and waits for your decision.</source><target state="translated">智能体暂停并等待你的审批或决策时通知。</target></segment></unit>
+    <unit id="SettingsNotifyCompleted"><segment><source>Task completed</source><target state="translated">任务完成</target></segment></unit>
+    <unit id="SettingsNotifyCompletedHint"><segment><source>Notify when a running agent finishes its task.</source><target state="translated">运行中的智能体完成任务时通知。</target></segment></unit>
+    <unit id="SettingsNotifyFailed"><segment><source>Task failed</source><target state="translated">任务出错</target></segment></unit>
+    <unit id="SettingsNotifyFailedHint"><segment><source>Notify when an agent stops with an error.</source><target state="translated">智能体执行遇到错误停止时通知。</target></segment></unit>
+    <unit id="NotificationApprovalTitle"><segment><source>{0} · Approval needed</source><target state="translated">{0} · 需要审批</target></segment></unit>
+    <unit id="NotificationApprovalTitleGeneric"><segment><source>Approval needed</source><target state="translated">需要审批</target></segment></unit>
+    <unit id="NotificationCompletedTitle"><segment><source>{0} · Task completed</source><target state="translated">{0} · 任务已完成</target></segment></unit>
+    <unit id="NotificationCompletedTitleGeneric"><segment><source>Task completed</source><target state="translated">任务已完成</target></segment></unit>
+    <unit id="NotificationFailedTitle"><segment><source>{0} · Task failed</source><target state="translated">{0} · 任务出错</target></segment></unit>
+    <unit id="NotificationFailedTitleGeneric"><segment><source>Task failed</source><target state="translated">任务出错</target></segment></unit>
+    <unit id="NotificationApprovalExpired"><segment><source>Approval already handled or expired</source><target state="translated">该审批已处理或已过期</target></segment></unit>
+    <unit id="NotificationSessionClosed"><segment><source>Session is no longer open</source><target state="translated">该会话已关闭</target></segment></unit>
+    <unit id="NotificationHostOffline"><segment><source>{0} is currently offline</source><target state="translated">{0} 当前不在线</target></segment></unit>
   </file>
 </xliff>

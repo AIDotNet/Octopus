@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Common;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
@@ -24,6 +25,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly INavigator _navigator;
     private bool _syncingPrefs;
     private Task? _refreshCacheTask;
+    private bool _disposed;
 
     public SettingsViewModel(
         IRemoteWorkspace workspace,
@@ -47,8 +49,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         SyncFromPreferences();
         MobilePreferences.Current.Changed += OnPreferencesChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
+        MobileHost.Foregrounded += OnAppForegrounded;
         ArcLanguage.Changed += OnLanguageChanged;
         _ = RefreshCacheUsageAsync();
+        _ = RefreshNotificationPermissionAsync();
     }
 
     public event Action<string>? ToastRequested;
@@ -62,6 +66,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool CompactDensity { get; set; }
     [ObservableProperty] public partial bool SuspendStreamInBackground { get; set; }
     [ObservableProperty] public partial bool SnapshotResyncOnResume { get; set; }
+    [ObservableProperty] public partial bool BackgroundNotificationsEnabled { get; set; }
+    [ObservableProperty] public partial bool NotifyApprovals { get; set; }
+    [ObservableProperty] public partial bool NotifyCompleted { get; set; }
+    [ObservableProperty] public partial bool NotifyFailed { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsNotificationPermissionDenied))]
+    public partial NotificationPermissionStatus NotificationPermissionStatus { get; private set; } = NotificationPermissionStatus.Unknown;
     [ObservableProperty] public partial double TerminalFontSize { get; set; }
     [ObservableProperty] public partial bool TerminalPasteConfirm { get; set; }
     [ObservableProperty] public partial bool IsProbing { get; set; }
@@ -75,6 +86,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool IsResetConfirmOpen { get; set; }
 
     public bool CanClearCache => !IsClearingCache && !IsLoadingCacheUsage && (CacheDiskBytes > 0 || CacheMemoryBytes > 0);
+    public bool IsNotificationPermissionDenied => NotificationPermissionStatus == NotificationPermissionStatus.Denied;
 
     /// <summary>Unified single toggle for background stream suspension + single-snapshot resume recovery.</summary>
     public bool BackgroundAntiFreezeProtection
@@ -140,6 +152,71 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         if (!_syncingPrefs) MobilePreferences.Current.SnapshotResyncOnResume = value;
         OnPropertyChanged(nameof(BackgroundAntiFreezeProtection));
+    }
+
+    partial void OnBackgroundNotificationsEnabledChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.BackgroundNotificationsEnabled = value;
+        if (value)
+        {
+            _ = RequestNotificationPermissionAsync();
+        }
+    }
+
+    partial void OnNotifyApprovalsChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.NotifyApprovals = value;
+    }
+
+    partial void OnNotifyCompletedChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.NotifyCompleted = value;
+    }
+
+    partial void OnNotifyFailedChanged(bool value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.NotifyFailed = value;
+    }
+
+    public async Task RefreshNotificationPermissionAsync()
+    {
+        try
+        {
+            var status = await MobileHost.Notifications.GetPermissionStatusAsync().ConfigureAwait(false);
+            if (_disposed) return;
+            await OnUiAsync(() =>
+            {
+                if (!_disposed) NotificationPermissionStatus = status;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task RequestNotificationPermissionAsync()
+    {
+        try
+        {
+            var status = await MobileHost.Notifications.RequestPermissionAsync().ConfigureAwait(false);
+            if (_disposed) return;
+            await OnUiAsync(() =>
+            {
+                if (_disposed) return;
+                NotificationPermissionStatus = status;
+                if (status == NotificationPermissionStatus.Denied)
+                {
+                    ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationPermissionDenied));
+                }
+            }).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+        }
     }
 
     partial void OnTerminalPasteConfirmChanged(bool value)
@@ -269,6 +346,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MobilePreferences.Current.CompactDensity = true;
         MobilePreferences.Current.SuspendStreamInBackground = true;
         MobilePreferences.Current.SnapshotResyncOnResume = true;
+        MobilePreferences.Current.BackgroundNotificationsEnabled = true;
+        MobilePreferences.Current.NotifyApprovals = true;
+        MobilePreferences.Current.NotifyCompleted = true;
+        MobilePreferences.Current.NotifyFailed = true;
         MobilePreferences.Current.TerminalFontSize = 12;
         MobilePreferences.Current.TerminalPasteConfirm = true;
         MobilePreferences.Current.MarkdownImageCacheMaxMb = MobilePreferences.DefaultImageCacheMaxMb;
@@ -306,6 +387,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             CompactDensity = prefs.CompactDensity;
             SuspendStreamInBackground = prefs.SuspendStreamInBackground;
             SnapshotResyncOnResume = prefs.SnapshotResyncOnResume;
+            BackgroundNotificationsEnabled = prefs.BackgroundNotificationsEnabled;
+            NotifyApprovals = prefs.NotifyApprovals;
+            NotifyCompleted = prefs.NotifyCompleted;
+            NotifyFailed = prefs.NotifyFailed;
             TerminalFontSize = prefs.TerminalFontSize;
             TerminalPasteConfirm = prefs.TerminalPasteConfirm;
             SelectedCacheLimitIndex = IndexOfCacheLimit(prefs.MarkdownImageCacheMaxMb);
@@ -345,6 +430,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     private void OnPreferencesChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(SyncFromPreferences);
     private void OnVoiceChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(VoiceEngineName)));
+    private void OnAppForegrounded() => _ = RefreshNotificationPermissionAsync();
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
     {
@@ -389,8 +475,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         MobilePreferences.Current.Changed -= OnPreferencesChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
+        MobileHost.Foregrounded -= OnAppForegrounded;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
 }
