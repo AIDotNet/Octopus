@@ -131,6 +131,9 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// <summary>Raised on any thread whenever a connected device sends terminal input, an agent prompt, or a file write.</summary>
     public event Action? UserInputRecorded;
 
+    /// <summary>Raised on any thread whenever a team member presents a verified <c>HostAccessTicket</c> carrying an <c>enforcedPolicyHash</c>.</summary>
+    public event Action<string, string?>? TeamPolicyHashObserved;
+
     public DeviceIdentity Identity => _identity;
     public PairedPeerStore Devices => _devices;
 
@@ -427,7 +430,8 @@ public sealed class RemoteHostService : IAsyncDisposable
             _llmProxy,
             () => UserInputRecorded?.Invoke(),
             TeamAuthenticator,
-            TeamGatewayProxy);
+            TeamGatewayProxy,
+            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash));
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();

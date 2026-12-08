@@ -15,6 +15,7 @@ using Octopus.App.Services.Workspaces;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Mcp;
 using Octopus.Core.Projects;
 using Octopus.Core.SystemMetrics;
 using Octopus.Platform;
@@ -77,6 +78,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IAppPaths? _appPaths;
     private readonly CoWorkIntegrationService? _cowork;
     private readonly IConfigBackupService? _configBackup;
+    private readonly ITeamConfigService? _teamConfig;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
@@ -101,7 +103,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
         IDeviceWorkspaceOperations? deviceWorkspaces = null,
         IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null,
-        IConfigBackupService? configBackup = null)
+        IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null)
     {
         _files = files;
         _git = git;
@@ -131,6 +133,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _appPaths = appPaths;
         _cowork = cowork;
         _configBackup = configBackup;
+        _teamConfig = teamConfig;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -164,6 +167,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     /// <summary>Whether the window shows the dark terminal colors: a session started for a device gets the same ones.</summary>
     public Func<bool> IsDark { get; set; } = static () => true;
+
+    /// <summary>Optional team id bound to this cloud host in Team Mode so all local projects inherit its Enforced Policy.</summary>
+    public string? HostTeamId { get; set; }
 
     public HostInfoMessage Info => new()
     {
@@ -234,7 +240,9 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             try { Directory.CreateDirectory(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RemoteException(RemoteMethods.NotAllowed, e.Message); }
         }
-        return ToMessage(_projects.AddProject(path, request.Name, activate: false));
+        var added = _projects.AddProject(path, request.Name, activate: false);
+        EnsureProjectTeamId(added);
+        return ToMessage(added);
     });
 
     public async Task<ProjectIconMessage?> GetProjectIconAsync(string projectId)
@@ -262,7 +270,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return [.. ProjectItemOrder.OrderSessionItems(project).Select(item => ToMessage(project, item))];
     });
 
-    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
+    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) =>
+        CreateItemAsync(request, teamProxy: null);
+
+    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy)
     {
         if (request.Kind == ItemKinds.Agent
             && !string.IsNullOrWhiteSpace(request.AgentId)
@@ -274,12 +285,13 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             catch (Exception) { }
         }
 
-        return await OnUi(() => CreateItemOnUi(request)).ConfigureAwait(false);
+        return await OnUi(() => CreateItemOnUi(request, teamProxy)).ConfigureAwait(false);
     }
 
-    private ItemMessage CreateItemOnUi(CreateItemMessage request)
+    private ItemMessage CreateItemOnUi(CreateItemMessage request, TeamSessionProxyContext? teamProxy = null)
     {
         var project = FindProject(request.ProjectId);
+        EnsureProjectTeamId(project, teamProxy?.TeamId);
         ProjectWorkspace? workspace = null;
         if (!string.IsNullOrWhiteSpace(request.WorkspaceId))
         {
@@ -310,7 +322,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             };
             RemoteTunnelProviderSpec? tunnelSpec = null;
             string? tunnelLoopback = null;
-            if (request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
+            if (teamProxy is null && request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
             {
                 tunnelLoopback = tp.LoopbackBaseUrl;
                 tunnelSpec = ToTunnelSpec(tp);
@@ -340,6 +352,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
                     CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
+            ApplyTeamSessionProxy(item, teamProxy);
+            ApplyEnforcedAgentLaunchPolicy(project, item);
         }
         else
         {
@@ -713,7 +727,11 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public async Task<(WorkspaceExportMessage Result, string? BundlePath)> ExportWorkspaceAsync(WorkspaceExportRequestMessage request)
     {
-        var (_, workspace, _) = await OnUi(() => FindWorkspaceOf(request.ProjectId, request.WorkspaceId)).ConfigureAwait(false);
+        var (project, workspace, _) = await OnUi(() => FindWorkspaceOf(request.ProjectId, request.WorkspaceId)).ConfigureAwait(false);
+        if (ResolveActiveEnforcedPolicy(project)?.DisallowWorkspaceExport == true)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "workspace_export_disallowed_by_policy");
+        }
         if (!Directory.Exists(workspace.Path)) throw new RemoteException(RemoteMethods.NotFound, "The branch workspace's folder is gone.");
         var status = await _git.GetStatusAsync(workspace.Path).ConfigureAwait(false);
         var changed = status?.Changes.Select(c => c.Path).Distinct(StringComparer.Ordinal).Count() ?? 0;
@@ -882,6 +900,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     {
         var (project, item) = FindItem(itemId, reopenClosedBotChat: true, requireGui: false);
         ApplyTunnelProvider(item, tunnelProvider);
+        ApplyEnforcedAgentLaunchPolicy(project, item);
         var size = new TerminalSize(columns, rows, 0, 0);
         TerminalSession session;
         try
@@ -904,14 +923,26 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         return new SessionAttachment(session, sink, nativeSnapshot, claimSize, size, resumeFrom);
     });
 
-    public Task RestartAsync(string itemId) => RestartAsync(itemId, tunnelProvider: null);
+    public Task RestartAsync(string itemId) => RestartAsync(itemId, tunnelProvider: null, teamProxy: null);
 
-    public async Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider)
+    public Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) =>
+        RestartAsync(itemId, tunnelProvider, teamProxy: null);
+
+    public async Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, TeamSessionProxyContext? teamProxy)
     {
         var session = await OnUi(() =>
         {
-            var (_, item) = FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
-            ApplyTunnelProvider(item, tunnelProvider);
+            var (project, item) = FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
+            if (teamProxy is not null)
+            {
+                EnsureProjectTeamId(project, teamProxy.TeamId);
+                ApplyTeamSessionProxy(item, teamProxy);
+            }
+            else
+            {
+                ApplyTunnelProvider(item, tunnelProvider);
+            }
+            ApplyEnforcedAgentLaunchPolicy(project, item);
             return _sessions.Find(itemId) ?? throw new RemoteException(RemoteMethods.NotFound, "The item has no terminal yet.");
         }).ConfigureAwait(false);
         await OnUiAsync(session.RestartAsync).ConfigureAwait(false);
@@ -929,8 +960,192 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
         var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
+        ApplyEnforcedAgentLaunchPolicy(project, item);
         return _conversations.Attach(project, item, updated, reconnect: reconnect, tunnelUpdated: tunnelUpdated);
     });
+
+    internal static void ApplyTeamSessionProxy(ProjectItem item, TeamSessionProxyContext? teamProxy)
+    {
+        if (item.Kind != ProjectItemKind.Agent || teamProxy is null)
+        {
+            return;
+        }
+
+        item.Launch ??= new AgentLaunchOptions();
+        // Host-managed TeamGatewayLoopbackProxy always overrides any controller tunnel or local personal backend.
+        item.Launch.TunnelProvider = null;
+        item.Launch.TunnelLoopbackBaseUrl = null;
+        item.Launch.BackendPinned = true;
+        item.Launch.BackendRef = null;
+        item.Launch.Env ??= new Dictionary<string, string>(StringComparer.Ordinal);
+        var placeholderKey = "oct-team-" + teamProxy.GrantToken;
+        item.Launch.Env["ANTHROPIC_BASE_URL"] = teamProxy.AnthropicBaseUrl;
+        item.Launch.Env["ANTHROPIC_API_KEY"] = placeholderKey;
+        item.Launch.Env["OPENAI_BASE_URL"] = teamProxy.OpenAiBaseUrl;
+        item.Launch.Env["OPENAI_API_KEY"] = placeholderKey;
+        item.Launch.Env["OCTOPUS_TEAM_ID"] = teamProxy.TeamId;
+        item.Launch.Env["OCTOPUS_TEAM_ACCOUNT_ID"] = teamProxy.AccountId;
+        item.Launch.Env["CLAUDE_CODE_AUTO_MODE_SERVER"] = "0";
+    }
+
+    internal IReadOnlyList<McpServerRecord> ResolveEffectiveMcpServers(Project project, string? activeWorkspacePath = null)
+    {
+        EnsureProjectTeamId(project);
+        return _teamConfig is not null
+            ? _teamConfig.ResolveEffectiveMcpServers(project, activeWorkspacePath)
+            : _settings.Current.Agents.McpServers;
+    }
+
+    internal void ApplyEnforcedAgentLaunchPolicy(Project project, ProjectItem item)
+    {
+        if (item.Kind != ProjectItemKind.Agent || _teamConfig is null)
+        {
+            return;
+        }
+
+        EnsureProjectTeamId(project);
+        var agentId = item.AgentId ?? "";
+        var cwd = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+        var enforced = ResolveActiveEnforcedPolicy(project);
+        var effective = _teamConfig.ResolveEffectiveAgentDefaults(project, agentId, cwd, item.Launch);
+
+        item.Launch ??= new AgentLaunchOptions();
+        if (enforced is not null)
+        {
+            // Enforce Layer 6 guardrails directly on item.Launch so forged client options can never bypass
+            // MaxPermissionMode, ForcedModel, AllowedModels, or BlockedModels on either Terminal or ACP paths.
+            if (!string.IsNullOrWhiteSpace(enforced.MaxPermissionMode))
+            {
+                item.Launch.Permission = effective.Permission;
+            }
+            if (!string.IsNullOrWhiteSpace(enforced.ForcedModel)
+                || enforced.BlockedModels is { Count: > 0 }
+                || enforced.AllowedModels is { Count: > 0 })
+            {
+                item.Launch.Model = effective.Model;
+                item.Launch.ModelPinned = true;
+            }
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(item.Launch.Model) && !string.IsNullOrWhiteSpace(effective.Model))
+            {
+                item.Launch.Model = effective.Model;
+            }
+            if (string.IsNullOrWhiteSpace(item.Launch.Effort) && !string.IsNullOrWhiteSpace(effective.Effort))
+            {
+                item.Launch.Effort = effective.Effort;
+            }
+            if (string.IsNullOrWhiteSpace(item.Launch.Permission) && !string.IsNullOrWhiteSpace(effective.Permission))
+            {
+                item.Launch.Permission = effective.Permission;
+            }
+            if (item.Launch.Fast is null && effective.Fast is not null)
+            {
+                item.Launch.Fast = effective.Fast;
+            }
+        }
+    }
+
+    public bool IsWorkspaceExportDisallowed(string? projectId = null)
+    {
+        if (_teamConfig is null) return false;
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            var project = _projects.Projects.FirstOrDefault(p => p.Id == projectId && ProjectLocation.IsOnThisComputer(p));
+            if (project is not null)
+            {
+                return ResolveActiveEnforcedPolicy(project)?.DisallowWorkspaceExport == true;
+            }
+        }
+        if (ResolveActiveEnforcedPolicy()?.DisallowWorkspaceExport == true) return true;
+        return _projects.Projects.Any(p =>
+            ProjectLocation.IsOnThisComputer(p)
+            && _teamConfig.ResolveEnforcedPolicy(p)?.DisallowWorkspaceExport == true);
+    }
+
+    public bool IsHostConfigExportDisallowed()
+    {
+        if (_teamConfig is null) return false;
+        if (ResolveActiveEnforcedPolicy()?.DisallowHostConfigExport == true) return true;
+        return _projects.Projects.Any(p =>
+            ProjectLocation.IsOnThisComputer(p)
+            && _teamConfig.ResolveEnforcedPolicy(p)?.DisallowHostConfigExport == true);
+    }
+
+    private TeamEnforcedPolicy? ResolveActiveEnforcedPolicy(Project? project = null)
+    {
+        if (_teamConfig is null) return null;
+        if (project is not null)
+        {
+            EnsureProjectTeamId(project);
+            if (_teamConfig.ResolveEnforcedPolicy(project) is { } projectPolicy)
+            {
+                return projectPolicy;
+            }
+        }
+        return !string.IsNullOrWhiteSpace(HostTeamId)
+            ? _teamConfig.GetTeamCloudConfig(HostTeamId)?.EnforcedPolicy
+            : null;
+    }
+
+    private void EnsureProjectTeamId(Project project, string? explicitTeamId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(project.TeamId)) return;
+        var effectiveTeamId = !string.IsNullOrWhiteSpace(explicitTeamId) ? explicitTeamId.Trim() : HostTeamId?.Trim();
+        if (!string.IsNullOrWhiteSpace(effectiveTeamId))
+        {
+            project.TeamId = effectiveTeamId;
+        }
+    }
+
+    private void ValidateConversationOptionAgainstPolicy(Project project, ProjectItem item, AcpSetOptionMessage option)
+    {
+        var enforced = ResolveActiveEnforcedPolicy(project);
+        if (enforced is null || string.IsNullOrWhiteSpace(option.Value))
+        {
+            return;
+        }
+
+        var value = option.Value.Trim();
+        if (option.Kind is AcpOptionKinds.Permission or AcpOptionKinds.Mode
+            && !string.IsNullOrWhiteSpace(enforced.MaxPermissionMode)
+            && PermissionModes.All.Any(m => string.Equals(m, value, StringComparison.OrdinalIgnoreCase))
+            && PermissionRank(value) > PermissionRank(enforced.MaxPermissionMode))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "policy_permission_denied");
+        }
+
+        if (option.Kind == AcpOptionKinds.Model)
+        {
+            if (!string.IsNullOrWhiteSpace(enforced.ForcedModel)
+                && !string.Equals(value, enforced.ForcedModel.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+            if (enforced.BlockedModels is { Count: > 0 } blocked
+                && blocked.Any(b => string.Equals(b?.Trim(), value, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+            if (enforced.AllowedModels is { Count: > 0 } allowed
+                && !allowed.Any(a => string.Equals(a?.Trim(), value, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "policy_model_denied");
+            }
+        }
+    }
+
+    private static int PermissionRank(string mode) => mode.Trim().ToLowerInvariant() switch
+    {
+        "plan" => 0,
+        "default" => 1,
+        "acceptedits" => 2,
+        "auto" => 3,
+        "dontask" => 4,
+        "full" => 5,
+        _ => 1,
+    };
 
     private static bool ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
     {
@@ -1046,6 +1261,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public Task SetConversationOptionAsync(AcpSetOptionMessage option) => OnUi(() =>
     {
         var (project, item) = FindConversation(option.ItemId);
+        ValidateConversationOptionAgainstPolicy(project, item, option);
         _conversations.SetOption(project, item, option);
         return true;
     });
