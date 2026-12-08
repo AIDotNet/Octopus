@@ -2,6 +2,18 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3032 — 2026-12-08
+
+### 新功能与改进
+
+- **本地 Bot 委派新会话**：支持在同主机已开启授权的本地 Bot 之间委派全新独立会话（`bot:<id>`），遵循目标 Bot 自身的智能体、模型、权限与工作区边界（#262）。
+- **插件能力增强**：`ui.toast` 支持常驻（`persistent`）、自定义时长与按插件命名空间隔离的 `id`（#271）；`process.run` 工作目录允许同级 `<project>-worktrees` 目录（#270）。
+
+### 修复
+
+- **Android 打包构建**：修复 `AndroidNotificationPlatform` 中的可空 `NotificationManagerCompat.From` 与冗余 `using` 导致的 Android Release 严格编译失败，补齐 Android APK 发布包。
+- **插件失败回合通知**：修复智能体回合异常失败时未向插件派发失败事件的问题（#274）。
+
 ## 1.0.3031 — 2026-12-08
 
 ### 新功能与改进
