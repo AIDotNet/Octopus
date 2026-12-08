@@ -350,7 +350,7 @@ public sealed class ModelProviderService : IModelProviderService
             : [$"{baseUrl}/v1/models", $"{baseUrl}/models"];
     }
 
-    private static void ApplyAuthHeaders(HttpRequestMessage req, ModelProviderRecord record, string? apiKey)
+    internal static void ApplyAuthHeaders(HttpRequestMessage req, ModelProviderRecord record, string? apiKey)
     {
         foreach (var (k, v) in record.Headers)
         {

@@ -2460,5 +2460,26 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source></segment></unit>
+    <unit id="InlineAiTooltip"><segment><source>Inline AI (⌘K / Ctrl+K)</source></segment></unit>
+    <unit id="InlineAiShortcutTitle"><segment><source>Inline AI edit / ask</source></segment></unit>
+    <unit id="InlineAiModeEdit"><segment><source>Edit</source></segment></unit>
+    <unit id="InlineAiModeAsk"><segment><source>Ask</source></segment></unit>
+    <unit id="InlineAiEditPlaceholder"><segment><source>Describe the edit… (Enter to generate, Esc to cancel)</source></segment></unit>
+    <unit id="InlineAiAskPlaceholder"><segment><source>Ask a question about this code… (Enter to ask, Esc to cancel)</source></segment></unit>
+    <unit id="InlineAiSubmit"><segment><source>Generate</source></segment></unit>
+    <unit id="InlineAiAskSubmit"><segment><source>Ask</source></segment></unit>
+    <unit id="InlineAiStop"><segment><source>Stop</source></segment></unit>
+    <unit id="InlineAiStreaming"><segment><source>Generating…</source></segment></unit>
+    <unit id="InlineAiReviewTitle"><segment><source>Review proposed edit</source></segment></unit>
+    <unit id="InlineAiAnswerTitle"><segment><source>AI Answer</source></segment></unit>
+    <unit id="InlineAiAccept"><segment><source>Accept</source></segment></unit>
+    <unit id="InlineAiAcceptTip"><segment><source>Accept edit (⌘↵ / Ctrl+Enter)</source></segment></unit>
+    <unit id="InlineAiRetry"><segment><source>Retry</source></segment></unit>
+    <unit id="InlineAiDiscard"><segment><source>Discard</source></segment></unit>
+    <unit id="InlineAiCopy"><segment><source>Copy</source></segment></unit>
+    <unit id="InlineAiCopied"><segment><source>Copied</source></segment></unit>
+    <unit id="InlineAiNoProviderHint"><segment><source>No model provider or CoWork backend is configured yet.</source></segment></unit>
+    <unit id="InlineAiOpenProviders"><segment><source>Open Providers Settings</source></segment></unit>
+    <unit id="InlineAiDocumentStaleWarning"><segment><source>The file changed after this suggestion was generated. Retry to regenerate or discard to avoid overwriting your edits.</source></segment></unit>
   </file>
 </xliff>

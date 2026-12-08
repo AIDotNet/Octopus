@@ -28,6 +28,8 @@ public sealed class AppSettingsModel
     /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Preferred provider and model for in-editor Cmd/Ctrl+K inline AI edit and ask (Issue #73).</summary>
+    public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
 
@@ -151,6 +153,16 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
+}
+
+/// <summary>Preferred provider and model for in-editor <c>Cmd/Ctrl+K</c> inline AI edit and ask (Issue #73).</summary>
+public sealed class InlineAiSettings
+{
+    /// <summary>Managed provider id (null = auto-pick first enabled API-key provider or CoWork).</summary>
+    public string? ProviderId { get; set; }
+
+    /// <summary>Model id within the resolved provider (null = first enabled model or protocol default).</summary>
+    public string? ModelId { get; set; }
 }
 
 /// <summary>Global preferences for isolated branch workspaces (git worktrees).</summary>
