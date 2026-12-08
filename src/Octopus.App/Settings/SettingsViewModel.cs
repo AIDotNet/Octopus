@@ -173,10 +173,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
         RebuildDevices();
 
-        if (_remoteHostSettingsBridge is not null)
-        {
-            _remoteHostSettingsBridge.HostRequested += OnRemoteHostSettingsRequested;
-        }
+        _remoteHostSettingsBridge?.HostRequested += OnRemoteHostSettingsRequested;
 
         if (_remoteRuntime is not null)
         {
