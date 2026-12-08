@@ -157,6 +157,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         _runtime.StateChanged += OnHostStateChanged;
         _projects?.Changed += OnProjectsChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
     }
 
@@ -169,6 +170,28 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public string TeamReadOnlyBadgeTip => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
         ? "当前以团队只读观察者（Viewer）角色连接，发送消息与审批操作已由宿主机禁用。"
         : "Connected as a read-only team Viewer. Sending prompts and approving tool actions are disabled by the host.";
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
+        });
+    }
+
+    private void OnClientTeamAuthChanged(TeamAuthenticateResultMessage _)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            var live = _runtime.ClientOf(_hostId) ?? _client;
+            IsTeamReadOnlyViewer = live?.IsTeamReadOnlyViewer == true || _runtime.IsTeamReadOnlyViewer(_hostId);
+        });
+    }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
@@ -1476,6 +1499,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         };
         _acpListener = listener;
         client.AcpUpdated += listener;
+        client.TeamAuthChanged += OnClientTeamAuthChanged;
+        IsTeamReadOnlyViewer = client.IsTeamReadOnlyViewer || _runtime.IsTeamReadOnlyViewer(_hostId);
         Composer.SetRemoteUploadSupported(SupportsUpload);
         OnPropertyChanged(nameof(SupportsUpload));
         OnPropertyChanged(nameof(SupportsMentions));
@@ -1487,6 +1512,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         {
             _client.AcpUpdated -= _acpListener;
         }
+        _client?.TeamAuthChanged -= OnClientTeamAuthChanged;
         _acpListener = null;
         _client = null;
         while (_pendingUpdates.TryDequeue(out _)) { }
@@ -1531,12 +1557,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     private void OnHostStateChanged(string hostId)
     {
-        if (!string.Equals(hostId, _hostId, StringComparison.Ordinal) || _disposed || !_started) return;
+        if (!string.Equals(hostId, _hostId, StringComparison.Ordinal) || _disposed) return;
         Ui(() =>
         {
             if (_disposed) return;
             var live = _runtime.ClientOf(_hostId);
             IsTeamReadOnlyViewer = live?.IsTeamReadOnlyViewer == true || _runtime.IsTeamReadOnlyViewer(_hostId);
+            if (!_started) return;
             if (live is null)
             {
                 HandleHostDisconnected();
@@ -2497,6 +2524,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
         Composer.PropertyChanged -= OnComposerPropertyChanged;
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _mentionCts?.Cancel();

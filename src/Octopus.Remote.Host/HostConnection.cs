@@ -44,9 +44,10 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly Lock _ticketTimerLock = new();
     private Timer? _workspaceNotifyTimer;
     private Timer? _ticketExpiryTimer;
+    private static readonly TimeSpan PreAuthDeadline = TimeSpan.FromSeconds(15);
     private bool _workspaceNotifyCooldown;
     private bool _workspaceNotifyPending;
-    private bool _released;
+    private volatile bool _released;
     private volatile HelloMessage? _theirs;
     private volatile bool _supportsAcpV2;
     private volatile TeamConnectionPrincipal? _principal;
@@ -115,6 +116,14 @@ internal sealed class HostConnection : IAsyncDisposable
                 (request, ct) => AuthenticateTeamAsync(request, ct));
             _connection.Handle(RemoteMethods.TeamRefreshTicket, json.TeamAuthenticateMessage, json.TeamAuthenticateResultMessage,
                 (request, ct) => AuthenticateTeamAsync(request, ct));
+            lock (_ticketTimerLock)
+            {
+                if (!_released)
+                {
+                    _ticketExpiryTimer ??= new Timer(static state => ((HostConnection)state!).OnTicketTimerElapsed(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                    _ticketExpiryTimer.Change(PreAuthDeadline, Timeout.InfiniteTimeSpan);
+                }
+            }
         }
 
         RemoteHello.Answer(_connection, _hello, theirs =>
@@ -153,7 +162,7 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.ItemList, json.ProjectRefMessage, json.ItemListMessage,
             async (request, _) => new ItemListMessage { Items = [.. await _workspace.ListItemsAsync(request.ProjectId).ConfigureAwait(false)] });
-        _connection.Handle(RemoteMethods.ItemCreate, json.CreateItemMessage, json.ItemMessage, (request, _) =>
+        _connection.Handle(RemoteMethods.ItemCreate, json.CreateItemMessage, json.ItemMessage, async (request, _) =>
         {
             TeamSessionProxyContext? teamProxyCtx = null;
             if (_teamProxy is not null && _principal is { } principal && request.Kind == ItemKinds.Agent)
@@ -181,7 +190,24 @@ internal sealed class HostConnection : IAsyncDisposable
             {
                 PrepareTunnelProvider(request.TunnelProvider);
             }
-            return _workspace.CreateItemAsync(request, teamProxyCtx);
+
+            try
+            {
+                var created = await _workspace.CreateItemAsync(request, teamProxyCtx).ConfigureAwait(false);
+                if (teamProxyCtx is not null && !string.IsNullOrWhiteSpace(created.Id))
+                {
+                    _teamProxy?.BindGrantToItem(created.Id, teamProxyCtx.GrantToken);
+                }
+                return created;
+            }
+            catch
+            {
+                if (teamProxyCtx is not null)
+                {
+                    _teamProxy?.RevokeGrant(teamProxyCtx.GrantToken);
+                }
+                throw;
+            }
         });
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
         {
@@ -196,6 +222,7 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.ItemRemove, json.ItemRefMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.RemoveItemAsync(request.ItemId).ConfigureAwait(false);
+            _teamProxy?.RevokeGrantForItem(request.ItemId);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.ItemRename, json.RenameItemMessage, json.Nothing, async (request, _) =>
@@ -274,8 +301,24 @@ internal sealed class HostConnection : IAsyncDisposable
             {
                 PrepareTunnelProvider(effectiveTunnel);
             }
-            await _workspace.RestartAsync(request.ItemId, effectiveTunnel, teamProxyCtx).ConfigureAwait(false);
-            return new Nothing();
+
+            try
+            {
+                await _workspace.RestartAsync(request.ItemId, effectiveTunnel, teamProxyCtx).ConfigureAwait(false);
+                if (teamProxyCtx is not null)
+                {
+                    _teamProxy?.BindGrantToItem(request.ItemId, teamProxyCtx.GrantToken);
+                }
+                return new Nothing();
+            }
+            catch
+            {
+                if (teamProxyCtx is not null)
+                {
+                    _teamProxy?.RevokeGrant(teamProxyCtx.GrantToken);
+                }
+                throw;
+            }
         });
         RegisterFiles(json);
         RegisterConversations(json);
@@ -311,6 +354,7 @@ internal sealed class HostConnection : IAsyncDisposable
     {
         lock (_ticketTimerLock)
         {
+            _released = true;
             _ticketExpiryTimer?.Dispose();
             _ticketExpiryTimer = null;
         }
@@ -493,8 +537,18 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => _workspace.BrowseFolderAsync(request));
         _connection.Handle(RemoteMethods.FsBrowseCreateDirectory, json.CreateBrowseFolderMessage, json.ResolvedMessage,
             async (request, _) => new ResolvedMessage { Path = await _workspace.BrowseCreateDirectoryAsync(request).ConfigureAwait(false) });
-        _connection.Handle(RemoteMethods.GitCall, json.CallMessage, json.CallResultMessage,
-            async (request, _) => new CallResultMessage { Result = await _workspace.GitAsync(request.Method, request.Arguments).ConfigureAwait(false) });
+        _connection.Handle(RemoteMethods.GitCall, json.CallMessage, json.CallResultMessage, async (request, _) =>
+        {
+            if (_teamAuthenticator is not null)
+            {
+                var (allowed, reason) = HostRpcAccessPolicy.CheckGitCall(_principal, request.Method);
+                if (!allowed)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "git_call_denied");
+                }
+            }
+            return new CallResultMessage { Result = await _workspace.GitAsync(request.Method, request.Arguments).ConfigureAwait(false) };
+        });
         _connection.Handle(RemoteMethods.FsReadStream, json.ReadStreamMessage, json.ReadStreamReadyMessage, (request, _) => StartReadStreamAsync(request));
         _connection.Handle(RemoteMethods.FsWriteStream, json.WriteStreamMessage, json.Nothing, (request, _) => StartWriteStreamAsync(request));
         _connection.Handle(RemoteMethods.FsWriteFinish, json.ChannelMessage, json.Nothing, (request, _) => FinishWriteStreamAsync(request.Channel));
@@ -1010,6 +1064,7 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void OnData(FrameHeader header, ReadOnlyMemory<byte> payload)
     {
+        if (_teamAuthenticator is not null && _principal is null) return;
         if ((header.Channel & RemoteLlmLoopbackProxy.HostChannelBit) != 0)
         {
             _llmProxy?.OnFrame(header, payload);
@@ -1773,7 +1828,7 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             if (!_released)
             {
-                _ticketExpiryTimer ??= new Timer(static state => ((HostConnection)state!).OnTicketExpired(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _ticketExpiryTimer ??= new Timer(static state => ((HostConnection)state!).OnTicketTimerElapsed(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
                 _ticketExpiryTimer.Change(untilExpiry, Timeout.InfiniteTimeSpan);
             }
         }
@@ -1791,8 +1846,14 @@ internal sealed class HostConnection : IAsyncDisposable
         };
     }
 
-    private void OnTicketExpired()
+    private void OnTicketTimerElapsed()
     {
+        if (_teamAuthenticator is not null && _principal is null)
+        {
+            _ = Task.Run(() => DisposeAsync().AsTask());
+            return;
+        }
+
         if (_principal is { } p && p.IsExpired(DateTimeOffset.UtcNow))
         {
             _ = Task.Run(() => DisposeAsync().AsTask());
@@ -1853,6 +1914,7 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void OnAgentCatalogChanged()
     {
+        if (_teamAuthenticator is not null && _principal is null) return;
         if (_theirs is { } theirs && RemoteHello.Shared(_hello, theirs).Contains(RemoteMethods.CapabilityAgentModelDiscovery))
         {
             _ = NotifyAsync(RemoteMethods.AgentCatalogChanged, new Nothing(), RemoteJsonContext.Default.Nothing);

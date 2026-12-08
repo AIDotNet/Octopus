@@ -804,7 +804,11 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
         SeatLimit: w.SeatLimit);
 
     private static TeamBootstrapInfo ToBootstrap(TeamBootstrapWireResponse w, string fallbackTeamId) => new(
-        TeamId: string.IsNullOrWhiteSpace(w.TeamId) ? fallbackTeamId : w.TeamId!,
+        TeamId: !string.IsNullOrWhiteSpace(w.Id)
+            ? w.Id!.Trim()
+            : !string.IsNullOrWhiteSpace(w.TeamId)
+                ? w.TeamId!.Trim()
+                : fallbackTeamId,
         Slug: w.Slug ?? "",
         Name: string.IsNullOrWhiteSpace(w.Name) ? (w.Slug ?? fallbackTeamId) : w.Name!,
         Timezone: w.Timezone,
@@ -813,7 +817,7 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
         RoleId: w.RoleId,
         RoleKey: w.RoleKey ?? "",
         RoleName: string.IsNullOrWhiteSpace(w.RoleName) ? (w.RoleKey ?? "") : w.RoleName!,
-        SubscriptionPlanId: w.SubscriptionPlanId,
+        SubscriptionPlanId: !string.IsNullOrWhiteSpace(w.PlanId) ? w.PlanId!.Trim() : w.SubscriptionPlanId,
         SubscriptionStatus: w.SubscriptionStatus,
         SubscriptionUsable: w.SubscriptionUsable,
         SeatLimit: w.SeatLimit,
@@ -938,6 +942,7 @@ internal sealed class TeamProviderSummaryWire
 
 internal sealed class TeamBootstrapWireResponse
 {
+    public string? Id { get; set; }
     public string? TeamId { get; set; }
     public string? Slug { get; set; }
     public string? Name { get; set; }
@@ -947,6 +952,7 @@ internal sealed class TeamBootstrapWireResponse
     public string? RoleId { get; set; }
     public string? RoleKey { get; set; }
     public string? RoleName { get; set; }
+    public string? PlanId { get; set; }
     public string? SubscriptionPlanId { get; set; }
     public string? SubscriptionStatus { get; set; }
     public bool SubscriptionUsable { get; set; }

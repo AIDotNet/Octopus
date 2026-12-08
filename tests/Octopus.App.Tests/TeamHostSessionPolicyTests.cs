@@ -60,19 +60,19 @@ public sealed class TeamHostSessionPolicyTests
 
         var (opAConn, opAServe) = await host.ConnectAndAuthAsync(
             opAId, signingKey, kid, "acc_a", "Operator A", "operator",
-            ["cloud.machine.connect", "terminal.write", "session.create", "session.prompt", "file.write"],
+            ["cloud.machine.connect", "cloud.machine.shell", "session.create", "session.interact", "cloud.machine.files_read", "cloud.machine.files_write"],
             inferenceTicket: "oit1.token-a", ct: ct);
         await using var opADispose = opAConn;
 
         var (opBConn, opBServe) = await host.ConnectAndAuthAsync(
             opBId, signingKey, kid, "acc_b", "Operator B", "operator",
-            ["cloud.machine.connect", "terminal.write", "session.create", "session.prompt", "file.write"],
+            ["cloud.machine.connect", "cloud.machine.shell", "session.create", "session.interact", "cloud.machine.files_read", "cloud.machine.files_write"],
             inferenceTicket: "oit1.token-b", ct: ct);
         await using var opBDispose = opBConn;
 
         var (viewerConn, viewerServe) = await host.ConnectAndAuthAsync(
             viewerId, signingKey, kid, "acc_viewer", "Viewer", "viewer",
-            ["cloud.machine.read", "session.view"],
+            ["cloud.machine.read", "cloud.machine.files_read", "session.read_team"],
             inferenceTicket: "oit1.token-viewer", ct: ct);
         await using var viewerDispose = viewerConn;
 
@@ -196,6 +196,12 @@ public sealed class TeamHostSessionPolicyTests
         Assert.True(host.TerminalFactory.StartedSpecs.Count >= 2);
         Assert.Equal(restartedUrlA, host.TerminalFactory.StartedSpecs[^1].Environment["ANTHROPIC_BASE_URL"]);
 
+        // Previous grant token from before restart MUST be revoked immediately.
+        using (var staleResp = await http.PostAsync(anthropicUrlA + "/v1/messages", new StringContent("{}", Encoding.UTF8, "application/json"), ct))
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, staleResp.StatusCode);
+        }
+
         // 6. Start an IN-FLIGHT inference request for Operator A, then revoke acc_a mid-flight -> immediate 401 grant_revoked!
         var inFlightTask = http.PostAsync(restartedUrlA + "/v1/messages?hold=1", new StringContent("{}", Encoding.UTF8, "application/json"), ct);
         await holdEntered.Task.WaitAsync(Limit, ct);
@@ -296,7 +302,7 @@ public sealed class TeamHostSessionPolicyTests
         Assert.Contains(effectiveMcp, m => string.Equals(m.Name, "allowed-mcp", StringComparison.OrdinalIgnoreCase));
         Assert.DoesNotContain(effectiveMcp, m => string.Equals(m.Name, "evil-mcp", StringComparison.OrdinalIgnoreCase));
 
-        // 3. Runtime acp/setOption attempts to escalate permission or switch to a blocked model are rejected
+        // 3. Runtime acp/setOption attempts to escalate permission (including dialect strings like bypassPermissions/yolo) or switch to a blocked model are rejected
         var permEx = await Assert.ThrowsAsync<RemoteException>(() => host.Workspace.SetConversationOptionAsync(new AcpSetOptionMessage
         {
             ItemId = item.Id,
@@ -304,6 +310,22 @@ public sealed class TeamHostSessionPolicyTests
             Value = PermissionModes.Full,
         }));
         Assert.Equal(RemoteMethods.NotAllowed, permEx.Code);
+
+        var dialectPermEx = await Assert.ThrowsAsync<RemoteException>(() => host.Workspace.SetConversationOptionAsync(new AcpSetOptionMessage
+        {
+            ItemId = item.Id,
+            Kind = AcpOptionKinds.Mode,
+            Value = "bypassPermissions",
+        }));
+        Assert.Equal(RemoteMethods.NotAllowed, dialectPermEx.Code);
+
+        var yoloPermEx = await Assert.ThrowsAsync<RemoteException>(() => host.Workspace.SetConversationOptionAsync(new AcpSetOptionMessage
+        {
+            ItemId = item.Id,
+            Kind = AcpOptionKinds.Permission,
+            Value = "yolo",
+        }));
+        Assert.Equal(RemoteMethods.NotAllowed, yoloPermEx.Code);
 
         var modelEx = await Assert.ThrowsAsync<RemoteException>(() => host.Workspace.SetConversationOptionAsync(new AcpSetOptionMessage
         {
@@ -339,14 +361,14 @@ public sealed class TeamHostSessionPolicyTests
         Assert.Equal(PermissionModes.Plan, itemAllowlist.Launch!.Permission);
         Assert.Equal("claude-sonnet-4-5", itemAllowlist.Launch.Model);
 
-        // 5. DisallowWorkspaceExport & DisallowHostConfigExport block even a Maintainer with file.export permission!
+        // 5. DisallowWorkspaceExport & DisallowHostConfigExport block even a Maintainer with data.export permission!
         Assert.True(host.Workspace.IsWorkspaceExportDisallowed(host.Project.Id));
         Assert.True(host.Workspace.IsHostConfigExportDisallowed());
 
         using var maintainerId = DeviceIdentity.Create();
         var (maintConn, maintServe) = await host.ConnectAndAuthAsync(
             maintainerId, signingKey, kid, "acc_maint", "Maintainer", "maintainer",
-            ["cloud.machine.connect", "cloud.machine.manage", "terminal.write", "session.prompt", "file.write", "file.export", "host.manage"],
+            ["cloud.machine.connect", "cloud.machine.lifecycle", "cloud.machine.shell", "session.interact", "cloud.machine.files_read", "cloud.machine.files_write", "data.export", "config.edit"],
             inferenceTicket: "oit1.token-maint", ct: ct);
         await using var maintDispose = maintConn;
 
@@ -400,6 +422,7 @@ public sealed class TeamHostSessionPolicyTests
               "updatedAt": "2026-12-08T10:00:00Z"
             }
             """;
+        var failNextRequest = false;
         var requestCount = 0;
 
         using var http = new HttpClient(new DelegateHttpHandler((req, _) =>
@@ -408,6 +431,14 @@ public sealed class TeamHostSessionPolicyTests
             Assert.Equal("Bearer", req.Headers.Authorization?.Scheme);
             Assert.Equal("tok_host", req.Headers.Authorization?.Parameter);
             Interlocked.Increment(ref requestCount);
+            if (failNextRequest)
+            {
+                failNextRequest = false;
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                {
+                    Content = new StringContent("""{"error":"busy"}""", Encoding.UTF8, "application/json"),
+                };
+            }
             return new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent(currentResponseJson, Encoding.UTF8, "application/json"),
@@ -440,7 +471,7 @@ public sealed class TeamHostSessionPolicyTests
         Assert.False(await sync.HandlePolicyHashObservedAsync(teamId, "hash-v1", ct));
         Assert.Equal(1, Volatile.Read(ref requestCount));
 
-        // 3. New policy hash observed -> triggers immediate refresh & updates policy
+        // 3. New policy hash observed while server transiently fails -> does NOT advance synced hash, so retry succeeds!
         currentResponseJson = """
             {
               "teamId": "tm_sync_1",
@@ -452,8 +483,14 @@ public sealed class TeamHostSessionPolicyTests
             }
             """;
 
-        Assert.True(await sync.HandlePolicyHashObservedAsync(teamId, "hash-v2", ct));
+        failNextRequest = true;
+        Assert.False(await sync.HandlePolicyHashObservedAsync(teamId, "hash-v2", ct));
         Assert.Equal(2, Volatile.Read(ref requestCount));
+        Assert.Equal("hash-v1", sync.LastSyncedPolicyHash);
+
+        Assert.True(await sync.HandlePolicyHashObservedAsync(teamId, "hash-v2", ct));
+        Assert.Equal(3, Volatile.Read(ref requestCount));
+        Assert.Equal("hash-v2", sync.LastSyncedPolicyHash);
         var snap2 = teamConfig.GetTeamCloudConfig(teamId);
         Assert.NotNull(snap2);
         Assert.Equal(2, snap2!.Version);
@@ -652,7 +689,7 @@ public sealed class TeamHostSessionPolicyTests
                     try
                     {
                         var rawUrl = ctx.Request.RawUrl ?? "/";
-                        hits.Enqueue((rawUrl, ctx.Request.Headers["Authorization"], ctx.Request.Headers["X-Octopus-Team-Machine"]));
+                        hits.Enqueue((rawUrl, ctx.Request.Headers["Authorization"], ctx.Request.Headers["X-Octopus-Machine"]));
                         if (rawUrl.Contains("hold=1", StringComparison.Ordinal) && holdEntered is not null && releaseHold is not null)
                         {
                             holdEntered.TrySetResult();

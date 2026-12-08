@@ -105,4 +105,39 @@ public sealed class TeamConfigSixLayerTests : IDisposable
         Assert.DoesNotContain(mcps, m => m.Name == "blocked-mcp");
         Assert.Contains(mcps, m => m.Name == "allowed-local-mcp");
     }
+
+    [Fact]
+    public void AllowedModels_ClampsNullOrDefaultModel_ToFirstAllowedModel()
+    {
+        var settings = new InMemorySettingsStore();
+        var service = new TeamConfigService(settings);
+        var project = new Project { Id = "p2", Name = "StrictTeamApp", Path = _root, TeamId = "tm_strict" };
+
+        service.SetTeamCloudConfig(new TeamCloudConfigSnapshot(
+            TeamId: "tm_strict",
+            Version: 1,
+            CloudConfig: null,
+            EnforcedPolicy: new TeamEnforcedPolicy
+            {
+                AllowedModels = ["claude-sonnet-4-6", "claude-haiku-4-5"],
+            }));
+
+        // When no model is specified in any layer (null/empty), AllowedModels MUST clamp to the first allowed model.
+        var resolvedNull = service.ResolveEffectiveAgentDefaults(project, "claude");
+        Assert.Equal("claude-sonnet-4-6", resolvedNull.Model);
+
+        // When an explicit unlisted model is requested, AllowedModels clamps to the first allowed model.
+        var resolvedUnlisted = service.ResolveEffectiveAgentDefaults(
+            project,
+            "claude",
+            localOverride: new AgentLaunchOptions { Model = "gpt-unlisted" });
+        Assert.Equal("claude-sonnet-4-6", resolvedUnlisted.Model);
+
+        // When an allowed model is requested, it is preserved.
+        var resolvedAllowed = service.ResolveEffectiveAgentDefaults(
+            project,
+            "claude",
+            localOverride: new AgentLaunchOptions { Model = "claude-haiku-4-5" });
+        Assert.Equal("claude-haiku-4-5", resolvedAllowed.Model);
+    }
 }

@@ -86,6 +86,8 @@ public sealed record TeamAuditEventInfo(
 /// </summary>
 public static class RelayTeamClient
 {
+    private const int MaxResponseBytes = 2 * 1024 * 1024;
+
     private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateHandler())
     {
         Timeout = TimeSpan.FromSeconds(30),
@@ -231,8 +233,18 @@ public static class RelayTeamClient
         Id: !string.IsNullOrWhiteSpace(item.Id) ? item.Id.Trim() : (item.TeamId?.Trim() ?? ""),
         Name: string.IsNullOrWhiteSpace(item.Name) ? (item.Slug ?? item.Id ?? "") : item.Name.Trim(),
         Slug: string.IsNullOrWhiteSpace(item.Slug) ? null : item.Slug.Trim(),
-        Role: string.IsNullOrWhiteSpace(item.Role) ? "member" : item.Role.Trim(),
-        Plan: !string.IsNullOrWhiteSpace(item.Plan) ? item.Plan.Trim() : item.PlanTier?.Trim(),
+        Role: !string.IsNullOrWhiteSpace(item.RoleKey)
+            ? item.RoleKey.Trim()
+            : !string.IsNullOrWhiteSpace(item.RoleName)
+                ? item.RoleName.Trim()
+                : !string.IsNullOrWhiteSpace(item.Role)
+                    ? item.Role.Trim()
+                    : "member",
+        Plan: !string.IsNullOrWhiteSpace(item.PlanId)
+            ? item.PlanId.Trim()
+            : !string.IsNullOrWhiteSpace(item.Plan)
+                ? item.Plan.Trim()
+                : item.PlanTier?.Trim(),
         MemberCount: item.MemberCount,
         CreatedAt: item.CreatedAt);
 
@@ -266,8 +278,11 @@ public static class RelayTeamClient
     {
         var total = item.TotalTokens > 0 ? item.TotalTokens : item.InputTokens + item.OutputTokens;
         var costUsd = ResolveCostUsd(item.CostUsd, item.CostMicros, item.CostCents);
+        var day = !string.IsNullOrWhiteSpace(item.BillingDay)
+            ? item.BillingDay.Trim()
+            : (item.Day?.Trim() ?? "");
         return new TeamUsageDailyRollupInfo(
-            Day: item.Day ?? "",
+            Day: day,
             AccountId: string.IsNullOrWhiteSpace(item.AccountId) ? null : item.AccountId.Trim(),
             DisplayName: string.IsNullOrWhiteSpace(item.DisplayName) ? null : item.DisplayName.Trim(),
             Model: string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
@@ -280,7 +295,7 @@ public static class RelayTeamClient
     }
 
     private static TeamUsageRequestInfo ToUsageRequest(TeamUsageRequestWireItem item) => new(
-        Id: string.IsNullOrWhiteSpace(item.Id) ? null : item.Id.Trim(),
+        Id: ExtractIdString(item.Id),
         AccountId: string.IsNullOrWhiteSpace(item.AccountId) ? null : item.AccountId.Trim(),
         DisplayName: string.IsNullOrWhiteSpace(item.DisplayName) ? null : item.DisplayName.Trim(),
         Model: string.IsNullOrWhiteSpace(item.Model) ? null : item.Model.Trim(),
@@ -293,16 +308,35 @@ public static class RelayTeamClient
         CreatedAt: item.CreatedAt);
 
     private static TeamAuditEventInfo ToAuditEvent(TeamAuditEventWireItem item, string fallbackTeamId) => new(
-        Id: item.Id?.Trim() ?? "",
+        Id: ExtractIdString(item.Id) ?? "",
         TeamId: string.IsNullOrWhiteSpace(item.TeamId) ? fallbackTeamId : item.TeamId.Trim(),
         Action: item.Action?.Trim() ?? "",
         ActorAccountId: string.IsNullOrWhiteSpace(item.ActorAccountId) ? null : item.ActorAccountId.Trim(),
-        ActorName: string.IsNullOrWhiteSpace(item.ActorName) ? null : item.ActorName.Trim(),
-        TargetType: string.IsNullOrWhiteSpace(item.TargetType) ? null : item.TargetType.Trim(),
-        TargetId: string.IsNullOrWhiteSpace(item.TargetId) ? null : item.TargetId.Trim(),
-        Summary: string.IsNullOrWhiteSpace(item.Summary) ? null : item.Summary.Trim(),
+        ActorName: !string.IsNullOrWhiteSpace(item.ActorDisplayName)
+            ? item.ActorDisplayName.Trim()
+            : string.IsNullOrWhiteSpace(item.ActorName) ? null : item.ActorName.Trim(),
+        TargetType: !string.IsNullOrWhiteSpace(item.ResourceType)
+            ? item.ResourceType.Trim()
+            : string.IsNullOrWhiteSpace(item.TargetType) ? null : item.TargetType.Trim(),
+        TargetId: !string.IsNullOrWhiteSpace(item.ResourceId)
+            ? item.ResourceId.Trim()
+            : string.IsNullOrWhiteSpace(item.TargetId) ? null : item.TargetId.Trim(),
+        Summary: !string.IsNullOrWhiteSpace(item.Summary)
+            ? item.Summary.Trim()
+            : string.IsNullOrWhiteSpace(item.Outcome) ? null : item.Outcome.Trim(),
         DetailJson: string.IsNullOrWhiteSpace(item.DetailJson) ? null : item.DetailJson,
         CreatedAt: item.CreatedAt);
+
+    private static string? ExtractIdString(JsonElement? element)
+    {
+        if (element is not { } el) return null;
+        return el.ValueKind switch
+        {
+            JsonValueKind.String => string.IsNullOrWhiteSpace(el.GetString()) ? null : el.GetString()!.Trim(),
+            JsonValueKind.Number => el.GetRawText(),
+            _ => null,
+        };
+    }
 
     private static double ResolveCostUsd(double? costUsd, long? costMicros, long? costCents)
     {
@@ -335,10 +369,24 @@ public static class RelayTeamClient
         try
         {
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-            var bytes = response.Content.Headers.ContentLength > 2 * 1024 * 1024
-                ? []
-                : await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            return (response.StatusCode, bytes);
+            if (response.Content.Headers.ContentLength > MaxResponseBytes)
+            {
+                throw new RelayException(RelayFailure.Protocol, "The server returned a response that exceeded the 2 MiB limit.");
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                if (ms.Length + read > MaxResponseBytes)
+                {
+                    throw new RelayException(RelayFailure.Protocol, "The server returned a response that exceeded the 2 MiB limit.");
+                }
+                ms.Write(buffer, 0, read);
+            }
+            return (response.StatusCode, ms.ToArray());
         }
         catch (Exception e) when (e is HttpRequestException or IOException || e is OperationCanceledException && !cancellationToken.IsCancellationRequested)
         {
@@ -398,7 +446,10 @@ internal sealed class TeamSummaryWireItem
     public string? TeamId { get; set; }
     public string? Name { get; set; }
     public string? Slug { get; set; }
+    public string? RoleKey { get; set; }
+    public string? RoleName { get; set; }
     public string? Role { get; set; }
+    public string? PlanId { get; set; }
     public string? Plan { get; set; }
     public string? PlanTier { get; set; }
     public int? MemberCount { get; set; }
@@ -460,6 +511,7 @@ internal sealed class TeamUsageWireResponse
 
 internal sealed class TeamUsageRollupWireItem
 {
+    public string? BillingDay { get; set; }
     public string? Day { get; set; }
     public string? AccountId { get; set; }
     public string? DisplayName { get; set; }
@@ -476,7 +528,7 @@ internal sealed class TeamUsageRollupWireItem
 
 internal sealed class TeamUsageRequestWireItem
 {
-    public string? Id { get; set; }
+    public JsonElement? Id { get; set; }
     public string? AccountId { get; set; }
     public string? DisplayName { get; set; }
     public string? Model { get; set; }
@@ -498,13 +550,17 @@ internal sealed class TeamAuditWireResponse
 
 internal sealed class TeamAuditEventWireItem
 {
-    public string? Id { get; set; }
+    public JsonElement? Id { get; set; }
     public string? TeamId { get; set; }
     public string? Action { get; set; }
     public string? ActorAccountId { get; set; }
+    public string? ActorDisplayName { get; set; }
     public string? ActorName { get; set; }
+    public string? ResourceType { get; set; }
     public string? TargetType { get; set; }
+    public string? ResourceId { get; set; }
     public string? TargetId { get; set; }
+    public string? Outcome { get; set; }
     public string? Summary { get; set; }
     public string? DetailJson { get; set; }
     public DateTimeOffset? CreatedAt { get; set; }

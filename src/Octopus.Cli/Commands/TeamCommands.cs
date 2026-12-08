@@ -12,19 +12,27 @@ internal static class TeamCommands
     {
         return await RunTeamCoreAsync(
             ctx.Output,
-            async token =>
+            async (fresh, token) =>
             {
                 await ctx.Relay.LoadAsync().ConfigureAwait(false);
-                return await ctx.Relay.GetAsync(cancellationToken: token).ConfigureAwait(false);
+                return await ctx.Relay.GetAsync(fresh: fresh, cancellationToken: token).ConfigureAwait(false);
             },
             args,
             httpClient: null,
             ct).ConfigureAwait(false);
     }
 
-    internal static async Task<int> RunTeamCoreAsync(
+    internal static Task<int> RunTeamCoreAsync(
         CliOutput output,
         Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        string[] args,
+        HttpClient? httpClient,
+        CancellationToken ct) =>
+        RunTeamCoreAsync(output, (_, token) => getEndpoint(token), args, httpClient, ct);
+
+    internal static async Task<int> RunTeamCoreAsync(
+        CliOutput output,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
         string[] args,
         HttpClient? httpClient,
         CancellationToken ct)
@@ -50,30 +58,32 @@ internal static class TeamCommands
 
     private static async Task<int> RunListAsync(
         CliOutput output,
-        Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
         string[] args,
         HttpClient? httpClient,
         CancellationToken ct)
     {
+        if (args.Any(static a => a is "-h" or "--help"))
+        {
+            output.Info("Usage: octopus team list");
+            return CliExitCodes.Success;
+        }
+
         if (args.Length > 0)
         {
-            if (args[0] is "-h" or "--help")
-            {
-                output.Info("Usage: octopus team list");
-                return CliExitCodes.Success;
-            }
-
             output.Error($"Unexpected argument '{args[0]}'. Usage: octopus team list");
             return CliExitCodes.Usage;
         }
 
-        var endpoint = await RequireEndpointAsync(output, getEndpoint, ct).ConfigureAwait(false);
-        if (endpoint is null) return CliExitCodes.Error;
-
         try
         {
-            var teams = await RelayTeamClient.ListTeamsAsync(endpoint, ct, httpClient).ConfigureAwait(false);
-            var items = teams
+            var (ok, teams) = await ExecuteWithAuthRetryAsync(
+                output,
+                getEndpoint,
+                endpoint => RelayTeamClient.ListTeamsAsync(endpoint, ct, httpClient),
+                ct).ConfigureAwait(false);
+            if (!ok) return CliExitCodes.Error;
+            var items = teams!
                 .Select(static t => new TeamSummaryOutput(t.Id, t.Name, t.Slug, t.Role, t.Plan, t.MemberCount, t.CreatedAt))
                 .ToArray();
 
@@ -110,12 +120,12 @@ internal static class TeamCommands
 
     private static async Task<int> RunMachinesAsync(
         CliOutput output,
-        Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
         string[] args,
         HttpClient? httpClient,
         CancellationToken ct)
     {
-        if (args.Length > 0 && args[0] is "-h" or "--help")
+        if (args.Any(static a => a is "-h" or "--help"))
         {
             output.Info("Usage: octopus team machines <team-id>");
             return CliExitCodes.Success;
@@ -128,13 +138,16 @@ internal static class TeamCommands
         }
 
         var teamId = args[0].Trim();
-        var endpoint = await RequireEndpointAsync(output, getEndpoint, ct).ConfigureAwait(false);
-        if (endpoint is null) return CliExitCodes.Error;
 
         try
         {
-            var machines = await RelayTeamClient.ListCloudMachinesAsync(endpoint, teamId, ct, httpClient).ConfigureAwait(false);
-            var items = machines
+            var (ok, machines) = await ExecuteWithAuthRetryAsync(
+                output,
+                getEndpoint,
+                endpoint => RelayTeamClient.ListCloudMachinesAsync(endpoint, teamId, ct, httpClient),
+                ct).ConfigureAwait(false);
+            if (!ok) return CliExitCodes.Error;
+            var items = machines!
                 .Select(static m => new TeamMachineOutput(
                     m.Id, m.Name, m.Region, m.State, m.Online, m.AccessLevel, m.DeviceId, m.PlanId, m.ImageVersion))
                 .ToArray();
@@ -173,12 +186,12 @@ internal static class TeamCommands
 
     private static async Task<int> RunUsageAsync(
         CliOutput output,
-        Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
         string[] args,
         HttpClient? httpClient,
         CancellationToken ct)
     {
-        if (args.Length > 0 && args[0] is "-h" or "--help")
+        if (args.Any(static a => a is "-h" or "--help"))
         {
             output.Info("Usage: octopus team usage <team-id> [--days 7]");
             return CliExitCodes.Success;
@@ -233,13 +246,15 @@ internal static class TeamCommands
             return CliExitCodes.Usage;
         }
 
-        var endpoint = await RequireEndpointAsync(output, getEndpoint, ct).ConfigureAwait(false);
-        if (endpoint is null) return CliExitCodes.Error;
-
         try
         {
-            var usage = await RelayTeamClient.GetUsageAsync(endpoint, teamId, days, ct, httpClient).ConfigureAwait(false);
-            var rollups = usage.DailyRollups
+            var (ok, usage) = await ExecuteWithAuthRetryAsync(
+                output,
+                getEndpoint,
+                endpoint => RelayTeamClient.GetUsageAsync(endpoint, teamId, days, ct, httpClient),
+                ct).ConfigureAwait(false);
+            if (!ok) return CliExitCodes.Error;
+            var rollups = usage!.DailyRollups
                 .Select(static r => new TeamUsageRollupOutput(
                     r.Day, r.AccountId, r.DisplayName, r.Model,
                     r.RequestCount, r.InputTokens, r.OutputTokens, r.CachedTokens, r.TotalTokens, r.CostUsd))
@@ -253,6 +268,7 @@ internal static class TeamCommands
             var totalRequests = rollups.Length > 0 ? rollups.Sum(static r => r.RequestCount) : requests.Length;
             var totalInput = rollups.Length > 0 ? rollups.Sum(static r => r.InputTokens) : requests.Sum(static r => r.InputTokens);
             var totalOutput = rollups.Length > 0 ? rollups.Sum(static r => r.OutputTokens) : requests.Sum(static r => r.OutputTokens);
+            var totalTokens = rollups.Length > 0 ? rollups.Sum(static r => r.TotalTokens) : requests.Sum(static r => r.InputTokens + r.OutputTokens);
             var totalCost = rollups.Length > 0 ? rollups.Sum(static r => r.CostUsd) : requests.Sum(static r => r.CostUsd);
 
             var payload = new TeamUsageOutput(
@@ -281,7 +297,7 @@ internal static class TeamCommands
                 teamId,
                 range,
                 totalRequests,
-                totalInput + totalOutput,
+                totalTokens,
                 totalInput,
                 totalOutput,
                 totalCost));
@@ -330,12 +346,12 @@ internal static class TeamCommands
 
     private static async Task<int> RunAuditAsync(
         CliOutput output,
-        Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
         string[] args,
         HttpClient? httpClient,
         CancellationToken ct)
     {
-        if (args.Length > 0 && args[0] is "-h" or "--help")
+        if (args.Any(static a => a is "-h" or "--help"))
         {
             output.Info("Usage: octopus team audit <team-id> [--limit 20]");
             return CliExitCodes.Success;
@@ -390,13 +406,15 @@ internal static class TeamCommands
             return CliExitCodes.Usage;
         }
 
-        var endpoint = await RequireEndpointAsync(output, getEndpoint, ct).ConfigureAwait(false);
-        if (endpoint is null) return CliExitCodes.Error;
-
         try
         {
-            var events = await RelayTeamClient.GetAuditEventsAsync(endpoint, teamId, limit, ct, httpClient).ConfigureAwait(false);
-            var items = events
+            var (ok, events) = await ExecuteWithAuthRetryAsync(
+                output,
+                getEndpoint,
+                endpoint => RelayTeamClient.GetAuditEventsAsync(endpoint, teamId, limit, ct, httpClient),
+                ct).ConfigureAwait(false);
+            if (!ok) return CliExitCodes.Error;
+            var items = events!
                 .Select(static e => new TeamAuditEventOutput(
                     e.Id, e.Action, e.ActorAccountId, e.ActorName, e.TargetType, e.TargetId, e.Summary, e.CreatedAt))
                 .ToArray();
@@ -432,17 +450,32 @@ internal static class TeamCommands
         }
     }
 
-    private static async Task<RelayEndpoint?> RequireEndpointAsync(
+    private static async Task<(bool Ok, T? Value)> ExecuteWithAuthRetryAsync<T>(
         CliOutput output,
-        Func<CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<bool, CancellationToken, Task<RelayEndpoint?>> getEndpoint,
+        Func<RelayEndpoint, Task<T>> action,
         CancellationToken ct)
     {
-        var endpoint = await getEndpoint(ct).ConfigureAwait(false);
+        var endpoint = await getEndpoint(false, ct).ConfigureAwait(false);
         if (endpoint is null)
         {
             output.Error("Not signed in. Run 'octopus login' first.");
+            return (false, default);
         }
-        return endpoint;
+
+        try
+        {
+            return (true, await action(endpoint).ConfigureAwait(false));
+        }
+        catch (RelayException ex) when (ex.Failure == RelayFailure.Unauthorized)
+        {
+            var fresh = await getEndpoint(true, ct).ConfigureAwait(false);
+            if (fresh is not null && !string.Equals(fresh.Token, endpoint.Token, StringComparison.Ordinal))
+            {
+                return (true, await action(fresh).ConfigureAwait(false));
+            }
+            throw;
+        }
     }
 
     private static bool TryParsePositiveRange(string raw, int min, int max, out int value) =>

@@ -191,8 +191,14 @@ public sealed class ModelProviderService : IModelProviderService
         {
             var effective = record;
             string? apiKey;
-            if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol) && TeamBridge is { } teamBridge)
+            if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol))
             {
+                if (TeamBridge is not { } teamBridge)
+                {
+                    sw.Stop();
+                    return new ProviderTestResult(false, (int)sw.ElapsedMilliseconds, "Octopus Team provider bridge is unavailable.");
+                }
+
                 var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
                 if (runtime is null)
                 {
@@ -244,8 +250,13 @@ public sealed class ModelProviderService : IModelProviderService
     {
         var effective = record;
         string? apiKey;
-        if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol) && TeamBridge is { } teamBridge)
+        if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol))
         {
+            if (TeamBridge is not { } teamBridge)
+            {
+                return [];
+            }
+
             var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
             if (runtime is null)
             {

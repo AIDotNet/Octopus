@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using Octopus.Core.Agents;
 
 namespace Octopus.Agents.Providers;
@@ -60,7 +61,9 @@ public sealed class TeamGatewayProxy : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _acceptLoop;
     private TeamGatewayUpstream? _cachedUpstream;
+    private int _inFlightCount;
     private bool _disposed;
+    private bool _resourcesFinalized;
 
     public TeamGatewayProxy(
         string teamId,
@@ -159,7 +162,6 @@ public sealed class TeamGatewayProxy : IDisposable
             listener = _listener;
             cts = _cts;
             _listener = null;
-            _cts = null;
             Port = 0;
         }
 
@@ -167,11 +169,31 @@ public sealed class TeamGatewayProxy : IDisposable
         try { cts?.Cancel(); } catch { }
         try { listener?.Stop(); } catch { }
         try { listener?.Close(); } catch { }
-        cts?.Dispose();
-        _tokenGate.Dispose();
+        TryFinalizeResources();
+    }
+
+    private void TryFinalizeResources()
+    {
+        CancellationTokenSource? ctsToDispose = null;
+        var finalize = false;
+        lock (_lifecycleGate)
+        {
+            if (!_disposed || _resourcesFinalized || Volatile.Read(ref _inFlightCount) > 0)
+            {
+                return;
+            }
+            _resourcesFinalized = true;
+            ctsToDispose = _cts;
+            _cts = null;
+            finalize = true;
+        }
+
+        if (!finalize) return;
+        try { ctsToDispose?.Dispose(); } catch { }
+        try { _tokenGate.Dispose(); } catch { }
         if (_ownsHttp)
         {
-            _upstreamHttp.Dispose();
+            try { _upstreamHttp.Dispose(); } catch { }
         }
     }
 
@@ -196,7 +218,15 @@ public sealed class TeamGatewayProxy : IDisposable
                 break;
             }
 
-            _ = Task.Run(() => HandleRequestAsync(context, cancellationToken), cancellationToken);
+            Interlocked.Increment(ref _inFlightCount);
+            if (Volatile.Read(ref _disposed))
+            {
+                try { context.Response.Abort(); } catch { }
+                if (Interlocked.Decrement(ref _inFlightCount) == 0) TryFinalizeResources();
+                break;
+            }
+
+            _ = Task.Run(() => HandleRequestAsync(context, cancellationToken), CancellationToken.None);
         }
     }
 
@@ -204,6 +234,7 @@ public sealed class TeamGatewayProxy : IDisposable
     {
         var req = context.Request;
         var res = context.Response;
+        var responseStarted = false;
         try
         {
             if (!AuthorizeLocalCaller(req))
@@ -212,7 +243,7 @@ public sealed class TeamGatewayProxy : IDisposable
                 return;
             }
 
-            var upstream = await GetUpstreamAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
+            var upstream = await GetUpstreamAsync(forceRefresh: false, failedAccessToken: null, cancellationToken).ConfigureAwait(false);
             if (upstream is null)
             {
                 await WriteJsonErrorAsync(res, 401, "authentication_error", "team_gateway_unavailable", "Octopus Team session is signed out or unavailable.").ConfigureAwait(false);
@@ -233,7 +264,7 @@ public sealed class TeamGatewayProxy : IDisposable
 
             if (firstResponse.StatusCode == HttpStatusCode.Unauthorized)
             {
-                var refreshed = await GetUpstreamAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
+                var refreshed = await GetUpstreamAsync(forceRefresh: true, failedAccessToken: upstream.AccessToken, cancellationToken).ConfigureAwait(false);
                 if (refreshed is not null)
                 {
                     retryResponse = await ForwardOnceAsync(req, requestBody, refreshed, cancellationToken).ConfigureAwait(false);
@@ -243,7 +274,7 @@ public sealed class TeamGatewayProxy : IDisposable
 
             try
             {
-                await StreamResponseAsync(res, finalResponse, cancellationToken).ConfigureAwait(false);
+                await StreamResponseAsync(res, finalResponse, () => responseStarted = true, cancellationToken).ConfigureAwait(false);
             }
             finally
             {
@@ -252,20 +283,36 @@ public sealed class TeamGatewayProxy : IDisposable
         }
         catch (OperationCanceledException)
         {
+            if (responseStarted)
+            {
+                try { res.Abort(); } catch { }
+            }
         }
         catch (Exception ex)
         {
-            try
+            if (responseStarted)
             {
-                await WriteJsonErrorAsync(res, 502, "api_error", "proxy_error", $"Failed to reach Octopus Team AI gateway: {ex.Message}").ConfigureAwait(false);
+                try { res.Abort(); } catch { }
             }
-            catch
+            else
             {
+                try
+                {
+                    await WriteJsonErrorAsync(res, 502, "api_error", "proxy_error", $"Failed to reach Octopus Team AI gateway: {ex.Message}").ConfigureAwait(false);
+                }
+                catch
+                {
+                    try { res.Abort(); } catch { }
+                }
             }
         }
         finally
         {
             try { res.OutputStream.Close(); } catch { }
+            if (Interlocked.Decrement(ref _inFlightCount) == 0 && Volatile.Read(ref _disposed))
+            {
+                TryFinalizeResources();
+            }
         }
     }
 
@@ -292,8 +339,9 @@ public sealed class TeamGatewayProxy : IDisposable
             && CryptographicOperations.FixedTimeEquals(expectedBytes, actualBytes);
     }
 
-    private async Task<TeamGatewayUpstream?> GetUpstreamAsync(bool forceRefresh, CancellationToken cancellationToken)
+    private async Task<TeamGatewayUpstream?> GetUpstreamAsync(bool forceRefresh, string? failedAccessToken, CancellationToken cancellationToken)
     {
+        if (Volatile.Read(ref _disposed)) return null;
         var now = DateTimeOffset.UtcNow;
         var current = _cachedUpstream;
         if (!forceRefresh && IsUsable(current, now))
@@ -301,23 +349,50 @@ public sealed class TeamGatewayProxy : IDisposable
             return current;
         }
 
-        await _tokenGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (forceRefresh
+            && !string.IsNullOrWhiteSpace(failedAccessToken)
+            && IsUsable(current, now)
+            && !string.Equals(current!.AccessToken, failedAccessToken, StringComparison.Ordinal))
+        {
+            return current;
+        }
+
         try
         {
+            await _tokenGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return null;
+        }
+
+        try
+        {
+            if (Volatile.Read(ref _disposed)) return null;
             now = DateTimeOffset.UtcNow;
             current = _cachedUpstream;
             if (!forceRefresh && IsUsable(current, now))
             {
                 return current;
             }
+            if (forceRefresh
+                && !string.IsNullOrWhiteSpace(failedAccessToken)
+                && IsUsable(current, now)
+                && !string.Equals(current!.AccessToken, failedAccessToken, StringComparison.Ordinal))
+            {
+                return current;
+            }
 
             var fresh = await _upstreamSupplier(forceRefresh, cancellationToken).ConfigureAwait(false);
-            _cachedUpstream = fresh;
+            if (!Volatile.Read(ref _disposed))
+            {
+                _cachedUpstream = fresh;
+            }
             return fresh;
         }
         finally
         {
-            _tokenGate.Release();
+            try { _tokenGate.Release(); } catch (ObjectDisposedException) { }
         }
     }
 
@@ -327,7 +402,7 @@ public sealed class TeamGatewayProxy : IDisposable
         return upstream.ExpiresAt is null || upstream.ExpiresAt > now + RefreshLeadTime;
     }
 
-    private Task<HttpResponseMessage> ForwardOnceAsync(
+    private async Task<HttpResponseMessage> ForwardOnceAsync(
         HttpListenerRequest req,
         byte[]? requestBody,
         TeamGatewayUpstream upstream,
@@ -338,7 +413,7 @@ public sealed class TeamGatewayProxy : IDisposable
         var baseStr = upstream.GatewayBaseUrl.AbsoluteUri.TrimEnd('/');
         var targetUri = new Uri(baseStr + normalizedPath);
 
-        var outbound = new HttpRequestMessage(new HttpMethod(req.HttpMethod), targetUri);
+        using var outbound = new HttpRequestMessage(new HttpMethod(req.HttpMethod), targetUri);
         outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", upstream.AccessToken.Trim());
         outbound.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
 
@@ -372,12 +447,13 @@ public sealed class TeamGatewayProxy : IDisposable
             }
         }
 
-        return _upstreamHttp.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        return await _upstreamHttp.SendAsync(outbound, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task StreamResponseAsync(
         HttpListenerResponse res,
         HttpResponseMessage upstream,
+        Action onResponseStarted,
         CancellationToken cancellationToken)
     {
         res.StatusCode = (int)upstream.StatusCode;
@@ -416,6 +492,7 @@ public sealed class TeamGatewayProxy : IDisposable
             res.SendChunked = true;
         }
 
+        onResponseStarted();
         await using var source = await upstream.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         var buffer = new byte[8192];
         while (true)
@@ -434,7 +511,7 @@ public sealed class TeamGatewayProxy : IDisposable
 
     private static async Task WriteJsonErrorAsync(HttpListenerResponse res, int status, string type, string code, string message)
     {
-        var escapedMessage = message.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+        var escapedMessage = JsonEncodedText.Encode(message ?? "").Value;
         var payload = Encoding.UTF8.GetBytes($"{{\"error\":{{\"type\":\"{type}\",\"code\":\"{code}\",\"message\":\"{escapedMessage}\"}}}}");
         res.StatusCode = status;
         res.ContentType = "application/json; charset=utf-8";
@@ -455,7 +532,7 @@ public sealed class TeamProviderBridge : ITeamProviderBridge, IDisposable
     private readonly string _userAgent;
     private readonly HttpClient? _upstreamHttp;
     private readonly ConcurrentDictionary<string, TeamGatewayProxy> _proxies = new(StringComparer.Ordinal);
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public TeamProviderBridge(
         Func<string, bool, CancellationToken, Task<TeamGatewayUpstream?>> upstreamSupplier,
@@ -479,23 +556,43 @@ public sealed class TeamProviderBridge : ITeamProviderBridge, IDisposable
 
         var normalizedTeamId = teamId.Trim();
         var upstream = await _upstreamSupplier(normalizedTeamId, false, cancellationToken).ConfigureAwait(false);
-        if (upstream is null || string.IsNullOrWhiteSpace(upstream.AccessToken))
+        if (_disposed || upstream is null || string.IsNullOrWhiteSpace(upstream.AccessToken))
         {
             return null;
         }
 
-        var proxy = _proxies.GetOrAdd(normalizedTeamId, id => new TeamGatewayProxy(
-            id,
-            (forceRefresh, ct) => _upstreamSupplier(id, forceRefresh, ct),
-            _userAgent,
-            _upstreamHttp));
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            if (_disposed) return null;
+            var proxy = _proxies.GetOrAdd(normalizedTeamId, id => new TeamGatewayProxy(
+                id,
+                (forceRefresh, ct) => _upstreamSupplier(id, forceRefresh, ct),
+                _userAgent,
+                _upstreamHttp));
 
-        proxy.EnsureStarted();
-        var baseUrl = protocol == ProviderProtocol.Anthropic
-            ? proxy.AnthropicBaseUrl
-            : proxy.OpenAiBaseUrl;
+            if (_disposed)
+            {
+                if (_proxies.TryRemove(normalizedTeamId, out var stale)) stale.Dispose();
+                return null;
+            }
 
-        return new CoWorkRuntimeEndpoint(baseUrl, proxy.LocalApiKey);
+            try
+            {
+                proxy.EnsureStarted();
+                var baseUrl = protocol == ProviderProtocol.Anthropic
+                    ? proxy.AnthropicBaseUrl
+                    : proxy.OpenAiBaseUrl;
+
+                return new CoWorkRuntimeEndpoint(baseUrl, proxy.LocalApiKey);
+            }
+            catch (ObjectDisposedException)
+            {
+                // Proxy was concurrently disposed by InvalidateTeam() or Dispose(); retry once if bridge is still alive.
+                _proxies.TryRemove(new KeyValuePair<string, TeamGatewayProxy>(normalizedTeamId, proxy));
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Invalidates cached tokens and shuts down the loopback proxy for <paramref name="teamId"/>.</summary>

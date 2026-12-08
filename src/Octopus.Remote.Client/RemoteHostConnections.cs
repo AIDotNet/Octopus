@@ -877,6 +877,7 @@ public class RemoteHostConnections : IDisposable
         client.WorkspaceChanged += () => WorkspaceChanged?.Invoke(hostId);
         client.AgentCatalogChanged += () => InvalidateAgents(hostId, client);
         client.ItemChanged += item => ItemChanged?.Invoke(hostId, item);
+        client.TeamAuthChanged += _ => StateChanged?.Invoke(hostId);
         LlmProxy?.Attach(hostId, client);
         _ = client.Completion.ContinueWith(_ => OnLost(hostId, client), TaskScheduler.Default);
         _ = RunRefreshAgentsAsync(hostId, client, rescan: false, initialGeneration, initialTcs);

@@ -65,7 +65,7 @@ public sealed class TeamSyncAndUiTests
                         SubscriptionStatus: "active",
                         SubscriptionUsable: true,
                         SeatLimit: 20,
-                        EffectivePermissions: ["cloud.machine.connect", "terminal.write"],
+                        EffectivePermissions: ["cloud.machine.connect", "cloud.machine.shell"],
                         Providers:
                         [
                             new TeamProviderSummary("tp_1", "anthropic", "Alpha Anthropic", true, true, ["claude-sonnet-4-6"], ["gpt-legacy"], "claude-sonnet-4-6", true),
@@ -307,7 +307,7 @@ public sealed class TeamSyncAndUiTests
             displayName = "Viewer User",
             authVersion = 1L,
             accessLevel = "viewer",
-            permissions = new[] { "cloud.machine.read", "session.view" },
+            permissions = new[] { "cloud.machine.read", "cloud.machine.files_read", "session.read_team" },
             iat = now.ToUnixTimeSeconds(),
             exp = now.AddMinutes(10).ToUnixTimeSeconds(),
         };

@@ -31,6 +31,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     private readonly RemoteClientRuntime? _remoteRuntime;
     private readonly TeamSyncService? _teamSync;
     private readonly string? _remoteHostId;
+    private volatile bool _disposed;
 
     public TerminalTabViewModel(
         Project project,
@@ -73,6 +74,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _remoteRuntime?.StateChanged += OnRemoteHostStateChanged;
         _teamSync?.Changed += OnTeamSyncChanged;
+        ArcLanguage.Changed += OnLanguageChanged;
         ReadSettings();
         _settings.Changed += OnSettingsChanged;
     }
@@ -232,24 +234,48 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
         _settings.Changed -= OnSettingsChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
         _remoteRuntime?.StateChanged -= OnRemoteHostStateChanged;
         _teamSync?.Changed -= OnTeamSyncChanged;
+        ArcLanguage.Changed -= OnLanguageChanged;
         Connect?.Dispose();
     }
 
     private void OnRemoteHostStateChanged(string hostId)
     {
-        if (!string.Equals(hostId, _remoteHostId, StringComparison.Ordinal)) return;
-        Dispatcher.UIThread.Post(RefreshTeamReadOnlyContext);
+        if (_disposed || !string.Equals(hostId, _remoteHostId, StringComparison.Ordinal)) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed) RefreshTeamReadOnlyContext();
+        });
     }
 
-    private void OnTeamSyncChanged(object? sender, EventArgs e) =>
-        Dispatcher.UIThread.Post(RefreshTeamReadOnlyContext);
+    private void OnTeamSyncChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed) RefreshTeamReadOnlyContext();
+        });
+    }
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (_disposed) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
+            OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
+        });
+    }
 
     public void RefreshTeamReadOnlyContext()
     {
+        if (_disposed) return;
         var hostId = _remoteHostId;
         var isViewer = !string.IsNullOrWhiteSpace(hostId)
             && (_teamSync?.IsHostReadOnlyViewer(hostId) == true

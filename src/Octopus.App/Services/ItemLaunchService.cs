@@ -220,7 +220,16 @@ public sealed class ItemLaunchService(
         string? resolvedAccountDirectory = null;
         AgentAccountRecord? resolvedAccountRecord = null;
         IReadOnlyList<string>? backendArgs = null;
-        if (item.Launch?.TunnelProvider is { } tunnelSpec
+        var enforcedPolicy = teamConfig?.ResolveEnforcedPolicy(project);
+        var enforceTeamProvider = enforcedPolicy?.EnforceTeamProvider == true && !string.IsNullOrWhiteSpace(project.TeamId);
+        var hasHostTeamLoopback = enforceTeamProvider
+            && item.Launch?.Env is { } launchEnv
+            && launchEnv.TryGetValue("OCTOPUS_TEAM_ID", out var envTeamId)
+            && string.Equals(envTeamId?.Trim(), project.TeamId!.Trim(), StringComparison.Ordinal)
+            && (launchEnv.ContainsKey("ANTHROPIC_BASE_URL") || launchEnv.ContainsKey("OPENAI_BASE_URL"));
+
+        if (!enforceTeamProvider
+            && item.Launch?.TunnelProvider is { } tunnelSpec
             && !string.IsNullOrWhiteSpace(item.Launch.TunnelLoopbackBaseUrl)
             && materializer is not null)
         {
@@ -236,6 +245,10 @@ public sealed class ItemLaunchService(
         {
             // Run on the thread pool so any inner await without ConfigureAwait(false) cannot deadlock on Avalonia's UI SynchronizationContext.
             var resolved = Task.Run(() => backends.ResolveAsync(definition, profile, project, launch, defaultModel: current.Agents.DefaultModel)).GetAwaiter().GetResult();
+            if (enforceTeamProvider && !hasHostTeamLoopback && !resolved.IsProvider)
+            {
+                throw new InvalidOperationException("Team policy requires using an enabled team AI provider, and personal/BYOK fallback is disabled.");
+            }
             backendEnv = resolved.Environment;
             unsetEnv = resolved.UnsetEnvironment;
             modelPrefix = resolved.ModelPrefix;
@@ -244,6 +257,10 @@ public sealed class ItemLaunchService(
             resolvedAccountDirectory = resolved.Account?.Directory;
             resolvedAccountRecord = resolved.Account;
             backendArgs = resolved.ExtraArgs;
+        }
+        else if (enforceTeamProvider && !hasHostTeamLoopback)
+        {
+            throw new InvalidOperationException("Team policy requires using the team AI provider, which is unavailable.");
         }
         else if (accounts is not null)
         {

@@ -38,6 +38,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     private readonly Func<bool> _isSignedIn;
     private readonly Func<string, CancellationToken, Task<IMessageTransport>>? _customDialer;
     private readonly TeamProviderBridge _bridge;
+    private readonly Lock _disposeLock = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly ConcurrentDictionary<string, TeamMachineSession> _sessionsByMachineId = new(StringComparer.Ordinal);
@@ -45,8 +46,10 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     private readonly ConcurrentDictionary<string, bool> _connectingMachines = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _revokedMachines = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syncedConfigTeamIds = new(StringComparer.Ordinal);
+    private int _activeOps;
     private bool _started;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private bool _resourcesDisposed;
 
     public TeamSyncService(
         RelayAccess relay,
@@ -140,7 +143,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         if (_disposed || _started) return;
         _started = true;
         _relay?.Changed += OnRelayChanged;
-        _ = Task.Run(() => RefreshAsync(_disposeCts.Token));
+        _ = Task.Run(() => RefreshAsync(CancellationToken.None));
     }
 
     /// <summary>
@@ -149,11 +152,16 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     /// </summary>
     public async Task RefreshAsync(CancellationToken cancellationToken = default)
     {
-        if (_disposed) return;
+        if (!TryEnterOperation(out var disposeToken)) return;
 
-        await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var gateAcquired = false;
         try
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+
+            await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+            gateAcquired = true;
             if (_disposed) return;
 
             if (_relay is not null)
@@ -163,7 +171,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
 
             if (!IsSignedIn)
             {
-                await ClearAllStateLockedAsync(resetPersistedSelection: false, cancellationToken).ConfigureAwait(false);
+                await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 Changed?.Invoke(this, EventArgs.Empty);
                 return;
             }
@@ -172,10 +180,10 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             LastError = null;
             Changed?.Invoke(this, EventArgs.Empty);
 
-            var auth = await _authSupplier(false, cancellationToken).ConfigureAwait(false);
+            var auth = await _authSupplier(false, ct).ConfigureAwait(false);
             if (auth is null)
             {
-                await ClearAllStateLockedAsync(resetPersistedSelection: false, cancellationToken).ConfigureAwait(false);
+                await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -183,14 +191,14 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             try
             {
                 teams = await CallWithRefreshAsync(
-                    (ep, ct) => _api.ListTeamsAsync(ep.ServerBaseUrl, ep.BearerToken, ct),
+                    (ep, token) => _api.ListTeamsAsync(ep.ServerBaseUrl, ep.BearerToken, token),
                     auth,
-                    cancellationToken).ConfigureAwait(false);
+                    ct).ConfigureAwait(false);
             }
             catch (TeamApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
                 // Server does not expose /v1/teams yet: stay quiet in Personal mode.
-                await ClearAllStateLockedAsync(resetPersistedSelection: false, cancellationToken).ConfigureAwait(false);
+                await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -204,7 +212,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                 {
                     // Member was removed or suspended from the previously active team: clear cache & return to Personal without retrying.
                     var removedTeamId = ActiveTeamId!;
-                    await ClearTeamArtifactsLockedAsync(removedTeamId, cancellationToken).ConfigureAwait(false);
+                    await ClearTeamArtifactsLockedAsync(removedTeamId, ct).ConfigureAwait(false);
                     ActiveTeamId = null;
                     ActiveBootstrap = null;
                     ActiveEnforcedPolicy = null;
@@ -215,11 +223,11 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                     return;
                 }
 
-                await SyncActiveTeamLockedAsync(matchingTeam, auth, cancellationToken).ConfigureAwait(false);
+                await SyncActiveTeamLockedAsync(matchingTeam, auth, ct).ConfigureAwait(false);
             }
             else
             {
-                await RemoveAllTeamProvidersLockedAsync(keepTeamId: null, cancellationToken).ConfigureAwait(false);
+                await RemoveAllTeamProvidersLockedAsync(keepTeamId: null, ct).ConfigureAwait(false);
                 ActiveBootstrap = null;
                 ActiveEnforcedPolicy = null;
                 CloudMachines = [];
@@ -229,15 +237,21 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         {
             IsAccessRevoked = true;
             LastError = ex.Message;
-            if (!string.IsNullOrWhiteSpace(ActiveTeamId))
+            var revokedTeamId = ActiveTeamId;
+            ActiveTeamId = null;
+            PersistSelectedTeamId(null);
+            if (!string.IsNullOrWhiteSpace(revokedTeamId))
             {
-                await ClearTeamArtifactsLockedAsync(ActiveTeamId!, cancellationToken).ConfigureAwait(false);
+                await ClearTeamArtifactsLockedAsync(revokedTeamId!, CancellationToken.None).ConfigureAwait(false);
             }
             ActiveBootstrap = null;
             ActiveEnforcedPolicy = null;
             CloudMachines = [];
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
         {
         }
         catch (Exception ex)
@@ -247,7 +261,11 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         finally
         {
             IsSyncing = false;
-            _syncGate.Release();
+            if (gateAcquired)
+            {
+                try { _syncGate.Release(); } catch (ObjectDisposedException) { }
+            }
+            ExitOperation();
             if (!_disposed)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
@@ -261,12 +279,17 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     /// </summary>
     public async Task SelectSpaceAsync(string? teamId, CancellationToken cancellationToken = default)
     {
-        if (_disposed) return;
+        if (!TryEnterOperation(out var disposeToken)) return;
 
         var normalized = string.IsNullOrWhiteSpace(teamId) ? null : teamId.Trim();
-        await _syncGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var gateAcquired = false;
         try
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+
+            await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+            gateAcquired = true;
             if (_disposed) return;
 
             var previousTeamId = ActiveTeamId;
@@ -282,13 +305,13 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
 
                 if (!string.IsNullOrWhiteSpace(previousTeamId))
                 {
-                    await ClearTeamArtifactsLockedAsync(previousTeamId!, cancellationToken).ConfigureAwait(false);
+                    await ClearTeamArtifactsLockedAsync(previousTeamId!, ct).ConfigureAwait(false);
                 }
             }
 
             if (normalized is null)
             {
-                await RemoveAllTeamProvidersLockedAsync(keepTeamId: null, cancellationToken).ConfigureAwait(false);
+                await RemoveAllTeamProvidersLockedAsync(keepTeamId: null, ct).ConfigureAwait(false);
                 return;
             }
 
@@ -300,7 +323,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             IsSyncing = true;
             Changed?.Invoke(this, EventArgs.Empty);
 
-            var auth = await _authSupplier(false, cancellationToken).ConfigureAwait(false);
+            var auth = await _authSupplier(false, ct).ConfigureAwait(false);
             if (auth is null)
             {
                 return;
@@ -309,15 +332,15 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             if (Teams.Count == 0)
             {
                 Teams = await CallWithRefreshAsync(
-                    (ep, ct) => _api.ListTeamsAsync(ep.ServerBaseUrl, ep.BearerToken, ct),
+                    (ep, token) => _api.ListTeamsAsync(ep.ServerBaseUrl, ep.BearerToken, token),
                     auth,
-                    cancellationToken).ConfigureAwait(false);
+                    ct).ConfigureAwait(false);
             }
 
             var team = Teams.FirstOrDefault(t => string.Equals(t.Id, normalized, StringComparison.Ordinal));
             if (team is null)
             {
-                await ClearTeamArtifactsLockedAsync(normalized, cancellationToken).ConfigureAwait(false);
+                await ClearTeamArtifactsLockedAsync(normalized, ct).ConfigureAwait(false);
                 ActiveTeamId = null;
                 PersistSelectedTeamId(null);
                 IsAccessRevoked = true;
@@ -325,21 +348,26 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                 return;
             }
 
-            await SyncActiveTeamLockedAsync(team, auth, cancellationToken).ConfigureAwait(false);
+            await SyncActiveTeamLockedAsync(team, auth, ct).ConfigureAwait(false);
         }
         catch (TeamAccessRevokedException ex)
         {
             IsAccessRevoked = true;
             LastError = ex.Message;
+            ActiveTeamId = null;
+            PersistSelectedTeamId(null);
             if (!string.IsNullOrWhiteSpace(normalized))
             {
-                await ClearTeamArtifactsLockedAsync(normalized!, cancellationToken).ConfigureAwait(false);
+                await ClearTeamArtifactsLockedAsync(normalized!, CancellationToken.None).ConfigureAwait(false);
             }
             ActiveBootstrap = null;
             ActiveEnforcedPolicy = null;
             CloudMachines = [];
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeToken.IsCancellationRequested)
+        {
+        }
+        catch (ObjectDisposedException) when (_disposed)
         {
         }
         catch (Exception ex)
@@ -349,7 +377,11 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         finally
         {
             IsSyncing = false;
-            _syncGate.Release();
+            if (gateAcquired)
+            {
+                try { _syncGate.Release(); } catch (ObjectDisposedException) { }
+            }
+            ExitOperation();
             if (!_disposed)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
@@ -361,32 +393,48 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     public async Task RefreshCloudMachinesAsync(CancellationToken cancellationToken = default)
     {
         var teamId = ActiveTeamId;
-        if (_disposed || string.IsNullOrWhiteSpace(teamId) || !IsSignedIn) return;
+        if (string.IsNullOrWhiteSpace(teamId) || !IsSignedIn || !TryEnterOperation(out var disposeToken)) return;
 
         try
         {
-            var auth = await _authSupplier(false, cancellationToken).ConfigureAwait(false);
-            if (auth is null) return;
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+
+            var auth = await _authSupplier(false, ct).ConfigureAwait(false);
+            if (auth is null || _disposed || !string.Equals(ActiveTeamId, teamId, StringComparison.Ordinal)) return;
             var machines = await CallWithRefreshAsync(
-                (ep, ct) => _api.ListCloudMachinesAsync(ep.ServerBaseUrl, ep.BearerToken, teamId, ct),
+                (ep, token) => _api.ListCloudMachinesAsync(ep.ServerBaseUrl, ep.BearerToken, teamId, token),
                 auth,
-                cancellationToken).ConfigureAwait(false);
+                ct).ConfigureAwait(false);
+            if (_disposed || !string.Equals(ActiveTeamId, teamId, StringComparison.Ordinal)) return;
             CloudMachines = machines;
             LastError = null;
         }
         catch (TeamAccessRevokedException ex)
         {
+            if (_disposed || !string.Equals(ActiveTeamId, teamId, StringComparison.Ordinal)) return;
             IsAccessRevoked = true;
             LastError = ex.Message;
             CloudMachines = [];
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (ObjectDisposedException) when (_disposed)
         {
             return;
         }
         catch (Exception ex)
         {
-            LastError = ex.Message;
+            if (!_disposed && string.Equals(ActiveTeamId, teamId, StringComparison.Ordinal))
+            {
+                LastError = ex.Message;
+            }
+        }
+        finally
+        {
+            ExitOperation();
         }
 
         if (!_disposed)
@@ -413,8 +461,15 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             return existing;
         }
 
+        if (!TryEnterOperation(out var disposeToken))
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return null;
+        }
+
         if (!_connectingMachines.TryAdd(machine.Id, true))
         {
+            ExitOperation();
             return null;
         }
 
@@ -423,6 +478,9 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
 
         try
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+
             var identity = _identity is not null
                 ? await _identity.GetAsync().ConfigureAwait(false)
                 : throw new InvalidOperationException("Device identity provider is unavailable.");
@@ -438,9 +496,39 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                 hello: RemoteHostRuntime.Hello,
                 authSupplier: _authSupplier,
                 dialTransport: DialTeamMachineAsync,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
+                cancellationToken: ct).ConfigureAwait(false);
 
-            _sessionsByMachineId[machine.Id] = session;
+            // Guard against concurrent disposal or space switch while connecting.
+            if (_disposed
+                || (!string.IsNullOrWhiteSpace(ActiveTeamId)
+                    && !string.Equals(ActiveTeamId, machine.TeamId, StringComparison.Ordinal)))
+            {
+                try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
+                return null;
+            }
+
+            TeamMachineSession? replaced = null;
+            _sessionsByMachineId.AddOrUpdate(
+                machine.Id,
+                session,
+                (_, prev) =>
+                {
+                    if (!ReferenceEquals(prev, session))
+                    {
+                        replaced = prev;
+                    }
+                    return session;
+                });
+            if (replaced is not null)
+            {
+                replaced.StateChanged -= OnTeamSessionStateChanged;
+                if (!string.Equals(replaced.HostDeviceId, session.HostDeviceId, StringComparison.Ordinal))
+                {
+                    _machineIdByHostId.TryRemove(replaced.HostDeviceId, out _);
+                }
+                try { await replaced.DisposeAsync().ConfigureAwait(false); } catch { }
+            }
+
             _machineIdByHostId[session.HostDeviceId] = machine.Id;
             session.StateChanged += OnTeamSessionStateChanged;
 
@@ -456,12 +544,15 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         }
         catch (TeamAccessRevokedException ex)
         {
-            _revokedMachines[machine.Id] = ex.Message;
-            LastError = ex.Message;
-            IsAccessRevoked = true;
-            if (!string.IsNullOrWhiteSpace(machine.DeviceId))
+            if (!_disposed)
             {
-                _remoteClient?.MarkTeamAccessRevoked(machine.DeviceId!, ex.Message);
+                _revokedMachines[machine.Id] = ex.Message;
+                LastError = ex.Message;
+                IsAccessRevoked = true;
+                if (!string.IsNullOrWhiteSpace(machine.DeviceId))
+                {
+                    _remoteClient?.MarkTeamAccessRevoked(machine.DeviceId!, ex.Message);
+                }
             }
             return null;
         }
@@ -469,14 +560,22 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         {
             throw;
         }
+        catch (OperationCanceledException) when (disposeToken.IsCancellationRequested)
+        {
+            return null;
+        }
         catch (Exception ex)
         {
-            LastError = ex.Message;
+            if (!_disposed)
+            {
+                LastError = ex.Message;
+            }
             return null;
         }
         finally
         {
             _connectingMachines.TryRemove(machine.Id, out _);
+            ExitOperation();
             if (!_disposed)
             {
                 Changed?.Invoke(this, EventArgs.Empty);
@@ -861,7 +960,42 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     {
         if (_disposed) return;
         _bridge.InvalidateAll(disposeProxies: !IsSignedIn);
-        _ = Task.Run(() => RefreshAsync(_disposeCts.Token));
+        _ = Task.Run(() => RefreshAsync(CancellationToken.None));
+    }
+
+    private bool TryEnterOperation(out CancellationToken disposeToken)
+    {
+        lock (_disposeLock)
+        {
+            if (_disposed)
+            {
+                disposeToken = default;
+                return false;
+            }
+            _activeOps++;
+            disposeToken = _disposeCts.Token;
+            return true;
+        }
+    }
+
+    private void ExitOperation()
+    {
+        var disposeNow = false;
+        lock (_disposeLock)
+        {
+            _activeOps--;
+            if (_disposed && !_resourcesDisposed && _activeOps == 0)
+            {
+                _resourcesDisposed = true;
+                disposeNow = true;
+            }
+        }
+
+        if (disposeNow)
+        {
+            _disposeCts.Dispose();
+            _syncGate.Dispose();
+        }
     }
 
     public static bool IsAnyTeamProvider(ModelProviderRecord record) =>
@@ -880,11 +1014,20 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
 
     public void Dispose()
     {
-        if (_disposed) return;
-        _disposed = true;
+        var disposeNow = false;
+        lock (_disposeLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (!_resourcesDisposed && _activeOps == 0)
+            {
+                _resourcesDisposed = true;
+                disposeNow = true;
+            }
+        }
+
         _relay?.Changed -= OnRelayChanged;
         try { _disposeCts.Cancel(); } catch { }
-        _disposeCts.Dispose();
 
         foreach (var (_, session) in _sessionsByMachineId.ToArray())
         {
@@ -899,6 +1042,10 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         {
             _connectClient.Dispose();
         }
-        _syncGate.Dispose();
+        if (disposeNow)
+        {
+            _disposeCts.Dispose();
+            _syncGate.Dispose();
+        }
     }
 }

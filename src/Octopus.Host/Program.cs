@@ -225,78 +225,103 @@ internal static class Program
         Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
         Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
         TeamConfigSyncService? teamConfigSync = null;
-        if (options.TeamMode)
+        Action<string, string?>? onPolicyHashObserved = null;
+        try
         {
-            Uri? signingKeysUri = null;
-            if (!string.IsNullOrWhiteSpace(options.SigningKeysUrl) && Uri.TryCreate(options.SigningKeysUrl, UriKind.Absolute, out var explicitUri))
+            if (options.TeamMode)
             {
-                signingKeysUri = explicitUri;
-            }
-            else if (!string.IsNullOrWhiteSpace(options.ServerUrl) && Uri.TryCreate(options.ServerUrl.TrimEnd('/') + "/v1/teams/signing-keys", UriKind.Absolute, out var derivedUri))
-            {
-                signingKeysUri = derivedUri;
+                Uri? signingKeysUri = null;
+                if (!string.IsNullOrWhiteSpace(options.SigningKeysUrl) && Uri.TryCreate(options.SigningKeysUrl, UriKind.Absolute, out var explicitUri))
+                {
+                    signingKeysUri = explicitUri;
+                }
+                else if (!string.IsNullOrWhiteSpace(options.ServerUrl) && Uri.TryCreate(options.ServerUrl.TrimEnd('/') + "/v1/teams/signing-keys", UriKind.Absolute, out var derivedUri))
+                {
+                    signingKeysUri = derivedUri;
+                }
+
+                teamAuthenticator = new Octopus.Remote.Host.HostTeamAuthenticator(service.Identity.Id, options.TeamId, signingKeysUri);
+                await teamAuthenticator.RefreshSigningKeysAsync(force: true, cancellationToken).ConfigureAwait(false);
+                hostRuntime.TeamAuthenticator = teamAuthenticator;
+
+                Uri? serverUri = null;
+                if (!string.IsNullOrWhiteSpace(options.ServerUrl)
+                    && Uri.TryCreate(options.ServerUrl, UriKind.Absolute, out var parsedServerUri))
+                {
+                    serverUri = parsedServerUri;
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.TeamId) && serverUri is not null)
+                {
+                    teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
+                    teamProxy.EnsureStarted();
+                    hostRuntime.TeamGatewayProxy = teamProxy;
+                }
+
+                if (!string.IsNullOrWhiteSpace(options.TeamId))
+                {
+                    var teamConfig = AppHost.Get<Octopus.Core.Projects.ITeamConfigService>();
+                    teamConfigSync = new TeamConfigSyncService(
+                        options.TeamId,
+                        teamConfig,
+                        ct => relay.GetAsync(cancellationToken: ct),
+                        serverBaseUrlOverride: serverUri);
+                    onPolicyHashObserved = (observedTeamId, policyHash) =>
+                        teamConfigSync.NotifyPolicyHashObserved(observedTeamId, policyHash);
+                    hostRuntime.TeamPolicyHashObserved += onPolicyHashObserved;
+                    await teamConfigSync.SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                Console.WriteLine($"[octopus-host] team mode active teamId={options.TeamId ?? "any"} signingKeys={signingKeysUri?.AbsoluteUri ?? "none"} loopbackPort={teamProxy?.Port ?? 0}");
             }
 
-            teamAuthenticator = new Octopus.Remote.Host.HostTeamAuthenticator(service.Identity.Id, options.TeamId, signingKeysUri);
-            await teamAuthenticator.RefreshSigningKeysAsync(force: true, cancellationToken).ConfigureAwait(false);
-            hostRuntime.TeamAuthenticator = teamAuthenticator;
+            await hostRuntime.ApplyAsync().ConfigureAwait(false);
 
-            Uri? serverUri = null;
-            if (!string.IsNullOrWhiteSpace(options.ServerUrl)
-                && Uri.TryCreate(options.ServerUrl, UriKind.Absolute, out var parsedServerUri))
+            Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
+            if (options.PrintAccessPassword)
             {
-                serverUri = parsedServerUri;
+                var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
+                Console.WriteLine($"[octopus-host] accessPassword={password}");
             }
 
-            if (!string.IsNullOrWhiteSpace(options.TeamId) && serverUri is not null)
+            // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
+            _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
+
+            // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
+            using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
+            List<Task> backgroundTasks =
+            [
+                relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
+                activityReporter.RunAsync(cancellationToken),
+            ];
+            if (teamConfigSync is not null)
             {
-                teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
-                teamProxy.EnsureStarted();
-                hostRuntime.TeamGatewayProxy = teamProxy;
+                backgroundTasks.Add(teamConfigSync.RunPeriodicLoopAsync(cancellationToken));
             }
 
-            if (!string.IsNullOrWhiteSpace(options.TeamId))
-            {
-                var teamConfig = AppHost.Get<Octopus.Core.Projects.ITeamConfigService>();
-                teamConfigSync = new TeamConfigSyncService(
-                    options.TeamId,
-                    teamConfig,
-                    ct => relay.GetAsync(cancellationToken: ct),
-                    serverBaseUrlOverride: serverUri);
-                hostRuntime.TeamPolicyHashObserved += (observedTeamId, policyHash) =>
-                    teamConfigSync.NotifyPolicyHashObserved(observedTeamId, policyHash);
-                await teamConfigSync.SyncOnceAsync(cancellationToken).ConfigureAwait(false);
-            }
-
-            Console.WriteLine($"[octopus-host] team mode active teamId={options.TeamId ?? "any"} signingKeys={signingKeysUri?.AbsoluteUri ?? "none"} loopbackPort={teamProxy?.Port ?? 0}");
+            await Task.WhenAll(backgroundTasks).ConfigureAwait(false);
         }
-
-        using var teamConfigSyncScope = teamConfigSync;
-        await hostRuntime.ApplyAsync().ConfigureAwait(false);
-
-        Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
-        if (options.PrintAccessPassword)
+        finally
         {
-            var password = await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
-            Console.WriteLine($"[octopus-host] accessPassword={password}");
+            if (onPolicyHashObserved is not null)
+            {
+                hostRuntime.TeamPolicyHashObserved -= onPolicyHashObserved;
+            }
+            if (ReferenceEquals(hostRuntime.TeamAuthenticator, teamAuthenticator))
+            {
+                hostRuntime.TeamAuthenticator = null;
+            }
+            if (ReferenceEquals(hostRuntime.TeamGatewayProxy, teamProxy))
+            {
+                hostRuntime.TeamGatewayProxy = null;
+            }
+            teamConfigSync?.Dispose();
+            if (teamProxy is not null)
+            {
+                await teamProxy.DisposeAsync().ConfigureAwait(false);
+            }
+            teamAuthenticator?.Dispose();
         }
-
-        // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
-        _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
-
-        // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
-        using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);
-        List<Task> backgroundTasks =
-        [
-            relay.KeepFreshAsync(TimeSpan.FromHours(12), cancellationToken),
-            activityReporter.RunAsync(cancellationToken),
-        ];
-        if (teamConfigSync is not null)
-        {
-            backgroundTasks.Add(teamConfigSync.RunPeriodicLoopAsync(cancellationToken));
-        }
-
-        await Task.WhenAll(backgroundTasks).ConfigureAwait(false);
     }
 
     private static async Task<bool> EnsureSessionUsableAsync(RelayAccess relay, CloudHostOptions options, CancellationToken cancellationToken)

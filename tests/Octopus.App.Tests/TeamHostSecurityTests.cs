@@ -87,14 +87,14 @@ public sealed class TeamHostSecurityTests
         Assert.Equal("team_auth_required", preAuthEx.Message);
 
         // Wrong cnf binding (ticket signed for operatorId presented by viewerId) MUST be rejected!
-        var stolenTicket = SignHostTicket(signingKey, kid, hostId.Id, operatorId.PublicKey, teamId, "acc_op", "Operator", "operator", ["terminal.write"]);
+        var stolenTicket = SignHostTicket(signingKey, kid, hostId.Id, operatorId.PublicKey, teamId, "acc_op", "Operator", "operator", ["cloud.machine.shell"]);
         var cnfEx = await Assert.ThrowsAsync<RemoteException>(() =>
             viewerConn.RequestAsync(RemoteMethods.TeamAuthenticate, new TeamAuthenticateMessage { HostAccessTicket = stolenTicket }, RemoteJsonContext.Default.TeamAuthenticateMessage, RemoteJsonContext.Default.TeamAuthenticateResultMessage, ct).WaitAsync(Limit, ct));
         Assert.Equal(RemoteMethods.NotAllowed, cnfEx.Code);
         Assert.Equal("ticket_cnf_mismatch", cnfEx.Message);
 
-        // Authenticate Viewer with valid ECDSA P-256 HostAccessTicket
-        var viewerTicket = SignHostTicket(signingKey, kid, hostId.Id, viewerId.PublicKey, teamId, "acc_viewer", "Viewer", "viewer", ["cloud.machine.read", "session.view"]);
+        // Authenticate Viewer with valid ECDSA P-256 HostAccessTicket (canonical TeamPermissions)
+        var viewerTicket = SignHostTicket(signingKey, kid, hostId.Id, viewerId.PublicKey, teamId, "acc_viewer", "Viewer", "viewer", ["cloud.machine.read", "cloud.machine.files_read", "session.read_team"]);
         var viewerAuth = await viewerConn.RequestAsync(
             RemoteMethods.TeamAuthenticate,
             new TeamAuthenticateMessage { HostAccessTicket = viewerTicket },
@@ -104,9 +104,38 @@ public sealed class TeamHostSecurityTests
         Assert.Equal("acc_viewer", viewerAuth.AccountId);
         Assert.Equal("viewer", viewerAuth.AccessLevel);
 
-        // Viewer CAN read projects and attach a terminal
+        // Viewer CAN read projects, read-only git status (with cloud.machine.files_read), and attach a terminal
         var projects = await viewerConn.RequestAsync(RemoteMethods.ProjectList, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.ProjectListMessage, ct).WaitAsync(Limit, ct);
         Assert.NotNull(projects);
+
+        var gitStatusRes = await viewerConn.RequestAsync(
+            RemoteMethods.GitCall,
+            new CallMessage { Method = "GetStatusAsync", Arguments = "{}" },
+            RemoteJsonContext.Default.CallMessage,
+            RemoteJsonContext.Default.CallResultMessage,
+            ct).WaitAsync(Limit, ct);
+        Assert.NotNull(gitStatusRes);
+
+        // Viewer is BLOCKED from mutating git calls (CommitAsync, PushAsync)
+        var gitCommitEx = await Assert.ThrowsAsync<RemoteException>(() =>
+            viewerConn.RequestAsync(
+                RemoteMethods.GitCall,
+                new CallMessage { Method = "CommitAsync", Arguments = "{}" },
+                RemoteJsonContext.Default.CallMessage,
+                RemoteJsonContext.Default.CallResultMessage,
+                ct).WaitAsync(Limit, ct));
+        Assert.Equal(RemoteMethods.NotAllowed, gitCommitEx.Code);
+        Assert.Equal("file_write_denied", gitCommitEx.Message);
+
+        var gitPushEx = await Assert.ThrowsAsync<RemoteException>(() =>
+            viewerConn.RequestAsync(
+                RemoteMethods.GitCall,
+                new CallMessage { Method = "PushAsync", Arguments = "{}" },
+                RemoteJsonContext.Default.CallMessage,
+                RemoteJsonContext.Default.CallResultMessage,
+                ct).WaitAsync(Limit, ct));
+        Assert.Equal(RemoteMethods.NotAllowed, gitPushEx.Code);
+        Assert.Equal("file_write_denied", gitPushEx.Message);
 
         await viewerConn.RequestAsync(
             RemoteMethods.SessionAttach,
@@ -157,13 +186,22 @@ public sealed class TeamHostSecurityTests
 
         var opTicket = SignHostTicket(
             signingKey, kid, hostId.Id, operatorId.PublicKey, teamId, "acc_op", "Operator", "operator",
-            ["cloud.machine.connect", "terminal.write", "session.prompt", "file.write"]);
+            ["cloud.machine.connect", "cloud.machine.shell", "session.interact", "cloud.machine.files_read", "cloud.machine.files_write"]);
         await opConn.RequestAsync(
             RemoteMethods.TeamAuthenticate,
             new TeamAuthenticateMessage { HostAccessTicket = opTicket, InferenceTicket = "oit1.initial-token" },
             RemoteJsonContext.Default.TeamAuthenticateMessage,
             RemoteJsonContext.Default.TeamAuthenticateResultMessage,
             ct).WaitAsync(Limit, ct);
+
+        // Operator with cloud.machine.files_write CAN invoke mutating git calls
+        var opGitCommit = await opConn.RequestAsync(
+            RemoteMethods.GitCall,
+            new CallMessage { Method = "CommitAsync", Arguments = "{}" },
+            RemoteJsonContext.Default.CallMessage,
+            RemoteJsonContext.Default.CallResultMessage,
+            ct).WaitAsync(Limit, ct);
+        Assert.NotNull(opGitCommit);
 
         // Operator CAN attach and write PTY keystrokes!
         await opConn.RequestAsync(
@@ -285,7 +323,7 @@ public sealed class TeamHostSecurityTests
                 try
                 {
                     var ctx = await listener.GetContextAsync().ConfigureAwait(false);
-                    hits.Enqueue((ctx.Request.RawUrl ?? "/", ctx.Request.Headers["Authorization"], ctx.Request.Headers["X-Octopus-Team-Machine"]));
+                    hits.Enqueue((ctx.Request.RawUrl ?? "/", ctx.Request.Headers["Authorization"], ctx.Request.Headers["X-Octopus-Machine"]));
                     var body = "{\"ok\":true}"u8.ToArray();
                     ctx.Response.StatusCode = 200;
                     ctx.Response.ContentType = "application/json";

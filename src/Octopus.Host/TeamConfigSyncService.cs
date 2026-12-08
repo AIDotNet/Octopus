@@ -24,10 +24,12 @@ internal sealed class TeamConfigSyncService : IDisposable
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _stateLock = new();
 
-    private string? _lastObservedPolicyHash;
+    private string? _inFlightPolicyHash;
     private string? _lastSyncedPolicyHash;
     private long? _lastSyncedVersion;
+    private int _activeOps;
     private bool _disposed;
+    private bool _resourcesDisposed;
 
     public TeamConfigSyncService(
         string teamId,
@@ -105,16 +107,21 @@ internal sealed class TeamConfigSyncService : IDisposable
     }
 
     /// <summary>Fetches <c>GET /v1/teams/{teamId}/config</c> once and applies it to <see cref="ITeamConfigService"/>.</summary>
-    public async Task<bool> SyncOnceAsync(CancellationToken cancellationToken = default)
+    public Task<bool> SyncOnceAsync(CancellationToken cancellationToken = default) =>
+        SyncOnceCoreAsync(cancellationToken, observedPolicyHash: null);
+
+    private async Task<bool> SyncOnceCoreAsync(CancellationToken cancellationToken, string? observedPolicyHash)
     {
-        if (Volatile.Read(ref _disposed)) return false;
+        if (!TryEnterOperation(out var disposeToken)) return false;
 
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
-        var ct = linked.Token;
-
-        await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+        var gateAcquired = false;
         try
         {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+
+            await _syncGate.WaitAsync(ct).ConfigureAwait(false);
+            gateAcquired = true;
             if (Volatile.Read(ref _disposed)) return false;
 
             var endpoint = await _getEndpoint(ct).ConfigureAwait(false);
@@ -134,20 +141,23 @@ internal sealed class TeamConfigSyncService : IDisposable
                 if (!string.IsNullOrWhiteSpace(wire.EnforcedPolicyHash))
                 {
                     _lastSyncedPolicyHash = wire.EnforcedPolicyHash.Trim();
-                    _lastObservedPolicyHash = _lastSyncedPolicyHash;
                 }
-                else if (_lastObservedPolicyHash is not null)
+                else if (!string.IsNullOrWhiteSpace(observedPolicyHash))
                 {
-                    _lastSyncedPolicyHash = _lastObservedPolicyHash;
+                    _lastSyncedPolicyHash = observedPolicyHash.Trim();
                 }
             }
 
             Console.WriteLine($"[octopus-host] synced team config team={_teamId} version={snapshot.Version} maxPermission={snapshot.EnforcedPolicy?.MaxPermissionMode ?? "unrestricted"}");
             return true;
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || _disposeCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || disposeToken.IsCancellationRequested)
         {
             throw;
+        }
+        catch (ObjectDisposedException) when (Volatile.Read(ref _disposed))
+        {
+            return false;
         }
         catch (RelayException ex)
         {
@@ -161,7 +171,21 @@ internal sealed class TeamConfigSyncService : IDisposable
         }
         finally
         {
-            _syncGate.Release();
+            if (gateAcquired)
+            {
+                try { _syncGate.Release(); } catch (ObjectDisposedException) { }
+            }
+            if (!string.IsNullOrWhiteSpace(observedPolicyHash))
+            {
+                lock (_stateLock)
+                {
+                    if (string.Equals(_inFlightPolicyHash, observedPolicyHash, StringComparison.Ordinal))
+                    {
+                        _inFlightPolicyHash = null;
+                    }
+                }
+            }
+            ExitOperation();
         }
     }
 
@@ -171,7 +195,7 @@ internal sealed class TeamConfigSyncService : IDisposable
     /// </summary>
     public bool NotifyPolicyHashObserved(string teamId, string? policyHash)
     {
-        if (!ShouldTriggerForPolicyHash(teamId, policyHash))
+        if (!TryClaimPolicyHash(teamId, policyHash, out var normalizedHash))
         {
             return false;
         }
@@ -180,7 +204,7 @@ internal sealed class TeamConfigSyncService : IDisposable
         {
             try
             {
-                await SyncOnceAsync(_disposeCts.Token).ConfigureAwait(false);
+                await SyncOnceCoreAsync(CancellationToken.None, normalizedHash).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -192,35 +216,44 @@ internal sealed class TeamConfigSyncService : IDisposable
     /// <summary>Awaitable variant of <see cref="NotifyPolicyHashObserved"/> for deterministic testing.</summary>
     internal async Task<bool> HandlePolicyHashObservedAsync(string teamId, string? policyHash, CancellationToken cancellationToken = default)
     {
-        if (!ShouldTriggerForPolicyHash(teamId, policyHash))
+        if (!TryClaimPolicyHash(teamId, policyHash, out var normalizedHash))
         {
             return false;
         }
 
-        return await SyncOnceAsync(cancellationToken).ConfigureAwait(false);
+        return await SyncOnceCoreAsync(cancellationToken, normalizedHash).ConfigureAwait(false);
     }
 
     /// <summary>Runs the periodic background sync loop until cancelled.</summary>
     public async Task RunPeriodicLoopAsync(CancellationToken cancellationToken)
     {
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _disposeCts.Token);
-        var ct = linked.Token;
-        using var timer = new PeriodicTimer(_pollInterval);
-
+        if (!TryEnterOperation(out var disposeToken)) return;
         try
         {
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, disposeToken);
+            var ct = linked.Token;
+            using var timer = new PeriodicTimer(_pollInterval);
+
+            try
             {
-                await SyncOnceAsync(ct).ConfigureAwait(false);
+                while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                {
+                    await SyncOnceAsync(ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
             }
         }
-        catch (OperationCanceledException)
+        finally
         {
+            ExitOperation();
         }
     }
 
-    private bool ShouldTriggerForPolicyHash(string teamId, string? policyHash)
+    private bool TryClaimPolicyHash(string teamId, string? policyHash, out string normalizedHash)
     {
+        normalizedHash = "";
         if (Volatile.Read(ref _disposed)) return false;
         if (!string.Equals(teamId?.Trim(), _teamId, StringComparison.Ordinal)) return false;
         if (string.IsNullOrWhiteSpace(policyHash)) return false;
@@ -228,14 +261,51 @@ internal sealed class TeamConfigSyncService : IDisposable
         var trimmed = policyHash.Trim();
         lock (_stateLock)
         {
-            if (string.Equals(_lastObservedPolicyHash, trimmed, StringComparison.Ordinal)
-                || string.Equals(_lastSyncedPolicyHash, trimmed, StringComparison.Ordinal))
+            if (_disposed
+                || string.Equals(_lastSyncedPolicyHash, trimmed, StringComparison.Ordinal)
+                || string.Equals(_inFlightPolicyHash, trimmed, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            _lastObservedPolicyHash = trimmed;
+            _inFlightPolicyHash = trimmed;
+            normalizedHash = trimmed;
             return true;
+        }
+    }
+
+    private bool TryEnterOperation(out CancellationToken disposeToken)
+    {
+        lock (_stateLock)
+        {
+            if (_disposed)
+            {
+                disposeToken = default;
+                return false;
+            }
+            _activeOps++;
+            disposeToken = _disposeCts.Token;
+            return true;
+        }
+    }
+
+    private void ExitOperation()
+    {
+        var disposeNow = false;
+        lock (_stateLock)
+        {
+            _activeOps--;
+            if (_disposed && !_resourcesDisposed && _activeOps == 0)
+            {
+                _resourcesDisposed = true;
+                disposeNow = true;
+            }
+        }
+
+        if (disposeNow)
+        {
+            _disposeCts.Dispose();
+            _syncGate.Dispose();
         }
     }
 
@@ -247,9 +317,23 @@ internal sealed class TeamConfigSyncService : IDisposable
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, true)) return;
+        var disposeNow = false;
+        lock (_stateLock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (!_resourcesDisposed && _activeOps == 0)
+            {
+                _resourcesDisposed = true;
+                disposeNow = true;
+            }
+        }
+
         try { _disposeCts.Cancel(); } catch { }
-        _disposeCts.Dispose();
-        _syncGate.Dispose();
+        if (disposeNow)
+        {
+            _disposeCts.Dispose();
+            _syncGate.Dispose();
+        }
     }
 }

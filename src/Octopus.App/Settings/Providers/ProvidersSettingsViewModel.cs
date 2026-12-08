@@ -933,6 +933,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     private readonly TeamSyncService? _teamSync;
     private readonly ITeamConfigService? _teamConfig;
     private bool _suppressTeamSelect;
+    private int _reloadVersion;
+    private volatile bool _disposed;
     private string _selectedCategory = CategoryAll;
     private string _selectedAgentFilter = AgentAll;
 
@@ -1180,10 +1182,14 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         _navigator?.OpenSettings("wallet");
     }
 
-    private void OnCoWorkChanged(object? sender, EventArgs e) => UiContext.PostToUi(UpdateCoWorkUi);
+    private void OnCoWorkChanged(object? sender, EventArgs e) => UiContext.PostToUi(() =>
+    {
+        if (!_disposed) UpdateCoWorkUi();
+    });
 
     private void UpdateCoWorkUi()
     {
+        if (_disposed) return;
         if (_cowork is null)
         {
             ShowCoWorkCard = false;
@@ -1312,7 +1318,10 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     }
 
     private void OnDraftRequested(object? sender, ProviderEditorDraftRequest request) =>
-        UiContext.PostToUi(() => OpenEditorWithDraft(request));
+        UiContext.PostToUi(() =>
+        {
+            if (!_disposed) OpenEditorWithDraft(request);
+        });
 
     public void OpenEditorWithDraft(ProviderEditorDraftRequest request)
     {
@@ -1343,8 +1352,10 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         var fresh = _providers.Find(card.Id) ?? card.Record;
         if (TeamSyncService.IsAnyTeamProvider(fresh)) return;
         var hasSecret = await _providers.HasSecretAsync(fresh.Id);
+        if (_disposed) return;
         UiContext.Run(() =>
         {
+            if (_disposed) return;
             IsPickingTemplate = false;
             Editor = new ProviderEditorViewModel(
                 fresh,
@@ -1520,16 +1531,21 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private async Task ReloadCardsAsync()
     {
+        if (_disposed) return;
+        var version = Interlocked.Increment(ref _reloadVersion);
         var list = _providers.ListProviders();
         Dictionary<string, bool> secretFlags = [with(StringComparer.Ordinal)];
         foreach (var p in list)
         {
+            if (_disposed || version != Volatile.Read(ref _reloadVersion)) return;
             secretFlags[p.Id] = await _providers.HasSecretAsync(p.Id);
         }
 
+        if (_disposed || version != Volatile.Read(ref _reloadVersion)) return;
         var installedIds = _scanner.Current.Installations.Select(i => i.AgentId).ToHashSet(StringComparer.Ordinal);
         UiContext.PostToUi(() =>
         {
+            if (_disposed || version != Volatile.Read(ref _reloadVersion)) return;
             Cards.Clear();
             CardGroups.Clear();
             var grouped = new Dictionary<ProviderProtocol, List<ProviderCardViewModel>>();
@@ -1578,13 +1594,24 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         });
     }
 
-    private void OnProvidersChanged(object? sender, EventArgs e) => _ = ReloadCardsAsync();
-    private void OnScannerChanged(object? sender, EventArgs e) => _ = ReloadCardsAsync();
+    private void OnProvidersChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed) _ = ReloadCardsAsync();
+    }
 
-    private void OnTeamPolicyChanged(object? sender, EventArgs e) => UiContext.PostToUi(UpdateTeamPolicyUi);
+    private void OnScannerChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed) _ = ReloadCardsAsync();
+    }
+
+    private void OnTeamPolicyChanged(object? sender, EventArgs e) => UiContext.PostToUi(() =>
+    {
+        if (!_disposed) UpdateTeamPolicyUi();
+    });
 
     public void UpdateTeamPolicyUi()
     {
+        if (_disposed) return;
         var activeTeamId = _teamSync?.ActiveTeamId;
         var policy = _teamSync?.ActiveEnforcedPolicy
             ?? (!string.IsNullOrWhiteSpace(activeTeamId) ? _teamConfig?.GetTeamCloudConfig(activeTeamId)?.EnforcedPolicy : null);
@@ -1647,6 +1674,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.PostToUi(() =>
     {
+        if (_disposed) return;
         RebuildPresetCollections();
         UpdateCoWorkUi();
         UpdateTeamPolicyUi();
@@ -1655,6 +1683,9 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        Interlocked.Increment(ref _reloadVersion);
         _providers.Changed -= OnProvidersChanged;
         _scanner.Changed -= OnScannerChanged;
         _cowork?.Changed -= OnCoWorkChanged;

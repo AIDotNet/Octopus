@@ -35,6 +35,9 @@ public sealed record TeamConnectionPrincipal(
 
     public bool HasAnyPermission(string p1, string p2) => Permissions.Contains(p1) || Permissions.Contains(p2);
 
+    public bool HasAnyPermission(string p1, string p2, string p3) =>
+        Permissions.Contains(p1) || Permissions.Contains(p2) || Permissions.Contains(p3);
+
     public bool IsExpired(DateTimeOffset now, TimeSpan? clockSkew = null) =>
         ExpiresAt + (clockSkew ?? TimeSpan.FromSeconds(30)) <= now;
 }
@@ -298,7 +301,8 @@ public sealed class HostTeamAuthenticator : IDisposable
 
 /// <summary>
 /// Full RPC &amp; data-frame ACL enforcement for team-mode <see cref="HostConnection"/> (<c>design/team/02</c> §2 &amp; <c>design/team/04</c> §2.2).
-/// Default-deny for unrecognized RPCs; DLP-gated exports (<c>workspace/export</c>, <c>repo/bundleRead</c>) require explicit <c>file.export</c>.
+/// Default-deny for unrecognized RPCs; DLP-gated exports (<c>workspace/export</c>, <c>repo/bundleRead</c>) require explicit <c>data.export</c>.
+/// All permission strings strictly match canonical <c>Octopus.Server.Teams.TeamPermissions</c>.
 /// </summary>
 public static class HostRpcAccessPolicy
 {
@@ -306,10 +310,47 @@ public static class HostRpcAccessPolicy
     public const int LevelOperator = 2;
     public const int LevelMaintainer = 3;
 
+    private static readonly HashSet<string> ReadOnlyGitMethods = new(StringComparer.Ordinal)
+    {
+        "FindRepositoryRootAsync",
+        "GetStatusAsync",
+        "GetLogAsync",
+        "GetLogPageAsync",
+        "GetBranchGraphAsync",
+        "GetFileDiffAsync",
+        "GetGitDirectoriesAsync",
+        "GetLastCommitMessageAsync",
+        "GetBranchesAsync",
+        "IsValidBranchNameAsync",
+        "GetStashCountAsync",
+        "GetCommitFilesAsync",
+        "GetCommitFileDiffAsync",
+        "GetWorktreesAsync",
+    };
+
     public static bool CanSendTerminalInput(TeamConnectionPrincipal? principal) =>
         principal is not null
         && principal.HasLevel(LevelOperator)
-        && principal.HasPermission("terminal.write");
+        && principal.HasPermission("cloud.machine.shell");
+
+    public static (bool Allowed, string? Reason) CheckGitCall(TeamConnectionPrincipal? principal, string? gitMethod)
+    {
+        if (principal is null)
+        {
+            return (false, "team_auth_required");
+        }
+
+        if (!string.IsNullOrWhiteSpace(gitMethod) && ReadOnlyGitMethods.Contains(gitMethod.Trim()))
+        {
+            return principal.HasLevel(LevelViewer) && principal.HasPermission("cloud.machine.files_read")
+                ? (true, null)
+                : (false, "file_read_denied");
+        }
+
+        return principal.HasLevel(LevelOperator) && principal.HasPermission("cloud.machine.files_write")
+            ? (true, null)
+            : (false, "file_write_denied");
+    }
 
     public static (bool Allowed, string? Reason) CheckRpc(TeamConnectionPrincipal? principal, string method)
     {
@@ -341,19 +382,13 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.AcpHistory
                 or RemoteMethods.AcpMentionTargets
                 or RemoteMethods.AcpPendingApprovals
-                or RemoteMethods.FsResolve
-                or RemoteMethods.FsList
-                or RemoteMethods.FsExists
-                or RemoteMethods.FsRead
-                or RemoteMethods.FsReadStream
-                or RemoteMethods.FsWatch
-                or RemoteMethods.FsUnwatch
-                or RemoteMethods.FsBrowse
                 or RemoteMethods.GitCall
                 or RemoteMethods.BotList
                 or RemoteMethods.BotAvatar
                 or RemoteMethods.BotDefaultModels
+                or RemoteMethods.BotGroupCandidates
                 or RemoteMethods.BotGroupList
+                or RemoteMethods.BotGroupRead
                 or RemoteMethods.SshHostList
                 or RemoteMethods.TunnelList
                 or RemoteMethods.SystemMetrics
@@ -363,22 +398,35 @@ public static class HostRpcAccessPolicy
                     ? (true, null)
                     : (false, "access_level_denied"),
 
+            // Read-only filesystem inspection requires Viewer + cloud.machine.files_read
+            RemoteMethods.FsResolve
+                or RemoteMethods.FsList
+                or RemoteMethods.FsExists
+                or RemoteMethods.FsRead
+                or RemoteMethods.FsReadStream
+                or RemoteMethods.FsWatch
+                or RemoteMethods.FsUnwatch
+                or RemoteMethods.FsBrowse
+                => principal.HasLevel(LevelViewer) && principal.HasPermission("cloud.machine.files_read")
+                    ? (true, null)
+                    : (false, "file_read_denied"),
+
             // Terminal write / resize / execution
             RemoteMethods.SessionResize
                 or RemoteMethods.ProcessRun
                 or RemoteMethods.SystemSignalProcess
-                => principal.HasLevel(LevelOperator) && principal.HasPermission("terminal.write")
+                => principal.HasLevel(LevelOperator) && principal.HasPermission("cloud.machine.shell")
                     ? (true, null)
                     : (false, "terminal_write_denied"),
 
             // Session / item lifecycle
             RemoteMethods.ItemCreate or RemoteMethods.SessionRestart
-                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.create", "terminal.create")
+                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.create", "cloud.machine.shell")
                     ? (true, null)
                     : (false, "session_create_denied"),
 
             RemoteMethods.ItemRename or RemoteMethods.ItemRemove
-                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.create", "terminal.create")
+                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.create", "cloud.machine.shell")
                     ? (true, null)
                     : (false, "session_manage_denied"),
 
@@ -387,6 +435,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.AcpCancel
                 or RemoteMethods.AcpSetOption
                 or RemoteMethods.AcpSwitchAgent
+                or RemoteMethods.AcpQueueAction
                 or RemoteMethods.BotChatCreate
                 or RemoteMethods.BotChatOpen
                 or RemoteMethods.BotChatClose
@@ -396,13 +445,17 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotItemUpdate
                 or RemoteMethods.BotItemDelete
                 or RemoteMethods.BotItemResolve
-                => principal.HasLevel(LevelOperator) && principal.HasPermission("session.prompt")
+                or RemoteMethods.BotGroupSend
+                or RemoteMethods.BotGroupStop
+                or RemoteMethods.BotGroupContinueHandoff
+                or RemoteMethods.BotGroupThreadCreate
+                => principal.HasLevel(LevelOperator) && principal.HasPermission("session.interact")
                     ? (true, null)
-                    : (false, "session_prompt_denied"),
+                    : (false, "session_interact_denied"),
 
-            // Agent tool/permission approval
-            RemoteMethods.AcpRespond
-                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.approve", "session.approve_team")
+            // Agent / BotGroup tool & permission approval
+            RemoteMethods.AcpRespond or RemoteMethods.BotGroupApprovalRespond
+                => principal.HasLevel(LevelOperator) && principal.HasAnyPermission("session.approve_own", "session.approve_team")
                     ? (true, null)
                     : (false, "session_approve_denied"),
 
@@ -425,13 +478,13 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.RepoImportBundle
                 or RemoteMethods.WorkspaceMarkFetched
                 or RemoteMethods.WorkspaceFetchBack
-                => principal.HasLevel(LevelOperator) && principal.HasPermission("file.write")
+                => principal.HasLevel(LevelOperator) && principal.HasPermission("cloud.machine.files_write")
                     ? (true, null)
                     : (false, "file_write_denied"),
 
-            // DLP-gated code / git bundle export (denied by default unless explicit file.export permission!)
+            // DLP-gated code / git bundle export (denied by default unless explicit data.export permission!)
             RemoteMethods.WorkspaceExport or RemoteMethods.RepoBundleRead
-                => principal.HasLevel(LevelOperator) && principal.HasPermission("file.export")
+                => principal.HasLevel(LevelOperator) && principal.HasPermission("data.export")
                     ? (true, null)
                     : (false, "dlp_export_denied"),
 
@@ -466,15 +519,19 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotUpdate
                 or RemoteMethods.BotFileWrite
                 or RemoteMethods.BotDelete
+                or RemoteMethods.BotConnectorConfigure
+                or RemoteMethods.BotConnectorToggle
                 or RemoteMethods.BotGroupCreate
                 or RemoteMethods.BotGroupUpdate
                 or RemoteMethods.BotGroupDelete
-                => principal.HasLevel(LevelMaintainer) && principal.HasAnyPermission("cloud.machine.manage", "host.manage")
+                => principal.HasLevel(LevelMaintainer)
+                    && principal.HasAnyPermission("cloud.machine.lifecycle", "cloud.machine.create", "config.edit")
                     ? (true, null)
                     : (false, "maintainer_permission_denied"),
 
             // Default-deny for any other method not explicitly allowlisted
-            _ => principal.HasLevel(LevelMaintainer) && principal.HasPermission("cloud.machine.manage")
+            _ => principal.HasLevel(LevelMaintainer)
+                && principal.HasAnyPermission("cloud.machine.lifecycle", "cloud.machine.create", "config.edit")
                 ? (true, null)
                 : (false, "method_not_allowed"),
         };

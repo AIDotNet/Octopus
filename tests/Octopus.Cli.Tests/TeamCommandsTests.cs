@@ -276,6 +276,80 @@ public sealed class TeamCommandsTests
         var (serverErrCode, _, serverErr) = await RunAsync(["machines", "tm_secret"], false, StubEndpoint, forbiddenHttp, ct);
         Assert.Equal(CliExitCodes.Error, serverErrCode);
         Assert.Contains("Not a member of this team.", serverErr, StringComparison.Ordinal);
+
+        // --help recognized anywhere in usage/audit options
+        var (usageHelpCode, usageHelpOut, _) = await RunAsync(["usage", "tm_1", "--help"], false, StubEndpoint, forbiddenHttp, ct);
+        Assert.Equal(CliExitCodes.Success, usageHelpCode);
+        Assert.Contains("octopus team usage", usageHelpOut, StringComparison.Ordinal);
+
+        var (auditHelpCode, auditHelpOut, _) = await RunAsync(["audit", "tm_1", "-h"], false, StubEndpoint, forbiddenHttp, ct);
+        Assert.Equal(CliExitCodes.Success, auditHelpCode);
+        Assert.Contains("octopus team audit", auditHelpOut, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Team_commands_retry_once_with_fresh_token_on_401_and_parse_numeric_ids()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var seenTokens = new List<string>();
+        using var http = CreateStubHttp((req, _) =>
+        {
+            var token = req.Headers.Authorization?.Parameter ?? "";
+            seenTokens.Add(token);
+            if (token == "tok_stale")
+            {
+                return JsonResponse("""{"error":"unauthorized","detail":"Token expired"}""", HttpStatusCode.Unauthorized);
+            }
+            return JsonResponse("""
+                {
+                  "fromDay": "2026-12-01",
+                  "toDay": "2026-12-08",
+                  "dailyRollups": [
+                    {
+                      "billingDay": "2026-12-08",
+                      "accountId": "acc_1",
+                      "displayName": "Alice",
+                      "model": "claude-sonnet-4-6",
+                      "requestCount": 2,
+                      "inputTokens": 1000,
+                      "outputTokens": 500,
+                      "totalTokens": 2200,
+                      "costUsd": 0.12
+                    }
+                  ],
+                  "recentRequests": [
+                    {
+                      "id": 123456,
+                      "accountId": "acc_1",
+                      "displayName": "Alice",
+                      "model": "claude-sonnet-4-6",
+                      "inputTokens": 1000,
+                      "outputTokens": 500,
+                      "costUsd": 0.12,
+                      "status": "ok"
+                    }
+                  ]
+                }
+                """);
+        });
+
+        var opts = new CliGlobalOptions(Json: false, Quiet: false, DataDirectory: null, ServerUrl: null, CommandArgs: ["usage", "tm_alpha"]);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var output = new CliOutput(opts, stdout, stderr);
+        var code = await TeamCommands.RunTeamCoreAsync(
+            output,
+            (fresh, _) => Task.FromResult<RelayEndpoint?>(new RelayEndpoint(
+                new Uri("https://team-api.example.test/"),
+                fresh ? "tok_fresh" : "tok_stale")),
+            ["usage", "tm_alpha"],
+            http,
+            ct);
+
+        Assert.Equal(CliExitCodes.Success, code);
+        Assert.Equal(["tok_stale", "tok_fresh"], seenTokens);
+        Assert.Contains("2200 tokens", stdout.ToString(), StringComparison.Ordinal);
+        Assert.Contains("2026-12-08", stdout.ToString(), StringComparison.Ordinal);
     }
 
     private static async Task<(int Code, string Stdout, string Stderr)> RunAsync(

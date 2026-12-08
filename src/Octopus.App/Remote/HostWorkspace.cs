@@ -1010,9 +1010,27 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         var effective = _teamConfig.ResolveEffectiveAgentDefaults(project, agentId, cwd, item.Launch);
 
         item.Launch ??= new AgentLaunchOptions();
+        // Apply Layer 3/4 defaults first when not explicitly set on the launch request.
+        if (string.IsNullOrWhiteSpace(item.Launch.Model) && !string.IsNullOrWhiteSpace(effective.Model))
+        {
+            item.Launch.Model = effective.Model;
+        }
+        if (string.IsNullOrWhiteSpace(item.Launch.Effort) && !string.IsNullOrWhiteSpace(effective.Effort))
+        {
+            item.Launch.Effort = effective.Effort;
+        }
+        if (string.IsNullOrWhiteSpace(item.Launch.Permission) && !string.IsNullOrWhiteSpace(effective.Permission))
+        {
+            item.Launch.Permission = effective.Permission;
+        }
+        if (item.Launch.Fast is null && effective.Fast is not null)
+        {
+            item.Launch.Fast = effective.Fast;
+        }
+
         if (enforced is not null)
         {
-            // Enforce Layer 6 guardrails directly on item.Launch so forged client options can never bypass
+            // Enforce Layer 6 guardrails unconditionally after defaults so forged client options can never bypass
             // MaxPermissionMode, ForcedModel, AllowedModels, or BlockedModels on either Terminal or ACP paths.
             if (!string.IsNullOrWhiteSpace(enforced.MaxPermissionMode))
             {
@@ -1024,25 +1042,6 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             {
                 item.Launch.Model = effective.Model;
                 item.Launch.ModelPinned = true;
-            }
-        }
-        else
-        {
-            if (string.IsNullOrWhiteSpace(item.Launch.Model) && !string.IsNullOrWhiteSpace(effective.Model))
-            {
-                item.Launch.Model = effective.Model;
-            }
-            if (string.IsNullOrWhiteSpace(item.Launch.Effort) && !string.IsNullOrWhiteSpace(effective.Effort))
-            {
-                item.Launch.Effort = effective.Effort;
-            }
-            if (string.IsNullOrWhiteSpace(item.Launch.Permission) && !string.IsNullOrWhiteSpace(effective.Permission))
-            {
-                item.Launch.Permission = effective.Permission;
-            }
-            if (item.Launch.Fast is null && effective.Fast is not null)
-            {
-                item.Launch.Fast = effective.Fast;
             }
         }
     }
@@ -1110,8 +1109,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         var value = option.Value.Trim();
         if (option.Kind is AcpOptionKinds.Permission or AcpOptionKinds.Mode
             && !string.IsNullOrWhiteSpace(enforced.MaxPermissionMode)
-            && PermissionModes.All.Any(m => string.Equals(m, value, StringComparison.OrdinalIgnoreCase))
-            && PermissionRank(value) > PermissionRank(enforced.MaxPermissionMode))
+            && PermissionRank(value, unknownAsMax: true) > PermissionRank(enforced.MaxPermissionMode, unknownAsMax: false))
         {
             throw new RemoteException(RemoteMethods.NotAllowed, "policy_permission_denied");
         }
@@ -1136,7 +1134,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         }
     }
 
-    private static int PermissionRank(string mode) => mode.Trim().ToLowerInvariant() switch
+    private static int PermissionRank(string mode, bool unknownAsMax = false) => mode.Trim().ToLowerInvariant() switch
     {
         "plan" => 0,
         "default" => 1,
@@ -1144,7 +1142,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         "auto" => 3,
         "dontask" => 4,
         "full" => 5,
-        _ => 1,
+        _ => unknownAsMax ? 5 : 1,
     };
 
     private static bool ApplyTunnelProvider(ProjectItem item, LlmTunnelProviderMessage? tunnel)
@@ -1268,8 +1266,18 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
 
     public async Task SwitchConversationAgentAsync(AcpSwitchAgentMessage request)
     {
-        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        var (project, item) = await OnUi(() =>
+        {
+            var found = FindConversation(request.ItemId);
+            ApplyEnforcedAgentLaunchPolicy(found.Project, found.Item);
+            return found;
+        }).ConfigureAwait(false);
         await OnUiAsync(() => _conversations.SwitchAgentAsync(project, item, request)).ConfigureAwait(false);
+        await OnUi(() =>
+        {
+            ApplyEnforcedAgentLaunchPolicy(project, item);
+            return true;
+        }).ConfigureAwait(false);
     }
 
     public async Task ManageQueueAsync(AcpQueueActionMessage action)

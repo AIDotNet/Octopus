@@ -474,17 +474,23 @@ public sealed class TeamConfigService : ITeamConfigService
             {
                 model = enforced.ForcedModel.Trim();
             }
-            else if (!string.IsNullOrWhiteSpace(model))
+            else
             {
-                if (enforced.BlockedModels is { Count: > 0 } blocked
+                if (!string.IsNullOrWhiteSpace(model)
+                    && enforced.BlockedModels is { Count: > 0 } blocked
                     && blocked.Any(b => string.Equals(b?.Trim(), model, StringComparison.OrdinalIgnoreCase)))
                 {
                     model = null;
                 }
-                else if (enforced.AllowedModels is { Count: > 0 } allowed
-                         && !allowed.Any(a => string.Equals(a?.Trim(), model, StringComparison.OrdinalIgnoreCase)))
+
+                if (enforced.AllowedModels is { Count: > 0 } allowed
+                    && (string.IsNullOrWhiteSpace(model)
+                        || !allowed.Any(a => string.Equals(a?.Trim(), model, StringComparison.OrdinalIgnoreCase))))
                 {
-                    model = allowed.FirstOrDefault(static a => !string.IsNullOrWhiteSpace(a))?.Trim();
+                    model = allowed.FirstOrDefault(a =>
+                        !string.IsNullOrWhiteSpace(a)
+                        && (enforced.BlockedModels is not { Count: > 0 } blockedList
+                            || !blockedList.Any(b => string.Equals(b?.Trim(), a.Trim(), StringComparison.OrdinalIgnoreCase))))?.Trim();
                 }
             }
         }
@@ -494,7 +500,7 @@ public sealed class TeamConfigService : ITeamConfigService
 
     private static string ClampPermissionMode(string current, string ceiling)
     {
-        static int Rank(string mode) => mode.Trim().ToLowerInvariant() switch
+        static int Rank(string mode, bool unknownAsMax) => mode.Trim().ToLowerInvariant() switch
         {
             "plan" => 0,
             "default" => 1,
@@ -502,10 +508,10 @@ public sealed class TeamConfigService : ITeamConfigService
             "auto" => 3,
             "dontask" => 4,
             "full" => 5,
-            _ => 1,
+            _ => unknownAsMax ? 5 : 1,
         };
 
-        return Rank(current) > Rank(ceiling) ? ceiling : current;
+        return Rank(current, unknownAsMax: true) > Rank(ceiling, unknownAsMax: false) ? ceiling : current;
     }
 
     public Task<TeamConfigExportPreview> PreviewExportAsync(

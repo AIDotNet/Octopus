@@ -54,7 +54,8 @@ public static class AgentsServiceCollectionExtensions
             sp.GetRequiredService<ProviderMaterializer>(),
             sp.GetService<IAgentAccountService>(),
             sp.GetService<ICoWorkProviderBridge>(),
-            sp.GetService<ITeamProviderBridge>()));
+            sp.GetService<ITeamProviderBridge>(),
+            sp.GetService<Octopus.Core.Projects.ITeamConfigService>()));
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),
             sp.GetRequiredService<IAgentCatalog>(),

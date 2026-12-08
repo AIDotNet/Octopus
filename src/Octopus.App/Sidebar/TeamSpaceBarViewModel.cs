@@ -48,6 +48,7 @@ public sealed partial class TeamCloudMachineRowViewModel(
     public bool IsOnline => Machine.Online || IsConnected;
     public bool IsConnected { get; } = isConnected;
     public bool IsConnecting { get; } = isConnecting;
+    public bool IsOnlineDot => IsOnline && !IsConnecting;
     public bool IsOffline => !IsOnline && !IsConnecting;
     public bool IsRevoked => !string.IsNullOrWhiteSpace(RevokedReason);
     public string? RevokedReason { get; } = revokedReason;
@@ -208,13 +209,35 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         });
         if (_remoteProjects is not null)
         {
-            _ = _remoteProjects.SyncHostAsync(hostDeviceId);
+            _ = _remoteProjects.SyncHostAsync(hostDeviceId).ContinueWith(
+                static t => _ = t.Exception,
+                CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
     }
 
-    private void OnTeamSyncChanged(object? sender, EventArgs e) => UiContext.Run(Rebuild);
-    private void OnRemoteStateChanged(string hostId) => UiContext.Run(Rebuild);
-    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(Rebuild);
+    private void OnTeamSyncChanged(object? sender, EventArgs e)
+    {
+        if (!_disposed) UiContext.Run(Rebuild);
+    }
+
+    private void OnRemoteStateChanged(string hostId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(hostId)) return;
+        if (_teamSync.GetSessionForHost(hostId) is null
+            && !_teamSync.CloudMachines.Any(m => string.Equals(m.DeviceId, hostId, StringComparison.Ordinal))
+            && _remoteRuntime?.IsTeamHost(hostId) != true)
+        {
+            return;
+        }
+        UiContext.Run(Rebuild);
+    }
+
+    private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
+    {
+        if (!_disposed) UiContext.Run(Rebuild);
+    }
 
     public void Rebuild()
     {

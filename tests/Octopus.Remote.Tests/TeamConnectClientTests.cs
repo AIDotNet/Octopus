@@ -72,7 +72,7 @@ public sealed class TeamConnectClientTests
                 {
                     responseJson = """
                     {
-                      "teamId": "tm_101",
+                      "id": "tm_101",
                       "slug": "acme-eng",
                       "name": "Acme Engineering",
                       "timezone": "Asia/Shanghai",
@@ -81,11 +81,11 @@ public sealed class TeamConnectClientTests
                       "roleId": "role_admin",
                       "roleKey": "admin",
                       "roleName": "Admin",
-                      "subscriptionPlanId": "team-pro",
+                      "planId": "team-pro",
                       "subscriptionStatus": "active",
                       "subscriptionUsable": true,
                       "seatLimit": 25,
-                      "effectivePermissions": ["cloud.machine.connect", "terminal.write"],
+                      "effectivePermissions": ["cloud.machine.connect", "cloud.machine.shell"],
                       "providers": [
                         {
                           "id": "prov_1",
@@ -148,7 +148,7 @@ public sealed class TeamConnectClientTests
                       "teamId": "tm_101",
                       "authVersion": 7,
                       "accessLevel": "operator",
-                      "permissions": ["cloud.machine.connect", "terminal.write"],
+                      "permissions": ["cloud.machine.connect", "cloud.machine.shell"],
                       "enforcedPolicyHash": "sha256:abc",
                       "expiresAt": "2026-12-08T12:30:00Z"
                     }
@@ -185,6 +185,7 @@ public sealed class TeamConnectClientTests
 
             var bootstrap = await client.GetBootstrapAsync(serverUri, "oa1.test-token", "tm_101", ct);
             Assert.Equal("tm_101", bootstrap.TeamId);
+            Assert.Equal("team-pro", bootstrap.SubscriptionPlanId);
             Assert.True(bootstrap.SubscriptionUsable);
             Assert.Equal(12, bootstrap.ConfigVersion);
             Assert.Contains("claude", bootstrap.TeamConfigJson);
@@ -295,7 +296,7 @@ public sealed class TeamConnectClientTests
                     "acc_member",
                     "Alice",
                     "operator",
-                    ["cloud.machine.connect", "terminal.write"],
+                    ["cloud.machine.connect", "cloud.machine.shell"],
                     authVersion: call,
                     expiresAt: expiresAt);
 
@@ -309,7 +310,7 @@ public sealed class TeamConnectClientTests
                   "teamId": "{{teamId}}",
                   "authVersion": {{call}},
                   "accessLevel": "operator",
-                  "permissions": ["cloud.machine.connect", "terminal.write"],
+                  "permissions": ["cloud.machine.connect", "cloud.machine.shell"],
                   "expiresAt": "{{expiresAt:O}}"
                 }
                 """;
@@ -442,6 +443,114 @@ public sealed class TeamConnectClientTests
             listener.Stop();
             await serverTask;
         }
+    }
+
+    [Fact]
+    public async Task RelayTeamClient_DeserializesNumericIds_BillingDay_RoleKey_AndAuditWireFields()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var http = new HttpClient(new InlineHttpHandler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            var json = path switch
+            {
+                "/v1/teams" => """
+                    {
+                      "teams": [
+                        {
+                          "id": "tm_wire",
+                          "name": "Wire Team",
+                          "slug": "wire",
+                          "roleKey": "lead",
+                          "roleName": "Lead",
+                          "planId": "team-scale",
+                          "memberCount": 11
+                        }
+                      ]
+                    }
+                    """,
+                "/v1/teams/tm_wire/usage" => """
+                    {
+                      "fromDay": "2026-12-01",
+                      "toDay": "2026-12-08",
+                      "dailyRollups": [
+                        {
+                          "billingDay": "2026-12-08",
+                          "accountId": "acc_1",
+                          "displayName": "Alice",
+                          "model": "claude-sonnet-4-6",
+                          "requestCount": 4,
+                          "inputTokens": 1000,
+                          "outputTokens": 500,
+                          "totalTokens": 1800,
+                          "costUsd": 0.05
+                        }
+                      ],
+                      "recentRequests": [
+                        {
+                          "id": 9876543210,
+                          "accountId": "acc_1",
+                          "displayName": "Alice",
+                          "model": "claude-sonnet-4-6",
+                          "inputTokens": 200,
+                          "outputTokens": 100,
+                          "costUsd": 0.01,
+                          "status": "ok"
+                        }
+                      ]
+                    }
+                    """,
+                "/v1/teams/tm_wire/audit" => """
+                    {
+                      "events": [
+                        {
+                          "id": 42001,
+                          "action": "team.machine.connect",
+                          "actorAccountId": "acc_1",
+                          "actorDisplayName": "Alice Dev",
+                          "resourceType": "cloud_machine",
+                          "resourceId": "tcm_99",
+                          "outcome": "allowed",
+                          "createdAt": "2026-12-08T12:00:00Z"
+                        }
+                      ]
+                    }
+                    """,
+                _ => "{}",
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            };
+        }));
+
+        var endpoint = new Octopus.Remote.Relay.RelayEndpoint(new Uri("https://server.example.test/"), "oa1.tok");
+
+        var teams = await Octopus.Remote.Relay.RelayTeamClient.ListTeamsAsync(endpoint, ct, http);
+        var team = Assert.Single(teams);
+        Assert.Equal("lead", team.Role);
+        Assert.Equal("team-scale", team.Plan);
+
+        var usage = await Octopus.Remote.Relay.RelayTeamClient.GetUsageAsync(endpoint, "tm_wire", 7, ct, http);
+        var rollup = Assert.Single(usage.DailyRollups);
+        Assert.Equal("2026-12-08", rollup.Day);
+        Assert.Equal(1800, rollup.TotalTokens);
+        var reqItem = Assert.Single(usage.RecentRequests);
+        Assert.Equal("9876543210", reqItem.Id);
+
+        var events = await Octopus.Remote.Relay.RelayTeamClient.GetAuditEventsAsync(endpoint, "tm_wire", 20, ct, http);
+        var ev = Assert.Single(events);
+        Assert.Equal("42001", ev.Id);
+        Assert.Equal("Alice Dev", ev.ActorName);
+        Assert.Equal("cloud_machine", ev.TargetType);
+        Assert.Equal("tcm_99", ev.TargetId);
+        Assert.Equal("allowed", ev.Summary);
+    }
+
+    private sealed class InlineHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> handler) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(handler(request));
     }
 
     private static string SignHostTicket(

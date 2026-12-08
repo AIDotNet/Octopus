@@ -232,6 +232,26 @@ public sealed class TeamProviderBridgeTests
             var testResult = await svc.TestConnectionAsync(records.Single(r => r.Protocol == ProviderProtocol.Anthropic));
             Assert.True(testResult.Succeeded, testResult.ErrorMessage);
             Assert.Equal("Bearer oa1.live-team-token", seenModelAuth);
+
+            // Fail-closed: ModelProviderService with null TeamBridge must NOT fall through unauthenticated
+            var noBridgeSvc = new ModelProviderService(store, secrets, teamBridge: null);
+            var noBridgeTest = await noBridgeSvc.TestConnectionAsync(records.Single(r => r.Protocol == ProviderProtocol.Anthropic));
+            Assert.False(noBridgeTest.Succeeded);
+            Assert.Contains("unavailable", noBridgeTest.ErrorMessage ?? "", StringComparison.OrdinalIgnoreCase);
+
+            // Fail-closed: TeamEnforcedPolicy.EnforceTeamProvider=true blocks personal/BYOK fallback when team provider is disabled
+            var settings = new InMemorySettingsStore();
+            var teamConfig = new TeamConfigService(settings);
+            teamConfig.SetTeamCloudConfig(new Octopus.Core.Projects.TeamCloudConfigSnapshot(
+                TeamId: "tm_42",
+                Version: 1,
+                CloudConfig: null,
+                EnforcedPolicy: new Octopus.Core.Projects.TeamEnforcedPolicy { EnforceTeamProvider = true }));
+            var teamProject = new Octopus.Core.Projects.Project { Id = "p1", Name = "TeamProj", Path = tempDir, TeamId = "tm_42" };
+            svc.SetEnabled(TeamProviderIds.Anthropic("tm_42"), false);
+            var enforcedResolver = new AgentBackendResolver(svc, new ProviderMaterializer(paths, tempDir), accounts: null, cowork: null, teamBridge: bridge, teamConfig: teamConfig);
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                enforcedResolver.ResolveAsync(claudeDef, new AgentProfile(), project: teamProject));
         }
         finally
         {

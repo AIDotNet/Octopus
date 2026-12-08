@@ -14,7 +14,8 @@
         <StackPanel Spacing="6">
             <!-- Lightweight Personal / Team Space Context Switcher Pill -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                <Button Classes="row"
+                <Button x:Name="SpaceSwitcherButton"
+                        Classes="row"
                         Padding="4,3"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Stretch"
@@ -35,6 +36,7 @@
                                             Padding="8,6"
                                             HorizontalAlignment="Stretch"
                                             HorizontalContentAlignment="Stretch"
+                                            Click="OnSpaceOptionClicked"
                                             Command="{Binding SelectPersonalCommand}">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                             <lucide:LucideIcon Grid.Column="0" Kind="User" Size="14"
@@ -71,6 +73,7 @@
                                                         Padding="8,6"
                                                         HorizontalAlignment="Stretch"
                                                         HorizontalContentAlignment="Stretch"
+                                                        Click="OnSpaceOptionClicked"
                                                         Command="{Binding SelectCommand}">
                                                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                                         <lucide:LucideIcon Grid.Column="0" Kind="Users" Size="14"
@@ -188,7 +191,7 @@
                                             Command="{Binding ActivateCommand}">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                                             <Panel Width="8" Height="8" VerticalAlignment="Center">
-                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsOnline}"
+                                                <Ellipse Width="7" Height="7" IsVisible="{Binding IsOnlineDot}"
                                                          Fill="{arc:ArcDesignTokenResource Success}" />
                                                 <Ellipse Width="7" Height="7" IsVisible="{Binding IsConnecting}"
                                                          Fill="{arc:ArcDesignTokenResource Warning}" />
