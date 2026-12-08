@@ -221,7 +221,7 @@
     <unit id="SettingsShellDetecting"><segment><source>Detecting…</source><target state="translated">检测中…</target></segment></unit>
     <unit id="SettingsShellPathPlaceholder"><segment><source>Absolute path of the shell</source><target state="translated">shell 的绝对路径</target></segment></unit>
     <unit id="SettingsFont"><segment><source>Font</source><target state="translated">字体</target></segment></unit>
-    <unit id="SettingsFontHint"><segment><source>Leave empty for the default monospace font</source><target state="translated">留空则使用默认等宽字体</target></segment></unit>
+    <unit id="SettingsFontHint"><segment><source>Choose an installed monospace font above, or enter a comma-separated fallback list below. Leave empty for the default monospace font.</source><target state="translated">可在上方选择已安装的等宽字体，或在下方输入逗号分隔的字体回退链；留空使用默认等宽字体。</target></segment></unit>
     <unit id="SettingsFontPlaceholder"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="SettingsFontSize"><segment><source>Font size</source><target state="translated">字号</target></segment></unit>
     <unit id="SettingsFontSizeHint"><segment><source>10 to 24</source><target state="translated">10 到 24</target></segment></unit>
@@ -2220,6 +2220,8 @@
     <unit id="SettingsUiFontHint"><segment><source>Use the active theme's built-in font or replace it with a locally installed font. Terminal and code editor fonts stay independent.</source><target state="translated">可使用当前主题自带字体，或替换为本机已安装的字体。终端与代码编辑器字体保持独立不受影响。</target></segment></unit>
     <unit id="SettingsUiFontThemeDefault"><segment><source>Follow theme default</source><target state="translated">跟随主题默认</target></segment></unit>
     <unit id="SettingsUiFontSearchPlaceholder"><segment><source>Search installed fonts…</source><target state="translated">搜索已安装字体…</target></segment></unit>
+    <unit id="SettingsFontStack"><segment><source>Custom font stack</source><target state="translated">自定义字体链</target></segment></unit>
+    <unit id="SettingsFontWindowsTerminal"><segment><source>Windows Terminal</source><target state="translated">Windows Terminal</target></segment></unit>
     <unit id="SettingsUiFontUnavailable"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
     <unit id="SettingsUiFontSize"><segment><source>Interface font size</source><target state="translated">界面字号</target></segment></unit>
     <unit id="SettingsUiFontSizeHint"><segment><source>Adjust the base interface font size (8–24). Reset to follow the active layout style and theme default.</source><target state="translated">在 8–24 范围内调节界面基础字号，可随时恢复跟随当前界面风格与主题默认。</target></segment></unit>
