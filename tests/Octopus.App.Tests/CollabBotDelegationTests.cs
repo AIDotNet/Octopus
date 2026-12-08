@@ -100,6 +100,7 @@ public sealed class CollabBotDelegationTests
 
             bots.SetBotPaused(worker.Id, true);
             Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{worker.Id}", "paused target"), default)));
+            Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new(workerSession, "cannot bypass pause"), default)));
             var reply = await coordinator.ReplyThreadAsync(workerSession,
                 new(second["thread_id"]!.GetValue<string>(), "research result")
                 { Status = "agreed", DeliveryId = second["delivery_id"]!.GetValue<string>() }, default);

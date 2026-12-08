@@ -2357,10 +2357,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
 
         var isBotTarget = target.StartsWith(BotTargetPrefix, StringComparison.Ordinal);
-        if (!isBotTarget && !CanUseProjectTools(callerItemId)
-            && (!IsDirectBotTask(callerItemId, target) || !AllowsBotChatRequest(request, continuing: true)))
+        if (!isBotTarget && !CanUseProjectTools(callerItemId))
         {
-            return ToolError("Bot sessions can only delegate to an opted-in Bot or their own task chat without launch overrides.");
+            return ToolError("Bot sessions can only start tasks in opted-in Bots. Use send_message with the returned task session and thread for follow-ups.");
         }
         if (!isBotTarget && CanUseProjectTools(callerItemId) && _budgetGuard is not null)
         {

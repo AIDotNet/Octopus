@@ -31,13 +31,13 @@ public sealed partial class CollabCoordinator
         && _botDelegationCallers.TryGetValue(targetItemId, out var owner)
         && string.Equals(owner, callerItemId, StringComparison.Ordinal);
 
-    private bool AllowsBotChatRequest(CollabDelegateRequest request, bool continuing = false) =>
+    private bool AllowsBotChatRequest(CollabDelegateRequest request) =>
         !request.SourceSnapshotSpecified && !request.ExpectIndependentJudge && !request.StrictIsolation
         && request.Device is null && request.ProjectId is null && request.RemoteGuarantees is not { Count: > 0 }
         && request.Model is null && request.Effort is null && request.Account is null && request.Permission is null
         && request.ContextFiles.Count == 0
         && (request.Surface is null || string.Equals(request.Surface, "gui", StringComparison.OrdinalIgnoreCase))
-        && (request.Isolation is null ? continuing || DefaultIsolation == CollabIsolationMode.Shared
+        && (request.Isolation is null ? DefaultIsolation == CollabIsolationMode.Shared
             : string.Equals(request.Isolation, "shared", StringComparison.OrdinalIgnoreCase));
 
     private JsonObject? FindPriorBotDispatch(string callerItemId, CollabDelegateRequest request, string key)
