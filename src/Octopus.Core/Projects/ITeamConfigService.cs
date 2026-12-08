@@ -8,8 +8,20 @@ namespace Octopus.Core.Projects;
 /// </summary>
 public interface ITeamConfigService
 {
-    /// <summary>Raised when Workspace Trust approvals change or a new <c>.octopus/team.json</c> is exported.</summary>
+    /// <summary>Raised when Workspace Trust approvals, synced team cloud config, or exported <c>.octopus/team.json</c> change.</summary>
     event EventHandler? Changed;
+
+    /// <summary>Updates the synced Team Cloud Config (Layer 3) and Team Enforced Policy (Layer 6) snapshot for a team.</summary>
+    void SetTeamCloudConfig(TeamCloudConfigSnapshot snapshot);
+
+    /// <summary>Removes the synced Team Cloud Config snapshot for <paramref name="teamId"/> (e.g. on sign-out or team offboarding).</summary>
+    void ClearTeamCloudConfig(string teamId);
+
+    /// <summary>Returns the currently synced cloud config snapshot for <paramref name="teamId"/>, if any.</summary>
+    TeamCloudConfigSnapshot? GetTeamCloudConfig(string? teamId);
+
+    /// <summary>Resolves the active Layer 6 <see cref="TeamEnforcedPolicy"/> governing <paramref name="project"/>, if bound to a team.</summary>
+    TeamEnforcedPolicy? ResolveEnforcedPolicy(Project? project);
 
     /// <summary>
     /// Loads and validates <c>&lt;workspaceRoot&gt;/.octopus/team.json</c> for <paramref name="project"/>,

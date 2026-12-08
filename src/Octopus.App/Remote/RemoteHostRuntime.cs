@@ -93,6 +93,36 @@ public sealed class RemoteHostRuntime : IDisposable
         }
     }
     private Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? _autoTrustPeer;
+    private HostTeamAuthenticator? _teamAuthenticator;
+    private TeamGatewayLoopbackProxy? _teamGatewayProxy;
+
+    /// <summary>Optional Team Mode ECDSA P-256 authenticator (set by <c>Octopus.Host</c> when running a team shared cloud machine).</summary>
+    public HostTeamAuthenticator? TeamAuthenticator
+    {
+        get { lock (_autoTrustGate) return _teamAuthenticator; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _teamAuthenticator = value;
+                if (_service is { } service) service.TeamAuthenticator = value;
+            }
+        }
+    }
+
+    /// <summary>Optional Team Mode host-side loopback inference proxy.</summary>
+    public TeamGatewayLoopbackProxy? TeamGatewayProxy
+    {
+        get { lock (_autoTrustGate) return _teamGatewayProxy; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _teamGatewayProxy = value;
+                if (_service is { } service) service.TeamGatewayProxy = value;
+            }
+        }
+    }
 
     /// <summary>Why listening did not start, as the system said it; null when it did or was not asked to.</summary>
     public string? ListenError { get; private set; }
@@ -110,6 +140,8 @@ public sealed class RemoteHostRuntime : IDisposable
     public event Action? Changed;
     /// <summary>Raised when the relay reports that an account device was removed and should be disconnected immediately.</summary>
     public event Action<string>? RelayDeviceRemoved;
+    /// <summary>Raised when the relay reports that a team member was offboarded (<c>(teamId, accountId)</c>).</summary>
+    public event Action<string, string>? RelayTeamMemberRevoked;
     /// <summary>Raised when the relay warns that this cloud host is approaching idle auto-hibernation.</summary>
     public event Action<int>? RelayIdleWarning;
     /// <summary>Raised when the relay instructs this cloud host to apply an isolated in-place hot update.</summary>
@@ -163,6 +195,8 @@ public sealed class RemoteHostRuntime : IDisposable
             lock (_autoTrustGate)
             {
                 service.AutoTrustPeer = _autoTrustPeer;
+                service.TeamAuthenticator = _teamAuthenticator;
+                service.TeamGatewayProxy = _teamGatewayProxy;
                 _service = service;
             }
             return service;
@@ -230,6 +264,7 @@ public sealed class RemoteHostRuntime : IDisposable
             (_relayLink, _relayLinkFor) = (null, null);
             current.Changed -= OnRelayChanged;
             current.DeviceRemoved -= OnRelayDeviceRemoved;
+            current.TeamMemberRevoked -= OnRelayTeamMemberRevoked;
             current.IdleWarning -= OnRelayIdleWarning;
             current.HostUpdateRequested -= OnRelayHostUpdateRequested;
             await current.DisposeAsync().ConfigureAwait(false);
@@ -243,6 +278,7 @@ public sealed class RemoteHostRuntime : IDisposable
         };
         link.Changed += OnRelayChanged;
         link.DeviceRemoved += OnRelayDeviceRemoved;
+        link.TeamMemberRevoked += OnRelayTeamMemberRevoked;
         link.IdleWarning += OnRelayIdleWarning;
         link.HostUpdateRequested += OnRelayHostUpdateRequested;
         (_relayLink, _relayLinkFor) = (link, wanted);
@@ -260,6 +296,19 @@ public sealed class RemoteHostRuntime : IDisposable
             });
         }
         RelayDeviceRemoved?.Invoke(deviceId);
+    }
+
+    private void OnRelayTeamMemberRevoked(string teamId, string accountId)
+    {
+        if (_service is { } service)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await service.RevokeTeamMemberAsync(teamId, accountId).ConfigureAwait(false); }
+                catch { }
+            });
+        }
+        RelayTeamMemberRevoked?.Invoke(teamId, accountId);
     }
     private void OnRelayIdleWarning(int secondsRemaining) => RelayIdleWarning?.Invoke(secondsRemaining);
     private void OnRelayHostUpdateRequested(RelayHostUpdateRequest request) => RelayHostUpdateRequested?.Invoke(request);

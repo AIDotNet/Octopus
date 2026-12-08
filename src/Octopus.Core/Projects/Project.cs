@@ -25,6 +25,8 @@ public sealed class Project
     public string? RemoteHost { get; set; }
     /// <summary>The id the project has on <see cref="RemoteHost"/>.</summary>
     public string? RemoteId { get; set; }
+    /// <summary>Optional Octopus Team id binding this project to Team Cloud Config and Team Enforced Policy (<c>design/team/04</c>).</summary>
+    public string? TeamId { get; set; }
     public string? Color { get; set; }
     /// <summary>A Lucide icon name shown on the project's square instead of its initial; null shows the initial.</summary>
     public string? Icon { get; set; }

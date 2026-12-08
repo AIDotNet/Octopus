@@ -325,4 +325,6 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(ConfigPreviewResponseMessage))]
 [JsonSerializable(typeof(ConfigApplyRequestMessage))]
 [JsonSerializable(typeof(ConfigApplyResponseMessage))]
+[JsonSerializable(typeof(TeamAuthenticateMessage))]
+[JsonSerializable(typeof(TeamAuthenticateResultMessage))]
 public sealed partial class RemoteJsonContext : JsonSerializerContext;

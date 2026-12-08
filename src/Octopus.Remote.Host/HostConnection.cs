@@ -36,14 +36,19 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly Dictionary<string, long> _conversationSequences = new(StringComparer.Ordinal);
     private readonly Func<HostConnection, P2pHandshakeMessage, CancellationToken, Task<P2pHandshakeMessage>>? _onP2pHandshake;
     private readonly RemoteLlmLoopbackProxy? _llmProxy;
+    private readonly HostTeamAuthenticator? _teamAuthenticator;
+    private readonly TeamGatewayLoopbackProxy? _teamProxy;
     private readonly Action? _onUserInput;
     private readonly Lock _workspaceNotifyLock = new();
+    private readonly Lock _ticketTimerLock = new();
     private Timer? _workspaceNotifyTimer;
+    private Timer? _ticketExpiryTimer;
     private bool _workspaceNotifyCooldown;
     private bool _workspaceNotifyPending;
     private bool _released;
     private volatile HelloMessage? _theirs;
     private volatile bool _supportsAcpV2;
+    private volatile TeamConnectionPrincipal? _principal;
 
     public HostConnection(
         RemoteConnection connection,
@@ -51,7 +56,9 @@ internal sealed class HostConnection : IAsyncDisposable
         HelloMessage hello,
         Func<HostConnection, P2pHandshakeMessage, CancellationToken, Task<P2pHandshakeMessage>>? onP2pHandshake = null,
         RemoteLlmLoopbackProxy? llmProxy = null,
-        Action? onUserInput = null)
+        Action? onUserInput = null,
+        HostTeamAuthenticator? teamAuthenticator = null,
+        TeamGatewayLoopbackProxy? teamProxy = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -59,6 +66,8 @@ internal sealed class HostConnection : IAsyncDisposable
         _onP2pHandshake = onP2pHandshake;
         _llmProxy = llmProxy;
         _onUserInput = onUserInput;
+        _teamAuthenticator = teamAuthenticator;
+        _teamProxy = teamProxy;
     }
 
     public RemoteConnection Connection => _connection;
@@ -66,12 +75,45 @@ internal sealed class HostConnection : IAsyncDisposable
     public DeviceDescription PeerDescription => _connection.PeerDescription;
     public DateTimeOffset ConnectedAt { get; } = DateTimeOffset.UtcNow;
     public Task Completion => _connection.Completion;
+    /// <summary>Verified team principal bound via <c>team/authenticate</c>, or null in personal mode / pre-auth.</summary>
+    public TeamConnectionPrincipal? Principal => _principal;
     /// <summary>How many terminals the device has attached now.</summary>
     public int AttachedCount => _subscribers.Count;
+
+    /// <summary>Best-effort cancels every ACP conversation attached by this connection (called on team member revocation).</summary>
+    public async Task CancelAttachedConversationsAsync()
+    {
+        List<string> itemIds;
+        lock (_conversations)
+        {
+            itemIds = [.. _conversations.Keys];
+        }
+
+        foreach (var itemId in itemIds)
+        {
+            try
+            {
+                await _workspace.CancelTurnAsync(new AcpCancelMessage { ItemId = itemId }).ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best-effort turn cancellation during revocation
+            }
+        }
+    }
 
     public void Start()
     {
         var json = RemoteJsonContext.Default;
+        if (_teamAuthenticator is not null)
+        {
+            _connection.RequestAuthorizer = AuthorizeTeamRequest;
+            _connection.Handle(RemoteMethods.TeamAuthenticate, json.TeamAuthenticateMessage, json.TeamAuthenticateResultMessage,
+                (request, ct) => AuthenticateTeamAsync(request, ct));
+            _connection.Handle(RemoteMethods.TeamRefreshTicket, json.TeamAuthenticateMessage, json.TeamAuthenticateResultMessage,
+                (request, ct) => AuthenticateTeamAsync(request, ct));
+        }
+
         RemoteHello.Answer(_connection, _hello, theirs =>
         {
             _theirs = theirs;
@@ -221,6 +263,11 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void Release()
     {
+        lock (_ticketTimerLock)
+        {
+            _ticketExpiryTimer?.Dispose();
+            _ticketExpiryTimer = null;
+        }
         lock (_workspaceNotifyLock)
         {
             _released = true;
@@ -413,8 +460,10 @@ internal sealed class HostConnection : IAsyncDisposable
     {
         _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
         {
-            PrepareTunnelProvider(request.TunnelProvider);
-            return AttachConversationAsync(request.ItemId, request.TunnelProvider, request.Reconnect);
+            // In team mode, attaching viewers/co-operators must NEVER overwrite the session's LLM billing attribution.
+            var effectiveTunnel = _teamAuthenticator is not null ? null : request.TunnelProvider;
+            PrepareTunnelProvider(effectiveTunnel);
+            return AttachConversationAsync(request.ItemId, effectiveTunnel, request.Reconnect);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
             (request, _) => _workspace.ReadConversationHistoryAsync(request));
@@ -921,6 +970,10 @@ internal sealed class HostConnection : IAsyncDisposable
         switch (header.Type)
         {
             case FrameType.Input when _subscribers.TryGetValue(header.Channel, out var subscriber):
+                if (_teamAuthenticator is not null && !HostRpcAccessPolicy.CanSendTerminalInput(_principal))
+                {
+                    break;
+                }
                 _onUserInput?.Invoke();
                 subscriber.Attachment?.Input(payload.Span);
                 break;
@@ -1603,9 +1656,89 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private static readonly TimeSpan WorkspaceChangedCoalesceDelay = TimeSpan.FromMilliseconds(120);
 
+    private RemoteException? AuthorizeTeamRequest(string method)
+    {
+        var principal = _principal;
+        if (principal is not null
+            && method is not (RemoteProtocol.Hello or RemoteMethods.TeamAuthenticate or RemoteMethods.TeamRefreshTicket)
+            && principal.IsExpired(DateTimeOffset.UtcNow))
+        {
+            return new RemoteException(RemoteMethods.NotAllowed, "ticket_expired");
+        }
+
+        var (allowed, reason) = HostRpcAccessPolicy.CheckRpc(principal, method);
+        return allowed ? null : new RemoteException(RemoteMethods.NotAllowed, reason ?? "permission_denied");
+    }
+
+    private async Task<TeamAuthenticateResultMessage> AuthenticateTeamAsync(TeamAuthenticateMessage request, CancellationToken cancellationToken)
+    {
+        if (_teamAuthenticator is null)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "team_mode_disabled");
+        }
+
+        var result = await _teamAuthenticator.VerifyAsync(request.HostAccessTicket, _connection.Peer, cancellationToken).ConfigureAwait(false);
+        if (!result.Ok || result.Principal is null)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, result.Error ?? "invalid_host_ticket");
+        }
+
+        var principal = result.Principal;
+        // Once bound to an account, a refreshTicket must keep the same (teamId, accountId) identity.
+        if (_principal is { } prev
+            && (!string.Equals(prev.TeamId, principal.TeamId, StringComparison.Ordinal)
+                || !string.Equals(prev.AccountId, principal.AccountId, StringComparison.Ordinal)))
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "principal_mismatch");
+        }
+
+        _principal = principal;
+        if (!string.IsNullOrWhiteSpace(request.InferenceTicket))
+        {
+            _teamProxy?.UpdateAccountTicket(principal.AccountId, request.InferenceTicket);
+        }
+
+        var untilExpiry = (principal.ExpiresAt + TimeSpan.FromSeconds(30)) - DateTimeOffset.UtcNow;
+        if (untilExpiry < TimeSpan.FromSeconds(1)) untilExpiry = TimeSpan.FromSeconds(1);
+        lock (_ticketTimerLock)
+        {
+            if (!_released)
+            {
+                _ticketExpiryTimer ??= new Timer(static state => ((HostConnection)state!).OnTicketExpired(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                _ticketExpiryTimer.Change(untilExpiry, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        return new TeamAuthenticateResultMessage
+        {
+            TeamId = principal.TeamId,
+            AccountId = principal.AccountId,
+            DisplayName = principal.DisplayName,
+            AccessLevel = principal.AccessLevel,
+            AuthVersion = principal.AuthVersion,
+            Permissions = [.. principal.Permissions.OrderBy(static p => p, StringComparer.Ordinal)],
+            EnforcedPolicyHash = principal.EnforcedPolicyHash,
+            ExpiresAtUnix = principal.ExpiresAt.ToUnixTimeSeconds(),
+        };
+    }
+
+    private void OnTicketExpired()
+    {
+        if (_principal is { } p && p.IsExpired(DateTimeOffset.UtcNow))
+        {
+            _ = Task.Run(() => DisposeAsync().AsTask());
+        }
+    }
+
     private void OnWorkspaceChanged()
     {
+        if (_teamAuthenticator is not null && _principal is null) return;
         bool sendNow;
+        lock (_ticketTimerLock)
+        {
+            _ticketExpiryTimer?.Dispose();
+            _ticketExpiryTimer = null;
+        }
         lock (_workspaceNotifyLock)
         {
             if (_released) return;
@@ -1633,6 +1766,11 @@ internal sealed class HostConnection : IAsyncDisposable
     private void OnWorkspaceNotifyCooldownElapsed()
     {
         bool sendTrailing;
+        lock (_ticketTimerLock)
+        {
+            _ticketExpiryTimer?.Dispose();
+            _ticketExpiryTimer = null;
+        }
         lock (_workspaceNotifyLock)
         {
             if (_released) return;
@@ -1662,7 +1800,11 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    private void OnItemChanged(ItemMessage item) => _ = NotifyAsync(RemoteMethods.ItemChanged, item, RemoteJsonContext.Default.ItemMessage);
+    private void OnItemChanged(ItemMessage item)
+    {
+        if (_teamAuthenticator is not null && _principal is null) return;
+        _ = NotifyAsync(RemoteMethods.ItemChanged, item, RemoteJsonContext.Default.ItemMessage);
+    }
 
     private async Task NotifyAsync<T>(string method, T value, System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> type)
     {

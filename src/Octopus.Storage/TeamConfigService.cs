@@ -20,6 +20,7 @@ public sealed class TeamConfigService : ITeamConfigService
     private readonly ISettingsStore _settings;
     private readonly ISecretStore? _secrets;
     private readonly Func<string, string?> _envReader;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TeamCloudConfigSnapshot> _cloudConfigs = new(StringComparer.Ordinal);
 
     public TeamConfigService(
         ISettingsStore settings,
@@ -32,6 +33,32 @@ public sealed class TeamConfigService : ITeamConfigService
     }
 
     public event EventHandler? Changed;
+
+    public void SetTeamCloudConfig(TeamCloudConfigSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (string.IsNullOrWhiteSpace(snapshot.TeamId)) return;
+        _cloudConfigs[snapshot.TeamId.Trim()] = snapshot;
+        Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void ClearTeamCloudConfig(string teamId)
+    {
+        if (string.IsNullOrWhiteSpace(teamId)) return;
+        if (_cloudConfigs.TryRemove(teamId.Trim(), out _))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public TeamCloudConfigSnapshot? GetTeamCloudConfig(string? teamId)
+    {
+        if (string.IsNullOrWhiteSpace(teamId)) return null;
+        return _cloudConfigs.TryGetValue(teamId.Trim(), out var snapshot) ? snapshot : null;
+    }
+
+    public TeamEnforcedPolicy? ResolveEnforcedPolicy(Project? project) =>
+        GetTeamCloudConfig(project?.TeamId)?.EnforcedPolicy;
 
     public TeamConfigLoadResult Load(Project? project, string? activeWorkspacePath = null)
     {
@@ -210,6 +237,8 @@ public sealed class TeamConfigService : ITeamConfigService
         var userServers = _settings.Current.Agents.McpServers ?? [];
         var loaded = Load(project, activeWorkspacePath);
         var trustedTeam = loaded.TrustedMcpServers;
+        var cloudSnapshot = GetTeamCloudConfig(project?.TeamId);
+        var enforced = cloudSnapshot?.EnforcedPolicy;
 
         var localProjectUser = new List<McpServerRecord>();
         var globalUser = new List<McpServerRecord>();
@@ -226,19 +255,11 @@ public sealed class TeamConfigService : ITeamConfigService
             }
         }
 
-        if (trustedTeam.Count == 0)
-        {
-            // Keep local project user entries before global user entries.
-            var userOnly = new List<McpServerRecord>(localProjectUser.Count + globalUser.Count);
-            userOnly.AddRange(localProjectUser);
-            userOnly.AddRange(globalUser);
-            return userOnly;
-        }
-
-        var teamResolved = new List<McpServerRecord>(trustedTeam.Count);
         var scopePath = !string.IsNullOrWhiteSpace(activeWorkspacePath)
             ? SafeFullPath(activeWorkspacePath) ?? activeWorkspacePath
-            : loaded.EffectiveRoot;
+            : loaded.EffectiveRoot ?? project?.Path;
+
+        var teamResolved = new List<McpServerRecord>(trustedTeam.Count);
         foreach (var teamServer in trustedTeam)
         {
             var clone = teamServer.Clone();
@@ -252,12 +273,43 @@ public sealed class TeamConfigService : ITeamConfigService
             teamResolved.Add(clone);
         }
 
-        // Deterministic precedence for McpConfigInjector.ResolveForAgent (first-seen by normalized name wins):
-        // Local Project Override (user Scope=Project) > .octopus/team.json (trusted) > Global User (user Scope=Global).
-        var merged = new List<McpServerRecord>(localProjectUser.Count + teamResolved.Count + globalUser.Count);
+        // Layer 3: Team Cloud Config MCP servers (sanitized against workspace root; never overrides Layer 4/5)
+        var cloudResolved = new List<McpServerRecord>();
+        if (cloudSnapshot?.CloudConfig?.McpServers is { Count: > 0 } cloudMcps)
+        {
+            var warnings = new List<TeamConfigWarning>();
+            var sanitized = SanitizeMcpServers(cloudMcps, scopePath ?? "", warnings);
+            foreach (var s in sanitized)
+            {
+                var clone = s.Clone();
+                clone.Origin = ConfigOrigins.TeamCloud;
+                clone.Scope = McpScopes.Project;
+                clone.ProjectPath = scopePath;
+                if (resolvePlaceholders)
+                {
+                    MaterializeTeamMcpServer(clone, scopePath);
+                }
+                cloudResolved.Add(clone);
+            }
+        }
+
+        // Deterministic 6-layer precedence (first-seen by normalized name wins in McpConfigInjector):
+        // Layer 5 Local Project Override > Layer 4 .octopus/team.json (trusted) > Layer 3 Team Cloud Config > Layer 2 Global User.
+        var merged = new List<McpServerRecord>(localProjectUser.Count + teamResolved.Count + cloudResolved.Count + globalUser.Count);
         merged.AddRange(localProjectUser);
         merged.AddRange(teamResolved);
+        merged.AddRange(cloudResolved);
         merged.AddRange(globalUser);
+
+        // Layer 6: Team Enforced Policy (highest precedence) filters out explicitly blocked MCPs even if configured locally.
+        if (enforced?.BlockedMcpNames is { Count: > 0 } blockedNames)
+        {
+            var blocked = new HashSet<string>(
+                blockedNames.Where(static n => !string.IsNullOrWhiteSpace(n)).Select(static n => BotCatalog.NormalizeMcpServerName(n.Trim())),
+                StringComparer.OrdinalIgnoreCase);
+            merged.RemoveAll(s => blocked.Contains(BotCatalog.NormalizeMcpServerName(s.Name)));
+        }
+
         return merged;
     }
 
@@ -271,7 +323,7 @@ public sealed class TeamConfigService : ITeamConfigService
         HashSet<string> seenIds = [with(StringComparer.Ordinal)];
         HashSet<string> seenNames = [with(StringComparer.OrdinalIgnoreCase)];
 
-        // Local Project Override entries come first and always win on matching Id or Name.
+        // Layer 5: Local Project Override entries come first and win on matching Id or Name.
         if (project.RunConfigurations is not null)
         {
             foreach (var local in project.RunConfigurations)
@@ -285,6 +337,7 @@ public sealed class TeamConfigService : ITeamConfigService
             }
         }
 
+        // Layer 4: .octopus/team.json (trusted)
         var loaded = Load(project, activeWorkspacePath);
         foreach (var teamConfig in loaded.TrustedRunConfigurations)
         {
@@ -299,6 +352,28 @@ public sealed class TeamConfigService : ITeamConfigService
             result.Add(clone);
             if (id.Length > 0) seenIds.Add(id);
             if (name.Length > 0) seenNames.Add(name);
+        }
+
+        // Layer 3: Team Cloud Config Run/Test configurations
+        var cloudSnapshot = GetTeamCloudConfig(project.TeamId);
+        if (cloudSnapshot?.CloudConfig?.RunConfigurations is { Count: > 0 } cloudRuns)
+        {
+            var warnings = new List<TeamConfigWarning>();
+            var root = activeWorkspacePath ?? project.Path;
+            foreach (var rc in SanitizeRunConfigurations(cloudRuns, root, warnings))
+            {
+                var id = rc.Id?.Trim() ?? "";
+                var name = rc.Name?.Trim() ?? "";
+                if ((id.Length > 0 && seenIds.Contains(id)) || (name.Length > 0 && seenNames.Contains(name)))
+                {
+                    continue;
+                }
+                var clone = rc.Clone();
+                clone.Origin = ConfigOrigins.TeamCloud;
+                result.Add(clone);
+                if (id.Length > 0) seenIds.Add(id);
+                if (name.Length > 0) seenNames.Add(name);
+            }
         }
 
         return result;
@@ -317,6 +392,11 @@ public sealed class TeamConfigService : ITeamConfigService
         if (!string.IsNullOrWhiteSpace(loaded.DefaultAgentId))
         {
             return loaded.DefaultAgentId;
+        }
+        var cloudDefault = TrimOrNull(GetTeamCloudConfig(project?.TeamId)?.CloudConfig?.DefaultAgentId);
+        if (cloudDefault is not null)
+        {
+            return cloudDefault;
         }
         var globalDefault = _settings.Current.Agents.DefaultAgentId;
         return string.IsNullOrWhiteSpace(globalDefault) ? null : globalDefault.Trim();
@@ -337,11 +417,22 @@ public sealed class TeamConfigService : ITeamConfigService
             team = found;
         }
 
-        // BuiltIn < Global User < .octopus/team.json < Local Project/Launch Override
+        var cloudSnapshot = GetTeamCloudConfig(project?.TeamId);
+        TeamAgentDefaults? cloudDefaults = null;
+        if (!string.IsNullOrWhiteSpace(agentId)
+            && cloudSnapshot?.CloudConfig?.AgentDefaults is { } cloudMap
+            && cloudMap.TryGetValue(agentId.Trim(), out var cloudFound))
+        {
+            cloudDefaults = cloudFound;
+        }
+
+        // 6-layer precedence:
+        // 1. BuiltIn < 2. Global User < 3. Team Cloud Config < 4. .octopus/team.json < 5. Local Project/Launch Override < 6. Team Enforced Policy
         var model = localOverride?.ModelPinned == true
             ? TrimOrNull(localOverride.Model)
             : TrimOrNull(localOverride?.Model)
               ?? TrimOrNull(team?.Model)
+              ?? TrimOrNull(cloudDefaults?.Model)
               ?? TrimOrNull(profile.Model)
               ?? TrimOrNull(global.DefaultModel);
 
@@ -349,24 +440,72 @@ public sealed class TeamConfigService : ITeamConfigService
             ? TrimOrNull(localOverride.Effort)
             : TrimOrNull(localOverride?.Effort)
               ?? TrimOrNull(team?.Effort)
+              ?? TrimOrNull(cloudDefaults?.Effort)
               ?? TrimOrNull(profile.Effort);
 
         var permission = TrimOrNull(localOverride?.Permission)
             ?? TrimOrNull(team?.Permission)
+            ?? TrimOrNull(cloudDefaults?.Permission)
             ?? TrimOrNull(profile.Permission)
             ?? TrimOrNull(global.DefaultPermission)
             ?? PermissionModes.Default;
 
         var surface = localOverride?.Surface
             ?? team?.Surface
+            ?? cloudDefaults?.Surface
             ?? profile.Surface
             ?? global.DefaultSurface;
 
         var fast = localOverride?.Fast
             ?? team?.Fast
+            ?? cloudDefaults?.Fast
             ?? profile.Fast;
 
+        // Layer 6: Team Enforced Policy (highest precedence — clamps permissions & enforces model allow/blocklist)
+        var enforced = cloudSnapshot?.EnforcedPolicy;
+        if (enforced is not null)
+        {
+            if (!string.IsNullOrWhiteSpace(enforced.MaxPermissionMode))
+            {
+                permission = ClampPermissionMode(permission, enforced.MaxPermissionMode.Trim());
+            }
+
+            if (!string.IsNullOrWhiteSpace(enforced.ForcedModel))
+            {
+                model = enforced.ForcedModel.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(model))
+            {
+                if (enforced.BlockedModels is { Count: > 0 } blocked
+                    && blocked.Any(b => string.Equals(b?.Trim(), model, StringComparison.OrdinalIgnoreCase)))
+                {
+                    model = null;
+                }
+                else if (enforced.AllowedModels is { Count: > 0 } allowed
+                         && !allowed.Any(a => string.Equals(a?.Trim(), model, StringComparison.OrdinalIgnoreCase)))
+                {
+                    model = allowed.FirstOrDefault(static a => !string.IsNullOrWhiteSpace(a))?.Trim();
+                }
+            }
+        }
+
         return new EffectiveAgentDefaults(model, effort, permission, surface, fast);
+    }
+
+    private static string ClampPermissionMode(string current, string ceiling)
+    {
+        static int Rank(string mode) => mode.Trim().ToLowerInvariant() switch
+        {
+            "plan" => 0,
+            "default" => 1,
+            "acceptedits" => 2,
+            "auto" => 3,
+            "dontask" => 4,
+            "full" => 5,
+            _ => 1,
+        };
+
+        return Rank(current) > Rank(ceiling) ? ceiling : current;
     }
 
     public Task<TeamConfigExportPreview> PreviewExportAsync(
