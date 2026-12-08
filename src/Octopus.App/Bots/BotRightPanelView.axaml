@@ -438,6 +438,10 @@
                                                              ItemsSource="{Binding PermissionOptions}"
                                                              IsEnabled="{Binding CanChangeExtendedSettings}" SelectedValue="{Binding SelectedPermissionMode, Mode=TwoWay}" />
                                 </Grid>
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="12,6" IsVisible="{Binding IsLocal}">
+                                    <TextBlock Classes="body" TextWrapping="Wrap" Text="{l:AppLangResource BotSettingsAllowLocalBotDelegation}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="1" IsEnabled="{Binding CanChangeSettings}" IsChecked="{Binding AllowLocalBotDelegation, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
                                 <Border Classes="bot-settings-sep" />
                                 <Grid IsVisible="{Binding IsLocal}" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6">
                                     <lucide:LucideIcon Kind="Tags" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />

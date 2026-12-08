@@ -1685,6 +1685,7 @@ public enum AppLangResourceKind
     BotSettingsFileCount,
     BotSettingsSectionAccess,
     BotSettingsWhoCanAsk,
+    BotSettingsAllowLocalBotDelegation,
     BotSettingsWhoOnlyYou,
     BotSettingsWhoMembers,
     BotSettingsWhoAnyone,

@@ -1653,6 +1653,7 @@
     <unit id="BotSettingsFileCount"><segment><source>{0} files</source></segment></unit>
     <unit id="BotSettingsSectionAccess"><segment><source>Access</source></segment></unit>
     <unit id="BotSettingsWhoCanAsk"><segment><source>Who can ask</source></segment></unit>
+    <unit id="BotSettingsAllowLocalBotDelegation"><segment><source>Allow other local Bots to start task chats</source></segment></unit>
     <unit id="BotSettingsWhoOnlyYou"><segment><source>Only you</source></segment></unit>
     <unit id="BotSettingsWhoMembers"><segment><source>Members</source></segment></unit>
     <unit id="BotSettingsWhoAnyone"><segment><source>Anyone</source></segment></unit>
