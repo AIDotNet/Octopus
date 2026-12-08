@@ -4537,6 +4537,47 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
+    /// <summary>
+    /// Trims memory held only for presentation in a background/detached tab. Full tool payloads remain available
+    /// through their spill files; active streaming state, recent turns, queued prompts, drafts, and ACP state stay intact.
+    /// </summary>
+    internal int TrimBackgroundMemory()
+    {
+        var frozen = 0;
+        var completedKept = 0;
+        for (var i = Timeline.Count - 1; i >= 0; i--)
+        {
+            if (Timeline[i] is not AssistantTurnItem turn || turn.IsStreaming) continue;
+            if (completedKept < AgentTimelineView.DefaultRecentExpandedTurns)
+            {
+                completedKept++;
+                continue;
+            }
+            if (!turn.IsFrozen)
+            {
+                turn.FreezeForHistory();
+                if (turn.IsFrozen) frozen++;
+            }
+        }
+
+        if (!IsSessionHistoryOpen)
+        {
+            RemoteSessions.Clear();
+            FilteredSessionGroups.Clear();
+            _sessionMetadataCache.Clear();
+            SessionHistoryRefreshedAt = null;
+        }
+        if (!IsCommandPopupOpen)
+        {
+            FilteredCommands.Clear();
+        }
+        if (!IsFilePopupOpen)
+        {
+            FilteredFiles.Clear();
+        }
+        return frozen;
+    }
+
     [RelayCommand]
     private void ClearTimeline()
     {

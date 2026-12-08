@@ -670,6 +670,27 @@ public sealed class ProjectDockController : IDisposable
         return trimmed;
     }
 
+    /// <summary>Detaches every hidden/inactive agent view while preserving the visible front pane of the active project.</summary>
+    public int TrimInactiveForIdle()
+    {
+        if (_disposed) return 0;
+        StopInactiveDetachTimer();
+        _warmHiddenAgentIds.Clear();
+        var trimmed = 0;
+        foreach (var id in _panes.Keys.ToList())
+        {
+            if (_detachedPlaceholders.ContainsKey(id)) continue;
+            if (!_panes.TryGetValue(id, out var pane) || !IsDetachableAgentView(pane.Content)) continue;
+            if (_active && (IsPaneVisibleInGroup(pane) || ReferenceEquals(pane, Layout.ActivePane)))
+            {
+                continue;
+            }
+            DetachAgentView(id, allowActive: true);
+            trimmed++;
+        }
+        return trimmed;
+    }
+
     private void ScheduleInactiveProjectDetach()
     {
         if (_disposed) return;

@@ -79,8 +79,10 @@ public class MainWindow : ArcWindow
             PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;
             _memoryTrim.AttachShellView(null);
             _memoryTrim.NotifyWindowVisible(true);
+            _memoryTrim.NotifyWindowActive(true);
             Workspace.ProjectDockController.SetWindowSpinState(visible: true, active: true);
             Common.CalmActivityIndicator.SetWindowState(visible: true, active: true);
+            Ticker.WorkTickerViewport.SetWindowState(visible: true, active: true);
             var accessor = AppHost.Get<IWindowAccessor>();
             if (ReferenceEquals(accessor.Window, this))
             {
@@ -111,7 +113,7 @@ public class MainWindow : ArcWindow
             _shell.CoWorkPrompt.SetWindowState(true, Bounds.Width);
             _shell.Onboarding?.NotifyWindowActivated();
             ApplyWindowGlass();
-            SyncWindowSpinState();
+            SyncWindowSpinState(activeOverride: true);
         };
         Deactivated += (_, _) =>
         {
@@ -119,7 +121,7 @@ public class MainWindow : ArcWindow
             _shell.StarPrompt.SetWindowState(false, Bounds.Width);
             _shell.CoWorkPrompt.SetWindowState(false, Bounds.Width);
             ApplyWindowGlass();
-            SyncWindowSpinState();
+            SyncWindowSpinState(activeOverride: false);
         };
         SizeChanged += (_, e) =>
         {
@@ -234,7 +236,7 @@ public class MainWindow : ArcWindow
             ApplyWindowGlass();
             return;
         }
-        if (e.Property == IsVisibleProperty)
+        if (e.Property == IsVisibleProperty || e.Property == IsActiveProperty)
         {
             SyncWindowSpinState();
             return;
@@ -251,15 +253,18 @@ public class MainWindow : ArcWindow
         }
     }
 
-    private void SyncWindowSpinState()
+    private void SyncWindowSpinState(bool? activeOverride = null)
     {
         var visible = IsVisible && WindowState != WindowState.Minimized;
-        Workspace.ProjectDockController.SetWindowSpinState(visible: visible, active: IsActive);
-        Common.CalmActivityIndicator.SetWindowState(visible: visible, active: IsActive);
+        var active = activeOverride ?? IsActive;
+        Workspace.ProjectDockController.SetWindowSpinState(visible: visible, active: active);
+        Common.CalmActivityIndicator.SetWindowState(visible: visible, active: active);
+        Ticker.WorkTickerViewport.SetWindowState(visible: visible, active: active);
         _memoryTrim.NotifyWindowVisible(visible);
+        _memoryTrim.NotifyWindowActive(active);
     }
 
-    private static void TrimGraphicsCaches()
+    private void TrimGraphicsCaches()
     {
         try
         {
@@ -267,6 +272,7 @@ public class MainWindow : ArcWindow
             // Release GPU/bitmap resource cache while hidden/minimized, but preserve the Skia font cache
             // so restoring the window never hitches re-rasterizing every UI/terminal glyph.
             SKGraphics.PurgeResourceCache();
+            _shellView.RequestSkiaGpuPurge(aggressive: false);
             StartupTrace.Log("skia:purge-resource-cache:end");
         }
         catch (Exception)

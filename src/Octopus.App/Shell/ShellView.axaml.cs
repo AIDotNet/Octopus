@@ -136,6 +136,8 @@ public partial class ShellView : UserControl
         DeviceMenuSlot.UnrealizeIfInactive();
     }
 
+    internal void RequestSkiaGpuPurge(bool aggressive) => GpuCachePurger.RequestPurge(aggressive);
+
     /// <summary>Restores any hosted workspace layout that was detached during deep background trimming.</summary>
     internal void RestoreFromBackground()
     {

@@ -68,6 +68,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     }
 
     public EmptyStateViewModel EmptyState { get; }
+    internal string? CurrentProjectPath => IsBotMode ? null : _projects.Current?.Path;
     public BotGroupRoomViewModel? GroupRoom { get; }
     public SharedBotsViewModel? SharedBots { get; }
     public BotGroupRoomViewModel? ActiveGroupRoom => IsSharedBotMode ? SharedBots?.NativeGroupRoom : GroupRoom;
@@ -514,6 +515,22 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         foreach (var controller in _botControllers.Values)
         {
             trimmed += controller.TrimForBackground(includeCleanFiles, includeActiveAgentViews);
+        }
+        return trimmed;
+    }
+
+    /// <summary>Detaches background and hidden agent views while the window remains visible but inactive.</summary>
+    public int TrimInactiveForIdle()
+    {
+        _warmInactiveAgentDocks.Clear();
+        var trimmed = 0;
+        foreach (var controller in _controllers.Values)
+        {
+            trimmed += controller.TrimInactiveForIdle();
+        }
+        foreach (var controller in _botControllers.Values)
+        {
+            trimmed += controller.TrimInactiveForIdle();
         }
         return trimmed;
     }

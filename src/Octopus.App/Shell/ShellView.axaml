@@ -24,6 +24,7 @@
              x:Class="Octopus.App.Shell.ShellView"
              x:DataType="vm:ShellViewModel">
     <Grid x:Name="Root" Background="{DynamicResource OctopusThemeWindowBackground}">
+        <vm:SkiaGpuCachePurger x:Name="GpuCachePurger" HorizontalAlignment="Left" VerticalAlignment="Top" />
         <appearance:ThemeAmbientGridOverlay />
         <Grid x:Name="ShellFrame" RowDefinitions="*,Auto,Auto,Auto">
         <Grid x:Name="Main" Grid.Row="0">

@@ -18,9 +18,9 @@ using Octopus.Git;
 using Octopus.Ticker;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Images;
-using ImageDecoders = Octopus.App.Files.Images.ImageDecoders;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
+using ImageDecoders = Octopus.App.Files.Images.ImageDecoders;
 
 namespace Octopus.App.AgentGui;
 
@@ -393,6 +393,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     private const int OutputTailChars = MaxOutputChars - OutputHeadChars - 48;
     internal const int MaxDiffLines = 120;
     internal const int MaxRetainedRawDiffChars = 16 * 1024;
+    internal const int HistoryPreviewChars = 4 * 1024;
 
     private readonly Action<string>? _openFile;
     private readonly Action<string>? _openDiff;
@@ -1001,6 +1002,90 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         _fullDiffPath = activeStore.WriteSnapshot($"{_spillKeyPrefix}.diff", full);
         activeStore.FlushPending();
         return _fullDiffPath;
+    }
+
+    /// <summary>
+    /// Compacts a completed historical tool call: expanded visual state and raw diff snapshots are released while
+    /// full stdout/stderr/output/diff payloads are first spilled to disk so readers remain lossless.
+    /// </summary>
+    internal void CompactForHistory()
+    {
+        if (IsRunning) return;
+        if (IsExpanded) IsExpanded = false;
+
+        CompactStreamForHistory(ref _fullStdoutPath, () => Stdout, value => Stdout = value, StdoutSpillKey);
+        CompactStreamForHistory(ref _fullStderrPath, () => Stderr, value => Stderr = value, $"{_spillKeyPrefix}.stderr.log");
+        CompactOutputTextForHistory();
+
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            _fullDiffPath ??= GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.diff", FormatFullDiffText(diffs));
+            if (_fullDiffPath is not null)
+            {
+                if (_remoteDiffLines is not { Count: > 0 })
+                {
+                    var built = BuildDiffViewModels(diffs, MaxDiffLines, out _, out _, out _);
+                    _remoteDiffLines = built.Count > 0 ? BuildCompactDiffStrings(built).Take(MaxDiffLines).ToList() : null;
+                }
+                _rawDiffs = null;
+                _diffLinesMaterialized = false;
+                DiffLines.Clear();
+            }
+        }
+
+        UpdateTruncationFlags(notifyOutput: true, notifyDiff: true);
+    }
+
+    private void CompactStreamForHistory(
+        ref string? spillPath,
+        Func<string?> readInline,
+        Action<string?> writeInline,
+        string spillKey)
+    {
+        if (_isSyncedFromRemote) return;
+        var inline = readInline();
+        if (string.IsNullOrEmpty(inline) || inline.Length <= HistoryPreviewChars) return;
+        spillPath ??= GetOrCreateSpillStore().WriteSnapshot(spillKey, inline);
+        if (spillPath is null) return;
+        _fullCombinedOutputPath = null;
+        writeInline(TruncateHistoryOutput(inline));
+    }
+
+    private void CompactOutputTextForHistory()
+    {
+        if (_isSyncedFromRemote) return;
+        var inline = OutputText;
+        if (string.IsNullOrEmpty(inline) || inline.Length <= HistoryPreviewChars) return;
+        _fullOutputTextPath ??= GetOrCreateSpillStore().WriteSnapshot($"{_spillKeyPrefix}.output.log", inline);
+        if (_fullOutputTextPath is null) return;
+        _fullCombinedOutputPath = null;
+        OutputText = TruncateHistoryOutput(inline);
+    }
+
+    private static string TruncateHistoryOutput(string text)
+    {
+        if (text.Length <= HistoryPreviewChars) return text;
+        var headLength = Math.Min(OutputHeadChars, HistoryPreviewChars / 4);
+        if (headLength > 0 && char.IsHighSurrogate(text[headLength - 1])) headLength--;
+        var tailLength = Math.Max(0, HistoryPreviewChars - headLength - 64);
+        while (tailLength > 0)
+        {
+            var tailStart = text.Length - tailLength;
+            if (char.IsLowSurrogate(text[tailStart]))
+            {
+                tailLength--;
+                continue;
+            }
+            var omitted = text.Length - headLength - tailLength;
+            var marker = $"\n… ({omitted:N0} chars truncated) …\n";
+            var overflow = headLength + marker.Length + tailLength - HistoryPreviewChars;
+            if (overflow <= 0)
+            {
+                return string.Concat(text.AsSpan(0, headLength), marker, text.AsSpan(tailStart));
+            }
+            tailLength -= overflow;
+        }
+        return text[..HistoryPreviewChars];
     }
 
     private ToolOutputSpillStore GetOrCreateSpillStore() =>
@@ -4224,9 +4309,13 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             if (_workSteps[i].IsExpanded) _workSteps[i].IsExpanded = false;
         }
+        _markdown?.Seal();
         for (var i = 0; i < ToolCalls.Count; i++)
         {
-            if (ToolCalls[i].IsExpanded) ToolCalls[i].IsExpanded = false;
+            if (!ToolCalls[i].IsRunning)
+            {
+                ToolCalls[i].CompactForHistory();
+            }
         }
         _ticker = null;
         if (!IsFrozen)
