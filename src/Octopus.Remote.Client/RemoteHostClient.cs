@@ -268,6 +268,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsHostSettings =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityHostSettings);
 
+    /// <summary>The host accepts selective secret-free configuration snapshot sync (<c>host/config/*</c>).</summary>
+    public bool SupportsHostConfigSync =>
+        _sharedCapabilities.Contains(RemoteMethods.CapabilityHostConfigSync);
+
     /// <summary>Internal hook for <see cref="RemoteLlmProxyHandler"/> to receive high-bit LLM tunnel stream frames.</summary>
     internal Action<FrameHeader, ReadOnlyMemory<byte>>? LlmTunnelFrameReceived { get; set; }
 
@@ -318,7 +322,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Starts an item's program again on the host; a view attached to it sees its terminal cleared.</summary>
     public Task RestartItemAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.SessionRestart, new ItemRefMessage { ItemId = itemId }, RemoteJsonContext.Default.ItemRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+        RestartItemAsync(itemId, tunnelProvider: null, cancellationToken);
+
+    /// <summary>Starts an item's program again on the host, optionally restoring/refreshing a tunneled local provider.</summary>
+    public Task RestartItemAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.SessionRestart, new RestartItemMessage { ItemId = itemId, TunnelProvider = tunnelProvider }, RemoteJsonContext.Default.RestartItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
     public Task RenameItemAsync(string itemId, string? title, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.ItemRename, new RenameItemMessage { ItemId = itemId, Title = title }, RemoteJsonContext.Default.RenameItemMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
@@ -571,7 +579,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation; returns how it is now.</summary>
     public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpAttach, new AcpRefMessage { ItemId = itemId }, RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
+        AttachConversationAsync(itemId, tunnelProvider: null, cancellationToken);
+
+    /// <summary>Starts receiving <see cref="AcpUpdated"/> for a GUI conversation, optionally restoring/refreshing a tunneled local provider.</summary>
+    public Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpAttach, new AcpAttachMessage { ItemId = itemId, TunnelProvider = tunnelProvider }, RemoteJsonContext.Default.AcpAttachMessage, RemoteJsonContext.Default.AcpSnapshotMessage, cancellationToken);
 
     /// <summary>Reads entries before a cursor without replacing the live conversation subscription.</summary>
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(string itemId, string? beforeId, int limit = AcpLimits.SnapshotEntries,
@@ -1054,11 +1066,72 @@ public sealed class RemoteHostClient : IAsyncDisposable
         CallAsync(RemoteMethods.HostCleanupRun, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.CleanupRunResultMessage, cancellationToken);
 
     /// <summary>
+    /// Streams a secret-free configuration backup archive (<paramref name="archivePath"/>) to the host and returns its
+    /// connection-scoped upload id for <see cref="PreviewConfigImportAsync"/> and <see cref="ApplyConfigImportAsync"/>.
+    /// </summary>
+    public async Task<ConfigUploadFinishedMessage> UploadConfigSnapshotAsync(
+        string archivePath,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        await using var file = new FileStream(archivePath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
+        var size = file.Length;
+        if (size <= 0 || size > RemoteMethods.ConfigSnapshotMaxBytes)
+        {
+            throw new InvalidDataException($"The configuration snapshot has {size} bytes; allowed range is 1 to {RemoteMethods.ConfigSnapshotMaxBytes} bytes.");
+        }
+
+        var channel = AllocateStreamChannel();
+        var window = new ClientStreamWindow();
+        _streamWindows[channel] = window;
+        try
+        {
+            await CallAsync(RemoteMethods.HostConfigUploadStream, new ConfigUploadStreamMessage { Channel = channel, Size = size },
+                RemoteJsonContext.Default.ConfigUploadStreamMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
+            var chunkSize = Math.Clamp(_connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
+            var buffer = new byte[chunkSize];
+            long offset = 0;
+            while (offset < size)
+            {
+                var read = await file.ReadAsync(buffer.AsMemory(0, (int)Math.Min(chunkSize, size - offset)), cancellationToken).ConfigureAwait(false);
+                if (read == 0) throw new IOException("The configuration snapshot file ended early.");
+                await window.WaitForCreditAsync((ulong)offset, read, cancellationToken).ConfigureAwait(false);
+                await _connection.SendDataAsync(FrameType.StreamData, channel, buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                offset += read;
+                progress?.Report((double)offset / size);
+            }
+            await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }, cancellationToken).ConfigureAwait(false);
+            var finished = await CallAsync(RemoteMethods.HostConfigUploadFinish, new ChannelMessage { Channel = channel },
+                RemoteJsonContext.Default.ChannelMessage, RemoteJsonContext.Default.ConfigUploadFinishedMessage, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(finished.UploadId))
+            {
+                throw new RemoteException(RemoteProtocol.InternalError, "The host did not return an upload id for the configuration snapshot.");
+            }
+            return finished;
+        }
+        finally
+        {
+            _streamWindows.TryRemove(channel, out _);
+        }
+    }
+
+    public Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string uploadId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.HostConfigPreviewImport, new ConfigPreviewRequestMessage { UploadId = uploadId },
+            RemoteJsonContext.Default.ConfigPreviewRequestMessage, RemoteJsonContext.Default.ConfigPreviewResponseMessage, cancellationToken);
+
+    public Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(ConfigApplyRequestMessage request, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.HostConfigApply, request,
+            RemoteJsonContext.Default.ConfigApplyRequestMessage, RemoteJsonContext.Default.ConfigApplyResponseMessage, cancellationToken);
+
+    /// <summary>
     /// The terminal of an item on the host, as what a terminal control starts with. Each start attaches to the session
     /// (the launch spec is ignored: the host runs the program); a start after the program ended restarts it there.
     /// </summary>
-    public ITerminalConnectionFactory OpenTerminal(string itemId, bool supportsClipboardWrite = false) =>
-        new TerminalFactory(this, itemId, claimSize: true, supportsClipboardWrite, null);
+    public ITerminalConnectionFactory OpenTerminal(
+        string itemId,
+        bool supportsClipboardWrite = false,
+        Func<LlmTunnelProviderMessage?>? tunnelProviderFactory = null) =>
+        new TerminalFactory(this, itemId, claimSize: true, supportsClipboardWrite, null, tunnelProviderFactory);
 
     /// <summary>
     /// A terminal of the host to look at without taking its size (a phone, design/12 §6.5): it is shown at the size it
@@ -1089,7 +1162,13 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     internal void Unregister(uint channel) => _terminals.TryRemove(channel, out _);
 
-    internal sealed class TerminalFactory(RemoteHostClient client, string itemId, bool claimSize, bool supportsClipboardWrite, Action<RemoteTerminalConnection>? started) : ITerminalConnectionFactory
+    internal sealed class TerminalFactory(
+        RemoteHostClient client,
+        string itemId,
+        bool claimSize,
+        bool supportsClipboardWrite,
+        Action<RemoteTerminalConnection>? started,
+        Func<LlmTunnelProviderMessage?>? tunnelProviderFactory = null) : ITerminalConnectionFactory
     {
         private RemoteTerminalConnection? _last;
 
@@ -1099,7 +1178,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
         {
             // The previous connection saw the program end: starting again means running it again on the host.
             var restart = _last is { ProgramExited: true };
-            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize, supportsClipboardWrite);
+            var connection = _last = new RemoteTerminalConnection(client, itemId, columns, rows, restart, claimSize, supportsClipboardWrite, tunnelProviderFactory);
             started?.Invoke(connection);
             return connection;
         }

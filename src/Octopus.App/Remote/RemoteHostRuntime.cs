@@ -139,7 +139,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
-            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
+            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
             RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,

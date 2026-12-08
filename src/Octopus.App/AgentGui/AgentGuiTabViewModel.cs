@@ -504,6 +504,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private readonly Octopus.Storage.ISessionStatsStore? _sessionStats;
     private readonly Octopus.App.Bots.Channels.BotChannelRuntime? _channelRuntime;
     private readonly IAgentSessionService? _agentSessions;
+    private readonly ITeamConfigService? _teamConfig;
     private string? _channelBotId;
     private string? _channelBindingId;
     private bool _syncingChannelSetting;
@@ -647,7 +648,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         Octopus.Storage.ISessionStatsStore? sessionStats = null,
         Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
         IAgentCatalog? agentCatalog = null,
-        IAgentSessionService? agentSessions = null)
+        IAgentSessionService? agentSessions = null,
+        ITeamConfigService? teamConfig = null)
     {
         _project = project;
         _item = item;
@@ -674,6 +676,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _sessionStats = sessionStats;
         _channelRuntime = channelRuntime;
         _agentSessions = agentSessions;
+        _teamConfig = teamConfig;
         _workspaceCommands = workspaceCommands;
         _subagents = subagents;
         _modelDiscovery = modelDiscovery;
@@ -684,21 +687,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _workspaceFileIndex = workspaceFileIndex ?? WorkspaceFileIndex.Shared;
         _onWorkspaceFilesRefreshed = OnWorkspaceFilesRefreshed;
 
+        WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+        WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
+
         var profile = settings.Current.Agents.ProfileOf(definition.Id);
+        var teamDefaults = _teamConfig?.ResolveEffectiveAgentDefaults(project, definition.Id, WorkingDirectory, item.Launch);
         var effectivePerm = !string.IsNullOrWhiteSpace(item.Launch?.Permission)
             ? item.Launch!.Permission!
-            : (compiler.ResolvePermission(definition, profile, settings.Current.Agents.DefaultPermission) ?? PermissionModes.Default);
+            : !string.IsNullOrWhiteSpace(teamDefaults?.Permission)
+                ? teamDefaults.Permission!
+                : (compiler.ResolvePermission(definition, profile, settings.Current.Agents.DefaultPermission) ?? PermissionModes.Default);
         var dialect = dialects.Resolve(definition.Acp?.Dialect);
 
-        _desiredModelId = item.Launch?.ModelPinned == true
-            ? NormalizeLaunchOption(item.Launch.Model)
-            : item.Launch?.Model is not null
+        _desiredModelId = teamDefaults is not null
+            ? NormalizeLaunchOption(teamDefaults.Model)
+            : item.Launch?.ModelPinned == true
                 ? NormalizeLaunchOption(item.Launch.Model)
-                : NormalizeLaunchOption(profile.Model) ?? NormalizeLaunchOption(settings.Current.Agents.DefaultModel);
-        _desiredEffortId = NormalizeLaunchOption(item.Launch?.EffortPinned == true
-            ? item.Launch.Effort
-            : item.Launch?.Effort is not null ? item.Launch.Effort : profile.Effort);
-        _desiredFast = item.Launch?.Fast ?? profile.Fast;
+                : item.Launch?.Model is not null
+                    ? NormalizeLaunchOption(item.Launch.Model)
+                    : NormalizeLaunchOption(profile.Model) ?? NormalizeLaunchOption(settings.Current.Agents.DefaultModel);
+        _desiredEffortId = teamDefaults is not null
+            ? NormalizeLaunchOption(teamDefaults.Effort)
+            : NormalizeLaunchOption(item.Launch?.EffortPinned == true
+                ? item.Launch.Effort
+                : item.Launch?.Effort is not null ? item.Launch.Effort : profile.Effort);
+        _desiredFast = teamDefaults is not null ? teamDefaults.Fast : (item.Launch?.Fast ?? profile.Fast);
 
         Composer = new AgentComposerCapabilities(
             definition,
@@ -714,10 +728,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onConfigBoolChanged: ApplyConfigBoolAsync);
         Composer.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         InitAgentSwitchState();
-
-        WorkingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
-        WorkingDirectoryName = Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (string.IsNullOrEmpty(WorkingDirectoryName)) WorkingDirectoryName = WorkingDirectory;
         QueueRefreshLocalSkills();
         _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
@@ -2569,7 +2579,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 launchedVendorSource);
 
             var additionalDirectories = ResolveAdditionalDirectories();
-            var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(agentSettings.McpServers, AgentId, WorkingDirectory);
+            var effectiveMcpRecords = _teamConfig is not null
+                ? _teamConfig.ResolveEffectiveMcpServers(_project, WorkingDirectory)
+                : agentSettings.McpServers;
+            var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(effectiveMcpRecords, AgentId, WorkingDirectory);
             var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
@@ -2777,10 +2790,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Note = resolvedProvider.Name,
                     })
                     .ToList();
-                if (providerModels.Count > 0)
+                SetUi(() =>
                 {
-                    SetUi(() => Composer.MergeSupplementalModels(providerModels));
-                }
+                    Composer.ApplyManagedProviderEfforts(resolvedProvider, resolvedModelPrefix);
+                    if (providerModels.Count > 0)
+                    {
+                        Composer.MergeSupplementalModels(providerModels);
+                    }
+                });
             }
             else if (_modelDiscovery is not null
                 && _definition.Capabilities.Model?.Discover is { } discover
@@ -5626,13 +5643,30 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public void OpenToolFile(string path) => _ = TryOpenToolFile(path, out _);
 
-    internal bool TryOpenToolFile(string path, out string? errorMessage)
+    public void OpenToolFile(string path, int? line, int? column = null) => _ = TryOpenToolFile(path, out _, line, column);
+
+    internal bool TryOpenToolFile(string path, out string? errorMessage, int? line = null, int? column = null)
     {
         errorMessage = null;
         LastFileOpenError = null;
         if (string.IsNullOrWhiteSpace(path)) return false;
 
-        var normalized = AgentMarkdownLinks.NormalizeLocalPath(path);
+        var targetLine = line;
+        var targetColumn = column;
+        var rawPath = path.Trim();
+        var hashIndex = rawPath.IndexOf('#');
+        if (hashIndex > 0)
+        {
+            var (fragLine, fragCol) = AgentMarkdownLinks.ParseLocationFragment(rawPath[(hashIndex + 1)..]);
+            if (fragLine is not null)
+            {
+                targetLine ??= fragLine;
+                targetColumn ??= fragCol;
+                rawPath = rawPath[..hashIndex];
+            }
+        }
+
+        var normalized = AgentMarkdownLinks.NormalizeLocalPath(rawPath);
         string? full = null;
         if (!string.IsNullOrWhiteSpace(normalized))
         {
@@ -5656,9 +5690,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (!File.Exists(full))
         {
             // Fallback: handle line/column suffixes appended to file paths (e.g. path/to/file.cs:42 or :42:5).
-            if (TryStripLineColumnSuffix(full, out var stripped) && File.Exists(stripped))
+            if (AgentMarkdownLinks.TryExtractLineColumnSuffix(full, out var stripped, out var suffixLine, out var suffixCol)
+                && File.Exists(stripped))
             {
                 full = stripped;
+                targetLine ??= suffixLine;
+                targetColumn ??= suffixCol;
             }
             else
             {
@@ -5672,45 +5709,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
-            _bots.OpenFile(ownerBot.Id, full);
+            _bots.OpenFile(ownerBot.Id, full, targetLine, targetColumn);
             return true;
         }
-        var opened = _opener.OpenFile(full);
+        var opened = _opener.OpenFile(full, targetLine, targetColumn);
         if (opened is null)
         {
             errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
             ReportFileOpenFailure(errorMessage, full);
             return false;
         }
-        return true;
-    }
-
-    private static bool TryStripLineColumnSuffix(string path, out string stripped)
-    {
-        stripped = path;
-        var minColonIndex = AgentMarkdownLinks.IsDrivePath(path) ? 2 : 0;
-        var candidate = path;
-        var removed = false;
-        for (var pass = 0; pass < 2; pass++)
-        {
-            var colon = candidate.LastIndexOf(':');
-            if (colon <= minColonIndex || colon >= candidate.Length - 1) break;
-            var tail = candidate[(colon + 1)..];
-            var allDigits = true;
-            for (var i = 0; i < tail.Length; i++)
-            {
-                if (!char.IsAsciiDigit(tail[i]))
-                {
-                    allDigits = false;
-                    break;
-                }
-            }
-            if (!allDigits) break;
-            candidate = candidate[..colon];
-            removed = true;
-        }
-        if (!removed) return false;
-        stripped = candidate;
         return true;
     }
 

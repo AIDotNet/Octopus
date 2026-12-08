@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
 using Octopus.Agents;
+using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Core.Terminals;
 using Octopus.FileSystem;
 using Octopus.Git;
+using Octopus.Platform;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
@@ -31,6 +34,9 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     private readonly IFileTreeService _files;
     private readonly IGitService _git;
     private readonly HeadlessAcpManager _conversations;
+    private readonly IShellResolver _shells;
+    private readonly IModelProviderService? _providers;
+    private readonly IConfigBackupService? _configBackup;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
     private readonly ConcurrentDictionary<string, FileStream> _uploads = new(StringComparer.Ordinal);
@@ -49,7 +55,10 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ITerminalConnectionFactory terminalFactory,
         IFileTreeService files,
         IGitService git,
-        HeadlessAcpManager conversations)
+        HeadlessAcpManager conversations,
+        IShellResolver shells,
+        IModelProviderService? providers = null,
+        IConfigBackupService? configBackup = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -61,6 +70,9 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         _files = files;
         _git = git;
         _conversations = conversations;
+        _shells = shells;
+        _providers = providers;
+        _configBackup = configBackup;
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
     }
@@ -638,6 +650,280 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() =>
         Task.FromResult(_conversations.ListPendingApprovals());
 
+    public async Task<HostSettingsSnapshotMessage> GetHostSettingsAsync(CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var providerSecrets = new Dictionary<string, bool>(StringComparer.Ordinal);
+        if (_providers is not null)
+        {
+            foreach (var p in _providers.ListProviders())
+            {
+                try
+                {
+                    providerSecrets[p.Id] = await _providers.HasSecretAsync(p.Id).ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                    providerSecrets[p.Id] = false;
+                }
+            }
+        }
+
+        return BuildHostSettingsSnapshot(providerSecrets);
+    }
+
+    public async Task<HostSettingsSnapshotMessage> UpdateHostSettingsAsync(UpdateHostSettingsMessage request, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        _settings.Update(model =>
+        {
+            if (request.Theme is "system" or "light" or "dark") model.Appearance.Theme = request.Theme;
+            if (UiDensityValues.IsKnown(request.Density)) model.Appearance.Density = request.Density!;
+            // GUI-only OS auto-start registration is ignored on headless CLI hosts, while preserving the setting value if sent.
+            if (request.LaunchAtLogin is { } launchAtLogin) model.Startup.LaunchAtLogin = launchAtLogin;
+            if (request.CloseToTray is { } closeToTray)
+            {
+                model.Tray.CloseToTray = closeToTray;
+                model.Tray.CloseAction = closeToTray ? TrayCloseActions.MinimizeToTray : TrayCloseActions.Quit;
+            }
+            if (request.TerminalFontSize is { } fontSize) model.Terminal.FontSize = Math.Clamp(fontSize, 8, 28);
+            if (request.RestoreItemsOnStartup is { } restore) model.Terminal.RestoreItemsOnStartup = restore;
+            if (request.ResumeAgentsOnRestart is { } resume) model.Terminal.ResumeAgentsOnRestart = resume;
+            if (request.ConfirmMultilinePaste is { } confirmPaste) model.Terminal.ConfirmMultilinePaste = confirmPaste;
+            if (request.DefaultAgentId is { } defaultAgent) model.Agents.DefaultAgentId = string.IsNullOrWhiteSpace(defaultAgent) ? null : defaultAgent;
+            if (request.DefaultSurface is { } surface)
+            {
+                model.Agents.DefaultSurface = string.Equals(surface, "gui", StringComparison.OrdinalIgnoreCase) ? AgentSurface.Gui : AgentSurface.Terminal;
+            }
+            if (request.DefaultPermission is { Length: > 0 } perm) model.Agents.DefaultPermission = perm;
+            if (request.UseSystemProxy is { } proxy) model.Agents.UseSystemProxy = proxy;
+            if (request.CollabEnabled is { } collab) model.Agents.Collab.Enabled = collab;
+            if (request.AllowRemoteHosts is { } allowRemote) model.Agents.Collab.AllowRemoteHosts = allowRemote;
+            if (request.CleanupDeleteMerged is { } delMerged) model.WorkspaceCleanup.DeleteMerged = delMerged;
+            if (request.CleanupDeleteUnchanged is { } delUnchanged) model.WorkspaceCleanup.DeleteUnchanged = delUnchanged;
+            if (request.CleanupDeleteInactive is { } delInactive) model.WorkspaceCleanup.DeleteInactive = delInactive;
+            if (request.CleanupInactiveDays is { } days)
+            {
+                model.WorkspaceCleanup.InactiveDays = Math.Clamp(days, WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
+            }
+            if (!string.IsNullOrWhiteSpace(request.ToggleAgentId) && request.ToggleAgentEnabled is { } agentEnabled)
+            {
+                if (!model.Agents.Profiles.TryGetValue(request.ToggleAgentId, out var profile))
+                {
+                    model.Agents.Profiles[request.ToggleAgentId] = profile = new AgentProfile();
+                }
+                profile.Enabled = agentEnabled;
+            }
+        });
+        _settings.Flush();
+
+        if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
+        {
+            _providers?.SetEnabled(request.ToggleProviderId, providerEnabled);
+        }
+
+        return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+
+        var inspected = await _configBackup.InspectBackupAsync(archivePath, cancellationToken).ConfigureAwait(false);
+        return new ConfigPreviewResponseMessage
+        {
+            IsValid = inspected.IsValid,
+            ChecksumValid = inspected.ChecksumValid,
+            ValidationError = inspected.ValidationError,
+            SchemaVersion = inspected.SchemaVersion,
+            CreatedAtUtc = inspected.CreatedAtUtc,
+            SourceDeviceName = inspected.SourceDeviceName,
+            Counts = ToCountsMessage(inspected.Counts),
+            MachineLocalPaths = [.. inspected.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. inspected.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    public async Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(
+        string archivePath,
+        ConfigApplyRequestMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (_configBackup is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
+        }
+
+        var mode = string.Equals(request.Mode, "overwrite", StringComparison.OrdinalIgnoreCase)
+            ? BackupRestoreMode.Overwrite
+            : BackupRestoreMode.Merge;
+        var filter = request.Sections is null
+            ? BackupSectionFilter.PortableDefaults
+            : new BackupSectionFilter(
+                Settings: request.Sections.Settings,
+                Providers: request.Sections.Providers,
+                AgentDefinitions: request.Sections.AgentDefinitions,
+                Plugins: request.Sections.Plugins,
+                Projects: request.Sections.Projects,
+                Accounts: request.Sections.Accounts,
+                Sandboxes: request.Sections.Sandboxes,
+                Bots: request.Sections.Bots,
+                BotGroups: request.Sections.BotGroups);
+
+        // Always enforce PreserveHostIdentity = true on remote/headless config push.
+        var result = await _configBackup.RestoreBackupAsync(
+            archivePath,
+            new BackupRestoreOptions(mode, filter, PreserveHostIdentity: true),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result.Success)
+        {
+            if (filter.Projects)
+            {
+                var loaded = await _projectsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+                lock (_projectsGate)
+                {
+                    _projects = [.. loaded.Projects];
+                }
+            }
+            if (filter.Settings || filter.AgentDefinitions || filter.Providers)
+            {
+                AgentCatalogChanged?.Invoke();
+            }
+            Changed?.Invoke();
+        }
+
+        return new ConfigApplyResponseMessage
+        {
+            Success = result.Success,
+            Mode = mode == BackupRestoreMode.Overwrite ? "overwrite" : "merge",
+            Error = result.Error,
+            RestoredCounts = ToCountsMessage(result.RestoredCounts),
+            MachineLocalPaths = [.. result.MachineLocalPaths.Select(static p => new ConfigLocalPathMessage
+            {
+                Section = p.Section,
+                ItemName = p.ItemName,
+                Path = p.Path,
+                Kind = p.Kind,
+            })],
+            ReauthorizationItems = [.. result.ReauthorizationItems.Select(static r => new ConfigReauthItemMessage
+            {
+                Category = r.Category,
+                Id = r.Id,
+                DisplayName = r.DisplayName,
+                Reason = r.Reason,
+            })],
+        };
+    }
+
+    private static ConfigSectionCountsMessage ToCountsMessage(BackupSectionCounts counts) => new()
+    {
+        Projects = counts.Projects,
+        ProjectGroups = counts.ProjectGroups,
+        Workspaces = counts.Workspaces,
+        Tunnels = counts.Tunnels,
+        AgentDefinitions = counts.AgentDefinitions,
+        Providers = counts.Providers,
+        PinnedPresets = counts.PinnedPresets,
+        Accounts = counts.Accounts,
+        Bots = counts.Bots,
+        BotConnectors = counts.BotConnectors,
+        BotGroups = counts.BotGroups,
+        Plugins = counts.Plugins,
+        Sandboxes = counts.Sandboxes,
+        McpServers = counts.McpServers,
+        AcpMcpServers = counts.AcpMcpServers,
+    };
+
+    private HostSettingsSnapshotMessage BuildHostSettingsSnapshot(Dictionary<string, bool> providerSecrets)
+    {
+        var cfg = _settings.Current;
+        var snapshot = new HostSettingsSnapshotMessage
+        {
+            Theme = cfg.Appearance.Theme,
+            Density = cfg.Appearance.Density,
+            Language = cfg.Appearance.Language,
+            LaunchAtLogin = cfg.Startup.LaunchAtLogin,
+            CloseToTray = cfg.Tray.EffectiveCloseAction() == TrayCloseActions.MinimizeToTray,
+            UpdateMode = cfg.Updates.Mode,
+            UpdateChannel = cfg.Updates.Channel ?? "stable",
+            TerminalFontSize = cfg.Terminal.FontSize,
+            ScrollbackLines = cfg.Terminal.ScrollbackLines,
+            Shell = cfg.Terminal.Shell ?? _shells.GetDefaultShell().Name,
+            AvailableShells = [.. _shells.GetAvailableShells().Select(s => s.Name)],
+            RestoreItemsOnStartup = cfg.Terminal.RestoreItemsOnStartup,
+            ResumeAgentsOnRestart = cfg.Terminal.ResumeAgentsOnRestart,
+            ConfirmMultilinePaste = cfg.Terminal.ConfirmMultilinePaste,
+            DefaultAgentId = cfg.Agents.DefaultAgentId,
+            DefaultSurface = cfg.Agents.DefaultSurface == AgentSurface.Gui ? "gui" : "terminal",
+            DefaultPermission = cfg.Agents.DefaultPermission,
+            UseSystemProxy = cfg.Agents.UseSystemProxy,
+            CollabEnabled = cfg.Agents.Collab.Enabled,
+            AllowRemoteHosts = cfg.Agents.Collab.AllowRemoteHosts,
+            CleanupDeleteMerged = cfg.WorkspaceCleanup.DeleteMerged,
+            CleanupDeleteUnchanged = cfg.WorkspaceCleanup.DeleteUnchanged,
+            CleanupDeleteInactive = cfg.WorkspaceCleanup.DeleteInactive,
+            CleanupInactiveDays = cfg.WorkspaceCleanup.InactiveDays,
+            CleanupCandidateCount = 0,
+            CleanupLastSummary = null,
+            Plugins = [],
+        };
+
+        foreach (var def in _catalog.Definitions)
+        {
+            var inst = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, def.Id, StringComparison.OrdinalIgnoreCase))
+                ?? _scanner.Find(def.Id);
+            var profile = cfg.Agents.ProfileOf(def.Id);
+            snapshot.Agents.Add(new HostAgentSettingMessage
+            {
+                Id = def.Id,
+                Name = def.Name,
+                Installed = inst is not null,
+                Version = inst?.Version,
+                Enabled = profile.Enabled,
+                DefaultModel = profile.Model,
+                DefaultEffort = profile.Effort,
+                Surface = profile.Surface?.ToString().ToLowerInvariant(),
+                SupportsAcp = def.SupportsAcp,
+            });
+        }
+
+        if (_providers is not null)
+        {
+            foreach (var p in _providers.ListProviders())
+            {
+                snapshot.Providers.Add(new HostProviderSummaryMessage
+                {
+                    Id = p.Id,
+                    Name = p.Name,
+                    Protocol = p.Protocol.ToString(),
+                    BaseUrl = p.BaseUrl,
+                    Enabled = p.Enabled,
+                    HasSecret = providerSecrets.GetValueOrDefault(p.Id),
+                    ModelCount = p.Models.Count,
+                    AllowRemoteTunnel = p.AllowRemoteTunnel,
+                });
+            }
+        }
+
+        return snapshot;
+    }
+
     public async Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last)
     {
         lock (_projectsGate)
@@ -728,12 +1014,14 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             var agent = _catalog.Find(item.AgentId);
             if (agent is not null)
             {
-                var installation = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agent.Id, StringComparison.OrdinalIgnoreCase));
+                var installation = _scannedAgents.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agent.Id, StringComparison.OrdinalIgnoreCase))
+                    ?? _scanner.Find(agent.Id);
+                var agents = _settings.Current.Agents;
                 var command = _compiler.Compile(new AgentCompileRequest(
                     Definition: agent,
-                    Profile: new AgentProfile(),
+                    Profile: agents.ProfileOf(agent.Id),
                     Launch: item.Launch,
-                    GlobalPermission: "default",
+                    GlobalPermission: agents.DefaultPermission,
                     InstalledPath: installation?.Path));
                 return _planner.PlanAgent(command, project.Path, _settings.Current.Terminal.Shell);
             }

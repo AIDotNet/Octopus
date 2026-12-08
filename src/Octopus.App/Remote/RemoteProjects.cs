@@ -182,28 +182,58 @@ public sealed class RemoteProjects : IDisposable
             {
                 throw new RemoteException(RemoteMethods.NotAllowed, "The selected local model provider is disabled or does not allow remote tunneling.");
             }
-            var grantToken = _runtime.LlmProxy.IssueGrant(hostId, provider.Id);
-            return new LlmTunnelProviderMessage
-            {
-                GrantToken = grantToken,
-                DisplayName = provider.Name,
-                Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
-                AuthEnvPreference = provider.AuthEnvPreference,
-                IsolateConfigDir = provider.IsolateConfigDir,
-                EnableAutoModeServer = provider.EnableAutoModeServer,
-                Models =
-                [
-                    .. provider.Models.Where(m => m.Enabled).Select(m => new LlmTunnelModelMessage
-                    {
-                        Id = m.Id,
-                        DisplayName = m.DisplayName,
-                        Tier = m.Tier.ToString(),
-                        SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
-                    }),
-                ],
-            };
+            return BuildTunnelProviderMessage(hostId, provider);
         }
         return null;
+    }
+
+    /// <summary>
+    /// Best-effort tunnel provider lookup when attaching to or restarting an existing remote session: returns null
+    /// instead of throwing if the host does not support tunneling, the item uses a host-native backend, or the local
+    /// provider has since been disabled/removed.
+    /// </summary>
+    internal LlmTunnelProviderMessage? TryTunnelProviderFor(string hostId, RemoteHostClient client, Project? project, ProjectItem item)
+    {
+        if (item.Kind != ProjectItemKind.Agent || string.IsNullOrWhiteSpace(item.AgentId)) return null;
+        if (!client.SupportsLlmTunnel || _providers is null || _runtime.LlmProxy is null) return null;
+
+        var effectiveRef = item.Launch?.BackendRef;
+        if (effectiveRef is null
+            && project?.AgentBackends is not null
+            && project.AgentBackends.TryGetValue(item.AgentId, out var projectRef))
+        {
+            effectiveRef = projectRef;
+        }
+        if (!AgentBackendRefs.TryParseTunnel(effectiveRef, out var providerId)) return null;
+
+        var provider = _providers.Find(providerId);
+        if (provider is null || !provider.Enabled || !provider.AllowRemoteTunnel) return null;
+
+        return BuildTunnelProviderMessage(hostId, provider);
+    }
+
+    private LlmTunnelProviderMessage BuildTunnelProviderMessage(string hostId, ModelProviderRecord provider)
+    {
+        var grantToken = _runtime.LlmProxy!.GetOrIssueGrant(hostId, provider.Id);
+        return new LlmTunnelProviderMessage
+        {
+            GrantToken = grantToken,
+            DisplayName = provider.Name,
+            Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
+            AuthEnvPreference = provider.AuthEnvPreference,
+            IsolateConfigDir = provider.IsolateConfigDir,
+            EnableAutoModeServer = provider.EnableAutoModeServer,
+            Models =
+            [
+                .. provider.Models.Where(m => m.Enabled).Select(m => new LlmTunnelModelMessage
+                {
+                    Id = m.Id,
+                    DisplayName = m.DisplayName,
+                    Tier = m.Tier.ToString(),
+                    SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+                }),
+            ],
+        };
     }
 
     /// <summary>
@@ -222,6 +252,7 @@ public sealed class RemoteProjects : IDisposable
         }
 
         LlmTunnelProviderMessage? tunnelProvider = null;
+        string? effectiveRef = null;
         string? requestedSurface = null;
         if (agentId is not null)
         {
@@ -243,7 +274,7 @@ public sealed class RemoteProjects : IDisposable
                 }
             }
 
-            var effectiveRef = launch?.BackendRef;
+            effectiveRef = launch?.BackendRef;
             if (string.IsNullOrWhiteSpace(effectiveRef)
                 && project.AgentBackends is not null
                 && project.AgentBackends.TryGetValue(agentId, out var projectRef))
@@ -278,7 +309,7 @@ public sealed class RemoteProjects : IDisposable
         if (_projects.FindItem(created.Id) is not { } item) return null;
         if (tunnelProvider is not null && item.Launch is not null)
         {
-            item.Launch.BackendRef = launch?.BackendRef;
+            item.Launch.BackendRef = effectiveRef;
         }
         _projects.ActivateItem(item.Id);
         return item;
@@ -286,11 +317,14 @@ public sealed class RemoteProjects : IDisposable
 
     /// <summary>What a terminal tab of an item on a host starts with.</summary>
     public ITerminalConnectionFactory TerminalFactory(Project project, ProjectItem item) =>
-        new HostTerminalFactory(_runtime, project.RemoteHost ?? "", item.Id);
+        new HostTerminalFactory(_runtime, project.RemoteHost ?? "", item.Id, client => TryTunnelProviderFor(project.RemoteHost ?? "", client, project, item));
 
     /// <summary>What a terminal tab of an item on <paramref name="hostId"/> starts with.</summary>
-    public ITerminalConnectionFactory TerminalFactory(string hostId, ProjectItem item) =>
-        new HostTerminalFactory(_runtime, hostId, item.Id);
+    public ITerminalConnectionFactory TerminalFactory(string hostId, ProjectItem item)
+    {
+        var project = _projects.FindProjectOf(item.Id);
+        return new HostTerminalFactory(_runtime, hostId, item.Id, client => TryTunnelProviderFor(hostId, client, project, item));
+    }
 
     /// <summary>Brings every project, group, icon, path and item of the host in line with it (after connect or change notification).</summary>
     public Task SyncHostAsync(string hostId) => EnqueueHostSyncAsync(hostId);
@@ -408,6 +442,10 @@ public sealed class RemoteProjects : IDisposable
             CollabOriginSessionId = isSelfOrigin ? null : message.OriginSessionId,
             WorkspaceId = workspaceId,
             WorkingDirectory = workingDirectory,
+            CreatedAt = message.CreatedAt ?? DateTimeOffset.UtcNow,
+            LastActivityAt = message.LastActivityAt,
+            LastCompletedAt = message.LastCompletedAt,
+            LastOutcome = ParseOutcome(message.LastOutcome),
         };
     }
 
@@ -993,21 +1031,48 @@ public sealed class RemoteProjects : IDisposable
             }
         }
         if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
+        if (message.CreatedAt is { } createdAt) item.CreatedAt = createdAt;
         if (message.LastActivityAt is { } lastActivity) item.LastActivityAt = lastActivity;
+        if (message.LastCompletedAt is { } lastCompleted) item.LastCompletedAt = lastCompleted;
+        if (ParseOutcome(message.LastOutcome) is { } parsedOutcome) item.LastOutcome = parsedOutcome;
         if (item.Title != message.Title && string.IsNullOrEmpty(item.CustomTitle)) _projects.SetItemTitle(item.Id, message.Title);
         if (activityBaselineSeq is null
             || !_lastLiveItemSeq.TryGetValue(item.Id, out var lastLiveSeq)
             || lastLiveSeq <= activityBaselineSeq.Value)
         {
-            _activity.ReportRemote(item.Id, message.Activity switch
+            var previousActivity = _activity.Of(item.Id);
+            var nextActivity = message.Activity switch
             {
                 ItemActivities.Working => ItemActivity.Working,
                 ItemActivities.Waiting => ItemActivity.Waiting,
                 ItemActivities.Error => ItemActivity.Error,
                 _ => ItemActivity.Idle,
-            });
+            };
+            // Legacy host fallback: older hosts do not populate LastCompletedAt/LastOutcome; infer completion on live transitions.
+            if (message.LastCompletedAt is null
+                && message.LastOutcome is null
+                && previousActivity is ItemActivity.Working or ItemActivity.Waiting
+                && nextActivity is ItemActivity.Idle or ItemActivity.Error)
+            {
+                var now = DateTimeOffset.UtcNow;
+                item.LastCompletedAt = now;
+                item.LastOutcome = nextActivity == ItemActivity.Error ? SessionOutcome.Error : SessionOutcome.Completed;
+                if (item.LastActivityAt is null || now > item.LastActivityAt.Value)
+                {
+                    item.LastActivityAt = now;
+                }
+            }
+            _activity.ReportRemote(item.Id, nextActivity);
         }
     }
+
+    private static SessionOutcome? ParseOutcome(string? outcome) => outcome switch
+    {
+        ItemOutcomes.Completed => SessionOutcome.Completed,
+        ItemOutcomes.Error => SessionOutcome.Error,
+        ItemOutcomes.Cancelled => SessionOutcome.Cancelled,
+        _ => null,
+    };
 
     private static AgentSurface? ParseSurface(string? surface) => surface switch
     {
@@ -1334,7 +1399,11 @@ public sealed class RemoteProjects : IDisposable
     /// Starts the terminal of an item on a host. While the host is not connected the terminal says so and ends; starting
     /// it again (Enter in the tab) tries again, and the host is being reconnected in the background meanwhile.
     /// </summary>
-    private sealed class HostTerminalFactory(RemoteClientRuntime runtime, string hostId, string itemId) : ITerminalConnectionFactory
+    private sealed class HostTerminalFactory(
+        RemoteClientRuntime runtime,
+        string hostId,
+        string itemId,
+        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null) : ITerminalConnectionFactory
     {
         private RemoteHostClient? _client;
         private ITerminalConnectionFactory? _inner;
@@ -1348,7 +1417,14 @@ public sealed class RemoteProjects : IDisposable
                 return new Unavailable(runtime.HostName(hostId) + ": " + why);
             }
             // The client's own factory knows that a start after the program ended means "run it again": kept per connection.
-            if (!ReferenceEquals(client, _client)) (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
+            if (!ReferenceEquals(client, _client))
+            {
+                var capturedClient = client;
+                Func<LlmTunnelProviderMessage?>? providerForClient = tunnelProviderFactory is null
+                    ? null
+                    : () => tunnelProviderFactory(capturedClient);
+                (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true, providerForClient));
+            }
             return _inner!.Start(spec, columns, rows);
         }
 

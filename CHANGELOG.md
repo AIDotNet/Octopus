@@ -2,6 +2,56 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3031 — 2026-12-08
+
+### 新功能与改进
+
+- **多设备统一设置与无头宿主配置同步**：重构桌面端设置界面为多设备双域导航（左侧设备切换器 + 远端设备配置视图），补齐 `Octopus.Cli` 远程宿主设置能力与 `host.configSync` 选择性无密钥配置快照推送（#242）。
+- **桌面会话状态筛选与移动端近期完成**：解耦会话持久完成时间（`LastCompletedAt`/`LastOutcome`）与未读绿点；PC 侧栏新增「全部 / 工作中 / 已完成」快捷筛选并按项目记忆（#266）；手机端项目会话默认按最新活动倒序，首页新增跨主机「进行中 / 近期完成」卡片与未读跟踪（#197）。
+- **移动端后台本地通知与深链**：新增 Android / iOS 后台本地系统通知、`octopus://session` 深链直达与强制过期审批重校验（#138）。
+- **项目级共享配置 `.octopus/team.json`**：支持仓库内非密钥团队配置（Agent 默认值、MCP、运行配置）按 `BuiltIn < Global < Team < Local` 合并，带共享密钥扫描与 SHA-256 Workspace Trust 可执行项门禁（#81）。
+- **编辑器行内 AI 改写（`Cmd/Ctrl+K`）**：在 `CodeEditor` 中支持选中代码 `Cmd/Ctrl+K` 改写与提问，通过 `DiffEditor` 内联审阅并以可撤销 `ExecuteEdits` 原子应用（#73）。
+- **多 Agent 协作上层体验**：新增人类发起的 Fan-out 并行分派弹窗（支持源码快照一致起点）、融合任务状态/用量/成本的批验收收敛视图，以及右侧栏协作运行时诊断面板（#105）。
+- **内置网页预览（Phase 1）**：新增 `WebPreview` 标签页、严格 `localhost`/`*.preview.octoterm.si` 白名单策略、本地回环 HTML 预览服务器与 macOS 原生 `WKWebView` 支持（#68）。
+- **本地 DAP 调试（P0）**：基于 `netcoredbg --interpreter=vscode` 新增 AOT 兼容 DAP 客户端、编辑器行号槽断点与停靠行高亮，以及右侧栏 Debug 面板（调用栈、局部变量与调试控制台）（#72）。
+
+### 修复
+
+- **云主机重启覆写默认设置**：为 `Octopus.Host` 首次启动默认值设置增加首启标记守卫，修复云容器重启后覆盖用户远程修改的默认界面与权限模式的问题（#242）。
+- **CLI 宿主启动权限对齐**：修复 `HeadlessHostWorkspace.PlanItemLaunch` 忽略已配置智能体默认权限与档案的问题（#242）。
+
+## 1.0.3030 — 2026-12-08
+
+### 新功能与改进
+
+- **ACP v2 行内斜杠命令**：会话启动（`session/new` / `load` / `resume` / `fork`）响应中内联返回的 `availableCommands` 现在按各方言正确解析，斜杠命令无需等待后续通知即可用。
+- **文件行号跳转**：新增 `FileLineNavigation`，支持 deep-link 直接定位到代码查看器指定行。
+- **新手引导轨道动画**：Onboarding 新增 `AgentOrbitShowcase` 智能体轨道展示，引导项全面刷新。
+- **依赖升级**：Arc 组件库升级至 1.3.3-preview.13，Microsoft.Data.Sqlite 升级至 10.0.15。
+
+### 修复
+
+- **侧边栏右键菜单**：去掉人为的 300px 滚动高度上限，菜单条目完整展示无需滚动；「关闭」条目标记为危险样式。
+- **Windows 窗口恢复**：新增 `WindowsMinimizeRestoreGuard`，修复 Windows 下最小化 / 恢复的异常行为；改进 Windows 文件打开器与分离进程处理。
+
+## 1.0.3029 — 2026-12-07
+
+### 修复
+
+- **Codex 自定义提供商强制登录**：修复为 Codex CLI 选择第三方 OpenAI 兼容提供商（如 OpenAIChat 协议或尚未配置模型列表的提供商）时，因生成的隔离 `config.toml` 写入已移除的 `wire_api = "chat"` 或空 `catalog.json` 导致 Codex 丢弃配置并回退到官方 OpenAI 认证的问题；现统一输出 `wire_api = "responses"` 与 `requires_openai_auth = false`，无模型时省略 `model_catalog_json` 并清理残留 `catalog.json`，同时修复原生配置节头含行尾注释时可能泄漏旧节区及 TOML 换行未转义的问题。
+
+## 1.0.3028 — 2026-12-07
+
+### 新功能与改进
+
+- **移动端 Bots 与跨设备调度**：重构移动端 Bots 液态玻璃界面，新增多分类 `@` 跨设备调度与无头 ACP 会话支持。
+- **行内多技能输入**：桌面端、远程与移动端输入区新增行内多技能触发与选择（#252）。
+- **Android 自建中继**：支持通过 Tailscale IP 访问自建 HTTP 中继（#256）。
+
+### 修复
+
+- **权限生命周期与恢复**：完善启动权限竞争、Bot 覆盖边界、移动端「立即发送」恢复与协作快照符号链接校验（#253, #255）。
+
 ## 1.0.3027 — 2026-12-06
 
 ### 新功能与改进

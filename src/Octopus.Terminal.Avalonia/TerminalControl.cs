@@ -316,6 +316,7 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>A link was followed with the link modifier held. The argument is an http or https URL.</summary>
     public event EventHandler<string>? LinkActivated;
+    public event EventHandler<TerminalLinkActivatedEventArgs>? LinkActivatedDetails;
 
     /// <summary>
     /// A file path was followed with the link modifier held: the full path of an existing file or folder, and the line and
@@ -1203,7 +1204,9 @@ public sealed class TerminalControl : Decorator
 
     private void OnPointer(object? sender, TerminalPointerEventArgs e)
     {
-        var held = (e.Mouse.Mods & ModifierMask) == Keymap.LinkModifier;
+        var linkMods = e.Mouse.Mods & ModifierMask;
+        var forceExternal = (linkMods & KeyMods.Shift) != 0;
+        var held = (linkMods & ~KeyMods.Shift) == Keymap.LinkModifier;
         switch (e.Kind)
         {
             case TerminalPointerKind.Move:
@@ -1249,6 +1252,7 @@ public sealed class TerminalControl : Decorator
                     }
                     else if (TerminalLinks.IsWebUrl(url))
                     {
+                        LinkActivatedDetails?.Invoke(this, new TerminalLinkActivatedEventArgs(url, forceExternal));
                         LinkActivated?.Invoke(this, url);
                     }
                 }
@@ -1492,6 +1496,14 @@ public sealed class TerminalControl : Decorator
     private Task SetClipboardTextAsync(string text) =>
         TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? clipboard.SetTextAsync(text) : Task.CompletedTask;
 
+}
+
+/// <summary>A web URL followed in the terminal (see <see cref="TerminalControl.LinkActivatedDetails"/>).</summary>
+public sealed class TerminalLinkActivatedEventArgs(string url, bool forceExternal) : EventArgs
+{
+    public string Url { get; } = url;
+    /// <summary>True when the user held Shift alongside the link modifier to force opening in the system browser.</summary>
+    public bool ForceExternal { get; } = forceExternal;
 }
 
 /// <summary>A file path followed in the terminal (see <see cref="TerminalControl.PathActivated"/>).</summary>

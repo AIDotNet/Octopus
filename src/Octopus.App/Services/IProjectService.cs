@@ -191,6 +191,8 @@ public interface IProjectService
     void ResetItemOrder(string projectId) { }
     /// <summary>Records live activity on an item for automatic ordering (re-sorts if the project is in Auto mode).</summary>
     void TouchItemActivity(string itemId, DateTimeOffset timestamp) { }
+    /// <summary>Records a finished or cancelled turn outcome for a local or SSH session item.</summary>
+    void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome) { }
     /// <summary>Aligns a mirrored remote project's session order to the host's authoritative item order.</summary>
     void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds) { }
     void RenameItem(string itemId, string? customTitle);

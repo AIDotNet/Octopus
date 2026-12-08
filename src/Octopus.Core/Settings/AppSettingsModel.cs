@@ -25,11 +25,15 @@ public sealed class AppSettingsModel
     public CacheSettings Cache { get; set; } = new();
     public StarPromptSettings StarPrompt { get; set; } = new();
     public CoWorkPromptSettings CoWorkPrompt { get; set; } = new();
-    /// <summary>Progress of the first-run setup guide (project → agent → backend → first session).</summary>
+    /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Preferred provider and model for in-editor Cmd/Ctrl+K inline AI edit and ask (Issue #73).</summary>
+    public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+    /// <summary>Machine-local Workspace Trust approvals mapping project key to approved canonical SHA-256 hash of <c>.octopus/team.json</c> executable entries.</summary>
+    public Dictionary<string, string> TrustedTeamConfigHashes { get; set; } = [];
 
     /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
     public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();
@@ -62,6 +66,8 @@ public enum OnboardingStatus
 /// <summary>The steps of the first-run setup guide, in order.</summary>
 public enum OnboardingStep
 {
+    Welcome,
+    Layout,
     Project,
     Agent,
     Backend,
@@ -76,6 +82,8 @@ public sealed class OnboardingSettings
 {
     public OnboardingStatus Status { get; set; }
     public OnboardingStep Step { get; set; }
+    /// <summary>Chosen workbench layout preset (<see cref="WorkbenchLayoutPresets.Classic"/> or <see cref="WorkbenchLayoutPresets.Codex"/>).</summary>
+    public string? LayoutPreset { get; set; }
     public string? ProjectId { get; set; }
     public string? AgentId { get; set; }
     /// <summary><c>provider:&lt;id&gt;</c> when the user picked a managed provider; null for the agent's own sign-in.</summary>
@@ -147,6 +155,22 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
+
+    /// <summary>
+    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
+    /// and the Debug explorer panel.
+    /// </summary>
+    public bool Debugger { get; set; }
+}
+
+/// <summary>Preferred provider and model for in-editor <c>Cmd/Ctrl+K</c> inline AI edit and ask (Issue #73).</summary>
+public sealed class InlineAiSettings
+{
+    /// <summary>Managed provider id (null = auto-pick first enabled API-key provider or CoWork).</summary>
+    public string? ProviderId { get; set; }
+
+    /// <summary>Model id within the resolved provider (null = first enabled model or protocol default).</summary>
+    public string? ModelId { get; set; }
 }
 
 /// <summary>Global preferences for isolated branch workspaces (git worktrees).</summary>
@@ -324,12 +348,22 @@ public sealed class WindowSettings
     public bool IsMaximized { get; set; }
 }
 
+/// <summary>Quick status filter for the desktop sidebar session list.</summary>
+public enum SessionStatusFilter
+{
+    All,
+    Working,
+    Completed,
+}
+
 public sealed class SidebarSettings
 {
     public bool IsCollapsed { get; set; }
     public double Width { get; set; } = 260;
     /// <summary>When true, the Plugin Marketplace icon is pinned permanently above Settings on the left rail instead of tucked into the overflow drawer.</summary>
     public bool IsPluginMarketplacePinned { get; set; }
+    /// <summary>Saved sidebar status filter per project id; entries with <see cref="SessionStatusFilter.All"/> are omitted.</summary>
+    public Dictionary<string, SessionStatusFilter> ProjectStatusFilters { get; set; } = [];
 }
 
 /// <summary>Well-known built-in workbench layout preset ids.</summary>

@@ -93,6 +93,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         ProjectItemKind.Terminal => true,
         ProjectItemKind.Agent => !RestoreAgentsEnabled || ProjectLocation.IsOnRemoteHost(project),
+        ProjectItemKind.WebPreview => false,
         _ => false,
     };
 
@@ -1104,6 +1105,24 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 item.FilePath = remapped;
             }
         }
+        else if (item.Kind == ProjectItemKind.WebPreview
+            && !string.IsNullOrWhiteSpace(item.PreviewFilePath))
+        {
+            var normalizedFile = TryFullPathOrRaw(item.PreviewFilePath);
+            if (!paths.IsUnderOrEqual(oldRoot, normalizedFile))
+            {
+                return;
+            }
+            if (newIsInsideOld && paths.IsUnderOrEqual(newRoot, normalizedFile))
+            {
+                return;
+            }
+            var remapped = RemapSubpath(oldRoot, newRoot, normalizedFile);
+            if (remapped is not null && File.Exists(remapped))
+            {
+                item.PreviewFilePath = remapped;
+            }
+        }
     }
 
     private void MigrateProjectBudgetLimit(string previousPath, string newPath)
@@ -1986,6 +2005,45 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         if (shouldSave)
+        {
+            ScheduleSave();
+        }
+    }
+
+    public void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || ProjectLocation.IsOnRemoteHost(project) || !ProjectItemOrder.IsSession(item))
+        {
+            return;
+        }
+
+        var changed = item.LastOutcome != outcome;
+        item.LastOutcome = outcome;
+
+        if (outcome is SessionOutcome.Completed or SessionOutcome.Error)
+        {
+            if (item.LastCompletedAt is null || timestamp > item.LastCompletedAt.Value)
+            {
+                item.LastCompletedAt = timestamp;
+                changed = true;
+            }
+            if (item.LastActivityAt is null || timestamp > item.LastActivityAt.Value)
+            {
+                item.LastActivityAt = timestamp;
+                changed = true;
+            }
+        }
+
+        if (project.ItemSortMode == ProjectItemSortMode.Auto
+            && ProjectItemOrder.ReapplyAutoOrder(project))
+        {
+            Raise(ProjectChangeKind.Order, project, item, save: true);
+            return;
+        }
+
+        if (changed)
         {
             ScheduleSave();
         }

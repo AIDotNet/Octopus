@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.App.Explorer.Collab;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
 using Octopus.App.Explorer.Search;
@@ -36,6 +37,8 @@ internal static class ExplorerModule
         services.AddTransient<TunnelsPanelViewModel>();
         services.AddSingleton<ISessionMigrationDialog, SessionMigrationDialog>();
         services.AddTransient<SessionsPanelViewModel>();
+        services.AddTransient<CollabDiagnosticsViewModel>();
+        services.AddTransient<Octopus.App.Debug.DebugPanelViewModel>();
         services.AddTransient<SubagentPanelViewModel>();
         services.AddTransient<ExplorerPanelViewModel>();
     }

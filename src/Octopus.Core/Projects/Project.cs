@@ -78,13 +78,23 @@ public enum ProjectItemSortMode
     Manual,
 }
 
+/// <summary>Outcome of the most recent finished or cancelled turn for a session item.</summary>
+public enum SessionOutcome
+{
+    Completed,
+    Error,
+    Cancelled,
+}
+
 public enum ProjectItemKind
 {
     Terminal,
     Agent,
     File,
     /// <summary>A tab whose content a plugin renders (design/plugins/06-标签与渲染.md §3).</summary>
-    Plugin
+    Plugin,
+    /// <summary>A built-in web preview tab for local dev servers or generated HTML files (Issue #68).</summary>
+    WebPreview
 }
 
 /// <summary>Something opened under a project. Shown both as a sidebar row and as a tab.</summary>
@@ -99,6 +109,10 @@ public sealed class ProjectItem
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     /// <summary>Latest live activity timestamp used when ordering sessions in <see cref="ProjectItemSortMode.Auto"/> mode.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished.</summary>
+    public DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>Outcome of the latest finished or cancelled turn; null when never finished.</summary>
+    public SessionOutcome? LastOutcome { get; set; }
     /// <summary>
     /// Terminal and agent: its tab was closed, but the item was not. It keeps its sidebar row and keeps running; only
     /// its tab (and the controls drawing it) is gone. Activating the item opens the tab again.
@@ -153,6 +167,11 @@ public sealed class ProjectItem
     public string? ViewState { get; set; }
     /// <summary>Plugin tab state is restored only to the package ID that supplied it, across reloads and app restarts.</summary>
     public PluginViewState? PluginViewState { get; set; }
+
+    /// <summary>WebPreview: target loopback or hosted preview URL (e.g. <c>http://localhost:5173/</c>).</summary>
+    public string? PreviewUrl { get; set; }
+    /// <summary>WebPreview: local HTML file path served through <c>LocalHtmlPreviewServer</c>, when previewing a file.</summary>
+    public string? PreviewFilePath { get; set; }
 
     /// <summary>Transient runtime metadata for a launched Run/Test configuration; never persisted to disk.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

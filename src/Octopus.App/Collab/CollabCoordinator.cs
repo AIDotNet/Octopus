@@ -233,6 +233,33 @@ public interface ICollabCoordinator
     /// <summary>Resolves well-known aliases (e.g. <c>反重力</c> -> <c>agy</c>, <c>cc</c> -> <c>claude</c>).</summary>
     string? ResolveAgentAlias(string input);
 
+    /// <summary>
+    /// Dispatches a human-initiated fan-out across 2–4 isolated local worktree candidates backed by a human-owned batch.
+    /// Does not alter agent-to-agent MCP ownership rules.
+    /// </summary>
+    Task<HumanFanOutResult> DispatchHumanFanOutAsync(Project project, HumanFanOutRequest request, CancellationToken ct = default) =>
+        Task.FromResult(new HumanFanOutResult(
+            Succeeded: false,
+            BatchId: null,
+            OwnerKey: CollabFanOut.HumanOwnerKey(project.Id),
+            SnapshotId: null,
+            SnapshotHead: null,
+            SnapshotFingerprint: null,
+            Candidates: [],
+            Error: "Human fan-out dispatch is not supported by this coordinator."));
+
+    /// <summary>Returns a lock-safe diagnostic snapshot of batches, tasks, approvals, pending expectations, and wakeups for a project.</summary>
+    CollabProjectDiagnosticsSnapshot GetProjectDiagnosticsSnapshot(string projectId) =>
+        new(projectId, DateTimeOffset.UtcNow, [], [], [], 0, 0);
+
+    /// <summary>Resumes a paused or sealed-manual batch on behalf of the local human user from diagnostics UI.</summary>
+    Task<bool> ResumeBatchAsHumanAsync(string batchId, string? note = null, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    /// <summary>Cancels all unfinished tasks in a batch and marks the batch cancelled on behalf of the local human user.</summary>
+    Task<bool> CancelBatchAsHumanAsync(string batchId, string reason, CancellationToken ct = default) =>
+        Task.FromResult(false);
+
     private sealed class ActionDisposable(Action dispose) : IDisposable
     {
         private int _disposed;
@@ -388,6 +415,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     // Per-bridge delivery ownership & lifetime tracker (leaf lock; never holds _ledger.Gate).
     private readonly CollabDeliveryTracker _deliveryTracker = new();
     private readonly KeyedAsyncGate _batchOperationGates = new();
+    private readonly KeyedAsyncGate _worktreeCreationGates = new();
+    private readonly ISessionTelemetryService? _telemetry;
     // The MCP tools agents see; each maps its JSON arguments to one of the ICollabOperations below.
     private readonly CollabToolRegistry _tools;
     // Rules product decisions may change (wake-ups, cascades, budgets, limits); defaults follow the user's settings.
@@ -435,6 +464,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         ICollabSourceSnapshotService? sourceSnapshots = null,
         Octopus.Agents.Providers.IModelProviderService? modelProviders = null,
         IGitService? git = null,
+        ISessionTelemetryService? telemetry = null,
         Func<Octopus.App.Bots.IBotService?>? botsFactory = null)
     {
         _projects = projects;
@@ -460,6 +490,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         _sourceSnapshots = sourceSnapshots;
         _modelProviders = modelProviders;
         _git = git;
+        _telemetry = telemetry;
         _botsFactory = botsFactory;
         _tools = new CollabToolRegistry(tools ?? CollabToolRegistry.BuiltIn);
         _policy = policy ?? new DefaultCollabPolicy(settings);
@@ -8248,7 +8279,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                         var memberBatch = _ledger.FindBatchForTask(task.TaskId);
                         var ownedMember = memberBatch is not null
                             && string.Equals(memberBatch.CallerItemId, task.CallerItemId, StringComparison.Ordinal);
-                        var batchFinal = ownedMember && !isImplicitFallback
+                        var isHumanFanOut = CollabFanOut.IsHumanOwnerKey(task.CallerItemId);
+                        var batchFinal = ownedMember && (!isImplicitFallback || isHumanFanOut)
                             && recordOutcome is not (CollabResults.NeedsInput or CollabResults.Continue);
                         if (ownedMember && !batchFinal)
                         {

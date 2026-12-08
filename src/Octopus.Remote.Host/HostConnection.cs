@@ -18,6 +18,10 @@ internal sealed class HostConnection : IAsyncDisposable
     // Git bundles received on this connection, by upload id: files in the temporary folder, deleted once imported or when it closes.
     private readonly ConcurrentDictionary<string, string> _bundles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, (FileStream Stream, string Path)> _bundleWrites = new();
+    // Selective config snapshot archives uploaded on this connection, cleaned up on apply, expiry, or disconnect.
+    private static readonly TimeSpan ConfigUploadLifetime = TimeSpan.FromMinutes(10);
+    private readonly ConcurrentDictionary<string, (string Path, DateTimeOffset ExpiresAt, long Size)> _configUploads = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<uint, (FileStream Stream, string Path)> _configUploadWrites = new();
     private readonly ConcurrentDictionary<string, IDisposable> _watches = new(StringComparer.Ordinal);
     // The GUI conversations the device looks at, by item id; guarded by itself.
     private readonly Dictionary<string, ConversationSubscriber> _conversations = new(StringComparer.Ordinal);
@@ -99,10 +103,7 @@ internal sealed class HostConnection : IAsyncDisposable
             async (request, _) => new ItemListMessage { Items = [.. await _workspace.ListItemsAsync(request.ProjectId).ConfigureAwait(false)] });
         _connection.Handle(RemoteMethods.ItemCreate, json.CreateItemMessage, json.ItemMessage, (request, _) =>
         {
-            if (request.TunnelProvider is { } tunnel && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
-            {
-                tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
-            }
+            PrepareTunnelProvider(request.TunnelProvider);
             return _workspace.CreateItemAsync(request);
         });
         _connection.Handle(RemoteMethods.LlmProxyRebind, json.LlmProxyRebindMessage, json.Nothing, (request, _) =>
@@ -175,9 +176,10 @@ internal sealed class HostConnection : IAsyncDisposable
             var (columns, rows) = subscriber.Attachment!.ReleaseSize();
             return Task.FromResult(new ResizedMessage { Applied = false, Columns = columns, Rows = rows });
         });
-        _connection.Handle(RemoteMethods.SessionRestart, json.ItemRefMessage, json.Nothing, async (request, _) =>
+        _connection.Handle(RemoteMethods.SessionRestart, json.RestartItemMessage, json.Nothing, async (request, _) =>
         {
-            await _workspace.RestartAsync(request.ItemId).ConfigureAwait(false);
+            PrepareTunnelProvider(request.TunnelProvider);
+            await _workspace.RestartAsync(request.ItemId, request.TunnelProvider).ConfigureAwait(false);
             return new Nothing();
         });
         RegisterFiles(json);
@@ -239,6 +241,14 @@ internal sealed class HostConnection : IAsyncDisposable
         foreach (var upload in _bundles.Keys)
         {
             if (_bundles.TryRemove(upload, out var file)) TryDelete(file);
+        }
+        foreach (var channel in _configUploadWrites.Keys)
+        {
+            DropConfigUploadWrite(channel);
+        }
+        foreach (var upload in _configUploads.Keys)
+        {
+            if (_configUploads.TryRemove(upload, out var entry)) TryDelete(entry.Path);
         }
         foreach (var channel in _streamReceivers.Keys)
         {
@@ -346,7 +356,11 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterConversations(RemoteJsonContext json)
     {
-        _connection.Handle(RemoteMethods.AcpAttach, json.AcpRefMessage, json.AcpSnapshotMessage, (request, _) => AttachConversationAsync(request.ItemId));
+        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
+        {
+            PrepareTunnelProvider(request.TunnelProvider);
+            return AttachConversationAsync(request.ItemId, request.TunnelProvider);
+        });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
             (request, _) => _workspace.ReadConversationHistoryAsync(request));
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
@@ -524,9 +538,25 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.UpdateHostSettingsAsync(request, ct));
         _connection.Handle(RemoteMethods.HostCleanupRun, json.Nothing, json.CleanupRunResultMessage,
             (_, ct) => _workspace.RunWorkspaceCleanupAsync(ct));
+        _connection.Handle(RemoteMethods.HostConfigUploadStream, json.ConfigUploadStreamMessage, json.Nothing,
+            (request, _) => StartConfigUploadStreamAsync(request));
+        _connection.Handle(RemoteMethods.HostConfigUploadFinish, json.ChannelMessage, json.ConfigUploadFinishedMessage,
+            (request, _) => FinishConfigUploadStreamAsync(request.Channel));
+        _connection.Handle(RemoteMethods.HostConfigPreviewImport, json.ConfigPreviewRequestMessage, json.ConfigPreviewResponseMessage,
+            (request, ct) => PreviewConfigImportAsync(request, ct));
+        _connection.Handle(RemoteMethods.HostConfigApply, json.ConfigApplyRequestMessage, json.ConfigApplyResponseMessage,
+            (request, ct) => ApplyConfigImportAsync(request, ct));
     }
 
-    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId)
+    private void PrepareTunnelProvider(LlmTunnelProviderMessage? tunnel)
+    {
+        if (tunnel is not null && !string.IsNullOrWhiteSpace(tunnel.GrantToken) && _llmProxy is not null)
+        {
+            tunnel.LoopbackBaseUrl = _llmProxy.RegisterGrant(tunnel.GrantToken, _connection.Peer.DeviceId, _connection);
+        }
+    }
+
+    private async Task<AcpSnapshotMessage> AttachConversationAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider = null)
     {
         if (string.IsNullOrEmpty(itemId)) throw new RemoteException(RemoteProtocol.InvalidParams, "An item is needed.");
         // Attaching again replaces the earlier view (a device that saw a gap wants a fresh snapshot): the old one stops
@@ -536,7 +566,7 @@ internal sealed class HostConnection : IAsyncDisposable
         IAcpAttachment attachment;
         try
         {
-            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated).ConfigureAwait(false);
+            attachment = await _workspace.AttachConversationAsync(itemId, subscriber.Updated, tunnelProvider).ConfigureAwait(false);
         }
         catch
         {
@@ -785,9 +815,10 @@ internal sealed class HostConnection : IAsyncDisposable
         if (!_subscribers.TryAdd(request.Channel, subscriber)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
         try
         {
+            PrepareTunnelProvider(request.TunnelProvider);
             // The library's own snapshot only between two builds of the same terminal library (design/12 §4.3).
             var native = request.Snapshot == SnapshotFormats.Native && _theirs?.TerminalBuild is { Length: > 0 } theirs && theirs == _hello.TerminalBuild;
-            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite).ConfigureAwait(false);
+            var attachment = await _workspace.AttachAsync(request.ItemId, request.Columns, request.Rows, native, request.ClaimSize, subscriber, request.ResumeFrom, request.SupportsClipboardWrite, request.TunnelProvider).ConfigureAwait(false);
             var snapshotLength = attachment.SnapshotLength;
             var resumed = attachment.Resumed;
             subscriber.Begin(attachment);
@@ -1008,6 +1039,151 @@ internal sealed class HostConnection : IAsyncDisposable
         finally
         {
             TryDelete(path);
+        }
+    }
+
+    private Task<Nothing> StartConfigUploadStreamAsync(ConfigUploadStreamMessage request)
+    {
+        PurgeExpiredConfigUploads();
+        if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
+        if (request.Size is <= 0 or > RemoteMethods.ConfigSnapshotMaxBytes)
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, $"Configuration snapshot size must be between 1 byte and {RemoteMethods.ConfigSnapshotMaxBytes} bytes.");
+        }
+
+        var upload = Guid.NewGuid().ToString("N");
+        var folder = Path.Combine(Path.GetTempPath(), "octopus-config-sync");
+        Directory.CreateDirectory(folder);
+        var path = Path.Combine(folder, upload + ".zip");
+        var options = new FileStreamOptions
+        {
+            Mode = FileMode.CreateNew,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+            BufferSize = 81920,
+            Options = FileOptions.Asynchronous,
+        };
+        if (!OperatingSystem.IsWindows())
+        {
+            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        var stream = new FileStream(path, options);
+        long written = 0;
+        var receiver = new StreamWriteReceiver(this, request.Channel,
+            async chunk =>
+            {
+                written += chunk.Length;
+                if (written > request.Size || written > RemoteMethods.ConfigSnapshotMaxBytes)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The configuration snapshot is larger than announced.");
+                }
+                await stream.WriteAsync(chunk).ConfigureAwait(false);
+            },
+            async () =>
+            {
+                _configUploadWrites.TryRemove(request.Channel, out _);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                if (written != request.Size)
+                {
+                    TryDelete(path);
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The configuration snapshot arrived incomplete.");
+                }
+                _configUploads[upload] = (path, DateTimeOffset.UtcNow + ConfigUploadLifetime, written);
+                return upload;
+            });
+        if (!_streamReceivers.TryAdd(request.Channel, receiver))
+        {
+            receiver.Abort();
+            stream.Dispose();
+            TryDelete(path);
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        }
+        _configUploadWrites[request.Channel] = (stream, path);
+        return Task.FromResult(new Nothing());
+    }
+
+    private void DropConfigUploadWrite(uint channel)
+    {
+        if (!_configUploadWrites.TryRemove(channel, out var write)) return;
+        try { write.Stream.Dispose(); }
+        catch (IOException) { }
+        TryDelete(write.Path);
+    }
+
+    private async Task<ConfigUploadFinishedMessage> FinishConfigUploadStreamAsync(uint channel)
+    {
+        if (!_streamReceivers.TryRemove(channel, out var receiver))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "No configuration upload stream is active on this channel.");
+        }
+        try
+        {
+            var upload = await receiver.FinishAsync().ConfigureAwait(false);
+            if (string.IsNullOrEmpty(upload) || !_configUploads.TryGetValue(upload, out var entry))
+            {
+                throw new RemoteException(RemoteProtocol.InternalError, "The configuration snapshot upload did not complete.");
+            }
+            return new ConfigUploadFinishedMessage { UploadId = upload, Size = entry.Size };
+        }
+        catch
+        {
+            DropConfigUploadWrite(channel);
+            throw;
+        }
+    }
+
+    private Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(ConfigPreviewRequestMessage request, CancellationToken cancellationToken)
+    {
+        PurgeExpiredConfigUploads();
+        if (string.IsNullOrWhiteSpace(request.UploadId)
+            || !_configUploads.TryGetValue(request.UploadId, out var entry)
+            || entry.ExpiresAt <= DateTimeOffset.UtcNow
+            || !File.Exists(entry.Path))
+        {
+            if (!string.IsNullOrWhiteSpace(request.UploadId) && _configUploads.TryRemove(request.UploadId, out var stale))
+            {
+                TryDelete(stale.Path);
+            }
+            throw new RemoteException(RemoteMethods.NotFound, "No such configuration snapshot was uploaded on this connection (or it has expired).");
+        }
+
+        return _workspace.PreviewConfigImportAsync(entry.Path, cancellationToken);
+    }
+
+    private async Task<ConfigApplyResponseMessage> ApplyConfigImportAsync(ConfigApplyRequestMessage request, CancellationToken cancellationToken)
+    {
+        PurgeExpiredConfigUploads();
+        if (string.IsNullOrWhiteSpace(request.UploadId)
+            || !_configUploads.TryRemove(request.UploadId, out var entry))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "No such configuration snapshot was uploaded on this connection (or it has expired).");
+        }
+
+        try
+        {
+            if (entry.ExpiresAt <= DateTimeOffset.UtcNow || !File.Exists(entry.Path))
+            {
+                throw new RemoteException(RemoteMethods.NotFound, "The uploaded configuration snapshot has expired.");
+            }
+
+            return await _workspace.ApplyConfigImportAsync(entry.Path, request, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            TryDelete(entry.Path);
+        }
+    }
+
+    private void PurgeExpiredConfigUploads()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var (uploadId, entry) in _configUploads)
+        {
+            if (entry.ExpiresAt <= now && _configUploads.TryRemove(uploadId, out var removed))
+            {
+                TryDelete(removed.Path);
+            }
         }
     }
 

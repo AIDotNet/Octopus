@@ -6,6 +6,7 @@ using Octopus.Agents.Probes;
 using Octopus.Agents.Providers;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
+using Octopus.Core.Usage;
 using Octopus.Platform;
 using Octopus.Storage;
 
@@ -42,6 +43,10 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<IModelProviderService>(sp => new ModelProviderService(
             sp.GetRequiredService<IProviderStore>(),
             sp.GetRequiredService<ISecretStore>(),
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
+        services.AddSingleton<IInlineAiClient>(sp => new InlineAiClient(
+            sp.GetRequiredService<IModelProviderService>(),
+            budgetGuard: sp.GetService<IUsageBudgetGuard>(),
             coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
         services.AddSingleton<IAgentBackendResolver>(sp => new AgentBackendResolver(
             sp.GetRequiredService<IModelProviderService>(),

@@ -9,6 +9,7 @@ using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.App.Services.Sandboxes;
 using Octopus.App.Terminals;
@@ -257,6 +258,7 @@ public sealed class TabContentRegistry(
             ProjectItemKind.File => new FileTabView { DataContext = new FileTabViewModel(item, files, settings, dialogs: dialogs) },
             // Resolved here, not injected: the plugin workbench needs the item opener, which needs this registry's peers.
             ProjectItemKind.Plugin => new PluginViewTab(project, item, services.GetRequiredService<PluginWorkbench>(), services.GetRequiredService<IProjectService>()),
+            ProjectItemKind.WebPreview => CreateWebPreviewTab(project, item),
             // A project on another computer or Cloud: GUI conversations mirror via acp/*; terminals mirror via session/*.
             // Also a branch workspace of a local project that lives on another computer (design/27).
             _ when target.IsRemote && target.HostId is { } targetHost && remote is not null =>
@@ -276,7 +278,8 @@ public sealed class TabContentRegistry(
                     sessions,
                     services.GetService<Octopus.Platform.IFileOpener>(),
                     services.GetService<Octopus.App.Services.Workspaces.IWorkspaceManager>()?.HomeDirectory,
-                    sandboxes),
+                    sandboxes,
+                    services.GetService<IItemOpener>()),
             },
         };
         lock (_gate)
@@ -285,6 +288,21 @@ public sealed class TabContentRegistry(
         }
         StartupTrace.Log("tab:create", $"{item.Kind}/{control.GetType().Name}");
         return control;
+    }
+
+    private Control CreateWebPreviewTab(Project project, ProjectItem item)
+    {
+        var webViewFactory = services.GetService<Octopus.Platform.IWebViewFactory>() ?? new Octopus.Platform.UnsupportedWebViewFactory();
+        var fileOpener = services.GetService<Octopus.Platform.IFileOpener>();
+        var projectService = services.GetService<IProjectService>();
+        var isRestored = projectService?.WasRestored(item.Id) == true;
+        var vm = new WebPreviewTabViewModel(project, item, webViewFactory, fileOpener, projectService, isRestored);
+        var view = new WebPreviewTabView { DataContext = vm };
+        if (services.GetService<WebViewAirspaceCoordinator>() is { } airspace)
+        {
+            view.WebViewHostControl.AirspaceCoordinator = airspace;
+        }
+        return view;
     }
 
     private Control? TryCreateRemoteAgentGui(Project project, ProjectItem item, string hostId, out RemoteAgentGuiTabViewModel? createdModel)
@@ -304,7 +322,8 @@ public sealed class TabContentRegistry(
             hostId: hostId,
             collab: services.GetService<Collab.ICollabCoordinator>(),
             projects: services.GetService<IProjectService>(),
-            workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>());
+            workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>(),
+            tunnelProviderFactory: client => remote.TryTunnelProviderFor(hostId, client, project, item));
         createdModel = vm;
         return new RemoteAgentGuiTabView { DataContext = vm };
     }
@@ -469,7 +488,8 @@ public sealed class TabContentRegistry(
             services.GetService<ISessionStatsStore>(),
             services.GetService<Octopus.App.Bots.Channels.BotChannelRuntime>(),
             services.GetService<IAgentCatalog>(),
-            services.GetService<Octopus.Agents.Sessions.IAgentSessionService>());
+            services.GetService<Octopus.Agents.Sessions.IAgentSessionService>(),
+            services.GetService<ITeamConfigService>());
     }
 
     public Control GetOrCreateDiff(DiffTabRequest request)

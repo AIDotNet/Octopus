@@ -222,8 +222,20 @@ public sealed class ProviderMaterializer
         var catalogPath = Path.Combine(isolatedDir, "catalog.json");
         var configPath = Path.Combine(isolatedDir, "config.toml");
 
-        WriteCodexCatalog(catalogPath, provider, selectedModelId);
-        WriteCodexConfig(configPath, provider, selectedModelId, effectiveBaseUrl, catalogPath);
+        var effectiveModels = ResolveEffectiveModels(provider, selectedModelId);
+        string? effectiveCatalogPath = null;
+        if (effectiveModels.Count > 0)
+        {
+            WriteCodexCatalog(catalogPath, effectiveModels);
+            effectiveCatalogPath = catalogPath;
+        }
+        else if (File.Exists(catalogPath))
+        {
+            try { File.Delete(catalogPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+
+        WriteCodexConfig(configPath, provider, selectedModelId, effectiveBaseUrl, effectiveCatalogPath);
 
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -864,17 +876,14 @@ public sealed class ProviderMaterializer
                 sb.AppendLine("        limit:");
                 sb.AppendLine($"          context: {model.ContextWindow.Value}");
             }
-            if (model.SupportedEfforts is { Count: > 0 })
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, provider.Protocol);
+            if (efforts.Count > 0)
             {
-                var efforts = model.SupportedEfforts.Where(e => !string.IsNullOrWhiteSpace(e)).ToList();
-                if (efforts.Count > 0)
+                sb.AppendLine("        thinking:");
+                sb.AppendLine("          effortOptions:");
+                foreach (var effort in efforts)
                 {
-                    sb.AppendLine("        thinking:");
-                    sb.AppendLine("          effortOptions:");
-                    foreach (var effort in efforts)
-                    {
-                        sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort.Trim())}\"");
-                    }
+                    sb.AppendLine($"            - \"{EscapeYamlDoubleQuoted(effort)}\"");
                 }
             }
         }
@@ -1048,11 +1057,10 @@ public sealed class ProviderMaterializer
         }
         else if (provider.Protocol is ProviderProtocol.OpenAIResponses or ProviderProtocol.OpenAIChat)
         {
-            var wire = provider.Protocol == ProviderProtocol.OpenAIResponses ? "responses" : "chat";
             sb.AppendLine("# 1) Codex CLI (Isolated CODEX_HOME, does not modify ~/.codex)");
             sb.AppendLine($"CODEX_HOME=\"<DataDirectory>/provider-homes/codex/{provider.Id}\"");
             sb.AppendLine($"{ProviderKeyEnvName}=\"<injected from ISecretStore at launch>\"");
-            sb.AppendLine($"# config.toml -> model_provider = \"octopus\", wire_api = \"{wire}\", base_url = \"{baseUrl}\"");
+            sb.AppendLine($"# config.toml -> model_provider = \"octopus\", wire_api = \"responses\", base_url = \"{baseUrl}\"");
             sb.AppendLine();
             sb.AppendLine("# 2) OpenCode (Deep-merged into OPENCODE_CONFIG_CONTENT)");
             sb.AppendLine($"# provider.octopus.options.baseURL = \"{baseUrl}\", model = \"octopus/<modelId>\"");
@@ -1082,14 +1090,14 @@ public sealed class ProviderMaterializer
     private const string CodexCatalogBaseInstructions =
         "You are Codex, a coding agent running in the Codex CLI. Work in the user's workspace, use the available tools to read, edit and run code, and report results concisely.";
 
-    private void WriteCodexCatalog(string catalogPath, ModelProviderRecord provider, string? selectedModelId)
+    private void WriteCodexCatalog(string catalogPath, IReadOnlyList<ManagedModelSpec> effectiveModels)
     {
         var modelsArr = new JsonArray();
         var priority = 1;
-        foreach (var m in ResolveEffectiveModels(provider, selectedModelId))
+        foreach (var m in effectiveModels)
         {
             var levels = new JsonArray();
-            var efforts = m.SupportedEfforts is { Count: > 0 } ? m.SupportedEfforts : ["low", "medium", "high"];
+            var efforts = ModelEffortInference.ResolveEffectiveEfforts(m.Id, m.SupportedEfforts, ProviderProtocol.OpenAIResponses);
             foreach (var ef in efforts)
             {
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
@@ -1101,7 +1109,7 @@ public sealed class ProviderMaterializer
                 ["display_name"] = m.EffectiveLabel,
                 ["visibility"] = "list",
                 ["priority"] = priority++,
-                ["default_reasoning_level"] = efforts.Contains("high", StringComparer.OrdinalIgnoreCase) ? "high" : efforts[0],
+                ["default_reasoning_level"] = ModelEffortInference.InferDefaultEffort(m.Id, efforts),
                 ["supported_reasoning_levels"] = levels,
                 // Codex >= 0.1xx deserializes ModelInfo strictly: these fields have no serde default, and a missing
                 // one fails startup with "failed to parse model_catalog_json ... missing field `shell_type`".
@@ -1120,14 +1128,20 @@ public sealed class ProviderMaterializer
         File.WriteAllText(catalogPath, root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
     }
 
-    private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string? selectedModelId, string baseUrl, string catalogPath)
+    private void WriteCodexConfig(string configPath, ModelProviderRecord provider, string? selectedModelId, string baseUrl, string? catalogPath)
     {
-        var wireApi = provider.Protocol == ProviderProtocol.OpenAIResponses ? "responses" : "chat";
+        // Current Codex CLI removed `wire_api = "chat"` and rejects the entire config.toml with
+        // "Invalid configuration; using defaults.", silently falling back to the built-in OpenAI provider
+        // (which forces interactive OpenAI/ChatGPT login in codex-acp). Always emit `wire_api = "responses"`.
+        const string wireApi = "responses";
         var sb = new StringBuilder();
         sb.AppendLine("# Managed by Octopus (provider overlay — native ~/.codex/config.toml is untouched)");
         sb.AppendLine("cli_auth_credentials_store = \"file\"");
         sb.AppendLine("model_provider = \"octopus\"");
-        sb.AppendLine($"model_catalog_json = \"{EscapeToml(catalogPath)}\"");
+        if (!string.IsNullOrWhiteSpace(catalogPath))
+        {
+            sb.AppendLine($"model_catalog_json = \"{EscapeToml(catalogPath)}\"");
+        }
         var defaultModel = ResolveCodexDefaultModel(provider, selectedModelId);
         if (!string.IsNullOrWhiteSpace(defaultModel))
         {
@@ -1139,6 +1153,7 @@ public sealed class ProviderMaterializer
         sb.AppendLine($"base_url = \"{EscapeToml(baseUrl)}\"");
         sb.AppendLine($"env_key = \"{ProviderKeyEnvName}\"");
         sb.AppendLine($"wire_api = \"{wireApi}\"");
+        sb.AppendLine("requires_openai_auth = false");
         if (provider.Headers.Count > 0)
         {
             sb.AppendLine();
@@ -1205,11 +1220,11 @@ public sealed class ProviderMaterializer
             var keep = false;
             foreach (var rawLine in File.ReadLines(nativeConfigPath))
             {
-                var trimmed = rawLine.Trim();
-                if (trimmed.StartsWith('[') && trimmed.EndsWith(']'))
+                var header = StripTomlComment(rawLine).Trim();
+                if (header.StartsWith('[') && header.EndsWith(']'))
                 {
-                    keep = trimmed.StartsWith("[mcp_servers", StringComparison.Ordinal)
-                        || trimmed.StartsWith("[projects", StringComparison.Ordinal);
+                    keep = header.StartsWith("[mcp_servers", StringComparison.Ordinal)
+                        || header.StartsWith("[projects", StringComparison.Ordinal);
                 }
                 if (keep)
                 {
@@ -1310,8 +1325,40 @@ public sealed class ProviderMaterializer
         return null;
     }
 
+    private static string StripTomlComment(string line)
+    {
+        var inDouble = false;
+        var inSingle = false;
+        var escaped = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (inDouble)
+            {
+                if (escaped) { escaped = false; continue; }
+                if (ch == '\\') { escaped = true; continue; }
+                if (ch == '"') inDouble = false;
+            }
+            else if (inSingle)
+            {
+                if (ch == '\'') inSingle = false;
+            }
+            else
+            {
+                if (ch == '"') inDouble = true;
+                else if (ch == '\'') inSingle = true;
+                else if (ch == '#') return line[..i];
+            }
+        }
+        return line;
+    }
+
     private static string EscapeToml(string value) =>
-        value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+        value
+            .Replace("\\", "\\\\", StringComparison.Ordinal)
+            .Replace("\"", "\\\"", StringComparison.Ordinal)
+            .Replace("\r", "\\r", StringComparison.Ordinal)
+            .Replace("\n", "\\n", StringComparison.Ordinal);
 
     private static string SanitizeKey(string raw)
     {
