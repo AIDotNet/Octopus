@@ -2,6 +2,18 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3034 — 2026-12-08
+
+### 改进
+
+- **远端 / Cloud 统一引擎胶囊**：将远端与 Cloud 会话的智能体切换器合并进模型胶囊左侧，与本机会话输入框交互保持一致。
+
+### 修复
+
+- **Cloud 隧道提供商持久化与重连恢复**：新增项目级 `RemoteItemBackends` 持久化远端/Cloud 会话的反向隧道绑定，修复桌面端重启或升级后远端镜像重建导致自定义提供商绑定丢失并回退到未登录默认账号的问题；为 `acp/attach` 增加向后兼容的重连标志，修复点击「重新连接」或隧道刷新后宿主侧报错/需认证会话未重启 ACP 进程的问题。
+- **远端 / Cloud 会话无法切换智能体**：修复 `HostConnection` 转发快照与增量更新时遗漏 `AgentId`、`AgentName`、`SwitchableAgents` 与 `PendingHandoffBanner` 字段的问题，并在宿主智能体扫描完成后主动向已连接客户端补推可切换智能体列表。
+- **Claude Code ACP 第三方提供商模型选择无效**：修复 `ProviderMaterializer` 将 `opus` / `sonnet` / `haiku` 等内置别名原样写入第三方网关 `ANTHROPIC_MODEL` 及档位环境变量的问题；为 `ClaudeAdapterDialect` 开启自定义模型切换重连并兼容适配层静默拒切，自动以新 `ANTHROPIC_MODEL` 重连并同步 UI 选中状态。
+
 ## 1.0.3033 — 2026-12-08
 
 ### 新功能与改进
