@@ -50,7 +50,9 @@ internal static class CollabModule
             () => sp.GetService<IWorkspaceCleanupService>(),
             sp.GetService<Snapshots.ICollabSourceSnapshotService>(),
             sp.GetService<Octopus.Agents.Providers.IModelProviderService>(),
-            sp.GetService<Octopus.Git.IGitService>()));
+            sp.GetService<Octopus.Git.IGitService>(),
+            sp.GetService<ISessionTelemetryService>()));
         services.AddSingleton<ICollabCoordinator>(sp => sp.GetRequiredService<CollabCoordinator>());
+        services.AddSingleton<ICollabFanOutLauncher, CollabFanOutLauncher>();
     }
 }

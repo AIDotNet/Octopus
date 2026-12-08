@@ -104,6 +104,10 @@ public partial class ExplorerPanelView : UserControl
             {
                 _subagentOption.Title = Model.SubagentTabTooltip;
             }
+            else if (e.PropertyName == nameof(ExplorerPanelViewModel.CollabTabTooltip) && _collabOption is not null)
+            {
+                _collabOption.Title = Model.CollabTabTooltip;
+            }
             else if (e.PropertyName == nameof(ExplorerPanelViewModel.TabKey))
             {
                 if (Model.IsBatchUpdating)
@@ -151,6 +155,7 @@ public partial class ExplorerPanelView : UserControl
     private readonly ToggleGroupOption _filesOption;
     private ToggleGroupOption? _gitOption;
     private ToggleGroupOption? _sessionsOption;
+    private ToggleGroupOption? _collabOption;
     private ToggleGroupOption? _tunnelsOption;
     private ToggleGroupOption? _subagentOption;
     private readonly Dictionary<string, PluginTabVisual> _pluginTabVisuals = new(StringComparer.Ordinal);
@@ -197,6 +202,10 @@ public partial class ExplorerPanelView : UserControl
             {
                 _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
                 wanted.Add(_sessionsOption);
+                _collabOption ??= TabOption("collab", LucideIconKind.Activity, AppLangResourceKind.ExplorerTabCollab, m => m.IsCollabTab,
+                    m => m.CollabAttentionText, m => m.HasCollabAttention, ArcDesignTokenKind.Accent);
+                _collabOption.Title = Model.CollabTabTooltip;
+                wanted.Add(_collabOption);
             }
         }
         if (Model.HasSubagentTab)

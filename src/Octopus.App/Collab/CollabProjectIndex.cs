@@ -44,6 +44,14 @@ public sealed class CollabProjectIndex : IDisposable
     public IReadOnlyList<ProjectItem> ItemsOf(Project project) =>
         Volatile.Read(ref _snapshot).ItemsByProject.GetValueOrDefault(project.Id) ?? [];
 
+    /// <summary>The items of <paramref name="projectId"/> as of the last change (a copy, safe to enumerate anywhere).</summary>
+    public IReadOnlyList<ProjectItem> ItemsOf(string projectId) =>
+        Volatile.Read(ref _snapshot).ItemsByProject.GetValueOrDefault(projectId) ?? [];
+
+    /// <summary>The workspaces of <paramref name="projectId"/> as of the last change (a copy, safe to enumerate anywhere).</summary>
+    public IReadOnlyList<ProjectWorkspace> WorkspacesOf(string projectId) =>
+        Volatile.Read(ref _snapshot).WorkspacesByProject.GetValueOrDefault(projectId) ?? [];
+
     public ProjectWorkspace? FindWorkspace(Project project, string? workspaceId) =>
         workspaceId is null
             ? null

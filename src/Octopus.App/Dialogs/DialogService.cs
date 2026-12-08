@@ -1287,7 +1287,10 @@ public sealed class DialogService(
         Octopus.Git.IGitService git,
         IItemOpener? opener = null,
         Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
-        Action<string>? switchToWorkspace = null) =>
+        Action<string>? switchToWorkspace = null,
+        Octopus.App.Collab.ICollabCoordinator? collab = null,
+        Octopus.App.Activity.ISessionTelemetryService? telemetry = null,
+        Octopus.Storage.ISessionStatsStore? sessionStats = null) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null)
@@ -1295,7 +1298,17 @@ public sealed class DialogService(
                 return null;
             }
 
-            var model = new WorktreeConvergenceViewModel(project, convergence, git, this, opener, openDiff, switchToWorkspace);
+            var model = new WorktreeConvergenceViewModel(
+                project,
+                convergence,
+                git,
+                this,
+                opener,
+                openDiff,
+                switchToWorkspace,
+                collab,
+                telemetry,
+                sessionStats);
             var view = new WorktreeConvergenceView(model);
             Octopus.App.Services.Workspaces.ConvergenceResult? lastResult = null;
 
@@ -1358,6 +1371,68 @@ public sealed class DialogService(
 
             await dialog.ShowAsync(windows.Window);
             return lastResult;
+        });
+
+    public Task<Octopus.App.Collab.HumanFanOutRequest?> AskFanOutDispatchAsync(
+        IReadOnlyList<FanOutAgentOption> availableAgents,
+        Func<string, IReadOnlyList<FanOutAccountOption>>? accountsForAgent = null,
+        string? initialPrompt = null,
+        Octopus.App.Collab.HumanFanOutRequest? previous = null,
+        string? error = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return null;
+            }
+
+            var model = new FanOutDispatchViewModel(availableAgents, accountsForAgent, initialPrompt, previous, error);
+            var view = new FanOutDispatchDialog(model);
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var confirmButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.CollabFanOutLaunch),
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = model.CanConfirm,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(confirmButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Medium,
+                Title = AppLangResources.Get(AppLangResourceKind.CollabFanOutTitle),
+                Description = AppLangResources.Get(AppLangResourceKind.CollabFanOutDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthMD)] = 600.0;
+
+            model.ValidationChanged += (_, _) => Dispatcher.UIThread.Post(() => confirmButton.IsEnabled = model.CanConfirm);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            confirmButton.Click += (_, _) =>
+            {
+                if (model.CanConfirm)
+                {
+                    dialog.Close(true);
+                }
+            };
+
+            var result = await dialog.ShowAsync(windows.Window);
+            return result is true ? model.BuildRequest() : null;
         });
 
     public Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(

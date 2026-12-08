@@ -173,8 +173,20 @@ public interface IDialogService
         Octopus.Git.IGitService git,
         IItemOpener? opener = null,
         Action<Octopus.App.Files.DiffTabRequest>? openDiff = null,
-        Action<string>? switchToWorkspace = null) =>
+        Action<string>? switchToWorkspace = null,
+        Octopus.App.Collab.ICollabCoordinator? collab = null,
+        Octopus.App.Activity.ISessionTelemetryService? telemetry = null,
+        Octopus.Storage.ISessionStatsStore? sessionStats = null) =>
         Task.FromResult<Octopus.App.Services.Workspaces.ConvergenceResult?>(null);
+
+    /// <summary>Shows the human-initiated multi-agent Fan-out Dispatch modal; returns the dispatch request or null when dismissed.</summary>
+    Task<Octopus.App.Collab.HumanFanOutRequest?> AskFanOutDispatchAsync(
+        IReadOnlyList<Octopus.App.Dialogs.FanOutAgentOption> availableAgents,
+        Func<string, IReadOnlyList<Octopus.App.Dialogs.FanOutAccountOption>>? accountsForAgent = null,
+        string? initialPrompt = null,
+        Octopus.App.Collab.HumanFanOutRequest? previous = null,
+        string? error = null) =>
+        Task.FromResult<Octopus.App.Collab.HumanFanOutRequest?>(null);
 
     /// <summary>Prompts for Pull Request metadata (title, Markdown body, base branch, draft, reviewers) before creating a PR.</summary>
     Task<Octopus.App.Services.Forge.CreatePullRequestRequest?> AskCreatePullRequestAsync(
