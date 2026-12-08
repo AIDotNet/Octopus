@@ -83,6 +83,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Windows.IDetachedWindowService? _detachedWindows;
     private readonly PluginSidebarService? _pluginSidebar;
     private readonly WorkbenchLayoutService? _layout;
+    private readonly ICollabFanOutLauncher? _fanOut;
+    private readonly Activity.ISessionTelemetryService? _telemetry;
+    private readonly ISessionStatsStore? _sessionStats;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -152,7 +155,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         Remote.RemoteProjects? remoteProjects = null,
         Windows.IDetachedWindowService? detachedWindows = null,
         PluginSidebarService? pluginSidebar = null,
-        WorkbenchLayoutService? layout = null)
+        WorkbenchLayoutService? layout = null,
+        ICollabFanOutLauncher? fanOut = null,
+        Activity.ISessionTelemetryService? telemetry = null,
+        ISessionStatsStore? sessionStats = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -173,6 +179,9 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _detachedWindows = detachedWindows;
         _pluginSidebar = pluginSidebar;
         _layout = layout;
+        _fanOut = fanOut;
+        _telemetry = telemetry;
+        _sessionStats = sessionStats;
         _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
@@ -488,7 +497,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     [ObservableProperty] public partial bool IsGroupMerged { get; private set; }
     /// <summary>True when the current project is a local git repository (shows the "+ New branch" button).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanCreateWorkspace))]
+    [NotifyPropertyChangedFor(nameof(CanCreateWorkspace), nameof(CanDispatchFanOut))]
     public partial bool IsGitProject { get; private set; }
     /// <summary>Current branch checked out in the project's default directory; null when unknown or not git.</summary>
     [ObservableProperty] public partial string? DefaultBranchName { get; private set; }
@@ -675,6 +684,15 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private void OpenWorkspaceCleanup() => _settingsNavigator?.OpenSettings("workspace-cleanup");
 
     public string ConvergenceTooltip => AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip);
+    public string FanOutTooltip => AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
+    public bool CanDispatchFanOut => CanCreateWorkspace && _fanOut is not null;
+
+    [RelayCommand]
+    private async Task OpenFanOutDispatchAsync()
+    {
+        if (_fanOut is null || _projects.Current is not { } project) return;
+        await _fanOut.PromptAndDispatchAsync(project);
+    }
 
     [RelayCommand]
     private async Task OpenWorktreeConvergenceAsync()
@@ -693,7 +711,10 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 {
                     _projects.ActivateItem(target.Id);
                 }
-            });
+            },
+            collab: _collab,
+            telemetry: _telemetry,
+            sessionStats: _sessionStats);
     }
 
     /// <summary>
@@ -1042,6 +1063,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         OnPropertyChanged(nameof(NoItems));
         OnPropertyChanged(nameof(IsManualOrder));
         OnPropertyChanged(nameof(CanCreateWorkspace));
+        OnPropertyChanged(nameof(CanDispatchFanOut));
         OnPropertyChanged(nameof(SectionHeaderText));
         NotifyDeviceState();
         // Lists of items that are gone (closed, or another project's) go with them; a project switch builds them anew.

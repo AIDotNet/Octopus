@@ -2461,5 +2461,70 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
+    <unit id="CollabFanOutTitle"><segment><source>Multi-Agent Fan-out Dispatch</source><target state="translated">多智能体并行派发</target></segment></unit>
+    <unit id="CollabFanOutDescription"><segment><source>Run the same prompt across 2–4 isolated git worktrees and compare results side by side.</source><target state="translated">将同一提示词派发到 2–4 个独立 git worktree 并行执行，并横向对比结果。</target></segment></unit>
+    <unit id="CollabFanOutTip"><segment><source>Fan-out Prompt to Multiple Agents</source><target state="translated">多智能体并行派发</target></segment></unit>
+    <unit id="CollabFanOutPromptLabel"><segment><source>Shared prompt</source><target state="translated">共享提示词</target></segment></unit>
+    <unit id="CollabFanOutPromptPlaceholder"><segment><source>Describe the task to run in parallel across all candidate seats…</source><target state="translated">描述要由所有候选智能体并行执行的任务…</target></segment></unit>
+    <unit id="CollabFanOutTitleLabel"><segment><source>Batch title (optional)</source><target state="translated">批次标题（可选）</target></segment></unit>
+    <unit id="CollabFanOutTitlePlaceholder"><segment><source>Auto-generated from prompt if left blank</source><target state="translated">留空则自动从提示词生成</target></segment></unit>
+    <unit id="CollabFanOutSeatsLabel"><segment><source>Candidate seats (2–4)</source><target state="translated">候选席位（2–4 个）</target></segment></unit>
+    <unit id="CollabFanOutAddSeat"><segment><source>Add seat</source><target state="translated">添加席位</target></segment></unit>
+    <unit id="CollabFanOutRemoveSeat"><segment><source>Remove seat</source><target state="translated">移除席位</target></segment></unit>
+    <unit id="CollabFanOutSeatAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="CollabFanOutSeatModel"><segment><source>Model (optional)</source><target state="translated">模型（可选）</target></segment></unit>
+    <unit id="CollabFanOutSeatModelPlaceholder"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
+    <unit id="CollabFanOutSeatEffort"><segment><source>Effort</source><target state="translated">推理强度</target></segment></unit>
+    <unit id="CollabFanOutSeatEffortDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="CollabFanOutSeatAccount"><segment><source>Account</source><target state="translated">账号</target></segment></unit>
+    <unit id="CollabFanOutSeatAccountDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="CollabFanOutIncludeUncommitted"><segment><source>Include uncommitted changes (pinned source snapshot)</source><target state="translated">包含未提交改动（固定源码快照）</target></segment></unit>
+    <unit id="CollabFanOutIncludeUncommittedHint"><segment><source>Captures HEAD, staged/unstaged diffs, and untracked files so every candidate starts from identical bytes.</source><target state="translated">捕获 HEAD、暂存/未暂存改动和未跟踪文件，确保所有候选工作区从完全一致的文件状态启动。</target></segment></unit>
+    <unit id="CollabFanOutLaunch"><segment><source>Dispatch Candidates</source><target state="translated">开始并行派发</target></segment></unit>
+    <unit id="CollabFanOutDispatching"><segment><source>Creating worktrees &amp; launching…</source><target state="translated">正在创建工作区并启动…</target></segment></unit>
+    <unit id="CollabFanOutNeedPrompt"><segment><source>Enter a prompt before dispatching.</source><target state="translated">请先输入提示词。</target></segment></unit>
+    <unit id="CollabFanOutSeatCountError"><segment><source>Select between 2 and 4 candidate seats.</source><target state="translated">请选择 2 到 4 个候选席位。</target></segment></unit>
+    <unit id="CollabFanOutNoGuiAgents"><segment><source>No GUI-capable agents are installed or enabled.</source><target state="translated">没有已安装且启用的 GUI 智能体。</target></segment></unit>
+    <unit id="WorktreeConvergenceBatchFilter"><segment><source>Batch</source><target state="translated">批次</target></segment></unit>
+    <unit id="WorktreeConvergenceAllWorktrees"><segment><source>All worktrees</source><target state="translated">全部工作区</target></segment></unit>
+    <unit id="WorktreeConvergencePickWinner"><segment><source>Pick Winner</source><target state="translated">选为胜出</target></segment></unit>
+    <unit id="WorktreeConvergencePickWinnerTip"><segment><source>Mark this candidate Keep and mark all sibling candidates Discard</source><target state="translated">将此候选标记为保留，并将其余同批次候选标记为丢弃</target></segment></unit>
+    <unit id="WorktreeConvergenceSummaryHeader"><segment><source>Candidate Summary</source><target state="translated">候选执行摘要</target></segment></unit>
+    <unit id="WorktreeConvergenceNoSummary"><segment><source>No assistant summary recorded yet.</source><target state="translated">尚无智能体输出摘要。</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusQueued"><segment><source>Queued</source><target state="translated">排队中</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusWaiting"><segment><source>Waiting Approval</source><target state="translated">等待审批</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="WorktreeConvergenceTaskStatusCancelled"><segment><source>Cancelled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="WorktreeConvergenceToolsFormat"><segment><source>{0} tools</source><target state="translated">{0} 次工具</target></segment></unit>
+    <unit id="ExplorerTabCollab"><segment><source>Collab</source><target state="translated">协作</target></segment></unit>
+    <unit id="ExplorerTabCollabTip"><segment><source>Collab Runtime Diagnostics</source><target state="translated">协作运行态诊断</target></segment></unit>
+    <unit id="CollabDiagHeader"><segment><source>Collab Runtime</source><target state="translated">协作运行态</target></segment></unit>
+    <unit id="CollabDiagRefreshTip"><segment><source>Refresh diagnostics</source><target state="translated">刷新诊断状态</target></segment></unit>
+    <unit id="CollabDiagActiveTasks"><segment><source>Active</source><target state="translated">运行中</target></segment></unit>
+    <unit id="CollabDiagPendingDeliveries"><segment><source>Pending</source><target state="translated">待回报</target></segment></unit>
+    <unit id="CollabDiagActiveWakeups"><segment><source>Wakeups</source><target state="translated">待唤醒</target></segment></unit>
+    <unit id="CollabDiagApprovalsSection"><segment><source>Pending Approvals</source><target state="translated">待审批请求</target></segment></unit>
+    <unit id="CollabDiagBatchesSection"><segment><source>Batches</source><target state="translated">协作批次</target></segment></unit>
+    <unit id="CollabDiagTasksSection"><segment><source>Standalone Tasks</source><target state="translated">独立协作任务</target></segment></unit>
+    <unit id="CollabDiagEmptyTitle"><segment><source>No collaboration activity</source><target state="translated">暂无协作运行记录</target></segment></unit>
+    <unit id="CollabDiagEmptyDesc"><segment><source>Dispatch a multi-agent fan-out or delegate tasks between agents to inspect live batches, tasks, and approvals here.</source><target state="translated">发起多智能体并行派发或在智能体间委派任务后，可在此实时查看批次、任务与审批状态。</target></segment></unit>
+    <unit id="CollabDiagBatchProgressFormat"><segment><source>{0}/{1} settled</source><target state="translated">已完成 {0}/{1}</target></segment></unit>
+    <unit id="CollabDiagBatchPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="CollabDiagBatchOpen"><segment><source>Open</source><target state="translated">开放中</target></segment></unit>
+    <unit id="CollabDiagBatchSealed"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="CollabDiagBatchSettled"><segment><source>Settled</source><target state="translated">已收敛</target></segment></unit>
+    <unit id="CollabDiagBatchCancelled"><segment><source>Cancelled</source><target state="translated">已取消</target></segment></unit>
+    <unit id="CollabDiagBatchHumanTag"><segment><source>Fan-out</source><target state="translated">并行派发</target></segment></unit>
+    <unit id="CollabDiagResumeBatch"><segment><source>Resume</source><target state="translated">恢复批次</target></segment></unit>
+    <unit id="CollabDiagCancelBatch"><segment><source>Cancel Batch</source><target state="translated">取消批次</target></segment></unit>
+    <unit id="CollabDiagCancelTask"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="CollabDiagFocusSession"><segment><source>Focus</source><target state="translated">跳转</target></segment></unit>
+    <unit id="CollabDiagAllow"><segment><source>Allow</source><target state="translated">允许</target></segment></unit>
+    <unit id="CollabDiagDeny"><segment><source>Deny</source><target state="translated">拒绝</target></segment></unit>
+    <unit id="CollabDiagInspect"><segment><source>Inspect</source><target state="translated">查看</target></segment></unit>
+    <unit id="CollabDiagOpenFanOut"><segment><source>Fan-out</source><target state="translated">并行派发</target></segment></unit>
+    <unit id="CollabDiagOpenConvergence"><segment><source>Converge</source><target state="translated">聚合收敛</target></segment></unit>
   </file>
 </xliff>
