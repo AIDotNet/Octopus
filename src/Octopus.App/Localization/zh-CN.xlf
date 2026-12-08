@@ -2461,5 +2461,41 @@
     <unit id="DetachedWaitingApproval"><segment><source>Approval needed</source><target state="translated">等待审批</target></segment></unit>
     <unit id="DetachedWorking"><segment><source>Working…</source><target state="translated">运行中…</target></segment></unit>
     <unit id="DetachedCloseWindowTip"><segment><source>Close window</source><target state="translated">关闭窗口</target></segment></unit>
+    <unit id="SettingsExpDebugger"><segment><source>Integrated debugger (DAP)</source><target state="translated">集成调试器（DAP）</target></segment></unit>
+    <unit id="SettingsExpDebuggerHint"><segment><source>Enable local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlight, and the Debug panel.</source><target state="translated">启用本地 DAP 调试（netcoredbg），支持编辑器断点沟槽、暂停行高亮和调试侧栏面板。</target></segment></unit>
+    <unit id="ExplorerTabDebug"><segment><source>Debug</source><target state="translated">调试</target></segment></unit>
+    <unit id="DebugLaunchTargetLabel"><segment><source>Program / DLL</source><target state="translated">目标程序 / DLL</target></segment></unit>
+    <unit id="DebugLaunchTargetPlaceholder"><segment><source>bin/Debug/net10.0/App.dll</source><target state="translated">bin/Debug/net10.0/App.dll</target></segment></unit>
+    <unit id="DebugLaunchArgsLabel"><segment><source>Arguments</source><target state="translated">启动参数</target></segment></unit>
+    <unit id="DebugLaunchArgsPlaceholder"><segment><source>Optional arguments</source><target state="translated">可选命令行参数</target></segment></unit>
+    <unit id="DebugLaunchCwdLabel"><segment><source>Working directory</source><target state="translated">工作目录</target></segment></unit>
+    <unit id="DebugLaunchCwdPlaceholder"><segment><source>Project root</source><target state="translated">项目根目录</target></segment></unit>
+    <unit id="DebugBuildBeforeLaunch"><segment><source>Build before launch (dotnet build)</source><target state="translated">启动前构建（dotnet build）</target></segment></unit>
+    <unit id="DebugStart"><segment><source>Start debugging (F5)</source><target state="translated">开始调试 (F5)</target></segment></unit>
+    <unit id="DebugStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="DebugContinue"><segment><source>Continue (F5)</source><target state="translated">继续 (F5)</target></segment></unit>
+    <unit id="DebugStepOver"><segment><source>Step over (F10)</source><target state="translated">单步跳过 (F10)</target></segment></unit>
+    <unit id="DebugStepIn"><segment><source>Step into (F11)</source><target state="translated">单步进入 (F11)</target></segment></unit>
+    <unit id="DebugStepOut"><segment><source>Step out (Shift+F11)</source><target state="translated">单步跳出 (Shift+F11)</target></segment></unit>
+    <unit id="DebugPause"><segment><source>Pause</source><target state="translated">暂停</target></segment></unit>
+    <unit id="DebugStatusIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
+    <unit id="DebugStatusStarting"><segment><source>Starting…</source><target state="translated">正在启动…</target></segment></unit>
+    <unit id="DebugStatusRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="DebugStatusPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="DebugStatusTerminated"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
+    <unit id="DebugStatusError"><segment><source>Error</source><target state="translated">错误</target></segment></unit>
+    <unit id="DebugAdapterMissingTitle"><segment><source>netcoredbg not found</source><target state="translated">未检测到 netcoredbg</target></segment></unit>
+    <unit id="DebugAdapterMissingBody"><segment><source>Install netcoredbg on PATH to debug .NET programs: {0}</source><target state="translated">请安装 netcoredbg 并加入 PATH 以调试 .NET 程序：{0}</target></segment></unit>
+    <unit id="DebugSectionCallStack"><segment><source>Call stack</source><target state="translated">调用栈</target></segment></unit>
+    <unit id="DebugSectionVariables"><segment><source>Variables</source><target state="translated">变量</target></segment></unit>
+    <unit id="DebugSectionConsole"><segment><source>Debug console</source><target state="translated">调试控制台</target></segment></unit>
+    <unit id="DebugCallStackEmpty"><segment><source>Not paused</source><target state="translated">未暂停</target></segment></unit>
+    <unit id="DebugVariablesEmpty"><segment><source>No locals in current frame</source><target state="translated">当前栈帧无局部变量</target></segment></unit>
+    <unit id="DebugConsolePlaceholder"><segment><source>Evaluate expression…</source><target state="translated">输入表达式求值…</target></segment></unit>
+    <unit id="DebugConsoleClear"><segment><source>Clear console</source><target state="translated">清空控制台</target></segment></unit>
+    <unit id="DebugConsoleEmpty"><segment><source>Debug output and expression results appear here.</source><target state="translated">调试输出与表达式求值结果将显示在这里。</target></segment></unit>
+    <unit id="DebugRescanAdapter"><segment><source>Rescan adapter</source><target state="translated">重新检测调试器</target></segment></unit>
+    <unit id="DebugRunConfigPicker"><segment><source>Run configuration</source><target state="translated">运行配置</target></segment></unit>
+    <unit id="DebugRunConfigNone"><segment><source>Custom target</source><target state="translated">自定义目标</target></segment></unit>
   </file>
 </xliff>
