@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Composition;
 using Octopus.App.Preview;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
 using Octopus.Core.Projects;
@@ -14,6 +15,7 @@ using Octopus.Sandbox;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
+using TKCode.Arc.Localization;
 
 namespace Octopus.App.Terminals;
 
@@ -26,6 +28,9 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     private readonly IFileOpener? _fileOpener;
     private readonly ISandboxManager? _sandboxes;
     private readonly IItemOpener? _itemOpener;
+    private readonly RemoteClientRuntime? _remoteRuntime;
+    private readonly TeamSyncService? _teamSync;
+    private readonly string? _remoteHostId;
 
     public TerminalTabViewModel(
         Project project,
@@ -37,7 +42,10 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         IFileOpener? fileOpener = null,
         string? homeDirectory = null,
         ISandboxManager? sandboxes = null,
-        IItemOpener? itemOpener = null)
+        IItemOpener? itemOpener = null,
+        RemoteClientRuntime? remoteRuntime = null,
+        TeamSyncService? teamSync = null,
+        string? remoteHostId = null)
     {
         Sessions = sessions;
         _project = project;
@@ -48,6 +56,9 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         _fileOpener = fileOpener;
         _sandboxes = sandboxes;
         _itemOpener = itemOpener;
+        _remoteRuntime = remoteRuntime;
+        _teamSync = teamSync;
+        _remoteHostId = string.IsNullOrWhiteSpace(remoteHostId) ? project.RemoteHost : remoteHostId.Trim();
         // A terminal on an SSH host shows how its connection is made, from the log ssh writes (see RemoteFiles). Only ssh
         // writes it: a host that connects with mosh or telnet shows its terminal at once.
         Connect = project.SshHost is { } host && ProtocolOf(host) == SshHostProtocol.Ssh
@@ -58,14 +69,29 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
             : null;
         WorkspaceShortPath = Workspace is not null ? WorkspacePaths.FormatHomePath(Workspace.Path, homeDirectory) : "";
         RefreshSandboxContext();
+        RefreshTeamReadOnlyContext();
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
+        _remoteRuntime?.StateChanged += OnRemoteHostStateChanged;
+        _teamSync?.Changed += OnTeamSyncChanged;
         ReadSettings();
         _settings.Changed += OnSettingsChanged;
     }
 
     public ProjectWorkspace? Workspace { get; }
     public bool HasWorkspaceContext => Workspace is not null;
-    public bool HasContextBar => HasWorkspaceContext || IsSandboxed;
+    public bool HasContextBar => HasWorkspaceContext || IsSandboxed || IsTeamReadOnlyViewer;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasContextBar))]
+    public partial bool IsTeamReadOnlyViewer { get; private set; }
+
+    public string TeamReadOnlyBadgeText => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "只读 · Viewer"
+        : "Read-only · Viewer";
+
+    public string TeamReadOnlyBadgeTip => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "当前以团队只读观察者（Viewer）角色连接，终端输入与写操作已由宿主机禁用。"
+        : "Connected as a read-only team Viewer. Terminal input and write operations are disabled by the host.";
     public string WorkspaceBranch => Workspace?.DisplayName ?? "";
     public string WorkspaceShortPath { get; }
     public bool HasTask => Workspace?.Task is not null && (!string.IsNullOrEmpty(Workspace.Task.Key) || !string.IsNullOrEmpty(Workspace.Task.Title));
@@ -208,7 +234,27 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     {
         _settings.Changed -= OnSettingsChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
+        _remoteRuntime?.StateChanged -= OnRemoteHostStateChanged;
+        _teamSync?.Changed -= OnTeamSyncChanged;
         Connect?.Dispose();
+    }
+
+    private void OnRemoteHostStateChanged(string hostId)
+    {
+        if (!string.Equals(hostId, _remoteHostId, StringComparison.Ordinal)) return;
+        Dispatcher.UIThread.Post(RefreshTeamReadOnlyContext);
+    }
+
+    private void OnTeamSyncChanged(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(RefreshTeamReadOnlyContext);
+
+    public void RefreshTeamReadOnlyContext()
+    {
+        var hostId = _remoteHostId;
+        var isViewer = !string.IsNullOrWhiteSpace(hostId)
+            && (_teamSync?.IsHostReadOnlyViewer(hostId) == true
+                || _remoteRuntime?.IsTeamReadOnlyViewer(hostId) == true);
+        IsTeamReadOnlyViewer = isViewer;
     }
 
     private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e)

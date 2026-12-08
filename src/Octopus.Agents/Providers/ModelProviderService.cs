@@ -33,22 +33,27 @@ public sealed class ModelProviderService : IModelProviderService
     private readonly ISecretStore _secrets;
     private readonly HttpClient? _httpClient;
     private readonly Func<ICoWorkProviderBridge?>? _coworkAccessor;
+    private readonly Func<ITeamProviderBridge?>? _teamBridgeAccessor;
 
     public ModelProviderService(
         IProviderStore store,
         ISecretStore secrets,
         HttpClient? httpClient = null,
         ICoWorkProviderBridge? cowork = null,
-        Func<ICoWorkProviderBridge?>? coworkFactory = null)
+        Func<ICoWorkProviderBridge?>? coworkFactory = null,
+        ITeamProviderBridge? teamBridge = null,
+        Func<ITeamProviderBridge?>? teamBridgeFactory = null)
     {
         _store = store;
         _secrets = secrets;
         _httpClient = httpClient;
         _coworkAccessor = coworkFactory ?? (cowork is null ? null : () => cowork);
+        _teamBridgeAccessor = teamBridgeFactory ?? (teamBridge is null ? null : () => teamBridge);
         _store.Changed += (_, _) => Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private ICoWorkProviderBridge? Cowork => _coworkAccessor?.Invoke();
+    private ITeamProviderBridge? TeamBridge => _teamBridgeAccessor?.Invoke();
 
     public event EventHandler? Changed;
 
@@ -137,7 +142,10 @@ public sealed class ModelProviderService : IModelProviderService
     {
         if (string.IsNullOrWhiteSpace(providerId)) return;
         var trimmed = providerId.Trim();
-        await _secrets.DeleteAsync(SecretServiceName, trimmed, cancellationToken).ConfigureAwait(false);
+        if (_secrets.IsAvailable)
+        {
+            await _secrets.DeleteAsync(SecretServiceName, trimmed, cancellationToken).ConfigureAwait(false);
+        }
 
         var providerRef = AgentBackendRefs.Provider(trimmed);
         var tunnelRef = AgentBackendRefs.Tunnel(trimmed);
@@ -183,7 +191,20 @@ public sealed class ModelProviderService : IModelProviderService
         {
             var effective = record;
             string? apiKey;
-            if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
+            if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol) && TeamBridge is { } teamBridge)
+            {
+                var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
+                if (runtime is null)
+                {
+                    sw.Stop();
+                    return new ProviderTestResult(false, (int)sw.ElapsedMilliseconds, "Octopus Team session is signed out or unavailable.");
+                }
+
+                effective = CloneProvider(record);
+                effective.BaseUrl = runtime.BaseUrl;
+                apiKey = runtime.LocalApiKey;
+            }
+            else if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
             {
                 var runtime = await cowork.ResolveRuntimeEndpointAsync(record.Protocol, cancellationToken).ConfigureAwait(false);
                 if (runtime is null)
@@ -223,7 +244,19 @@ public sealed class ModelProviderService : IModelProviderService
     {
         var effective = record;
         string? apiKey;
-        if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
+        if (overrideApiKey is null && TeamProviderIds.TryParse(record.Id, out var teamId, out var teamProtocol) && TeamBridge is { } teamBridge)
+        {
+            var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false);
+            if (runtime is null)
+            {
+                return [];
+            }
+
+            effective = CloneProvider(record);
+            effective.BaseUrl = runtime.BaseUrl;
+            apiKey = runtime.LocalApiKey;
+        }
+        else if (overrideApiKey is null && CoWorkProviderIds.IsCoWorkProvider(record.Id) && Cowork is { } cowork)
         {
             var runtime = await cowork.ResolveRuntimeEndpointAsync(record.Protocol, cancellationToken).ConfigureAwait(false);
             if (runtime is null)

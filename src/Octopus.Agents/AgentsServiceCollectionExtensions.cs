@@ -43,7 +43,8 @@ public static class AgentsServiceCollectionExtensions
         services.AddSingleton<IModelProviderService>(sp => new ModelProviderService(
             sp.GetRequiredService<IProviderStore>(),
             sp.GetRequiredService<ISecretStore>(),
-            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>()));
+            coworkFactory: () => sp.GetService<ICoWorkProviderBridge>(),
+            teamBridgeFactory: () => sp.GetService<ITeamProviderBridge>()));
         services.AddSingleton<IInlineAiClient>(sp => new InlineAiClient(
             sp.GetRequiredService<IModelProviderService>(),
             budgetGuard: sp.GetService<IUsageBudgetGuard>(),
@@ -52,7 +53,8 @@ public static class AgentsServiceCollectionExtensions
             sp.GetRequiredService<IModelProviderService>(),
             sp.GetRequiredService<ProviderMaterializer>(),
             sp.GetService<IAgentAccountService>(),
-            sp.GetService<ICoWorkProviderBridge>()));
+            sp.GetService<ICoWorkProviderBridge>(),
+            sp.GetService<ITeamProviderBridge>()));
         services.AddSingleton<IAgentAccountDiscovery>(sp => new AgentAccountDiscovery(
             sp.GetRequiredService<ISignalHub>(),
             sp.GetRequiredService<IAgentCatalog>(),

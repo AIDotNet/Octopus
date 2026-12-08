@@ -19,6 +19,7 @@ using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
 using Octopus.Terminal.Avalonia;
 using TKCode.Arc.Icons.Lucide;
+using TKCode.Arc.Localization;
 
 namespace Octopus.App.AgentGui;
 
@@ -156,7 +157,18 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         _runtime.StateChanged += OnHostStateChanged;
         _projects?.Changed += OnProjectsChanged;
+        IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
     }
+
+    [ObservableProperty] public partial bool IsTeamReadOnlyViewer { get; private set; }
+
+    public string TeamReadOnlyBadgeText => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "只读 · Viewer"
+        : "Read-only · Viewer";
+
+    public string TeamReadOnlyBadgeTip => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "当前以团队只读观察者（Viewer）角色连接，发送消息与审批操作已由宿主机禁用。"
+        : "Connected as a read-only team Viewer. Sending prompts and approving tool actions are disabled by the host.";
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
@@ -1524,6 +1536,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         {
             if (_disposed) return;
             var live = _runtime.ClientOf(_hostId);
+            IsTeamReadOnlyViewer = live?.IsTeamReadOnlyViewer == true || _runtime.IsTeamReadOnlyViewer(_hostId);
             if (live is null)
             {
                 HandleHostDisconnected();

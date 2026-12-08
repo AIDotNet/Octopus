@@ -52,7 +52,7 @@
             <appearance:ThemeGlassBackdrop CornerRadius="{DynamicResource OctopusThemeIslandRadiusValue}"
                                            BlurSigma="0"
                                            SheenOpacity="0.82" />
-            <Grid x:Name="LeftArea" RowDefinitions="Auto,*" HorizontalAlignment="Stretch" ClipToBounds="True">
+            <Grid x:Name="LeftArea" RowDefinitions="Auto,Auto,*" HorizontalAlignment="Stretch" ClipToBounds="True">
                 <Grid x:Name="SidebarLead" Height="{DynamicResource OctopusTopRowHeight}" ColumnDefinitions="Auto,*,Auto" Margin="0,0,6,0">
                     <Border x:Name="SidebarLeadTrafficInset" Width="{Binding LeftInset}" />
                     <!-- Account entry: signed in with the activity bar hidden shows avatar + name + relay dot and opens the merged menu;
@@ -113,7 +113,10 @@
                         </arc:Button>
                     </StackPanel>
                 </Grid>
-                <Grid Grid.Row="1" ColumnDefinitions="Auto,*">
+                <Panel Grid.Row="1" IsVisible="{Binding TeamSpace.IsVisible, FallbackValue=False}">
+                    <sidebar:TeamSpaceBarView DataContext="{Binding TeamSpace}" />
+                </Panel>
+                <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
                     <Panel IsVisible="{Binding ShowActivityBar}">
                         <sidebar:ProjectRailView DataContext="{Binding Rail}" />
                         <Border Classes="rail-divider"

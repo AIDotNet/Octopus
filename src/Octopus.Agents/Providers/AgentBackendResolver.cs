@@ -12,7 +12,8 @@ public sealed class AgentBackendResolver(
     IModelProviderService providers,
     ProviderMaterializer materializer,
     IAgentAccountService? accounts = null,
-    ICoWorkProviderBridge? cowork = null) : IAgentBackendResolver
+    ICoWorkProviderBridge? cowork = null,
+    ITeamProviderBridge? teamBridge = null) : IAgentBackendResolver
 {
     public string? ResolvePreferredBackendRef(AgentDefinition definition, AgentProfile profile, Project? project = null)
     {
@@ -156,7 +157,20 @@ public sealed class AgentBackendResolver(
             {
                 string? secret;
                 string? baseUrlOverride = null;
-                if (CoWorkProviderIds.IsCoWorkProvider(provider.Id) && cowork is not null)
+                if (TeamProviderIds.TryParse(provider.Id, out var teamId, out var teamProtocol))
+                {
+                    if (teamBridge is null)
+                    {
+                        throw new InvalidOperationException("Octopus Team provider bridge is unavailable.");
+                    }
+
+                    var runtime = await teamBridge.ResolveRuntimeEndpointAsync(teamId, teamProtocol, cancellationToken).ConfigureAwait(false)
+                        ?? throw new InvalidOperationException("Octopus Team session is signed out or unavailable. Check your team membership and try again.");
+
+                    baseUrlOverride = runtime.BaseUrl;
+                    secret = runtime.LocalApiKey;
+                }
+                else if (CoWorkProviderIds.IsCoWorkProvider(provider.Id) && cowork is not null)
                 {
                     var runtime = await cowork.ResolveRuntimeEndpointAsync(provider.Protocol, cancellationToken).ConfigureAwait(false)
                         ?? throw new InvalidOperationException("CoWork is not linked or authorization expired. Re-link CoWork in Octopus account settings.");

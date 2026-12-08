@@ -10,6 +10,7 @@ using Octopus.App.Common;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Projects;
 using Octopus.Platform;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
@@ -388,6 +389,17 @@ public sealed partial class ProviderCardViewModel : ObservableObject
     public string CompatibleAgentsSummary { get; }
     public bool HasSecret { get; }
     public bool AllowRemoteTunnel => Record.AllowRemoteTunnel;
+    public bool IsTeamProvider =>
+        string.Equals(Record.Source, TeamProviderIds.SourceTag, StringComparison.OrdinalIgnoreCase)
+        || TeamProviderIds.IsTeamProvider(Record.Id);
+    public bool CanEdit => !IsTeamProvider;
+    public bool CanToggleEnabled => !IsTeamProvider;
+    public string TeamBadgeText => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "团队托管"
+        : "Team Managed";
+    public string TeamBadgeTip => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+        ? "由所属团队统一托管的只读模型提供商，不可编辑或删除。"
+        : "Read-only provider managed by your team. Editing and deletion are disabled.";
     public double RowOpacity => IsEnabled ? 1.0 : 0.6;
 
     [ObservableProperty]
@@ -404,10 +416,14 @@ public sealed partial class ProviderCardViewModel : ObservableObject
 
     public BadgeTone TestBadgeTone => TestSucceeded ? BadgeTone.Success : BadgeTone.Danger;
 
-    partial void OnIsEnabledChanged(bool value) => _setEnabled(this, value);
+    partial void OnIsEnabledChanged(bool value)
+    {
+        if (IsTeamProvider) return;
+        _setEnabled(this, value);
+    }
 
     [RelayCommand]
-    private Task ConfigureAsync() => _configure(this);
+    private Task ConfigureAsync() => IsTeamProvider ? Task.CompletedTask : _configure(this);
 
     [RelayCommand]
     private Task TestAsync() => _test(this);
@@ -517,7 +533,10 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     public ProviderPreset? Preset { get; }
     public bool IsWizardMode => IsNew && _onChangeTemplate is not null;
     public bool CanChangeTemplate => IsNew && _onChangeTemplate is not null;
-    public bool CanDelete => !IsNew && !string.IsNullOrWhiteSpace(Id);
+    public bool IsReadOnlyTeamProvider =>
+        string.Equals(_source, TeamProviderIds.SourceTag, StringComparison.OrdinalIgnoreCase)
+        || TeamProviderIds.IsTeamProvider(Id);
+    public bool CanDelete => !IsNew && !string.IsNullOrWhiteSpace(Id) && !IsReadOnlyTeamProvider;
     public bool CanCopyShareLink => _copyToClipboard is not null;
     public string CopyShareLinkLabel => ArcLanguage.Culture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
         ? "复制配置链接"
@@ -759,6 +778,7 @@ public sealed partial class ProviderEditorViewModel : ObservableObject
     [RelayCommand]
     private async Task SaveAsync()
     {
+        if (IsReadOnlyTeamProvider) return;
         if (string.IsNullOrWhiteSpace(Name))
         {
             StatusIsSuccess = false;
@@ -910,6 +930,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     private readonly ProviderImportDraftBridge? _draftBridge;
     private readonly IWindowAccessor? _windows;
     private readonly Shell.ISettingsNavigator? _navigator;
+    private readonly TeamSyncService? _teamSync;
+    private readonly ITeamConfigService? _teamConfig;
     private bool _suppressTeamSelect;
     private string _selectedCategory = CategoryAll;
     private string _selectedAgentFilter = AgentAll;
@@ -923,7 +945,9 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         ProviderDeepLinkImporter? importer = null,
         ProviderImportDraftBridge? draftBridge = null,
         IWindowAccessor? windows = null,
-        Shell.ISettingsNavigator? navigator = null)
+        Shell.ISettingsNavigator? navigator = null,
+        TeamSyncService? teamSync = null,
+        ITeamConfigService? teamConfig = null)
     {
         _providers = providers;
         _catalog = catalog;
@@ -934,16 +958,21 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         _draftBridge = draftBridge;
         _windows = windows;
         _navigator = navigator;
+        _teamSync = teamSync;
+        _teamConfig = teamConfig;
 
         RebuildPresetCollections();
 
         _providers.Changed += OnProvidersChanged;
         _scanner.Changed += OnScannerChanged;
         _cowork?.Changed += OnCoWorkChanged;
+        _teamSync?.Changed += OnTeamPolicyChanged;
+        _teamConfig?.Changed += OnTeamPolicyChanged;
         _draftBridge?.DraftRequested += OnDraftRequested;
 
         ArcLanguage.Changed += OnLanguageChanged;
         UpdateCoWorkUi();
+        UpdateTeamPolicyUi();
         _ = ReloadCardsAsync();
         if (_cowork is not null)
         {
@@ -993,6 +1022,11 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial string? CoWorkMessage { get; private set; }
     [ObservableProperty] public partial bool HasCoWorkMessage { get; private set; }
     [ObservableProperty] public partial string? SelectedCoWorkTeamId { get; set; }
+
+    [ObservableProperty] public partial bool HasTeamPolicyNotice { get; private set; }
+    [ObservableProperty] public partial string TeamPolicyTitleText { get; private set; } = "";
+    [ObservableProperty] public partial string TeamPolicySummaryText { get; private set; } = "";
+    [ObservableProperty] public partial AlertTone TeamPolicyTone { get; private set; } = AlertTone.Warning;
 
     public bool IsEditing => Editor is not null;
     public bool ShowMainList => !IsPickingTemplate && !IsEditing;
@@ -1305,7 +1339,9 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private async Task OpenEditorAsync(ProviderCardViewModel card)
     {
+        if (card.IsTeamProvider) return;
         var fresh = _providers.Find(card.Id) ?? card.Record;
+        if (TeamSyncService.IsAnyTeamProvider(fresh)) return;
         var hasSecret = await _providers.HasSecretAsync(fresh.Id);
         UiContext.Run(() =>
         {
@@ -1475,6 +1511,7 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
 
     private void SetCardEnabled(ProviderCardViewModel card, bool enabled)
     {
+        if (card.IsTeamProvider) return;
         if (card.Record.Enabled != enabled)
         {
             _providers.SetEnabled(card.Id, enabled);
@@ -1544,10 +1581,75 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
     private void OnProvidersChanged(object? sender, EventArgs e) => _ = ReloadCardsAsync();
     private void OnScannerChanged(object? sender, EventArgs e) => _ = ReloadCardsAsync();
 
+    private void OnTeamPolicyChanged(object? sender, EventArgs e) => UiContext.PostToUi(UpdateTeamPolicyUi);
+
+    public void UpdateTeamPolicyUi()
+    {
+        var activeTeamId = _teamSync?.ActiveTeamId;
+        var policy = _teamSync?.ActiveEnforcedPolicy
+            ?? (!string.IsNullOrWhiteSpace(activeTeamId) ? _teamConfig?.GetTeamCloudConfig(activeTeamId)?.EnforcedPolicy : null);
+
+        if (policy is null)
+        {
+            HasTeamPolicyNotice = false;
+            TeamPolicyTitleText = "";
+            TeamPolicySummaryText = "";
+            return;
+        }
+
+        var isZh = IsZh();
+        var rules = new List<string>();
+        if (policy.EnforceTeamProvider == true)
+        {
+            rules.Add(isZh ? "强制使用团队模型提供商（个人 / BYOK 已禁用）" : "Team provider enforced (personal/BYOK disabled)");
+        }
+        if (!string.IsNullOrWhiteSpace(policy.MaxPermissionMode))
+        {
+            rules.Add(isZh ? $"权限上限：{policy.MaxPermissionMode}" : $"Max permission mode: {policy.MaxPermissionMode}");
+        }
+        if (!string.IsNullOrWhiteSpace(policy.ForcedModel))
+        {
+            rules.Add(isZh ? $"强制模型：{policy.ForcedModel}" : $"Forced model: {policy.ForcedModel}");
+        }
+        if (policy.AllowedModels is { Count: > 0 } allowed)
+        {
+            rules.Add(isZh ? $"允许模型：{string.Join(", ", allowed)}" : $"Allowed models: {string.Join(", ", allowed)}");
+        }
+        if (policy.BlockedModels is { Count: > 0 } blocked)
+        {
+            rules.Add(isZh ? $"禁用模型：{string.Join(", ", blocked)}" : $"Blocked models: {string.Join(", ", blocked)}");
+        }
+        if (policy.BlockedMcpNames is { Count: > 0 } blockedMcps)
+        {
+            rules.Add(isZh ? $"禁用 MCP：{string.Join(", ", blockedMcps)}" : $"Blocked MCPs: {string.Join(", ", blockedMcps)}");
+        }
+        if (policy.DisallowWorkspaceExport == true)
+        {
+            rules.Add(isZh ? "禁止工作区导出（DLP）" : "Workspace export disabled (DLP)");
+        }
+
+        if (rules.Count == 0)
+        {
+            HasTeamPolicyNotice = false;
+            TeamPolicyTitleText = "";
+            TeamPolicySummaryText = "";
+            return;
+        }
+
+        var teamName = _teamSync?.ActiveTeam?.Name ?? _teamSync?.ActiveBootstrap?.Name ?? activeTeamId ?? "Team";
+        HasTeamPolicyNotice = true;
+        TeamPolicyTone = AlertTone.Warning;
+        TeamPolicyTitleText = isZh
+            ? $"团队强制策略已生效 — {teamName}"
+            : $"Team Enforced Policy Active — {teamName}";
+        TeamPolicySummaryText = string.Join(" · ", rules);
+    }
+
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.PostToUi(() =>
     {
         RebuildPresetCollections();
         UpdateCoWorkUi();
+        UpdateTeamPolicyUi();
         OnPropertyChanged(nameof(ImportFromLinkLabel));
     });
 
@@ -1556,6 +1658,8 @@ public sealed partial class ProvidersSettingsViewModel : ObservableObject, IDisp
         _providers.Changed -= OnProvidersChanged;
         _scanner.Changed -= OnScannerChanged;
         _cowork?.Changed -= OnCoWorkChanged;
+        _teamSync?.Changed -= OnTeamPolicyChanged;
+        _teamConfig?.Changed -= OnTeamPolicyChanged;
         _draftBridge?.DraftRequested -= OnDraftRequested;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
