@@ -16,6 +16,7 @@ public sealed class GenericAcpDialect : IAcpDialect
 /// <summary>Registry mapping <c>AgentAcpDefinition.Dialect</c> names to their Orca-referenced compatibility adapters.</summary>
 public sealed class AcpDialectRegistry
 {
+    public static AcpDialectRegistry Shared { get; } = new();
     private readonly Dictionary<string, IAcpDialect> _dialects;
 
     public AcpDialectRegistry()
@@ -992,6 +993,7 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
 {
     public string Id => "claude-acp";
     public bool AdvertiseFormElicitation => true;
+    public bool AdvertisePromptSuggestions => true;
     public bool ReactiveWakeups => true;
     public bool ReconnectOnCustomModelSwitch => true;
     public IReadOnlyCollection<string> WithheldCommands { get; } = ["clear", "logout", "exit"];
@@ -1194,6 +1196,18 @@ public sealed class CodexAdapterDialect : IAcpDialect
             config["model_reasoning_effort"] = effort;
         }
         env["CODEX_CONFIG"] = config.ToJsonString();
+    }
+
+    public void ApplyPromptSuggestionPreference(IDictionary<string, string> env, bool enabled)
+    {
+        // codex-acp enables its internal PromptSuggestionGenerator whenever _meta.jetbrains.air is advertised
+        // unless CODEX_ACP_PROMPT_SUGGESTIONS=false is set. Set it when disabled so turning suggestions off
+        // avoids extra per-turn prediction requests while still honoring an explicit user override.
+        if (!enabled
+            && (!env.TryGetValue("CODEX_ACP_PROMPT_SUGGESTIONS", out var existing) || string.IsNullOrWhiteSpace(existing)))
+        {
+            env["CODEX_ACP_PROMPT_SUGGESTIONS"] = "false";
+        }
     }
 }
 

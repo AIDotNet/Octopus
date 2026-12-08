@@ -4,6 +4,7 @@ using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
@@ -111,6 +112,12 @@ public sealed class BotService : IBotService
         }
     }
 
+    private bool _isCalendarActive;
+    private string? _calendarScopeBotId;
+
+    public bool IsCalendarActive => _isCalendarActive;
+    public string? CalendarScopeBotId => _calendarScopeBotId;
+
     public event EventHandler<BotChangedEventArgs>? Changed;
 
     public void Load()
@@ -151,9 +158,16 @@ public sealed class BotService : IBotService
     public void SetBotMode(bool enabled)
     {
         EnsureLoaded();
-        if (_store.Current.IsBotMode == enabled) return;
+        var calendarCleared = !enabled && _isCalendarActive;
+        if (calendarCleared) _isCalendarActive = false;
+        if (_store.Current.IsBotMode == enabled)
+        {
+            if (calendarCleared) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar));
+            return;
+        }
         _store.Update(d => d.IsBotMode = enabled);
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, CurrentBot, CurrentChat));
+        if (calendarCleared) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar));
     }
 
     public void ToggleBotMode() => SetBotMode(!IsBotMode);
@@ -237,6 +251,7 @@ public sealed class BotService : IBotService
             d.IsBotMode = true;
         });
 
+        _isCalendarActive = false;
         var persisted = FindBot(botId)!;
         Home.EnsureHome(persisted);
         EnsureBackingProject(persisted);
@@ -252,7 +267,9 @@ public sealed class BotService : IBotService
         var bot = FindBot(botId);
         if (bot is null) return;
         var modeChanged = !IsBotMode;
-        var botChanged = _store.Current.ActiveBotId != bot.Id || _store.Current.ActiveGroupId is not null;
+        var calendarCleared = _isCalendarActive;
+        _isCalendarActive = false;
+        var botChanged = _store.Current.ActiveBotId != bot.Id || _store.Current.ActiveGroupId is not null || calendarCleared;
         var activeChat = bot.Chats.FirstOrDefault(c => c.Id == bot.ActiveChatId && c.Kind != BotChatKind.GroupMember)
             ?? bot.Chats.FirstOrDefault(c => c.Id == bot.HomeChatId)
             ?? bot.Chats.FirstOrDefault(c => c.Kind != BotChatKind.GroupMember);
@@ -268,6 +285,7 @@ public sealed class BotService : IBotService
         EnsureBackingProject(bot);
 
         if (modeChanged) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, bot, activeChat));
+        if (calendarCleared) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar, bot, activeChat));
         if (botChanged || modeChanged) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.CurrentBot, bot, activeChat));
     }
 
@@ -276,8 +294,11 @@ public sealed class BotService : IBotService
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(groupId)) return;
         var modeChanged = !IsBotMode;
+        var calendarCleared = _isCalendarActive;
+        _isCalendarActive = false;
         var selectionChanged = !string.Equals(_store.Current.ActiveGroupId, groupId, StringComparison.Ordinal)
-            || !string.Equals(_store.Current.ActiveGroupThreadId, threadId, StringComparison.Ordinal);
+            || !string.Equals(_store.Current.ActiveGroupThreadId, threadId, StringComparison.Ordinal)
+            || calendarCleared;
 
         _store.Update(d =>
         {
@@ -287,6 +308,7 @@ public sealed class BotService : IBotService
         });
 
         if (modeChanged) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode));
+        if (calendarCleared) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar));
         if (selectionChanged || modeChanged) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.CurrentBot));
     }
 
@@ -300,6 +322,44 @@ public sealed class BotService : IBotService
             d.ActiveGroupThreadId = null;
         });
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.CurrentBot, CurrentBot, CurrentChat));
+    }
+
+    public void OpenCalendar(string? botId = null)
+    {
+        EnsureLoaded();
+        var normalizedScope = string.IsNullOrWhiteSpace(botId) ? null : botId.Trim();
+        var modeChanged = !IsBotMode;
+        var groupCleared = _store.Current.ActiveGroupId is not null || _store.Current.ActiveGroupThreadId is not null;
+        var stateChanged = !_isCalendarActive || !string.Equals(_calendarScopeBotId, normalizedScope, StringComparison.Ordinal);
+
+        _isCalendarActive = true;
+        _calendarScopeBotId = normalizedScope;
+
+        if (modeChanged || groupCleared)
+        {
+            _store.Update(d =>
+            {
+                d.IsBotMode = true;
+                d.ActiveGroupId = null;
+                d.ActiveGroupThreadId = null;
+            });
+        }
+
+        if (modeChanged) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, CurrentBot, CurrentChat));
+        if (groupCleared) Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.CurrentBot, CurrentBot, CurrentChat));
+        if (stateChanged || modeChanged || groupCleared)
+        {
+            var scopedBot = normalizedScope is not null ? FindBot(normalizedScope) : null;
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar, scopedBot));
+        }
+    }
+
+    public void CloseCalendar()
+    {
+        EnsureLoaded();
+        if (!_isCalendarActive) return;
+        _isCalendarActive = false;
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar, CurrentBot, CurrentChat));
     }
 
     public void SetBotExpanded(string botId, bool expanded)
@@ -501,6 +561,14 @@ public sealed class BotService : IBotService
                         foreach (var conn in removed.Connectors)
                         {
                             _ = ConnectorRuntime.DeleteTokenAsync(removed.Id, conn.Id);
+                        }
+                        if (string.Equals(_calendarScopeBotId, botId, StringComparison.Ordinal))
+                        {
+                            _calendarScopeBotId = null;
+                        }
+                        if (_store.Current.Bots.Count == 0)
+                        {
+                            _isCalendarActive = false;
                         }
                     }
                 }
@@ -739,7 +807,9 @@ public sealed class BotService : IBotService
         var wasClosed = !chat.IsOpen || chat.Status == BotChatStatus.Closed;
         var wasUnread = bot.IsUnread;
         var modeChanged = !IsBotMode;
-        var botChanged = _store.Current.ActiveBotId != bot.Id || _store.Current.ActiveGroupId is not null;
+        var calendarCleared = _isCalendarActive;
+        _isCalendarActive = false;
+        var botChanged = _store.Current.ActiveBotId != bot.Id || _store.Current.ActiveGroupId is not null || calendarCleared;
 
         _store.Update(d =>
         {
@@ -774,6 +844,11 @@ public sealed class BotService : IBotService
         if (modeChanged)
         {
             Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, updated, updatedChat, backingItem));
+            if (!TryGetOpenChatWithBackingItem(botId, chatId, out updated, out updatedChat, out backingItem)) return;
+        }
+        if (calendarCleared)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Calendar, updated, updatedChat, backingItem));
             if (!TryGetOpenChatWithBackingItem(botId, chatId, out updated, out updatedChat, out backingItem)) return;
         }
         if (botChanged)
@@ -1550,11 +1625,21 @@ public sealed class BotService : IBotService
         string? question = null,
         IReadOnlyList<string>? options = null,
         string? chatId = null,
-        string? meta = null)
+        string? meta = null,
+        DateTimeOffset? startAt = null,
+        DateTimeOffset? dueAt = null,
+        bool isAllDay = false,
+        BotWorkItemPriority priority = BotWorkItemPriority.Normal,
+        int? progress = null)
     {
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(title)) return null;
         if (FindBot(botId) is null) return null;
+
+        if (startAt is { } s && dueAt is { } d && s > d)
+        {
+            (startAt, dueAt) = (dueAt, startAt);
+        }
 
         var now = DateTimeOffset.UtcNow;
         var item = new BotWorkItem
@@ -1566,13 +1651,19 @@ public sealed class BotService : IBotService
             Options = NormalizeWorkItemOptions(options),
             ChatId = NormalizeOptionalText(chatId),
             Meta = NormalizeOptionalText(meta),
+            StartAt = startAt,
+            DueAt = dueAt,
+            CompletedAt = status is BotWorkItemStatus.Done or BotWorkItemStatus.Canceled ? now : null,
+            IsAllDay = isAllDay,
+            Priority = priority,
+            Progress = progress is { } p ? Math.Clamp(p, 0, 100) : null,
             CreatedAt = now,
             UpdatedAt = now,
         };
 
-        var added = _store.TryUpdate(d =>
+        var added = _store.TryUpdate(doc =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return false;
+            if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return false;
             item.Number = target.Items.Count > 0 ? target.Items.Max(i => i.Number) + 1 : 1;
             target.Items.Insert(0, item);
             return true;
@@ -1593,7 +1684,15 @@ public sealed class BotService : IBotService
         IReadOnlyList<string>? options = null,
         bool updateOptions = false,
         string? meta = null,
-        bool updateMeta = false)
+        bool updateMeta = false,
+        DateTimeOffset? startAt = null,
+        bool updateStartAt = false,
+        DateTimeOffset? dueAt = null,
+        bool updateDueAt = false,
+        bool? isAllDay = null,
+        BotWorkItemPriority? priority = null,
+        int? progress = null,
+        bool updateProgress = false)
     {
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return null;
@@ -1607,18 +1706,23 @@ public sealed class BotService : IBotService
         var normalizedQuestion = updateQuestion ? NormalizeOptionalText(question) : null;
         var normalizedOptions = updateOptions ? NormalizeWorkItemOptions(options) : null;
         var normalizedMeta = updateMeta ? NormalizeOptionalText(meta) : null;
+        int? normalizedProgress = updateProgress && progress is { } p ? Math.Clamp(p, 0, 100) : null;
         BotWorkItem? updatedItem = null;
         var found = false;
+        var schedulesChanged = false;
 
-        var changed = _store.TryUpdate(d =>
+        var changed = _store.TryUpdate(doc =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
+            if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } bot
+                || bot.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
             {
                 return false;
             }
             found = true;
             updatedItem = item;
             var modified = false;
+            var wasClosed = item.IsClosed;
+            var now = DateTimeOffset.UtcNow;
 
             if (normalizedTitle is not null && !string.Equals(item.Title, normalizedTitle, StringComparison.Ordinal))
             {
@@ -1629,6 +1733,19 @@ public sealed class BotService : IBotService
             {
                 item.Status = nextStatus;
                 modified = true;
+                if (item.IsClosed && !wasClosed)
+                {
+                    item.CompletedAt = now;
+                    if (nextStatus == BotWorkItemStatus.Done && item.Progress is < 100)
+                    {
+                        item.Progress = 100;
+                    }
+                    schedulesChanged |= StopLinkedSchedules(bot, item.Id);
+                }
+                else if (!item.IsClosed && wasClosed)
+                {
+                    item.CompletedAt = null;
+                }
             }
             if (updateQuestion && !string.Equals(item.Question, normalizedQuestion, StringComparison.Ordinal))
             {
@@ -1645,16 +1762,51 @@ public sealed class BotService : IBotService
                 item.Meta = normalizedMeta;
                 modified = true;
             }
+            if (updateStartAt && item.StartAt != startAt)
+            {
+                item.StartAt = startAt;
+                modified = true;
+            }
+            if (updateDueAt && item.DueAt != dueAt)
+            {
+                item.DueAt = dueAt;
+                modified = true;
+            }
+            if (item.StartAt is { } s && item.DueAt is { } d && s > d)
+            {
+                (item.StartAt, item.DueAt) = (item.DueAt, item.StartAt);
+                modified = true;
+            }
+            if (isAllDay is { } allDay && item.IsAllDay != allDay)
+            {
+                item.IsAllDay = allDay;
+                modified = true;
+            }
+            if (priority is { } nextPriority && item.Priority != nextPriority)
+            {
+                item.Priority = nextPriority;
+                modified = true;
+            }
+            if (updateProgress && item.Progress != normalizedProgress)
+            {
+                item.Progress = normalizedProgress;
+                modified = true;
+            }
 
             if (!modified) return false;
-            item.UpdatedAt = DateTimeOffset.UtcNow;
+            item.UpdatedAt = now;
             return true;
         });
 
         if (!found) return null;
         if (changed)
         {
-            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+            var bot = FindBot(botId);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, bot));
+            if (schedulesChanged)
+            {
+                Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Schedules, bot));
+            }
         }
         return FindBot(botId)?.Items.FirstOrDefault(i => i.Id == itemId) ?? updatedItem;
     }
@@ -1667,11 +1819,22 @@ public sealed class BotService : IBotService
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return false;
 
-        var removed = _store.TryUpdate(d =>
-            d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.RemoveAll(i => i.Id == itemId) > 0);
+        var schedulesRemoved = false;
+        var removed = _store.TryUpdate(doc =>
+        {
+            if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } bot) return false;
+            if (bot.Items.RemoveAll(i => i.Id == itemId) == 0) return false;
+            schedulesRemoved = bot.Schedules.RemoveAll(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, itemId, StringComparison.Ordinal)) > 0;
+            return true;
+        });
         if (!removed) return false;
 
-        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+        var updatedBot = FindBot(botId);
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, updatedBot));
+        if (schedulesRemoved)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Schedules, updatedBot));
+        }
         return true;
     }
 
@@ -1680,21 +1843,51 @@ public sealed class BotService : IBotService
         EnsureLoaded();
         if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(itemId)) return;
         var chosen = NormalizeOptionalText(chosenOption);
-        var updated = _store.TryUpdate(d =>
+        var schedulesChanged = false;
+        var updated = _store.TryUpdate(doc =>
         {
-            if (d.Bots.FirstOrDefault(b => b.Id == botId)?.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
+            if (doc.Bots.FirstOrDefault(b => b.Id == botId) is not { } bot
+                || bot.Items.FirstOrDefault(i => i.Id == itemId) is not { } item)
             {
                 return false;
             }
+            var now = DateTimeOffset.UtcNow;
             item.Status = BotWorkItemStatus.Done;
+            item.CompletedAt = now;
+            if (item.Progress is < 100) item.Progress = 100;
             if (chosen is not null) item.Meta = chosen;
-            item.UpdatedAt = DateTimeOffset.UtcNow;
+            item.UpdatedAt = now;
+            schedulesChanged = StopLinkedSchedules(bot, item.Id);
             return true;
         });
         if (updated)
         {
-            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, FindBot(botId)));
+            var bot = FindBot(botId);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Items, bot));
+            if (schedulesChanged)
+            {
+                Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Schedules, bot));
+            }
         }
+    }
+
+    private static bool StopLinkedSchedules(BotDefinition bot, string workItemId)
+    {
+        var changed = false;
+        foreach (var s in bot.Schedules)
+        {
+            if (!s.IsBuiltIn
+                && s.StopWhenWorkItemClosed
+                && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal)
+                && (s.Enabled || !s.IsCompleted || s.NextRunAt is not null))
+            {
+                s.Enabled = false;
+                s.IsCompleted = true;
+                s.NextRunAt = null;
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     private static string? NormalizeOptionalText(string? value) =>
@@ -1728,7 +1921,7 @@ public sealed class BotService : IBotService
         if (existing is not null)
         {
             backing.ActiveItemId = existing.Id;
-            if (!IsBotMode || _store.Current.ActiveBotId != botId)
+            if (!IsBotMode || _store.Current.ActiveBotId != botId || _isCalendarActive)
             {
                 SelectBot(botId);
             }
@@ -1747,13 +1940,90 @@ public sealed class BotService : IBotService
         backing.Items.Add(item);
         backing.ActiveItemId = item.Id;
 
-        if (!IsBotMode || _store.Current.ActiveBotId != botId)
+        if (!IsBotMode || _store.Current.ActiveBotId != botId || _isCalendarActive)
         {
             SelectBot(botId);
         }
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Files, bot, Item: item));
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: item));
         return item;
+    }
+
+    public ProjectItem? OpenWebPreview(string botId, string urlOrHtmlPath)
+    {
+        EnsureLoaded();
+        var bot = FindBot(botId);
+        var trimmed = (urlOrHtmlPath ?? string.Empty).Trim();
+        if (bot is null || trimmed.Length == 0) return null;
+
+        var backing = EnsureBackingProject(bot);
+        if (!trimmed.Contains("://", StringComparison.Ordinal) && PreviewUrlPolicy.IsHtmlFilePath(trimmed))
+        {
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(trimmed);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+
+            var existingHtml = backing.Items.FirstOrDefault(i =>
+                i.Kind == ProjectItemKind.WebPreview && _paths.Equals(i.PreviewFilePath, fullPath));
+            if (existingHtml is not null)
+            {
+                backing.ActiveItemId = existingHtml.Id;
+                if (!IsBotMode || _store.Current.ActiveBotId != botId) SelectBot(botId);
+                Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: existingHtml));
+                return existingHtml;
+            }
+
+            var htmlItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.WebPreview,
+                PreviewFilePath = fullPath,
+                Title = Path.GetFileName(fullPath),
+            };
+            backing.Items.Add(htmlItem);
+            backing.ActiveItemId = htmlItem.Id;
+            if (!IsBotMode || _store.Current.ActiveBotId != botId) SelectBot(botId);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Files, bot, Item: htmlItem));
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: htmlItem));
+            return htmlItem;
+        }
+
+        var decision = PreviewUrlPolicy.Evaluate(PreviewUrlPolicy.NormalizeUserInput(trimmed));
+        if (decision.Kind != PreviewUrlDecisionKind.Allow || decision.NormalizedUri is not { } allowedUri)
+        {
+            return null;
+        }
+
+        var canonicalUrl = PreviewUrlPolicy.NormalizeForDeduplication(allowedUri);
+        var existingUrl = backing.Items.FirstOrDefault(i =>
+            i.Kind == ProjectItemKind.WebPreview
+            && string.IsNullOrWhiteSpace(i.PreviewFilePath)
+            && string.Equals(PreviewUrlPolicy.NormalizeForDeduplication(i.PreviewUrl), canonicalUrl, StringComparison.Ordinal));
+        if (existingUrl is not null)
+        {
+            backing.ActiveItemId = existingUrl.Id;
+            if (!IsBotMode || _store.Current.ActiveBotId != botId) SelectBot(botId);
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: existingUrl));
+            return existingUrl;
+        }
+
+        var urlItem = new ProjectItem
+        {
+            Kind = ProjectItemKind.WebPreview,
+            PreviewUrl = allowedUri.AbsoluteUri,
+            Title = PreviewUrlPolicy.FormatTabTitle(allowedUri),
+        };
+        backing.Items.Add(urlItem);
+        backing.ActiveItemId = urlItem.Id;
+        if (!IsBotMode || _store.Current.ActiveBotId != botId) SelectBot(botId);
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Files, bot, Item: urlItem));
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: urlItem));
+        return urlItem;
     }
 
     public Project GetBackingProject(BotDefinition bot)

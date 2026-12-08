@@ -129,4 +129,10 @@ public interface IAcpDialect
     /// ACP child process environment before startup.
     /// </summary>
     void ApplyLaunchPreferences(IDictionary<string, string> env, string? modelId, string? effortId) { }
+
+    /// <summary>
+    /// Applies prompt-suggestion launch preferences to the ACP child process environment before startup
+    /// (e.g. disabling adapter-side prompt generation when the user turned suggestions off).
+    /// </summary>
+    void ApplyPromptSuggestionPreference(IDictionary<string, string> env, bool enabled) { }
 }

@@ -7,6 +7,7 @@
              xmlns:explorer="using:Octopus.App.Explorer"
              xmlns:bots="using:Octopus.App.Bots"
              xmlns:botGroups="using:Octopus.App.Bots.Groups"
+             xmlns:botCal="using:Octopus.App.Bots.Calendar"
              xmlns:launcher="using:Octopus.App.Launcher"
              xmlns:runconfigs="using:Octopus.App.RunConfigs"
              xmlns:sidebar="using:Octopus.App.Sidebar"
@@ -282,6 +283,13 @@
                         <common:DeferredContent x:Name="BotGroupRightPanelSlot" IsRealized="{Binding ShowGroupRightPanel}">
                             <DataTemplate x:DataType="vm:ShellViewModel">
                                 <botGroups:BotGroupRightPanelView x:Name="BotGroupRightPanel" DataContext="{Binding ActiveGroupRightPanel}" />
+                            </DataTemplate>
+                        </common:DeferredContent>
+                    </Panel>
+                    <Panel IsVisible="{Binding ShowCalendarRightPanel}">
+                        <common:DeferredContent x:Name="BotCalendarInspectorSlot" IsRealized="{Binding ShowCalendarRightPanel}">
+                            <DataTemplate x:DataType="vm:ShellViewModel">
+                                <botCal:BotCalendarInspectorView x:Name="BotCalendarInspector" DataContext="{Binding BotCalendar}" />
                             </DataTemplate>
                         </common:DeferredContent>
                     </Panel>

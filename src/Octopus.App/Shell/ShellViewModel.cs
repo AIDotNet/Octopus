@@ -94,7 +94,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Octopus.Agents.IAgentCatalog? agentCatalog = null,
         Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
         ITeamConfigService? teamConfig = null,
-        TeamSpaceBarViewModel? teamSpace = null)
+        TeamSpaceBarViewModel? teamSpace = null,
+        Octopus.App.Bots.Calendar.BotCalendarViewModel? botCalendar = null)
     {
         _settings = settings;
         _theme = theme;
@@ -138,6 +139,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotPanel = botPanel;
         BotRightPanel = botRightPanel;
         BotGroupRightPanel = botGroupRightPanel;
+        BotCalendar = botCalendar;
         SharedBots = sharedBots;
         if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
         SharedBots?.PropertyChanged += (_, e) =>
@@ -254,7 +256,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         {
             PluginMarketplace?.SetActive(false);
         }
-        if (e.Kind is BotChangeKind.Mode or BotChangeKind.CurrentBot or BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.ActiveChat)
+        if (e.Kind is BotChangeKind.Mode or BotChangeKind.CurrentBot or BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.ActiveChat or BotChangeKind.Calendar)
         {
             UiContext.Run(RefreshBotModeState);
         }
@@ -348,6 +350,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public PluginMarketplaceViewModel? PluginMarketplace { get; }
     public BotPanelViewModel? BotPanel { get; }
     public BotRightPanelViewModel? BotRightPanel { get; }
+    public Octopus.App.Bots.Calendar.BotCalendarViewModel? BotCalendar { get; }
     public BotGroupRightPanelViewModel? BotGroupRightPanel { get; }
     public SharedBotsViewModel? SharedBots { get; }
     public WorkspaceViewModel Workspace { get; }
@@ -363,7 +366,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public Octopus.App.Onboarding.OnboardingViewModel? Onboarding { get; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowLocalBotPanel), nameof(ShowRunConfigsButton), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowProjectSidebar), nameof(ShowClassicProjectSidebar), nameof(ShowCodexProjectSidebar), nameof(ShowPluginSidebarLayout), nameof(ShowBotSidebar), nameof(ShowLocalBotPanel), nameof(ShowRunConfigsButton), nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(HasCurrentWorkspaceBranch), nameof(StatusModeText))]
     public partial bool IsBotMode { get; private set; }
 
     [ObservableProperty]
@@ -371,8 +374,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public partial bool IsPluginMarketplaceMode { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
     public partial bool IsBotGroupActive { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
+    public partial bool IsBotCalendarActive { get; private set; }
 
     public bool ShowPrimarySidebar => _layout?.ShowPrimarySidebar ?? true;
     public bool ShowProjectSidebar => !IsBotMode && !IsPluginMarketplaceMode && ShowPrimarySidebar;
@@ -413,7 +420,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public bool ShowStatusSettingsButton => _layout?.IsStatusBarItemVisible(WorkbenchLayoutService.StatusItemSettings) ?? true;
     public bool ShowWorkspaceToolbar => Workspace.ShowDockLayout && !IsPluginMarketplaceMode;
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowLocalBotPanel))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(ShowLocalBotPanel))]
     public partial bool IsSharedBotMode { get; private set; }
 
     public bool ShowLocalBotPanel => IsBotMode && !IsSharedBotMode;
@@ -424,8 +431,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         && _projects.Current is { } current
         && Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(current);
     public string RunConfigsButtonTip => RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
-    public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive;
-    public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive;
+    public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive && !IsBotCalendarActive;
+    public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive && !IsBotCalendarActive;
+    public bool ShowCalendarRightPanel => IsBotMode && IsBotCalendarActive && BotCalendar is not null;
     public BotGroupRightPanelViewModel? ActiveGroupRightPanel => IsSharedBotMode ? SharedBots?.NativeGroupRightPanel : BotGroupRightPanel;
 
     private void SyncLayoutState()
@@ -460,7 +468,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsBotMode = _bots?.IsBotMode == true;
         IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
-        IsBotGroupActive = IsBotMode && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
+        IsBotCalendarActive = IsBotMode && !IsSharedBotMode && _bots?.IsCalendarActive == true && BotCalendar is not null;
+        IsBotGroupActive = IsBotMode && !IsBotCalendarActive && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
             : _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null);
         OnPropertyChanged(nameof(ActiveGroupRightPanel));
         OnPropertyChanged(nameof(StatusContextName));
@@ -491,6 +500,11 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         if (IsPluginMarketplaceMode)
         {
             title = AppLangResources.Get(AppLangResourceKind.PluginMarketplace);
+        }
+        else if (IsBotCalendarActive)
+        {
+            title = AppLangResources.Get(AppLangResourceKind.BotCalendarTitle);
+            subtitle = "Bot";
         }
         else if (IsBotGroupActive)
         {
@@ -624,7 +638,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
 
     /// <summary>Active project, bot, or bot group name shown in the bottom status bar.</summary>
     public string? StatusContextName => IsBotMode
-        ? (IsBotGroupActive ? _botGroups?.CurrentGroup?.Name : _bots?.CurrentBot?.Name)
+        ? (IsBotCalendarActive
+            ? AppLangResources.Get(AppLangResourceKind.BotCalendarTitle)
+            : (IsBotGroupActive ? _botGroups?.CurrentGroup?.Name : _bots?.CurrentBot?.Name))
         : CurrentProjectName;
 
     public bool HasStatusContext => !string.IsNullOrWhiteSpace(StatusContextName);

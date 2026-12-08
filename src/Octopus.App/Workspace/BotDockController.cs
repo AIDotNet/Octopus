@@ -886,6 +886,9 @@ public sealed class BotDockController : IDisposable
         {
             Id = item.Id,
             Title = item.DisplayTitle,
+            Icon = item.Kind == ProjectItemKind.WebPreview
+                ? TKCode.Arc.Icons.Lucide.Lucide.Geometry(TKCode.Arc.Icons.Lucide.LucideIconKind.Globe)
+                : null,
             CanFloat = false,
             Content = resolved,
         };

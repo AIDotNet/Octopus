@@ -17,8 +17,12 @@ internal sealed unsafe class MacWebViewInstance : IWebViewInstance
     private const nint WkNavigationActionPolicyAllow = 1;
     private const nint NsUrlErrorCancelled = -999;
 
-    // NSViewWidthSizable (2) | NSViewHeightSizable (16)
-    private const nuint NsViewAutoresizingFlexibleSize = 2 | 16;
+    // NSViewNotSizable (0): Avalonia's AvnNativeControlHostTopLevelAttachment::ShowInBounds sets
+    // the child frame to (0,0,w,h) BEFORE resizing its non-flipped holder NSView to (x,y,w,h).
+    // With flexible width/height autoresizing enabled, AppKit applies the holder's size delta a
+    // second time onto the WKWebView (doubling its width/height and overflowing upward over the
+    // toolbar/tab strip). Keeping NSViewNotSizable lets Avalonia own the exact child frame.
+    private const nuint NsViewNotSizable = 0;
 
     private static readonly object DelegateClassGate = new();
     private static IntPtr s_delegateClass;
@@ -76,7 +80,23 @@ internal sealed unsafe class MacWebViewInstance : IWebViewInstance
             SendVoid(config, Sel("release"));
         }
 
-        SendNuintArg(_webView, Sel("setAutoresizingMask:"), NsViewAutoresizingFlexibleSize);
+        SendNuintArg(_webView, Sel("setAutoresizingMask:"), NsViewNotSizable);
+
+        if (parentNativeHandle != IntPtr.Zero)
+        {
+            // On macOS 14+ NSView.clipsToBounds defaults to NO; clip Avalonia's holder view so
+            // transient frame updates or inner scrolling can never paint over sibling Avalonia chrome.
+            var setClipsSel = Sel("setClipsToBounds:");
+            if (SendBoolPtr(parentNativeHandle, Sel("respondsToSelector:"), setClipsSel) != 0)
+            {
+                SendBoolArg(parentNativeHandle, setClipsSel, 1);
+            }
+            var parentLayer = Send(parentNativeHandle, Sel("layer"));
+            if (parentLayer != IntPtr.Zero)
+            {
+                SendBoolArg(parentLayer, Sel("setMasksToBounds:"), 1);
+            }
+        }
 
         if (options.AllowTransparentBackground)
         {
@@ -100,9 +120,8 @@ internal sealed unsafe class MacWebViewInstance : IWebViewInstance
             }
         }
 
-        // Parent attachment is normally handled by Avalonia NativeControlHost using NativeHandle;
-        // parentNativeHandle is accepted for completeness when callers host directly.
-        _ = parentNativeHandle;
+        // Parent attachment is handled by Avalonia NativeControlHost using NativeHandle;
+        // parentNativeHandle (the Avalonia holder NSView) is configured above for clipping.
 
         if (options.InitialUrl is { } initialUrl)
         {
@@ -504,6 +523,9 @@ internal sealed unsafe class MacWebViewInstance : IWebViewInstance
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern byte SendBool(IntPtr receiver, IntPtr selector);
+
+    [DllImport(ObjC, EntryPoint = "objc_msgSend")]
+    private static extern byte SendBoolPtr(IntPtr receiver, IntPtr selector, IntPtr arg1);
 
     [DllImport(ObjC, EntryPoint = "objc_msgSend")]
     private static extern nint SendNint(IntPtr receiver, IntPtr selector);

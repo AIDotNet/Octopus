@@ -97,6 +97,7 @@ public sealed class AcpSessionCallbacks
     public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
+    public bool EnablePromptSuggestions { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
@@ -358,6 +359,7 @@ public sealed class AcpProcessSession : IAcpSession
                         PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
                         EnableFormElicitation = _callbacks.EnableFormElicitation,
                         EnableUrlElicitation = _callbacks.EnableUrlElicitation,
+                        EnablePromptSuggestions = _callbacks.EnablePromptSuggestions,
                         EnableClientFileSystem = _callbacks.EnableClientFileSystem,
                         EnableClientTerminal = _callbacks.EnableClientTerminal,
                         EnableTerminalAuth = _callbacks.EnableTerminalAuth,
@@ -732,6 +734,7 @@ public sealed class AcpProcessSession : IAcpSession
             PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
             EnableFormElicitation = false,
             EnableUrlElicitation = false,
+            EnablePromptSuggestions = false,
             EnableTerminalAuth = false,
             GetActivePermissionMode = _callbacks.GetActivePermissionMode,
         };
@@ -1166,6 +1169,7 @@ public sealed class AcpRemoteSession : IAcpSession
                     PreferredProtocolVersion = _callbacks.PreferredProtocolVersion,
                     EnableFormElicitation = _callbacks.EnableFormElicitation,
                     EnableUrlElicitation = _callbacks.EnableUrlElicitation,
+                    EnablePromptSuggestions = _callbacks.EnablePromptSuggestions,
                     EnableClientFileSystem = _callbacks.EnableClientFileSystem,
                     EnableClientTerminal = _callbacks.EnableClientTerminal,
                     EnableTerminalAuth = _callbacks.EnableTerminalAuth,

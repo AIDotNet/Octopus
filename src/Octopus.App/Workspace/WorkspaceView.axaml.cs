@@ -450,6 +450,7 @@ public partial class WorkspaceView : UserControl
         }
         else if (e.PropertyName is nameof(WorkspaceViewModel.ShowDockLayout)
             or nameof(WorkspaceViewModel.IsGroupRoomActive)
+            or nameof(WorkspaceViewModel.IsCalendarActive)
             or nameof(WorkspaceViewModel.IsBotMode)
             or nameof(WorkspaceViewModel.HasProject))
         {
@@ -832,9 +833,9 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
-        var isGroupRoom = _model?.IsGroupRoomActive == true;
-        NonDockTopChrome.IsVisible = isGroupRoom || LeftInset > 0.5 || HasRightChromeOverlay;
-        NonDockTopChrome.Classes.Set("tinted", isGroupRoom);
+        var isFullCanvas = _model?.IsGroupRoomActive == true || _model?.IsCalendarActive == true;
+        NonDockTopChrome.IsVisible = isFullCanvas || LeftInset > 0.5 || HasRightChromeOverlay;
+        NonDockTopChrome.Classes.Set("tinted", isFullCanvas);
     }
 
     /// <summary>

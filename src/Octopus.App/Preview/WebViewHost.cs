@@ -124,6 +124,8 @@ public sealed class WebViewHost : NativeControlHost
         }
         else if (_airspace is not null)
         {
+            _airspace.SuppressionChanged -= OnAirspaceSuppressionChanged;
+            _airspace.SuppressionChanged += OnAirspaceSuppressionChanged;
             SetAirspaceSuppressed(_airspace.IsSuppressed);
         }
         SyncNativeVisibility();
@@ -176,6 +178,10 @@ public sealed class WebViewHost : NativeControlHost
 
         SyncBounds(Bounds.Size);
         SyncNativeVisibility();
+        // Avalonia's NativeControlHost attachment calls InitWithChild right after CreateNativeControlCore
+        // returns and unhides the child NSView; re-apply visibility after render so hidden/suppressed
+        // hosts stay hidden.
+        Dispatcher.UIThread.Post(SyncNativeVisibility, DispatcherPriority.Loaded);
 
         var descriptor = OperatingSystem.IsMacOS() ? "NSView" : OperatingSystem.IsWindows() ? "HWND" : "XID";
         return new PlatformHandle(instance.NativeHandle, descriptor);

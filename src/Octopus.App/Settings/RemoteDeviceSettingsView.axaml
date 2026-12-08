@@ -585,7 +585,7 @@
             <!-- ==================== Section: Remote Access (Safety-Guarded) ==================== -->
             <StackPanel IsVisible="{Binding IsRemoteAccessSection}" Spacing="{DynamicResource OctopusSettingsPageSpacing}">
                 <StackPanel Spacing="3">
-                    <TextBlock Classes="title" Text="远程访问" />
+                    <TextBlock Classes="title" Text="宿主与共享" />
                     <TextBlock Classes="subtitle" Text="{Binding DeviceName, StringFormat='修改 {0} 的设备显示名称并查看其网络接入状态。'}" />
                 </StackPanel>
                 <arc:Alert Tone="Warning"

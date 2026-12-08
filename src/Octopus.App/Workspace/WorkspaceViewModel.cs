@@ -50,7 +50,8 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         IBotGroupService? botGroups = null,
         BotGroupRoomViewModel? groupRoom = null,
         SharedBotsViewModel? sharedBots = null,
-        Windows.IDetachedWindowService? detachedWindows = null)
+        Windows.IDetachedWindowService? detachedWindows = null,
+        Bots.Calendar.BotCalendarViewModel? botCalendar = null)
     {
         _activity = activity;
         _bots = bots;
@@ -58,6 +59,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         _detachedWindows = detachedWindows;
         GroupRoom = groupRoom;
         SharedBots = sharedBots;
+        BotCalendar = botCalendar;
         _projects = projects;
         _registry = registry;
         _opener = opener;
@@ -74,6 +76,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     internal string? CurrentProjectPath => IsBotMode ? null : _projects.Current?.Path;
     public BotGroupRoomViewModel? GroupRoom { get; }
     public SharedBotsViewModel? SharedBots { get; }
+    public Bots.Calendar.BotCalendarViewModel? BotCalendar { get; }
     public BotGroupRoomViewModel? ActiveGroupRoom => IsSharedBotMode ? SharedBots?.NativeGroupRoom : GroupRoom;
 
     [ObservableProperty]
@@ -106,14 +109,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
     public partial bool IsGroupRoomActive { get; private set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowDockLayout), nameof(ShowNoProjectEmpty), nameof(ShowNoBotEmpty))]
+    public partial bool IsCalendarActive { get; private set; }
+
     partial void OnIsGroupRoomActiveChanged(bool value)
     {
         if (value) ActiveGroupRoom?.ShowLatestPage();
     }
 
-    public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsSharedBotMode;
+    public bool ShowDockLayout => HasProject && !IsGroupRoomActive && !IsCalendarActive && !IsSharedBotMode;
     public bool ShowNoProjectEmpty => !HasProject && !IsBotMode;
-    public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsSharedBotMode;
+    public bool ShowNoBotEmpty => !HasProject && IsBotMode && !IsCalendarActive && !IsSharedBotMode;
 
     [CommunityToolkit.Mvvm.Input.RelayCommand]
     private async Task NewBotAsync()
@@ -172,7 +179,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
                 }
             }
         }
-        if (e.Kind is BotChangeKind.Mode or BotChangeKind.Bots or BotChangeKind.CurrentBot)
+        if (e.Kind is BotChangeKind.Mode or BotChangeKind.Bots or BotChangeKind.CurrentBot or BotChangeKind.Calendar)
         {
             UiContext.Run(Refresh);
         }
@@ -241,6 +248,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             SyncWarmInactiveAgentDocks(activeController: null);
             HasProject = false;
             IsGroupRoomActive = SharedBots?.HasSelectedGroup == true;
+            IsCalendarActive = false;
             CurrentLayout = null;
             return;
         }
@@ -251,6 +259,19 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
             {
                 controller.SetActive(false);
             }
+            if (_bots.IsCalendarActive && BotCalendar is not null)
+            {
+                foreach (var botController in _botControllers.Values) botController.SetActive(false);
+                SyncWarmInactiveAgentDocks(activeController: null);
+                HasProject = true;
+                IsGroupRoomActive = false;
+                IsCalendarActive = true;
+                LastLayoutSwitchDirection = 0;
+                _lastLayoutSubjectId = null;
+                CurrentLayout = null;
+                return;
+            }
+            IsCalendarActive = false;
             if (_botGroups?.CurrentGroup is not null && GroupRoom is not null)
             {
                 foreach (var botController in _botControllers.Values) botController.SetActive(false);
@@ -305,6 +326,7 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
 
         foreach (var botController in _botControllers.Values) botController.SetActive(false);
         IsGroupRoomActive = false;
+        IsCalendarActive = false;
 
         var current = _projects.Current;
         HasProject = current is not null;

@@ -913,10 +913,10 @@ public sealed partial class QuickJumpViewModel : ObservableObject, IDisposable
         AddSettingsCommand(list, "terminal", QuickJumpText.Get("设置：终端", "Settings: Terminal"), "settings terminal font shell 设置");
         AddSettingsCommand(list, "ssh", QuickJumpText.Get("设置：SSH 主机", "Settings: SSH Hosts"), "settings ssh hosts 设置");
         AddSettingsCommand(list, "account-devices", QuickJumpText.Get("设置：账号与设备", "Settings: Account & Devices"), "settings account devices relay 设置");
-        AddSettingsCommand(list, "remote", QuickJumpText.Get("设置：远程访问", "Settings: Remote Access"), "settings remote access 设置");
+        AddSettingsCommand(list, "remote", QuickJumpText.Get("设置：宿主与共享", "Settings: Host & Sharing"), "settings remote access 设置");
         AddSettingsCommand(list, "remote-hosts", QuickJumpText.Get("设置：远程主机", "Settings: Remote Hosts"), "settings remote hosts 设置");
         AddSettingsCommand(list, "appearance", QuickJumpText.Get("设置：外观", "Settings: Appearance"), "settings appearance theme accent 设置");
-        AddSettingsCommand(list, "workbench-layout", QuickJumpText.Get("设置：工作台布局", "Settings: Workbench Layout"), "settings layout workbench sidebar 设置");
+        AddSettingsCommand(list, "appearance", QuickJumpText.Get("设置：工作台布局", "Settings: Workbench Layout"), "settings layout workbench sidebar 布局 设置");
         AddSettingsCommand(list, "shortcuts", QuickJumpText.Get("设置：快捷键", "Settings: Keyboard Shortcuts"), "settings shortcuts keymap 快捷键 设置");
         AddSettingsCommand(list, "plugins", QuickJumpText.Get("设置：插件", "Settings: Plugins"), "settings plugins extensions 插件 设置");
         AddSettingsCommand(list, "experiments", QuickJumpText.Get("设置：实验性功能", "Settings: Experiments"), "settings experiments labs 设置");

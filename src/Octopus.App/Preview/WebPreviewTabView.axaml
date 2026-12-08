@@ -109,9 +109,10 @@
         <!-- Preview surface and fallback cards -->
         <Grid Grid.Row="2">
             <!-- Active WebView surface (full bleed in Desktop preset, centered device frame in Tablet/Mobile) -->
-            <ScrollViewer IsVisible="{Binding ShowWebViewSurface}"
-                          HorizontalScrollBarVisibility="Auto"
-                          VerticalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="ViewportScroller"
+                          IsVisible="{Binding ShowWebViewSurface}"
+                          HorizontalScrollBarVisibility="Disabled"
+                          VerticalScrollBarVisibility="Disabled">
                 <Border x:Name="ViewportFrame"
                         HorizontalAlignment="Stretch"
                         VerticalAlignment="Stretch"

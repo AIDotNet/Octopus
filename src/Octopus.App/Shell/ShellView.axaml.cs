@@ -254,7 +254,7 @@ public partial class ShellView : UserControl
         {
             SyncRight();
         }
-        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsPluginMarketplaceMode)
+        if (e.PropertyName is nameof(ShellViewModel.IsBotMode) or nameof(ShellViewModel.IsBotGroupActive) or nameof(ShellViewModel.IsBotCalendarActive) or nameof(ShellViewModel.IsPluginMarketplaceMode)
             or nameof(ShellViewModel.ShowClassicProjectSidebar) or nameof(ShellViewModel.ShowCodexProjectSidebar))
         {
             SyncActiveSidebars();

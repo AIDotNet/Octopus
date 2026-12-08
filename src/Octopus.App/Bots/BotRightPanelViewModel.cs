@@ -387,7 +387,9 @@ public sealed partial class BotWorkItemCardViewModel
         bool canManage = true,
         Func<string, Task>? edit = null,
         Action<string, BotWorkItemStatus>? setStatus = null,
-        Func<string, Task>? delete = null)
+        Func<string, Task>? delete = null,
+        string? linkedScheduleText = null,
+        Action? openInCalendar = null)
     {
         Id = item.Id;
         Number = item.Number;
@@ -411,16 +413,48 @@ public sealed partial class BotWorkItemCardViewModel
         ShowOptions = IsNeedsYou && Options.Count > 0;
         CanManage = canManage;
         ShowMoreMenu = canManage || HasChat;
+
+        var now = DateTimeOffset.UtcNow;
+        IsOverdue = BotCalendarProjector.IsOverdue(item, now);
+        ScheduleBadgeText = BuildScheduleBadge(item, now, IsOverdue);
+        HasScheduleBadge = !string.IsNullOrWhiteSpace(ScheduleBadgeText);
+        FollowUpBadgeText = linkedScheduleText;
+        HasFollowUpBadge = !string.IsNullOrWhiteSpace(linkedScheduleText);
+        ShowScheduleRow = HasScheduleBadge || HasFollowUpBadge;
+        _openInCalendar = openInCalendar;
+
         _openChat = openChat;
         _edit = edit;
         _setStatus = setStatus;
         _delete = delete;
     }
 
+    private static string? BuildScheduleBadge(BotWorkItem item, DateTimeOffset now, bool isOverdue)
+    {
+        if (!item.HasScheduleDates) return null;
+        var s = item.StartAt is { } start ? start.ToLocalTime().ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+        var d = item.DueAt is { } due ? due.ToLocalTime().ToString("MM/dd", System.Globalization.CultureInfo.InvariantCulture) : null;
+        var range = s is not null && d is not null ? $"{s} → {d}" : (d is not null ? $"→ {d}" : $"{s} →");
+        if (isOverdue)
+        {
+            return $"{range} · {AppLangResources.Get(AppLangResourceKind.BotCalendarOverdueBadge)}";
+        }
+        if (item.DueAt is { } dueAt && !item.IsClosed)
+        {
+            var days = (int)Math.Ceiling((dueAt.ToLocalTime().Date - now.ToLocalTime().Date).TotalDays);
+            if (days > 0)
+            {
+                return $"{range} · {AppLangResources.Format(AppLangResourceKind.BotCalendarRemainingDays, days)}";
+            }
+        }
+        return range;
+    }
+
     private readonly Action<string>? _openChat;
     private readonly Func<string, Task>? _edit;
     private readonly Action<string, BotWorkItemStatus>? _setStatus;
     private readonly Func<string, Task>? _delete;
+    private readonly Action? _openInCalendar;
 
     public string Id { get; }
     public int Number { get; }
@@ -433,6 +467,13 @@ public sealed partial class BotWorkItemCardViewModel
     public bool IsDone { get; }
     public bool IsCanceled { get; }
     public bool IsClosed { get; }
+    public bool IsOverdue { get; }
+    public string? ScheduleBadgeText { get; }
+    public bool HasScheduleBadge { get; }
+    public string? FollowUpBadgeText { get; }
+    public bool HasFollowUpBadge { get; }
+    public bool ShowScheduleRow { get; }
+    public bool CanOpenInCalendar => _openInCalendar is not null;
     public string? Question { get; }
     public bool HasQuestion { get; }
     public string? Meta { get; }
@@ -450,6 +491,9 @@ public sealed partial class BotWorkItemCardViewModel
     {
         if (ChatId is not null) _openChat?.Invoke(ChatId);
     }
+
+    [RelayCommand]
+    private void OpenInCalendar() => _openInCalendar?.Invoke();
 
     [RelayCommand]
     private Task EditAsync() => CanManage && _edit is not null ? _edit(Id) : Task.CompletedTask;
@@ -705,6 +749,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                     return;
                 case BotChangeKind.Schedules:
                     RefreshScheduledTasks();
+                    RefreshWorkItems();
                     RefreshStatusAndChats();
                     return;
                 case BotChangeKind.Channels:
@@ -1429,8 +1474,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             })
             .ThenByDescending(item => item.Number);
 
+        var now = DateTimeOffset.Now;
         foreach (var item in ordered)
         {
+            var linked = bot.Schedules.FirstOrDefault(s => !s.IsBuiltIn && !s.IsCompleted && s.Enabled && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal));
+            var linkedText = linked is not null ? BotScheduleFormatter.Describe(linked, now) : null;
             WorkItems.Add(new BotWorkItemCardViewModel(
                 item,
                 resolve: (id, opt) =>
@@ -1442,9 +1490,20 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 canManage: canManage,
                 edit: EditWorkItemAsync,
                 setStatus: SetWorkItemStatus,
-                delete: DeleteWorkItemAsync));
+                delete: DeleteWorkItemAsync,
+                linkedScheduleText: linkedText,
+                openInCalendar: remote is null ? () => _bots.OpenCalendar(bot.Id) : null));
         }
         HasWorkItems = WorkItems.Count > 0;
+    }
+
+    [RelayCommand]
+    private void OpenBotCalendar()
+    {
+        if (IsLocal && CurrentBot is { } bot)
+        {
+            _bots.OpenCalendar(bot.Id);
+        }
     }
 
     [RelayCommand]
@@ -1458,7 +1517,41 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         if (remote is null)
         {
             var chatId = string.Equals(_bots.CurrentBot?.Id, bot.Id, StringComparison.Ordinal) ? _bots.CurrentChat?.Id : bot.ActiveChatId;
-            _bots.AddWorkItem(bot.Id, draft.Title, draft.Status, draft.Question, draft.Options, chatId);
+            var created = _bots.AddWorkItem(
+                bot.Id,
+                draft.Title,
+                draft.Status,
+                draft.Question,
+                draft.Options,
+                chatId,
+                meta: null,
+                startAt: draft.StartAt,
+                dueAt: draft.DueAt,
+                isAllDay: draft.IsAllDay);
+            if (created is not null && draft.FollowUp is { } fu && _scheduler is not null)
+            {
+                var prompt = string.IsNullOrWhiteSpace(fu.Prompt)
+                    ? $"Follow up on work item #{created.Number} \"{created.Title}\": check latest progress, update status/progress, and report blockers."
+                    : fu.Prompt;
+                try
+                {
+                    _scheduler.Create(
+                        bot.Id,
+                        prompt,
+                        fu.Cron,
+                        runAt: null,
+                        title: $"Follow up: {created.Title}",
+                        chatId: chatId ?? bot.HomeChatId,
+                        createdBy: "user",
+                        workItemId: created.Id,
+                        startsAt: draft.StartAt,
+                        endsAt: draft.DueAt is { } d && d > DateTimeOffset.UtcNow ? d : null,
+                        stopWhenWorkItemClosed: true);
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
         }
         else
         {
@@ -1495,7 +1588,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 question: draft.Question,
                 updateQuestion: true,
                 options: draft.Options,
-                updateOptions: true);
+                updateOptions: true,
+                startAt: draft.StartAt,
+                updateStartAt: true,
+                dueAt: draft.DueAt,
+                updateDueAt: true,
+                isAllDay: draft.IsAllDay);
         }
         else
         {
@@ -1656,7 +1754,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         {
             var now = DateTimeOffset.Now;
             var custom = bot.Schedules
-                .Where(s => !s.IsBuiltIn)
+                .Where(s => !s.IsBuiltIn && !s.IsCompleted)
                 .OrderByDescending(s => s.Enabled)
                 .ThenBy(s => s.NextRunAt ?? DateTimeOffset.MaxValue);
             foreach (var schedule in custom)

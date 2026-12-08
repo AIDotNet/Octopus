@@ -792,8 +792,8 @@
     <unit id="MigrateFailed"><segment><source>The session could not be moved</source><target state="translated">迁移失败</target></segment></unit>
     <unit id="MigrateFailedClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
     <unit id="SessionsAccountCount"><segment><source>{0} accounts</source><target state="translated">{0} 个帐户</target></segment></unit>
-    <unit id="SettingsNavRemote"><segment><source>Remote access</source><target state="translated">远程访问</target></segment></unit>
-    <unit id="SettingsRemoteTitle"><segment><source>Remote access</source><target state="translated">远程访问</target></segment></unit>
+    <unit id="SettingsNavRemote"><segment><source>Host &amp; sharing</source><target state="translated">宿主与共享</target></segment></unit>
+    <unit id="SettingsRemoteTitle"><segment><source>Host &amp; sharing</source><target state="translated">宿主与共享</target></segment></unit>
     <unit id="SettingsRemoteSubtitle"><segment><source>Let your other devices use this computer's Octopus: its projects, terminals and agents.</source><target state="translated">让你的其他设备使用这台电脑上的 Octopus：它的项目、终端和智能体。</target></segment></unit>
     <unit id="SettingsRemoteWarning"><segment><source>A paired device can run any command on this computer. Pair only devices that are yours.</source><target state="translated">已配对的设备可以在这台电脑上运行任何命令。只配对你自己的设备。</target></segment></unit>
     <unit id="SettingsRemoteDeviceName"><segment><source>Name of this computer</source><target state="translated">这台电脑的名字</target></segment></unit>
@@ -1040,6 +1040,10 @@
     <unit id="SettingsAcpPolicyManagedRegistry"><segment><source>Official ACP Registry (managed)</source><target state="translated">官方 ACP Registry（自动管理）</target></segment></unit>
     <unit id="SettingsAcpFormElicitation"><segment><source>Interactive form prompts (Elicitation)</source><target state="translated">交互式表单提问（Elicitation）</target></segment></unit>
     <unit id="SettingsAcpFormElicitationHint"><segment><source>Allow ACP agents to show structured multiple-choice questions and forms directly in the chat stream.</source><target state="translated">允许 ACP 智能体在 GUI 对话中以结构化选择卡和表单形式向你提问。</target></segment></unit>
+    <unit id="SettingsAcpPromptSuggestions"><segment><source>Prompt suggestions</source><target state="translated">建议提示词</target></segment></unit>
+    <unit id="SettingsAcpPromptSuggestionsHint"><segment><source>Show native follow-up prompt suggestions from supported ACP agents (Claude Code, Codex) directly in the chat input. Press or click Tab to accept.</source><target state="translated">在聊天输入框中直接显示受支持的 ACP 智能体（Claude Code、Codex）提供的后续建议提示，按或单击 Tab 即可使用。</target></segment></unit>
+    <unit id="SettingsPromptSuggestionsOn"><segment><source>On</source><target state="translated">开启</target></segment></unit>
+    <unit id="SettingsPromptSuggestionsOff"><segment><source>Off</source><target state="translated">关闭</target></segment></unit>
     <unit id="SettingsAcpBadgeNative"><segment><source>ACP Native</source><target state="translated">ACP 原生</target></segment></unit>
     <unit id="SettingsAcpBadgeAdapter"><segment><source>ACP Adapter</source><target state="translated">ACP 适配器</target></segment></unit>
     <unit id="SettingsAcpBadgeTerminalOnly"><segment><source>Terminal only</source><target state="translated">仅终端</target></segment></unit>
@@ -1067,6 +1071,12 @@
     <unit id="AgentGuiQuestionCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
     <unit id="AgentGuiComposerPlaceholder"><segment><source>Message {0}… (Enter to send, Shift+Enter for newline)</source><target state="translated">向 {0} 发送消息…（Enter 发送，Shift+Enter 换行）</target></segment></unit>
     <unit id="AgentGuiAcceptPromptSuggestion"><segment><source>Accept suggested prompt (Tab)</source><target state="translated">接受建议提示词 (Tab)</target></segment></unit>
+    <unit id="AgentGuiComposerSettingsTooltip"><segment><source>Chat settings</source><target state="translated">聊天设置</target></segment></unit>
+    <unit id="AgentGuiComposerSettingsTitle"><segment><source>Chat settings</source><target state="translated">聊天设置</target></segment></unit>
+    <unit id="AgentGuiPromptSuggestionsGlobalLabel"><segment><source>Global default</source><target state="translated">全局默认</target></segment></unit>
+    <unit id="AgentGuiPromptSuggestionsAgentLabel"><segment><source>For {0}</source><target state="translated">仅对 {0}</target></segment></unit>
+    <unit id="AgentGuiPromptSuggestionsReconnectHint"><segment><source>Reconnect or start a new chat to begin generating suggestions.</source><target state="translated">当前会话需重新连接或新建对话后才会开始生成建议。</target></segment></unit>
+    <unit id="AgentGuiPromptSuggestionsUnsupportedHint"><segment><source>{0} does not provide native prompt suggestions.</source><target state="translated">{0} 暂不提供原生建议提示。</target></segment></unit>
     <unit id="AgentGuiAttachImage"><segment><source>Attach image</source><target state="translated">添加图片</target></segment></unit>
     <unit id="AgentGuiMentionFile"><segment><source>Mention file (@)</source><target state="translated">引用文件 (@)</target></segment></unit>
     <unit id="AgentGuiSlashCommands"><segment><source>Slash commands (/)</source><target state="translated">斜杠命令 (/)</target></segment></unit>
@@ -2787,5 +2797,61 @@
     <unit id="TerminalRemoteDropUnavailable"><segment><source>Local paths cannot be accessed in a remote terminal. Connect to the host or upload via the Files panel.</source><target state="translated">远端终端无法访问本机路径，请先连接主机或通过文件面板上传。</target></segment></unit>
     <unit id="RemoteAgentDropLargeConfirmTitle"><segment><source>Upload to remote workspace?</source><target state="translated">上传到远端工作区？</target></segment></unit>
     <unit id="RemoteAgentDropLargeConfirmBody"><segment><source>Folders or files over 20 MB cannot be attached as session thumbnails. Upload {0} item(s) to {1} and insert their remote path(s) into the message?</source><target state="translated">文件夹或超过 20 MB 的文件无法作为临时附件上传。是否将 {0} 个项目上传到 {1} 并在输入框插入远端路径？</target></segment></unit>
+    <unit id="BotCalendarTitle"><segment><source>Task Calendar</source><target state="translated">任务日历</target></segment></unit>
+    <unit id="BotCalendarToday"><segment><source>Today</source><target state="translated">今天</target></segment></unit>
+    <unit id="BotCalendarTodayCount"><segment><source>{0} today</source><target state="translated">今日 {0}</target></segment></unit>
+    <unit id="BotCalendarViewTimeline"><segment><source>Timeline</source><target state="translated">时间线</target></segment></unit>
+    <unit id="BotCalendarViewMonth"><segment><source>Month</source><target state="translated">月</target></segment></unit>
+    <unit id="BotCalendarViewWeek"><segment><source>Week</source><target state="translated">周</target></segment></unit>
+    <unit id="BotCalendarScopeAllBots"><segment><source>All Bots</source><target state="translated">全部 Bot</target></segment></unit>
+    <unit id="BotCalendarFilterAll"><segment><source>All</source><target state="translated">全部</target></segment></unit>
+    <unit id="BotCalendarFilterActive"><segment><source>Active</source><target state="translated">进行中</target></segment></unit>
+    <unit id="BotCalendarFilterNeedsYou"><segment><source>Needs you</source><target state="translated">待决策</target></segment></unit>
+    <unit id="BotCalendarFilterOverdue"><segment><source>Overdue</source><target state="translated">已逾期</target></segment></unit>
+    <unit id="BotCalendarFilterDone"><segment><source>Done</source><target state="translated">已完成</target></segment></unit>
+    <unit id="BotCalendarShowBuiltIn"><segment><source>Built-in automations</source><target state="translated">内置巡视</target></segment></unit>
+    <unit id="BotCalendarNewSchedule"><segment><source>New schedule</source><target state="translated">新建排期</target></segment></unit>
+    <unit id="BotCalendarExportIcs"><segment><source>Export .ics</source><target state="translated">导出 .ics</target></segment></unit>
+    <unit id="BotCalendarExportIcsDone"><segment><source>Exported calendar to {0}</source><target state="translated">已导出日历到 {0}</target></segment></unit>
+    <unit id="BotCalendarTasksHeading"><segment><source>Scheduled tasks</source><target state="translated">已排期任务</target></segment></unit>
+    <unit id="BotCalendarStandaloneHeading"><segment><source>Standalone reminders &amp; schedules</source><target state="translated">独立提醒与周期任务</target></segment></unit>
+    <unit id="BotCalendarUnscheduledHeading"><segment><source>Unscheduled tasks</source><target state="translated">未排期任务</target></segment></unit>
+    <unit id="BotCalendarScheduleThisWeek"><segment><source>Schedule this week</source><target state="translated">加入本周排期</target></segment></unit>
+    <unit id="BotCalendarEmptyTitle"><segment><source>No scheduled tasks in this window</source><target state="translated">当前时间范围暂无排期任务</target></segment></unit>
+    <unit id="BotCalendarEmptyDescription"><segment><source>Ask any bot to follow up on a task with a deadline, or click New schedule to add one directly.</source><target state="translated">在对话中让任意 Bot 持续跟进带截止日期的任务，或点击「新建排期」直接添加。</target></segment></unit>
+    <unit id="BotCalendarInspectorTitle"><segment><source>Schedule details</source><target state="translated">排期详情</target></segment></unit>
+    <unit id="BotCalendarInspectorOverviewTitle"><segment><source>Today &amp; urgent</source><target state="translated">今日与待处理</target></segment></unit>
+    <unit id="BotCalendarInspectorOverviewEmpty"><segment><source>Everything is on track. Select a task bar or checkpoint to inspect details and run history.</source><target state="translated">当前排期一切顺利。点击任意任务横条或跟进圆点查看详情与执行轨迹。</target></segment></unit>
+    <unit id="BotCalendarInspectorStartLabel"><segment><source>Start</source><target state="translated">开始时间</target></segment></unit>
+    <unit id="BotCalendarInspectorDueLabel"><segment><source>Due</source><target state="translated">截止时间</target></segment></unit>
+    <unit id="BotCalendarInspectorProgressLabel"><segment><source>Progress</source><target state="translated">进度</target></segment></unit>
+    <unit id="BotCalendarInspectorLinkedSchedule"><segment><source>Linked auto follow-up</source><target state="translated">关联自动跟进</target></segment></unit>
+    <unit id="BotCalendarInspectorNoLinkedSchedule"><segment><source>No recurring follow-up attached yet.</source><target state="translated">尚未绑定自动定时跟进规则。</target></segment></unit>
+    <unit id="BotCalendarInspectorAttachFollowUp"><segment><source>Add daily 10:00 follow-up</source><target state="translated">添加每日 10:00 自动跟进</target></segment></unit>
+    <unit id="BotCalendarInspectorRunHistory"><segment><source>Follow-up history</source><target state="translated">跟进轨迹</target></segment></unit>
+    <unit id="BotCalendarInspectorNoRuns"><segment><source>No runs yet. The bot will be woken automatically at the next scheduled time.</source><target state="translated">尚无执行记录，到点将自动唤醒 Bot 跟进。</target></segment></unit>
+    <unit id="BotCalendarInspectorExtendTwoDays"><segment><source>+2 days</source><target state="translated">顺延 +2 天</target></segment></unit>
+    <unit id="BotCalendarInspectorMarkDone"><segment><source>Mark done</source><target state="translated">标记完成</target></segment></unit>
+    <unit id="BotCalendarInspectorReopen"><segment><source>Reopen</source><target state="translated">重新打开</target></segment></unit>
+    <unit id="BotCalendarInspectorStopOnClose"><segment><source>Auto-stop when task completes</source><target state="translated">任务完成自动停跑</target></segment></unit>
+    <unit id="BotCalendarInspectorManualStop"><segment><source>Manual stop</source><target state="translated">手动停止</target></segment></unit>
+    <unit id="BotCalendarOverdueBadge"><segment><source>Overdue</source><target state="translated">已逾期</target></segment></unit>
+    <unit id="BotCalendarRemainingDays"><segment><source>{0}d left</source><target state="translated">剩 {0} 天</target></segment></unit>
+    <unit id="BotCalendarUnscheduledBadge"><segment><source>Unscheduled</source><target state="translated">未排期</target></segment></unit>
+    <unit id="BotCalendarOpenInCalendar"><segment><source>View in Calendar</source><target state="translated">在日历中查看</target></segment></unit>
+    <unit id="BotWorkItemDialogStartLabel"><segment><source>Start date / time</source><target state="translated">开始日期 / 时间</target></segment></unit>
+    <unit id="BotWorkItemDialogStartPlaceholder"><segment><source>e.g. 2026-12-10 or 2026-12-10 09:00</source><target state="translated">如 2026-12-10 或 2026-12-10 09:00</target></segment></unit>
+    <unit id="BotWorkItemDialogDueLabel"><segment><source>Due / end date / time</source><target state="translated">截止 / 结束日期 / 时间</target></segment></unit>
+    <unit id="BotWorkItemDialogDuePlaceholder"><segment><source>e.g. 2026-12-15 or 2026-12-15 18:00</source><target state="translated">如 2026-12-15 或 2026-12-15 18:00</target></segment></unit>
+    <unit id="BotWorkItemDialogAllDayLabel"><segment><source>All-day schedule</source><target state="translated">全天排期</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpEnable"><segment><source>Auto follow-up on schedule</source><target state="translated">启用自动定时跟进</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpHint"><segment><source>Creates a linked schedule that stops automatically when this task is marked done.</source><target state="translated">自动绑定定时跟进排期，任务标记完成后自动停止。</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpCronLabel"><segment><source>Follow-up cadence (5-field cron)</source><target state="translated">跟进频率（5 段 Cron）</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpPromptLabel"><segment><source>Follow-up instruction</source><target state="translated">跟进指令</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpPromptPlaceholder"><segment><source>What the bot should check on each follow-up (optional)…</source><target state="translated">每次定时触发时让 Bot 检查什么（留空自动生成）…</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpDaily10"><segment><source>Every day at 10:00 (0 10 * * *)</source><target state="translated">每天 10:00（0 10 * * *）</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpWeekdays9"><segment><source>Weekdays at 09:00 (0 9 * * 1-5)</source><target state="translated">工作日 09:00（0 9 * * 1-5）</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpTwiceDaily"><segment><source>Daily 10:00 &amp; 16:00 (0 10,16 * * *)</source><target state="translated">每天 10:00 与 16:00（0 10,16 * * *）</target></segment></unit>
+    <unit id="BotWorkItemDialogFollowUpCustom"><segment><source>Custom cron…</source><target state="translated">自定义 Cron…</target></segment></unit>
   </file>
 </xliff>

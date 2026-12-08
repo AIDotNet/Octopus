@@ -53,7 +53,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     }
 
     private void OnTimelineLinkTargetOpenRequested(object? sender, ResolvedFileTarget target) =>
-        _model?.OpenToolFile(target.Path, target.Line, target.Column);
+        _model?.OpenMarkdownLink(target.Path, target.Line, target.Column);
 
     private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
         _model?.OpenPlanPreview(request.Title, request.Markdown);
@@ -63,7 +63,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         if (_model is null) return;
         if (AgentMarkdownLinks.ResolveTarget(e.Url, _model.WorkingDirectory) is not { } target) return;
         e.Handled = true;
-        _model.OpenToolFile(target.Path, target.Line, target.Column);
+        _model.OpenMarkdownLink(target.Path, target.Line, target.Column);
     }
 
     private void OnPlanPreviewBackdropPressed(object? sender, PointerPressedEventArgs e)
@@ -134,6 +134,13 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         {
             e.Handled = true;
             _model.IsExportMenuOpen = false;
+            return;
+        }
+        if (_model.IsComposerSettingsOpen)
+        {
+            e.Handled = true;
+            _model.IsComposerSettingsOpen = false;
+            ComposerInput.Focus();
         }
     }
 
@@ -312,6 +319,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             _model.IsFilePopupOpen = false;
             _model.IsImpactedFilesOpen = false;
             _model.IsSessionHistoryOpen = false;
+            _model.IsComposerSettingsOpen = false;
             if (_model.PlanPreview.IsOpen) _model.PlanPreview.Close();
             if (_model.ScriptPreview.IsOpen) _model.ScriptPreview.Close();
         }
@@ -449,6 +457,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             {
                 e.Handled = true;
                 _model.CollapseExpandedShellLogs();
+                return;
+            }
+            if (_model.IsComposerSettingsOpen)
+            {
+                e.Handled = true;
+                _model.IsComposerSettingsOpen = false;
                 return;
             }
             if (pickerOpen)

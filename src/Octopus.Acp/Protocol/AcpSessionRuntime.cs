@@ -43,6 +43,8 @@ public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : Acp
 public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
 {
     public bool AfterV2Idle { get; init; }
+    public bool AfterV1PromptResponse { get; init; }
+    public bool AfterTurnSettled => AfterV2Idle || AfterV1PromptResponse;
 }
 public sealed record AcpElicitationCompletedEvent(string ElicitationId) : AcpRuntimeEvent;
 public sealed record AcpCompactionEvent(AcpCompactionUpdate Update) : AcpRuntimeEvent;
@@ -60,6 +62,7 @@ public sealed class AcpSessionRuntimeOptions
     public int PreferredProtocolVersion { get; init; } = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     public bool EnableFormElicitation { get; init; } = true;
     public bool EnableUrlElicitation { get; init; } = true;
+    public bool EnablePromptSuggestions { get; init; } = true;
     public bool EnableClientFileSystem { get; init; }
     public bool EnableClientTerminal { get; init; }
     public bool EnableTerminalAuth { get; init; } = true;
@@ -132,6 +135,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private long _v2PromptSeq;
     private long _v2IdleSeq;
     private string? _v2IdleSessionId;
+    private long _v1PromptSeq;
+    private long _v1SettledSeq;
+    private string? _v1SettledSessionId;
     private readonly CancelDeliveryTracker _cancelDeliveryTracker;
     private int _activeTurnOutputCount;
     private volatile bool _suppressingPriorTurnEvents;
@@ -173,7 +179,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             OnResponse = method =>
             {
                 if (method is "session/load" or "session/resume") _isLoadingHistory = false;
-                if (method == "session/prompt" && Volatile.Read(ref _v2PromptTurn) is { } turn) turn.Started = true;
+                if (method == "session/prompt")
+                {
+                    if (Volatile.Read(ref _v2PromptTurn) is { } turn)
+                    {
+                        turn.Started = true;
+                    }
+                    else if (_initialized?.UsesV2WireFormat != true)
+                    {
+                        Volatile.Write(ref _v1SettledSessionId, _started?.SessionId);
+                        Volatile.Write(ref _v1SettledSeq, Volatile.Read(ref _v1PromptSeq));
+                    }
+                }
             },
             OnOtherLine = HandleNonJsonStdoutLine,
             OnDiagnostic = msg => Emit(new AcpDiagnosticEvent(msg)),
@@ -183,6 +200,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             OnClose = err =>
             {
                 Volatile.Read(ref _v2PromptTurn)?.Idle.TrySetResult(null);
+                Volatile.Write(ref _v1SettledSessionId, null);
+                Volatile.Write(ref _v1SettledSeq, 0);
                 _cancelDeliveryTracker.CancelPending();
                 Emit(new AcpClosedEvent(err));
             },
@@ -262,9 +281,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     capabilities["auth"] = new JsonObject { ["terminal"] = new JsonObject() };
                 }
             }
-            if (_options.Dialect.AdvertisePromptSuggestions)
+            if (_options.EnablePromptSuggestions && _options.Dialect.AdvertisePromptSuggestions)
             {
-                capabilities["session"] = new JsonObject { ["promptSuggestions"] = new JsonObject() };
+                var sessionCaps = capabilities["session"] as JsonObject ?? new JsonObject();
+                sessionCaps["promptSuggestions"] = new JsonObject();
+                capabilities["session"] = sessionCaps;
             }
             if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
             {
@@ -674,6 +695,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     else
                     {
+                        Interlocked.Increment(ref _v1PromptSeq);
                         var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
                             "session/prompt", req, timeout: null, cancellationToken, onWritten: written);
                         SetCurrentPromptServerSettled(serverSettled);
@@ -707,6 +729,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 {
                     if (attempt < retryDelays.Count && !_peer.IsClosed)
                     {
+                        Volatile.Write(ref _v1SettledSessionId, null);
+                        Volatile.Write(ref _v1SettledSeq, 0);
                         var delay = retryDelays[attempt++];
                         var reason = parsed is not null
                             ? $"stopReason={parsed.StopReason}"
@@ -824,6 +848,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public Task CancelAsync()
     {
         if (_started is null) return Task.CompletedTask;
+        Volatile.Write(ref _v1SettledSessionId, null);
+        Volatile.Write(ref _v1SettledSeq, 0);
         List<string> cancellableNow;
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
@@ -1489,6 +1515,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private void ApplyStartedState(AcpSessionStartResult started)
     {
         _started = started;
+        Volatile.Write(ref _v1SettledSessionId, null);
+        Volatile.Write(ref _v1SettledSeq, 0);
         if (started.Modes is not null)
         {
             long emitSeq;
@@ -2134,11 +2162,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             && sessionId is not null && sessionId == _started?.SessionId
             && activeSeq > 0 && idleSeq == activeSeq
             && string.Equals(Volatile.Read(ref _v2IdleSessionId), sessionId, StringComparison.Ordinal);
+        var v1ActiveSeq = Volatile.Read(ref _v1PromptSeq);
+        var v1SettledSeq = Volatile.Read(ref _v1SettledSeq);
+        var afterV1PromptResponse = !isReplay && _initialized?.UsesV2WireFormat != true
+            && sessionId is not null && sessionId == _started?.SessionId
+            && v1ActiveSeq > 0 && v1SettledSeq == v1ActiveSeq
+            && string.Equals(Volatile.Read(ref _v1SettledSessionId), sessionId, StringComparison.Ordinal);
         Emit(new AcpPromptSuggestionsUpdatedEvent(suggestions)
         {
             SessionId = sessionId,
             IsReplay = isReplay,
             AfterV2Idle = afterV2Idle,
+            AfterV1PromptResponse = afterV1PromptResponse,
         });
     }
 

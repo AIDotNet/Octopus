@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.App.Common;
@@ -372,6 +373,19 @@ public sealed class WebPreviewTests
                 Assert.True(view.WebViewHostControl.IsAirspaceSuppressed);
             }
             Assert.False(view.WebViewHostControl.IsAirspaceSuppressed);
+
+            // Desktop preset disables outer ScrollViewer bars so WebViewHost gets exact bounds;
+            // fixed Tablet/Mobile presets switch ScrollViewer bars to Auto.
+            var scroller = view.FindControl<Avalonia.Controls.ScrollViewer>("ViewportScroller");
+            Assert.NotNull(scroller);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, scroller!.HorizontalScrollBarVisibility);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, scroller.VerticalScrollBarVisibility);
+            vm.SetViewportMobileCommand.Execute(null);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Auto, scroller.HorizontalScrollBarVisibility);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Auto, scroller.VerticalScrollBarVisibility);
+            vm.SetViewportDesktopCommand.Execute(null);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, scroller.HorizontalScrollBarVisibility);
+            Assert.Equal(Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, scroller.VerticalScrollBarVisibility);
 
             // FocusContent triggers lazy load and starts LocalHtmlPreviewServer.
             view.FocusContent();

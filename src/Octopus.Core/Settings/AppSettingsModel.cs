@@ -475,6 +475,8 @@ public sealed class AgentSettings
     public bool AcpEnableClientFileSystem { get; set; }
     /// <summary>Advertises <c>terminal: true</c> so ACP agents can run commands inside Octopus-hosted terminals (default off).</summary>
     public bool AcpEnableClientTerminal { get; set; }
+    /// <summary>Advertises and displays native follow-up prompt suggestions from supported ACP agents (Claude Code, Codex, etc.).</summary>
+    public bool AcpEnablePromptSuggestions { get; set; } = true;
     /// <summary>Global MCP servers forwarded to ACP agents in <c>session/new</c>, <c>session/load</c>, <c>session/resume</c>, and <c>session/fork</c>.</summary>
     public List<AcpMcpServerConfig> AcpMcpServers { get; set; } = [];
     /// <summary>Unified user-managed MCP server registry (stdio + http/sse) with per-agent assignment (Issue #77).</summary>
@@ -498,6 +500,21 @@ public sealed class AgentSettings
     /// <summary>The profile of an agent; a new, unsaved one when the user has not configured it.</summary>
     public AgentProfile ProfileOf(string agentId) =>
         Profiles.TryGetValue(agentId, out var profile) ? profile : new AgentProfile();
+
+    /// <summary>
+    /// Resolves whether native prompt suggestions are enabled for <paramref name="agentId"/>.
+    /// A per-agent override on <see cref="AgentProfile.PromptSuggestions"/> takes precedence over <see cref="AcpEnablePromptSuggestions"/>.
+    /// </summary>
+    public bool IsPromptSuggestionsEnabled(string? agentId)
+    {
+        if (!string.IsNullOrWhiteSpace(agentId)
+            && Profiles.TryGetValue(agentId, out var profile)
+            && profile.PromptSuggestions is { } perAgent)
+        {
+            return perAgent;
+        }
+        return AcpEnablePromptSuggestions;
+    }
 
     /// <summary>Creates a shallow copy so persistence can substitute protected MCP server lists without mutating live settings.</summary>
     public AgentSettings ShallowClone() => (AgentSettings)MemberwiseClone();

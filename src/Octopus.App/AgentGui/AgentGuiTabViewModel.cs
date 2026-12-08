@@ -25,6 +25,7 @@ using Octopus.App.Explorer.Subagent;
 using Octopus.App.Files;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
@@ -446,6 +447,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private int _queuedPromptCount;
     private long _promptSuggestionEpoch;
     private int _promptSuggestionTurnPhase;
+    private volatile bool _promptSuggestionsEnabled;
+    private volatile bool _sessionStartedWithPromptSuggestions;
     private volatile bool _manualStopRequested;
     private string _lastFileFilterQuery = "";
     private string _lastCommandFilterQuery = "";
@@ -656,6 +659,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _definition = definition;
         _agentCatalog = agentCatalog;
         _settings = settings;
+        _promptSuggestionsEnabled = settings.Current.Agents.IsPromptSuggestionsEnabled(definition.Id);
         _scanner = scanner;
         _compiler = compiler;
         _launchResolver = launchResolver;
@@ -757,6 +761,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { _budgetGuard = Octopus.App.Composition.AppHost.Services.GetService(typeof(Octopus.Core.Usage.IUsageBudgetGuard)) as Octopus.Core.Usage.IUsageBudgetGuard; } catch { }
         _budgetGuard?.Tripped += OnBudgetTripped;
         _projects.Changed += OnProjectsChanged;
+        _settings.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         if (_channelRuntime is not null)
         {
@@ -819,7 +824,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
         NotifyPromptSuggestionPresentationChanged();
+        NotifyPromptSuggestionSettingsChanged();
     });
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        SetUi(() =>
+        {
+            if (_disposed) return;
+            _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+            if (!_promptSuggestionsEnabled)
+            {
+                ClearPromptSuggestion();
+            }
+            NotifyPromptSuggestionSettingsChanged();
+        });
+    }
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
@@ -1885,6 +1906,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [ObservableProperty] public partial bool IsCommandPopupOpen { get; set; }
     [ObservableProperty] public partial bool IsFilePopupOpen { get; set; }
     [ObservableProperty] public partial bool IsComposerImeComposing { get; set; }
+    [ObservableProperty] public partial bool IsComposerSettingsOpen { get; set; }
     [ObservableProperty] public partial int SelectedPickerIndex { get; set; }
     [ObservableProperty] public partial bool ShowDiagnostics { get; set; }
     [ObservableProperty] public partial string DiagnosticsText { get; private set; } = "";
@@ -2166,7 +2188,64 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
     public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
     public string? PromptSuggestion => _promptSuggestion.Suggestion;
-    public bool ShowPromptSuggestion => !IsEditingTurn
+    public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+    public bool IsPromptSuggestionsEnabled => _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+    public bool GlobalPromptSuggestionsEnabled
+    {
+        get => _settings.Current.Agents.AcpEnablePromptSuggestions;
+        set
+        {
+            if (value == _settings.Current.Agents.AcpEnablePromptSuggestions) return;
+            _settings.Update(s => s.Agents.AcpEnablePromptSuggestions = value);
+            _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+            if (!_promptSuggestionsEnabled)
+            {
+                ClearPromptSuggestion();
+            }
+            NotifyPromptSuggestionSettingsChanged();
+        }
+    }
+    public string AgentPromptSuggestionsModeKey
+    {
+        get => _settings.Current.Agents.ProfileOf(_definition.Id).PromptSuggestions switch
+        {
+            true => "on",
+            false => "off",
+            null => "follow",
+        };
+        set
+        {
+            bool? next = value switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => null,
+            };
+            var current = _settings.Current.Agents.ProfileOf(_definition.Id).PromptSuggestions;
+            if (next == current) return;
+            var agentId = _definition.Id;
+            _settings.Update(s =>
+            {
+                var profile = s.Agents.ProfileOf(agentId);
+                s.Agents.Profiles[agentId] = profile;
+                profile.PromptSuggestions = next;
+            });
+            _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+            if (!_promptSuggestionsEnabled)
+            {
+                ClearPromptSuggestion();
+            }
+            NotifyPromptSuggestionSettingsChanged();
+        }
+    }
+    public string AgentPromptSuggestionsLabel => AppLangResources.Format(AppLangResourceKind.AgentGuiPromptSuggestionsAgentLabel, AgentName);
+    public string PromptSuggestionsUnsupportedHint => AppLangResources.Format(AppLangResourceKind.AgentGuiPromptSuggestionsUnsupportedHint, AgentName);
+    public bool ShowPromptSuggestionsReconnectHint => SupportsNativePromptSuggestions
+        && IsPromptSuggestionsEnabled
+        && _session?.IsConnected == true
+        && !_sessionStartedWithPromptSuggestions;
+    public bool ShowPromptSuggestion => IsPromptSuggestionsEnabled
+        && !IsEditingTurn
         && !IsComposerImeComposing
         && _promptSuggestion.IsVisible(
             InputText,
@@ -2178,7 +2257,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
     {
-        if (IsEditingTurn) return false;
+        if (!IsPromptSuggestionsEnabled || IsEditingTurn) return false;
         if (!_promptSuggestion.TryAccept(
                 InputText,
                 IsCommandPopupOpen || IsFilePopupOpen,
@@ -2209,6 +2288,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         OnPropertyChanged(nameof(ShowPromptSuggestion));
         OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+        OnPropertyChanged(nameof(ShowPromptSuggestionsReconnectHint));
+    }
+
+    private void NotifyPromptSuggestionSettingsChanged()
+    {
+        OnPropertyChanged(nameof(SupportsNativePromptSuggestions));
+        OnPropertyChanged(nameof(IsPromptSuggestionsEnabled));
+        OnPropertyChanged(nameof(GlobalPromptSuggestionsEnabled));
+        OnPropertyChanged(nameof(AgentPromptSuggestionsModeKey));
+        OnPropertyChanged(nameof(AgentPromptSuggestionsLabel));
+        OnPropertyChanged(nameof(PromptSuggestionsUnsupportedHint));
+        NotifyPromptSuggestionPresentationChanged();
     }
 
     private void ClearPromptSuggestion()
@@ -2692,10 +2783,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
             }
 
+            var enablePromptSuggestions = agentSettings.IsPromptSuggestionsEnabled(_definition.Id);
+            _promptSuggestionsEnabled = enablePromptSuggestions;
+            var sessionPromptSuggestionsActive = enablePromptSuggestions
+                && _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+
             var callbacks = new AcpSessionCallbacks
             {
                 EnableFormElicitation = agentSettings.AcpEnableFormElicitation,
                 EnableUrlElicitation = agentSettings.AcpEnableUrlElicitation,
+                EnablePromptSuggestions = enablePromptSuggestions,
                 EnableClientFileSystem = agentSettings.AcpEnableClientFileSystem,
                 EnableClientTerminal = agentSettings.AcpEnableClientTerminal,
                 McpServers = mcpServers,
@@ -2733,6 +2830,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     leasesCommitted = true;
                     _sessionEventHandler = createdHandler;
                     _session = session;
+                    _sessionStartedWithPromptSuggestions = sessionPromptSuggestionsActive;
                     _launchedEvidence = launchedEvidence;
                     _startupDesiredPermission = (needsStartupPermission || launchedWithFullArgs) ? perm : null;
                     Volatile.Write(ref _startupPermissionPendingGeneration, needsStartupPermission ? generation : 0);
@@ -2753,6 +2851,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 SourceLabel = session.SourceLabel;
                 AcpProtocolBadgeText = session.Initialized?.ProtocolVersion == 2 ? "ACP v2" : "ACP";
+                NotifyPromptSuggestionSettingsChanged();
                 // Rebuild history from session/load replay only when nothing is on screen yet
                 // (reopened tab / app restart); a reconnect in a live tab already shows it.
                 BeginHistoryReplay(generation, Timeline.Count == 0);
@@ -5913,7 +6012,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     public void OpenToolFile(string path, int? line, int? column = null) => _ = TryOpenToolFile(path, out _, line, column);
 
-    internal bool TryOpenToolFile(string path, out string? errorMessage, int? line = null, int? column = null)
+    /// <summary>Opens a clicked Markdown file link, routing local HTML files (without a line target) to Web Preview.</summary>
+    public void OpenMarkdownLink(string path, int? line = null, int? column = null) =>
+        _ = TryOpenToolFile(path, out _, line, column, preferWebPreviewForHtml: true);
+
+    internal bool TryOpenToolFile(
+        string path,
+        out string? errorMessage,
+        int? line = null,
+        int? column = null,
+        bool preferWebPreviewForHtml = false)
     {
         errorMessage = null;
         LastFileOpenError = null;
@@ -5975,12 +6083,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
+        var openHtmlInWebPreview = preferWebPreviewForHtml && targetLine is null && PreviewUrlPolicy.IsHtmlFilePath(full);
         if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
         {
+            if (openHtmlInWebPreview && _bots.OpenWebPreview(ownerBot.Id, full) is not null)
+            {
+                return true;
+            }
             _bots.OpenFile(ownerBot.Id, full, targetLine, targetColumn);
             return true;
         }
-        var opened = _opener.OpenFile(full, targetLine, targetColumn);
+        var opened = openHtmlInWebPreview
+            ? (_opener.OpenWebPreview(full) ?? _opener.OpenFile(full, targetLine, targetColumn))
+            : _opener.OpenFile(full, targetLine, targetColumn);
         if (opened is null)
         {
             errorMessage = Plugins.PluginText.Get($"无法打开文件预览：{full}", $"Unable to open file preview: {full}");
@@ -6854,11 +6969,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var turnPhaseAtArrival = Volatile.Read(ref _promptSuggestionTurnPhase);
             var busyAtArrival = Volatile.Read(ref _queuedPromptCount) > 0
                 || turnPhaseAtArrival == PromptSuggestionTurnPhasePreparing
-                || ((!suggestionEvt.AfterV2Idle || turnPhaseAtArrival != PromptSuggestionTurnPhaseSubmitted)
+                || ((!suggestionEvt.AfterTurnSettled || turnPhaseAtArrival != PromptSuggestionTurnPhaseSubmitted)
                     && (Volatile.Read(ref _isTurnActive) || IsTurnActive));
             var hasNonEmpty = suggestionEvt.Suggestions.Count > 0
                 && suggestionEvt.Suggestions.Any(s => AcpProtocolParser.ValidatePromptSuggestionText(s) is not null);
-            if (hasNonEmpty && (busyAtArrival
+            if (hasNonEmpty && (!_promptSuggestionsEnabled
+                || busyAtArrival
                 || sessionGeneration != Volatile.Read(ref _credentialSessionGeneration)
                 || suggestionEpoch != Volatile.Read(ref _promptSuggestionEpoch)))
             {
@@ -7242,9 +7358,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (_promptSuggestion.ApplyUpdate(
                         suggestions.Suggestions,
                         suggestions.IsReplay,
-                        acceptNonEmpty: !HasQueuedPrompts
+                        acceptNonEmpty: IsPromptSuggestionsEnabled
+                            && !HasQueuedPrompts
                             && turnPhase != PromptSuggestionTurnPhasePreparing
-                            && ((suggestions.AfterV2Idle && turnPhase == PromptSuggestionTurnPhaseSubmitted)
+                            && ((suggestions.AfterTurnSettled && turnPhase == PromptSuggestionTurnPhaseSubmitted)
                                 || (!IsTurnActive && !Volatile.Read(ref _isTurnActive)))))
                 {
                     OnPropertyChanged(nameof(PromptSuggestion));
@@ -11066,6 +11183,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         FinalizeSessionStats();
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _projects.Changed -= OnProjectsChanged;
+        _settings.Changed -= OnSettingsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;
         _channelRuntime?.TurnBridge.ReceiptUpdated -= OnChannelReceiptUpdated;
         if (_bots is not null && _onBotsChannelChanged is not null)

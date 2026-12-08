@@ -43,13 +43,13 @@ public class SettingsMultiDeviceTests
         Assert.Equal(3, model.Groups.Count(g => g.IsDeviceScoped));
         Assert.Equal(2, model.Groups.Count(g => !g.IsDeviceScoped));
         Assert.Equal(13, model.All.Count(s => s.IsDeviceScoped));
-        Assert.Equal(7, model.All.Count(s => !s.IsDeviceScoped));
-        Assert.Equal(20, model.All.Count());
+        Assert.Equal(6, model.All.Count(s => !s.IsDeviceScoped));
+        Assert.Equal(19, model.All.Count());
 
         Assert.Equal(["agents", "providers", "mcp", "skills", "budget"], model.DeviceAi.Select(s => s.Key));
         Assert.Equal(["workspace-cleanup", "sandboxes", "terminal", "ssh", "plugins"], model.DeviceEnvironment.Select(s => s.Key));
         Assert.Equal(["general", "remote", "about"], model.DeviceSystem.Select(s => s.Key));
-        Assert.Equal(["appearance", "workbench-layout", "shortcuts", "experiments"], model.ClientInterface.Select(s => s.Key));
+        Assert.Equal(["appearance", "shortcuts", "experiments"], model.ClientInterface.Select(s => s.Key));
         Assert.Equal(["account-devices", "wallet", "remote-hosts"], model.AccountAndLinks.Select(s => s.Key));
     }
 
@@ -333,6 +333,53 @@ public class SettingsMultiDeviceTests
             await Task.Delay(5);
         }
         Assert.True(predicate(), "Timed out waiting for expected state.");
+    }
+
+    [AvaloniaFact]
+    public void Plugins_nav_entry_is_hidden_for_local_device_but_section_remains_navigable()
+    {
+        using var model = new SettingsViewModel(AppHost.Services);
+
+        Assert.False(model.IsRemoteDeviceSelected);
+        // The environment group in the nav never contains "plugins" for the local computer.
+        foreach (var group in model.Groups)
+        {
+            Assert.DoesNotContain(group.Sections, s => s.Key == "plugins");
+        }
+
+        // Direct navigation (search, quick jump, deep links) still reaches the page.
+        model.Show("plugins");
+        Assert.Equal("plugins", model.Selected.Key);
+    }
+
+    [AvaloniaFact]
+    public void Plugins_nav_entry_appears_for_remote_device_and_switching_back_to_local_redirects()
+    {
+        var remoteRuntime = AppHost.Get<RemoteClientRuntime>();
+        using var peerIdentity = DeviceIdentity.Create();
+        remoteRuntime.Hosts.Add(
+            peerIdentity.PublicKey,
+            new DeviceDescription("Office-Linux-Dev", DeviceKind.Desktop),
+            ["ws://127.0.0.1:47600"]);
+
+        using var model = new SettingsViewModel(AppHost.Services);
+        model.SelectDeviceByKey(SettingsDeviceOption.RemoteKey(peerIdentity.Id));
+
+        Assert.True(model.IsRemoteDeviceSelected);
+        var environmentGroup = model.Groups.First(g => g.Sections.Any(s => s.Key == "plugins"));
+        Assert.Contains(environmentGroup.Sections, s => s.Key == "plugins");
+
+        model.Show("plugins");
+        Assert.Equal("plugins", model.Selected.Key);
+
+        // Switching back to the local computer leaves the hidden plugins page for a visible neighbor.
+        model.SwitchToLocalDeviceCommand.Execute(null);
+        Assert.False(model.IsRemoteDeviceSelected);
+        Assert.NotEqual("plugins", model.Selected.Key);
+        foreach (var group in model.Groups)
+        {
+            Assert.DoesNotContain(group.Sections, s => s.Key == "plugins");
+        }
     }
 
     private sealed class TempAppPaths(string root) : IAppPaths

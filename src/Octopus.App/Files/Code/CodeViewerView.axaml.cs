@@ -14,6 +14,7 @@ using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Debug;
 using Octopus.App.Files.Lsp;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using TKCode.Arc;
 using TKCode.Arc.Editor;
@@ -594,10 +595,17 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         var target = AgentMarkdownLinks.ResolveTarget(uri.AbsoluteUri, _model?.ProjectRoot);
         var path = target?.Path ?? uri.LocalPath;
         if (!File.Exists(path)) return;
-        if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener opener
-            && opener.OpenFile(path, target?.Line, target?.Column) is not null)
+        if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener opener)
         {
-            e.Handled = true;
+            if (target?.Line is null && PreviewUrlPolicy.IsHtmlFilePath(path) && opener.OpenWebPreview(path) is not null)
+            {
+                e.Handled = true;
+                return;
+            }
+            if (opener.OpenFile(path, target?.Line, target?.Column) is not null)
+            {
+                e.Handled = true;
+            }
         }
     }
 

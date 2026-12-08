@@ -26,6 +26,7 @@ public interface ICoWorkIntegrationState
 public interface ICoWorkWalletService : ICoWorkIntegrationState
 {
     IReadOnlyList<CoWorkTeamInfo> Teams { get; }
+    CoWorkRechargeOptionsInfo? CachedRechargeOptions { get; }
     Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default);
     Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default);
     Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default);
@@ -44,6 +45,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
     private readonly IModelProviderService _providers;
     private readonly CoWorkGatewayProxy _proxy;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
+    private (string? TeamId, CoWorkRechargeOptionsInfo Options)? _rechargeOptionsCache;
     private bool _disposed;
 
     public CoWorkIntegrationService(RelayAccess relay, IModelProviderService providers)
@@ -60,6 +62,12 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
     public CoWorkIntegrationStatus? Status { get; private set; }
 
     public IReadOnlyList<CoWorkTeamInfo> Teams { get; private set; } = [];
+
+    public CoWorkRechargeOptionsInfo? CachedRechargeOptions =>
+        _rechargeOptionsCache is { } cache
+        && string.Equals(cache.TeamId, Status?.SelectedTeamId, StringComparison.Ordinal)
+            ? cache.Options
+            : null;
 
     public bool IsSignedIn => _relay.Account is not null;
 
@@ -87,18 +95,26 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         {
             Status = null;
             Teams = [];
+            _rechargeOptionsCache = null;
             _proxy.InvalidateCachedToken();
             Changed?.Invoke(this, EventArgs.Empty);
             return null;
         }
 
-        var status = await RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        var previousSelectedTeamId = Status?.SelectedTeamId;
+        var statusTask = RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        var teamsTask = RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        await Task.WhenAll(statusTask, teamsTask).ConfigureAwait(false);
+        var status = statusTask.Result;
         Status = status;
 
         if (status is { Bound: true, Status: "active" })
         {
-            var teams = await RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
-            Teams = teams?.Teams ?? [];
+            Teams = teamsTask.Result?.Teams ?? [];
+            if (!string.Equals(previousSelectedTeamId, status.SelectedTeamId, StringComparison.Ordinal))
+            {
+                _rechargeOptionsCache = null;
+            }
             if (autoSyncProviders && !_providers.ListProviders().Any(p => CoWorkProviderIds.IsCoWorkProvider(p.Id)))
             {
                 await SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
@@ -107,6 +123,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         else
         {
             Teams = [];
+            _rechargeOptionsCache = null;
             _proxy.InvalidateCachedToken();
         }
 
@@ -125,6 +142,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         var res = await RelayCoWorkClient.SelectTeamAsync(endpoint.Url, endpoint.Token, teamId, cancellationToken).ConfigureAwait(false);
         if (res.Succeeded)
         {
+            _rechargeOptionsCache = null;
             _proxy.InvalidateCachedToken();
             await RefreshStatusAsync(autoSyncProviders: false, cancellationToken).ConfigureAwait(false);
         }
@@ -140,7 +158,12 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             return new CoWorkRechargeOptionsResult(false, null, "not_signed_in");
         }
 
-        return await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        var result = await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded && result.Options is not null)
+        {
+            _rechargeOptionsCache = (Status?.SelectedTeamId, result.Options);
+        }
+        return result;
     }
 
     public async Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(

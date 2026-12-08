@@ -118,11 +118,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             new("about", LucideIconKind.Info, AppLangResourceKind.SettingsNavAbout, () => ActivatorUtilities.CreateInstance<AboutSettingsViewModel>(services), isDeviceScoped: true),
         ];
 
-        // 2. Client-local & Account-global sections (7 pages across 2 groups — never depend on selected remote host)
+        // 2. Client-local & Account-global sections (6 pages across 2 groups — never depend on selected remote host)
         ClientInterface =
         [
-            new("appearance", LucideIconKind.Palette, AppLangResourceKind.SettingsNavAppearance, () => ActivatorUtilities.CreateInstance<AppearanceSettingsViewModel>(services), isDeviceScoped: false),
-            new("workbench-layout", LucideIconKind.SlidersHorizontal, () => Plugins.PluginText.Get("工作台布局", "Workbench Layout"), () => ActivatorUtilities.CreateInstance<LayoutCustomizerViewModel>(services), isDeviceScoped: false),
+            new("appearance", LucideIconKind.Palette, AppLangResourceKind.SettingsNavAppearance, () => ActivatorUtilities.CreateInstance<AppearanceSettingsViewModel>(services, ActivatorUtilities.CreateInstance<LayoutCustomizerViewModel>(services)), isDeviceScoped: false),
             new("shortcuts", LucideIconKind.Keyboard, AppLangResourceKind.SettingsNavShortcuts, () => ActivatorUtilities.CreateInstance<ShortcutsViewModel>(services), isDeviceScoped: false),
             new("experiments", LucideIconKind.FlaskConical, AppLangResourceKind.SettingsNavExperiments, () => ActivatorUtilities.CreateInstance<ExperimentsSettingsViewModel>(services), isDeviceScoped: false),
         ];
@@ -316,10 +315,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             var deviceSuffix = IsRemoteDeviceSelected ? $" · {SelectedDevice.Name}" : "";
             var clientSuffix = IsRemoteDeviceSelected ? SettingsText.Get(" · 仅本机", " · Local") : "";
             var accountSuffix = IsRemoteDeviceSelected ? SettingsText.Get(" · 全局", " · Global") : "";
+            // Plugin management for this computer lives in the main-shell plugin marketplace workspace; the settings
+            // page is the only place that manages plugins on a remote host, so the nav entry only appears there.
+            var environment = IsRemoteDeviceSelected
+                ? DeviceEnvironment
+                : DeviceEnvironment.Where(s => s.Key != "plugins").ToArray();
             return
             [
                 new(AppLangResources.Get(AppLangResourceKind.SettingsGroupAi) + deviceSuffix, true, DeviceAi),
-                new(SettingsText.Get("环境与运维", "Environment") + deviceSuffix, true, DeviceEnvironment),
+                new(SettingsText.Get("环境与运维", "Environment") + deviceSuffix, true, environment),
                 new(SettingsText.Get("系统与宿主", "System & Host") + deviceSuffix, true, DeviceSystem),
                 new(SettingsText.Get("此客户端界面", "Client Interface") + clientSuffix, false, ClientInterface),
                 new(SettingsText.Get("账号与互联", "Account & Hosts") + accountSuffix, false, AccountAndLinks),
@@ -351,6 +355,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             "workspaces" => "workspace-cleanup",
             "remote-host-settings" => "agents",
+            // The workbench layout customizer is embedded in the appearance page since the two were merged.
+            "workbench-layout" => "appearance",
             _ => key,
         };
         Selected = All.FirstOrDefault(s => s.Key == resolved) ?? DeviceAi[0];
@@ -491,6 +497,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             d.IsSelected = ReferenceEquals(d, option);
         }
         SelectedDevice = option;
+        if (!IsRemoteDeviceSelected && Selected.Key == "plugins")
+        {
+            Show("ssh");
+        }
         SyncRemoteTarget();
         NotifyContextProperties();
         OnPropertyChanged(nameof(Page));

@@ -738,6 +738,8 @@ public sealed partial class AgentGuiTabViewModel
                 };
 
                 _definition = targetDefinition;
+                _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(targetDefinition.Id);
+                _sessionStartedWithPromptSuggestions = false;
                 _sessionAgentIds.Add(targetDefinition.Id);
                 _desiredModelId = targetModel;
                 _desiredEffortId = targetEffort;
@@ -753,6 +755,7 @@ public sealed partial class AgentGuiTabViewModel
                 OnPropertyChanged(nameof(ContextUsagePercent));
                 OnPropertyChanged(nameof(ContextUsageTooltip));
                 NotifyUsagePresentationProperties();
+                NotifyPromptSuggestionSettingsChanged();
 
                 // Replace Composer capabilities so Model / Mode / Effort / Permission / SlashCommands match the new agent.
                 Composer = new AgentComposerCapabilities(

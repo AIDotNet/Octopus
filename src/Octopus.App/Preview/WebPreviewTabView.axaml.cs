@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Threading;
@@ -88,6 +89,9 @@ public partial class WebPreviewTabView : UserControl, ITabContent
     private void UpdateViewportFrameAlignment(WebPreviewTabViewModel model)
     {
         var fixedViewport = model.HasFixedViewport;
+        var scrollVisibility = fixedViewport ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        ViewportScroller.HorizontalScrollBarVisibility = scrollVisibility;
+        ViewportScroller.VerticalScrollBarVisibility = scrollVisibility;
         ViewportFrame.HorizontalAlignment = fixedViewport ? HorizontalAlignment.Center : HorizontalAlignment.Stretch;
         ViewportFrame.VerticalAlignment = fixedViewport ? VerticalAlignment.Center : VerticalAlignment.Stretch;
         ViewportFrame.BorderThickness = fixedViewport ? new Thickness(1) : new Thickness(0);

@@ -47,6 +47,21 @@ public partial class TerminalTabView : UserControl, ITabContent
 
     private static void OnLinkActivatedDetails(object? sender, TerminalLinkActivatedEventArgs e)
     {
+        if (!e.ForceExternal && e.Url.StartsWith("file:", StringComparison.OrdinalIgnoreCase)
+            && AgentGui.AgentMarkdownLinks.ResolveTarget(e.Url, null) is { } fileTarget
+            && File.Exists(fileTarget.Path))
+        {
+            var opener = AppHost.Get<Services.IItemOpener>();
+            if (fileTarget.Line is null && PreviewUrlPolicy.IsHtmlFilePath(fileTarget.Path)
+                && opener.OpenWebPreview(fileTarget.Path) is not null)
+            {
+                return;
+            }
+            if (opener.OpenFile(fileTarget.Path, fileTarget.Line, fileTarget.Column) is not null)
+            {
+                return;
+            }
+        }
         if (!e.ForceExternal && PreviewUrlPolicy.IsLoopback(e.Url))
         {
             var opened = AppHost.Get<Services.IItemOpener>().OpenWebPreview(e.Url);
@@ -102,11 +117,15 @@ public partial class TerminalTabView : UserControl, ITabContent
         if (Directory.Exists(e.Path))
         {
             AppHost.Get<IFileOpener>().Reveal(e.Path);
+            return;
         }
-        else
+        var opener = AppHost.Get<Services.IItemOpener>();
+        if (e.Line is null && PreviewUrlPolicy.IsHtmlFilePath(e.Path) && File.Exists(e.Path)
+            && opener.OpenWebPreview(e.Path) is not null)
         {
-            AppHost.Get<Services.IItemOpener>().OpenFile(e.Path);
+            return;
         }
+        opener.OpenFile(e.Path, e.Line, e.Column);
     }
 
     private TerminalTabViewModel? _boundModel;
