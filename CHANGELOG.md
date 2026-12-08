@@ -2,6 +2,24 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3031 — 2026-12-08
+
+### 新功能与改进
+
+- **多设备统一设置与无头宿主配置同步**：重构桌面端设置界面为多设备双域导航（左侧设备切换器 + 远端设备配置视图），补齐 `Octopus.Cli` 远程宿主设置能力与 `host.configSync` 选择性无密钥配置快照推送（#242）。
+- **桌面会话状态筛选与移动端近期完成**：解耦会话持久完成时间（`LastCompletedAt`/`LastOutcome`）与未读绿点；PC 侧栏新增「全部 / 工作中 / 已完成」快捷筛选并按项目记忆（#266）；手机端项目会话默认按最新活动倒序，首页新增跨主机「进行中 / 近期完成」卡片与未读跟踪（#197）。
+- **移动端后台本地通知与深链**：新增 Android / iOS 后台本地系统通知、`octopus://session` 深链直达与强制过期审批重校验（#138）。
+- **项目级共享配置 `.octopus/team.json`**：支持仓库内非密钥团队配置（Agent 默认值、MCP、运行配置）按 `BuiltIn < Global < Team < Local` 合并，带共享密钥扫描与 SHA-256 Workspace Trust 可执行项门禁（#81）。
+- **编辑器行内 AI 改写（`Cmd/Ctrl+K`）**：在 `CodeEditor` 中支持选中代码 `Cmd/Ctrl+K` 改写与提问，通过 `DiffEditor` 内联审阅并以可撤销 `ExecuteEdits` 原子应用（#73）。
+- **多 Agent 协作上层体验**：新增人类发起的 Fan-out 并行分派弹窗（支持源码快照一致起点）、融合任务状态/用量/成本的批验收收敛视图，以及右侧栏协作运行时诊断面板（#105）。
+- **内置网页预览（Phase 1）**：新增 `WebPreview` 标签页、严格 `localhost`/`*.preview.octoterm.si` 白名单策略、本地回环 HTML 预览服务器与 macOS 原生 `WKWebView` 支持（#68）。
+- **本地 DAP 调试（P0）**：基于 `netcoredbg --interpreter=vscode` 新增 AOT 兼容 DAP 客户端、编辑器行号槽断点与停靠行高亮，以及右侧栏 Debug 面板（调用栈、局部变量与调试控制台）（#72）。
+
+### 修复
+
+- **云主机重启覆写默认设置**：为 `Octopus.Host` 首次启动默认值设置增加首启标记守卫，修复云容器重启后覆盖用户远程修改的默认界面与权限模式的问题（#242）。
+- **CLI 宿主启动权限对齐**：修复 `HeadlessHostWorkspace.PlanItemLaunch` 忽略已配置智能体默认权限与档案的问题（#242）。
+
 ## 1.0.3030 — 2026-12-08
 
 ### 新功能与改进
