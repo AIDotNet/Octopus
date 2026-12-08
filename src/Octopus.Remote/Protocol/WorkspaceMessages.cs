@@ -169,6 +169,12 @@ public static class RemoteMethods
     public const string HostSettingsUpdate = "host/settings/update";
     public const string HostCleanupRun = "host/cleanup/run";
 
+    // Selective secret-free configuration snapshot push (host.configSync).
+    public const string HostConfigUploadStream = "host/config/uploadStream";
+    public const string HostConfigUploadFinish = "host/config/uploadFinish";
+    public const string HostConfigPreviewImport = "host/config/previewImport";
+    public const string HostConfigApply = "host/config/apply";
+
     /// <summary>Event: projects or their items changed; the device reads the lists again.</summary>
     public const string WorkspaceChanged = "workspace/changed";
     /// <summary>Event: one item's title or activity changed.</summary>
@@ -264,6 +270,8 @@ public static class RemoteMethods
     public const string CapabilitySshTunnels = "ssh.tunnels";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
+    /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
+    public const string CapabilityHostConfigSync = "host.configSync";
 
     // Encrypted reverse LLM API tunnel (remote host -> controller -> upstream provider, design/20 §6).
     public const string LlmProxyOpen = "llm/proxy/open";
@@ -287,6 +295,8 @@ public static class RemoteMethods
 
     /// <summary>The most bytes of one git bundle sent with <see cref="RepoBundleStream"/>.</summary>
     public const long BundleMaxBytes = 2L * 1024 * 1024 * 1024;
+    /// <summary>The most bytes of one configuration snapshot archive sent with <see cref="HostConfigUploadStream"/> (16 MiB).</summary>
+    public const long ConfigSnapshotMaxBytes = 16L * 1024 * 1024;
 
     public const int NotFound = -33010;
     public const int NotAllowed = -33002;

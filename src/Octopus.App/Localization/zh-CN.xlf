@@ -2467,5 +2467,118 @@
     <unit id="SidebarFilterEmptyWorking"><segment><source>No sessions are currently working.</source><target state="translated">当前没有工作中的会话。</target></segment></unit>
     <unit id="SidebarFilterEmptyCompleted"><segment><source>No completed sessions yet.</source><target state="translated">还没有已完成的会话。</target></segment></unit>
     <unit id="SidebarFilterShowAll"><segment><source>Show all</source><target state="translated">查看全部</target></segment></unit>
+    <unit id="SettingsNavRemoteHostSettings"><segment><source>Remote host settings</source><target state="translated">远程主机设置</target></segment></unit>
+    <unit id="RemoteHostSettingsTitle"><segment><source>Remote Host Settings</source><target state="translated">远程主机设置</target></segment></unit>
+    <unit id="RemoteHostSettingsSubtitle"><segment><source>Configure agents, model providers, terminal behavior, workspace cleanup, plugins, and push non-secret settings to Octopus Cloud or paired hosts.</source><target state="translated">集中管理 Octopus Cloud 云电脑或已配对主机的智能体、模型提供商、终端偏好、工作区清理、插件，并支持选择性推送无密钥配置快照。</target></segment></unit>
+    <unit id="RemoteHostSettingsHostLabel"><segment><source>Target host</source><target state="translated">目标主机</target></segment></unit>
+    <unit id="RemoteHostSettingsSearchPlaceholder"><segment><source>Filter remote host settings…</source><target state="translated">筛选远程主机设置…</target></segment></unit>
+    <unit id="RemoteHostSettingsRefresh"><segment><source>Refresh &amp; Rescan</source><target state="translated">刷新并重新扫描</target></segment></unit>
+    <unit id="RemoteHostSettingsRefreshTip"><segment><source>Rescan installed agents and reload settings from this host</source><target state="translated">重新扫描目标主机已安装的智能体并刷新设置</target></segment></unit>
+    <unit id="RemoteHostSettingsNoHostsTitle"><segment><source>No remote hosts configured</source><target state="translated">暂无远程主机</target></segment></unit>
+    <unit id="RemoteHostSettingsNoHostsBody"><segment><source>Pair another computer running Octopus or set up Octopus Cloud to manage its settings from here.</source><target state="translated">配对另一台运行 Octopus 的设备或开通 Octopus Cloud 云电脑后，即可在此统一管理其设置。</target></segment></unit>
+    <unit id="RemoteHostSettingsOpenRemoteHosts"><segment><source>Open Remote Hosts</source><target state="translated">打开远程主机</target></segment></unit>
+    <unit id="RemoteHostSettingsOpenCloudSetup"><segment><source>Open Account &amp; Cloud</source><target state="translated">打开账号与云电脑</target></segment></unit>
+    <unit id="RemoteHostSettingsOfflineTitle"><segment><source>{0} is offline</source><target state="translated">{0} 当前离线</target></segment></unit>
+    <unit id="RemoteHostSettingsOfflineBody"><segment><source>Connect to this host to inspect and edit its settings remotely.</source><target state="translated">连接此主机后即可查看并实时编辑其配置。</target></segment></unit>
+    <unit id="RemoteHostSettingsCloudHibernatedBody"><segment><source>Your Octopus Cloud machine is hibernated. Wake it up to configure its settings.</source><target state="translated">你的 Octopus Cloud 云电脑当前处于休眠状态，唤醒后即可修改其设置。</target></segment></unit>
+    <unit id="RemoteHostSettingsConnect"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
+    <unit id="RemoteHostSettingsWakeCloud"><segment><source>Wake Cloud</source><target state="translated">唤醒云电脑</target></segment></unit>
+    <unit id="RemoteHostSettingsConnectingTitle"><segment><source>Connecting to {0}…</source><target state="translated">正在连接到 {0}…</target></segment></unit>
+    <unit id="RemoteHostSettingsConnectingBody"><segment><source>Waiting for the secure connection to become ready.</source><target state="translated">正在等待安全连接就绪。</target></segment></unit>
+    <unit id="RemoteHostSettingsUnsupportedTitle"><segment><source>Host does not support remote settings</source><target state="translated">目标主机暂不支持远程设置</target></segment></unit>
+    <unit id="RemoteHostSettingsUnsupportedBody"><segment><source>Update Octopus on {0} to manage its settings remotely.</source><target state="translated">请先更新 {0} 上的 Octopus 以启用远程设置管理。</target></segment></unit>
+    <unit id="RemoteHostSettingsLoading"><segment><source>Loading settings from {0}…</source><target state="translated">正在从 {0} 加载设置…</target></segment></unit>
+    <unit id="RemoteHostSettingsRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="RemoteHostSettingsSavedNotice"><segment><source>Saved to host</source><target state="translated">已同步到目标主机</target></segment></unit>
+    <unit id="RemoteHostSettingsCloudBadge"><segment><source>Cloud</source><target state="translated">云电脑</target></segment></unit>
+    <unit id="RemoteHostSettingsHeadlessBadge"><segment><source>CLI Daemon</source><target state="translated">CLI 守护进程</target></segment></unit>
+    <unit id="RemoteHostSettingsDesktopBadge"><segment><source>Desktop</source><target state="translated">桌面主机</target></segment></unit>
+    <unit id="RemoteHostSettingsConfigureAction"><segment><source>Configure</source><target state="translated">配置</target></segment></unit>
+    <unit id="RemoteHostSettingsConfigureTip"><segment><source>Configure remote host settings</source><target state="translated">配置此远程主机设置</target></segment></unit>
+    <unit id="RemoteHostSettingsSearchEmpty"><segment><source>No matching remote settings found.</source><target state="translated">未找到匹配的远程主机设置项。</target></segment></unit>
+    <unit id="RemoteHostSettingsSectionAgents"><segment><source>Agents &amp; Collaboration</source><target state="translated">智能体与协作</target></segment></unit>
+    <unit id="RemoteHostSettingsDefaultAgent"><segment><source>Default agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="RemoteHostSettingsDefaultAgentAuto"><segment><source>Auto (first installed)</source><target state="translated">自动（首个已安装）</target></segment></unit>
+    <unit id="RemoteHostSettingsDefaultSurface"><segment><source>Default launch surface</source><target state="translated">默认打开方式</target></segment></unit>
+    <unit id="RemoteHostSettingsSurfaceGui"><segment><source>GUI (ACP)</source><target state="translated">图形界面 (ACP)</target></segment></unit>
+    <unit id="RemoteHostSettingsSurfaceTerminal"><segment><source>Terminal (CLI)</source><target state="translated">终端 (CLI)</target></segment></unit>
+    <unit id="RemoteHostSettingsDefaultPermission"><segment><source>Default permission</source><target state="translated">默认权限模式</target></segment></unit>
+    <unit id="RemoteHostSettingsPermDefault"><segment><source>Ask (default)</source><target state="translated">询问（默认）</target></segment></unit>
+    <unit id="RemoteHostSettingsPermAcceptEdits"><segment><source>Accept edits</source><target state="translated">自动接受编辑</target></segment></unit>
+    <unit id="RemoteHostSettingsPermPlan"><segment><source>Plan only</source><target state="translated">仅规划</target></segment></unit>
+    <unit id="RemoteHostSettingsPermAuto"><segment><source>Auto-approve</source><target state="translated">自动批准</target></segment></unit>
+    <unit id="RemoteHostSettingsPermDontAsk"><segment><source>Don't ask</source><target state="translated">不再询问</target></segment></unit>
+    <unit id="RemoteHostSettingsPermFull"><segment><source>Full access</source><target state="translated">完全访问</target></segment></unit>
+    <unit id="RemoteHostSettingsUseSystemProxy"><segment><source>Use system proxy</source><target state="translated">使用系统代理</target></segment></unit>
+    <unit id="RemoteHostSettingsCollabEnabled"><segment><source>Cross-session collaboration</source><target state="translated">启用跨会话协作</target></segment></unit>
+    <unit id="RemoteHostSettingsAllowRemoteHosts"><segment><source>Allow remote hosts in collaboration</source><target state="translated">允许跨远程主机协作</target></segment></unit>
+    <unit id="RemoteHostSettingsInstalledAgents"><segment><source>Agents on this host</source><target state="translated">主机智能体列表</target></segment></unit>
+    <unit id="RemoteHostSettingsAgentNotInstalled"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
+    <unit id="RemoteHostSettingsAgentAcpBadge"><segment><source>ACP</source><target state="translated">ACP</target></segment></unit>
+    <unit id="RemoteHostSettingsSectionProviders"><segment><source>Model Providers</source><target state="translated">模型提供商</target></segment></unit>
+    <unit id="RemoteHostSettingsNoProviders"><segment><source>No custom model providers configured on this host.</source><target state="translated">此主机尚未配置自定义模型提供商。</target></segment></unit>
+    <unit id="RemoteHostSettingsProviderHasSecret"><segment><source>Key set</source><target state="translated">已配置密钥</target></segment></unit>
+    <unit id="RemoteHostSettingsProviderNoSecret"><segment><source>No key</source><target state="translated">未配置密钥</target></segment></unit>
+    <unit id="RemoteHostSettingsProviderTunnelAllowed"><segment><source>Tunnel allowed</source><target state="translated">允许反向隧道</target></segment></unit>
+    <unit id="RemoteHostSettingsProviderModelsCount"><segment><source>{0} models</source><target state="translated">{0} 个模型</target></segment></unit>
+    <unit id="RemoteHostSettingsSectionGeneral"><segment><source>General &amp; Terminal</source><target state="translated">通用与终端</target></segment></unit>
+    <unit id="RemoteHostSettingsTheme"><segment><source>Theme</source><target state="translated">主题模式</target></segment></unit>
+    <unit id="RemoteHostSettingsThemeSystem"><segment><source>System</source><target state="translated">跟随系统</target></segment></unit>
+    <unit id="RemoteHostSettingsThemeLight"><segment><source>Light</source><target state="translated">浅色</target></segment></unit>
+    <unit id="RemoteHostSettingsThemeDark"><segment><source>Dark</source><target state="translated">深色</target></segment></unit>
+    <unit id="RemoteHostSettingsDensity"><segment><source>Interface density</source><target state="translated">界面布局密度</target></segment></unit>
+    <unit id="RemoteHostSettingsDensityCompact"><segment><source>Compact</source><target state="translated">紧凑</target></segment></unit>
+    <unit id="RemoteHostSettingsDensityComfortable"><segment><source>Comfortable</source><target state="translated">舒适</target></segment></unit>
+    <unit id="RemoteHostSettingsLaunchAtLogin"><segment><source>Launch at login</source><target state="translated">登录时启动</target></segment></unit>
+    <unit id="RemoteHostSettingsCloseToTray"><segment><source>Minimize to tray on close</source><target state="translated">关闭窗口时最小化到托盘</target></segment></unit>
+    <unit id="RemoteHostSettingsTerminalFontSize"><segment><source>Terminal font size</source><target state="translated">终端字号</target></segment></unit>
+    <unit id="RemoteHostSettingsRestoreItemsOnStartup"><segment><source>Restore open items on startup</source><target state="translated">启动时恢复打开的会话</target></segment></unit>
+    <unit id="RemoteHostSettingsResumeAgentsOnRestart"><segment><source>Resume agents on restart</source><target state="translated">重启后自动恢复智能体</target></segment></unit>
+    <unit id="RemoteHostSettingsConfirmMultilinePaste"><segment><source>Confirm multiline paste</source><target state="translated">多行粘贴前确认</target></segment></unit>
+    <unit id="RemoteHostSettingsHostShellInfo"><segment><source>Default shell</source><target state="translated">默认 Shell</target></segment></unit>
+    <unit id="RemoteHostSettingsHostScrollbackInfo"><segment><source>Scrollback buffer</source><target state="translated">终端回看行数</target></segment></unit>
+    <unit id="RemoteHostSettingsHostUpdateChannelInfo"><segment><source>Update channel</source><target state="translated">更新通道</target></segment></unit>
+    <unit id="RemoteHostSettingsHeadlessHiddenNotice"><segment><source>Desktop GUI appearance, tray, and font settings are hidden for Cloud and headless CLI hosts.</source><target state="translated">云电脑与无头 CLI 守护进程已自动隐藏仅桌面端生效的外观、托盘与字号设置。</target></segment></unit>
+    <unit id="RemoteHostSettingsSectionCleanup"><segment><source>Workspace Auto-Cleanup</source><target state="translated">工作区自动清理</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupDeleteMerged"><segment><source>Delete merged worktrees</source><target state="translated">清理已合并的工作区</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupDeleteUnchanged"><segment><source>Delete unchanged worktrees</source><target state="translated">清理未修改的工作区</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupDeleteInactive"><segment><source>Delete inactive worktrees</source><target state="translated">清理长期不活跃的工作区</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupInactiveDays"><segment><source>Inactive threshold (days)</source><target state="translated">不活跃天数阈值</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupCandidates"><segment><source>{0} cleanup candidate(s)</source><target state="translated">{0} 个可清理候选</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupRunNow"><segment><source>Run Cleanup Now</source><target state="translated">立即清理</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupConfirmTitle"><segment><source>Run workspace cleanup on {0}?</source><target state="translated">确定在 {0} 上立即执行工作区清理？</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupConfirmBody"><segment><source>This will permanently remove {0} eligible git worktree(s) on {1}. Uncommitted work is protected.</source><target state="translated">这将在 {1} 上永久删除 {0} 个符合条件的 Git Worktree（未提交的更改会受到保护）。</target></segment></unit>
+    <unit id="RemoteHostSettingsCleanupUnsupportedNotice"><segment><source>Automatic worktree cleanup is not available on this headless CLI daemon.</source><target state="translated">此无头 CLI 守护进程暂不支持自动工作区清理。</target></segment></unit>
+    <unit id="RemoteHostSettingsSectionPlugins"><segment><source>Plugins</source><target state="translated">插件</target></segment></unit>
+    <unit id="RemoteHostSettingsNoPlugins"><segment><source>No plugins installed on this host.</source><target state="translated">此主机未安装插件。</target></segment></unit>
+    <unit id="RemoteHostConfigPushButton"><segment><source>Push Local Config to Host…</source><target state="translated">推送本地配置到主机…</target></segment></unit>
+    <unit id="RemoteHostConfigPushTitle"><segment><source>Push Local Configuration to {0}</source><target state="translated">推送本地配置快照到 {0}</target></segment></unit>
+    <unit id="RemoteHostConfigPushSubtitle"><segment><source>Select which non-secret configuration sections from this computer to sync to the remote host.</source><target state="translated">选择要从本机同步到远程主机的无密钥配置分组。</target></segment></unit>
+    <unit id="RemoteHostConfigPushSafetyNotice"><segment><source>Zero secrets are transmitted (API keys, OAuth tokens, SSH keys, and device keys are stripped). Target host network identity, workspace root, and shell are always preserved.</source><target state="translated">全程零密钥传输（API Key、OAuth 令牌、SSH 私钥与设备密钥均会被剥离），且目标主机的远程身份、工作区根目录与 Shell 始终受保护不会被覆盖。</target></segment></unit>
+    <unit id="RemoteHostConfigPushPortableGroup"><segment><source>Portable sections (recommended)</source><target state="translated">可移植配置（推荐默认）</target></segment></unit>
+    <unit id="RemoteHostConfigPushMachineSpecificGroup"><segment><source>Machine-specific sections (optional)</source><target state="translated">与本机强相关的配置（可选）</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionSettings"><segment><source>Settings &amp; MCP definitions</source><target state="translated">设置与 MCP 服务定义</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionProviders"><segment><source>Model providers (metadata only, no API keys)</source><target state="translated">模型提供商（仅元数据，不含密钥）</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionAgentDefs"><segment><source>Custom agent definitions</source><target state="translated">自定义智能体定义</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionPlugins"><segment><source>Plugin states &amp; themes</source><target state="translated">插件状态与主题偏好</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionProjects"><segment><source>Projects &amp; workspaces</source><target state="translated">项目与工作区列表</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionAccounts"><segment><source>Agent account profiles</source><target state="translated">智能体多账号档案</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionSandboxes"><segment><source>Sandbox profiles</source><target state="translated">沙盒配置档案</target></segment></unit>
+    <unit id="RemoteHostConfigPushSectionBots"><segment><source>Bots &amp; bot groups</source><target state="translated">Bot 与 Bot 群组</target></segment></unit>
+    <unit id="RemoteHostConfigPushModeLabel"><segment><source>Apply mode</source><target state="translated">应用模式</target></segment></unit>
+    <unit id="RemoteHostConfigPushModeMerge"><segment><source>Merge (keep existing host items, add missing)</source><target state="translated">合并（保留主机现有项，补充新增项）</target></segment></unit>
+    <unit id="RemoteHostConfigPushModeOverwrite"><segment><source>Overwrite selected sections (preserve host identity)</source><target state="translated">覆盖所选分组（始终保留主机身份）</target></segment></unit>
+    <unit id="RemoteHostConfigPushPreviewButton"><segment><source>Upload &amp; Preview</source><target state="translated">上传并预览</target></segment></unit>
+    <unit id="RemoteHostConfigPushApplyButton"><segment><source>Apply to Host</source><target state="translated">应用到主机</target></segment></unit>
+    <unit id="RemoteHostConfigPushCancelButton"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="RemoteHostConfigPushCloseButton"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
+    <unit id="RemoteHostConfigPushUploading"><segment><source>Uploading snapshot ({0}%)…</source><target state="translated">正在上传配置快照（{0}%）…</target></segment></unit>
+    <unit id="RemoteHostConfigPushApplying"><segment><source>Applying configuration on host…</source><target state="translated">正在目标主机上应用配置…</target></segment></unit>
+    <unit id="RemoteHostConfigPushPreviewTitle"><segment><source>Preview verified on host (SHA-256 OK)</source><target state="translated">目标主机校验通过（SHA-256 完整）</target></segment></unit>
+    <unit id="RemoteHostConfigPushLocalPathsWarning"><segment><source>{0} machine-local path reference(s) detected that may differ on the target host.</source><target state="translated">检测到 {0} 处本机路径引用，在目标主机上可能需要重新调整。</target></segment></unit>
+    <unit id="RemoteHostConfigPushReauthTitle"><segment><source>Re-authorization checklist ({0} item(s))</source><target state="translated">推送后需重新授权清单（{0} 项）</target></segment></unit>
+    <unit id="RemoteHostConfigPushTunnelTip"><segment><source>Tip: Instead of copying API keys to a remote or cloud host, enable "Allow Remote Tunnel" on local providers to route LLM requests securely through your Reverse LLM Tunnel.</source><target state="translated">提示：无需将 API 密钥复制到远程或云主机；可在本地模型提供商中开启「允许远程隧道」，通过加密的反向 LLM 隧道安全转发请求。</target></segment></unit>
+    <unit id="RemoteHostConfigPushSuccessSummary"><segment><source>Configuration applied to {0} in {1} mode.</source><target state="translated">已按「{1}」模式将配置同步到 {0}。</target></segment></unit>
+    <unit id="RemoteHostConfigPushUnsupportedNotice"><segment><source>Update Octopus on this host to enable selective configuration snapshot push.</source><target state="translated">请先更新目标主机上的 Octopus 以启用选择性配置快照推送。</target></segment></unit>
   </file>
 </xliff>

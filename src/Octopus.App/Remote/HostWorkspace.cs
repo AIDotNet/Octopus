@@ -76,6 +76,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     private readonly IAutoStartService? _autoStart;
     private readonly IAppPaths? _appPaths;
     private readonly CoWorkIntegrationService? _cowork;
+    private readonly IConfigBackupService? _configBackup;
     private readonly HostConversations _conversations;
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
@@ -99,7 +100,8 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         IModelDiscovery? modelDiscovery = null,
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
         IDeviceWorkspaceOperations? deviceWorkspaces = null,
-        IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null)
+        IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null,
+        IConfigBackupService? configBackup = null)
     {
         _files = files;
         _git = git;
@@ -128,6 +130,7 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _autoStart = autoStart;
         _appPaths = appPaths;
         _cowork = cowork;
+        _configBackup = configBackup;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;

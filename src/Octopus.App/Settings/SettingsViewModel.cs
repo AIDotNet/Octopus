@@ -47,6 +47,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private readonly CloudAutoStartService? _cloud;
     private readonly IProjectService? _projects;
     private readonly IModelProviderService? _localProviders;
+    private readonly Remote.RemoteHostSettingsBridge? _remoteHostSettingsBridge;
     private string _selectedDeviceKey = SettingsDeviceOption.LocalKey;
 
     [ObservableProperty]
@@ -91,6 +92,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _cloud = services.GetService<CloudAutoStartService>();
         _projects = services.GetService<IProjectService>();
         _localProviders = services.GetService<IModelProviderService>();
+        _remoteHostSettingsBridge = services.GetService<Remote.RemoteHostSettingsBridge>();
 
         // 1. Device-scoped sections (13 pages across 3 groups)
         DeviceAi =
@@ -155,8 +157,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             clientOverride: remoteClientOverride);
         RemoteSettings.StateChanged += OnRemoteSettingsStateChanged;
 
-        // If the user opened settings while actively viewing a paired remote or cloud host in the sidebar, follow it by default.
-        if (_projects is not null)
+        // Explicit "Configure host" entry point takes priority; otherwise follow active remote/cloud host in the sidebar.
+        if (_remoteHostSettingsBridge?.TakePending() is { Length: > 0 } pendingHostId)
+        {
+            _selectedDeviceKey = SettingsDeviceOption.RemoteKey(pendingHostId);
+        }
+        else if (_projects is not null)
         {
             var (kind, target) = DeviceKeys.Parse(_projects.ActiveDeviceKey);
             if (kind == ProjectLocationKind.Remote && !string.IsNullOrWhiteSpace(target))
@@ -166,6 +172,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         }
 
         RebuildDevices();
+
+        if (_remoteHostSettingsBridge is not null)
+        {
+            _remoteHostSettingsBridge.HostRequested += OnRemoteHostSettingsRequested;
+        }
 
         if (_remoteRuntime is not null)
         {
@@ -335,8 +346,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     /// <summary>Opens the section with this key; an unknown key opens the agents page.</summary>
     public void Show(string? key)
     {
-        var resolved = key == "workspaces" ? "workspace-cleanup" : key;
+        if (_remoteHostSettingsBridge?.TakePending() is { Length: > 0 } pendingHostId)
+        {
+            SelectDeviceByKey(SettingsDeviceOption.RemoteKey(pendingHostId));
+        }
+        var resolved = key switch
+        {
+            "workspaces" => "workspace-cleanup",
+            "remote-host-settings" => "agents",
+            _ => key,
+        };
         Selected = All.FirstOrDefault(s => s.Key == resolved) ?? DeviceAi[0];
+    }
+
+    private void OnRemoteHostSettingsRequested(object? sender, string hostId)
+    {
+        UiContext.Run(() =>
+        {
+            SelectDeviceByKey(SettingsDeviceOption.RemoteKey(hostId));
+            if (!Selected.IsDeviceScoped)
+            {
+                Show("agents");
+            }
+        });
     }
 
     /// <summary>Switches the target device being configured in Settings by device key (<c>local</c> or <c>remote:&lt;hostId&gt;</c>).</summary>
@@ -668,6 +700,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     public void Dispose()
     {
+        _remoteHostSettingsBridge?.HostRequested -= OnRemoteHostSettingsRequested;
         ArcLanguage.Changed -= OnLanguageChanged;
         if (_remoteRuntime is not null)
         {
