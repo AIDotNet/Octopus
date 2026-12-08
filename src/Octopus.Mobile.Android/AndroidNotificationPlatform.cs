@@ -1,4 +1,3 @@
-using Android.App;
 using Android.Content;
 using Android.Content.PM;
 using AndroidX.Core.App;
@@ -32,7 +31,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
     {
         try
         {
-            var notificationsEnabled = NotificationManagerCompat.From(_context).AreNotificationsEnabled();
+            var notificationsEnabled = NotificationManagerCompat.From(_context)?.AreNotificationsEnabled() ?? false;
             if (OperatingSystem.IsAndroidVersionAtLeast(33))
             {
                 var granted = ContextCompat.CheckSelfPermission(_context, global::Android.Manifest.Permission.PostNotifications) == Permission.Granted;
@@ -74,7 +73,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
             }
 
             EnsureChannels();
-            return NotificationManagerCompat.From(_context).AreNotificationsEnabled()
+            return (NotificationManagerCompat.From(_context)?.AreNotificationsEnabled() ?? false)
                 ? NotificationPermissionStatus.Granted
                 : NotificationPermissionStatus.Denied;
         }
@@ -96,7 +95,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
             }
 
             var manager = NotificationManagerCompat.From(_context);
-            if (!manager.AreNotificationsEnabled()) return;
+            if (manager is null || !manager.AreNotificationsEnabled()) return;
 
             EnsureChannels();
 
@@ -153,7 +152,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
     {
         try
         {
-            NotificationManagerCompat.From(_context).Cancel(identifier, NotificationIdOf(identifier));
+            NotificationManagerCompat.From(_context)?.Cancel(identifier, NotificationIdOf(identifier));
         }
         catch (Exception ex)
         {
@@ -165,7 +164,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
     {
         try
         {
-            NotificationManagerCompat.From(_context).CancelAll();
+            NotificationManagerCompat.From(_context)?.CancelAll();
         }
         catch (Exception ex)
         {
