@@ -7,24 +7,9 @@
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- MiniPty 1.7.1's transitive MiniPty.ConPty.targets automatically stages conpty.dll and
+             the matching OpenConsole.exe on Windows (portable and RID-specific) while staying a no-op on Unix. -->
         <PackageReference Include="Microsoft.Windows.Console.ConPTY" />
         <PackageReference Include="MiniPty" />
-    </ItemGroup>
-    <!-- The ConPTY package's native target is not imported for managed projects. Stage the DLL explicitly;
-         MiniPty loads it from beside the application and probes OpenConsole.exe beside it or under the OS architecture. -->
-    <PropertyGroup>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(RuntimeIdentifier)' == 'win-x64'">x64</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(RuntimeIdentifier)' == 'win-x86'">x86</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(RuntimeIdentifier)' == 'win-arm64'">arm64</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(PlatformTarget)' == 'x64'">x64</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(PlatformTarget)' == 'x86'">x86</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(PlatformTarget)' == 'ARM64'">arm64</ConptyNativePlatform>
-        <ConptyNativePlatform Condition="'$(ConptyNativePlatform)' == '' And '$(RuntimeIdentifier)' == '' And '$(PlatformTarget)' == '' And '$(OS)' == 'Windows_NT'">x64</ConptyNativePlatform>
-    </PropertyGroup>
-    <ItemGroup>
-        <None Include="$(NuGetPackageRoot)microsoft.windows.console.conpty/$(WindowsConPtyVersion)/runtimes/win-$(ConptyNativePlatform)/native/conpty.dll"
-              Link="conpty.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-        <None Include="$(NuGetPackageRoot)microsoft.windows.console.conpty/$(WindowsConPtyVersion)/build/native/runtimes/$(ConptyNativePlatform)/OpenConsole.exe"
-              Link="OpenConsole.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

@@ -2586,14 +2586,18 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     deliveryId: reusedDeliveryId,
                     ct: ct).ConfigureAwait(false);
             }
-            catch
+            catch (Exception ex)
             {
                 if (delegatedBotId is not null)
                 {
                     // A bridge exception after dispatch does not prove the prompt was never accepted.
                     newBotChat.Commit();
                     AbortTasksForTarget(existingItem.Id, "The first delivery outcome is uncertain; inspect the task chat before retrying.", failed: true, allOpenTasks: true, wakeCaller: false);
-                    return ToolError("First delivery outcome is uncertain. Inspect the created task chat before retrying; it was retained.");
+                    if (ex is OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    return ToolError($"First delivery outcome is uncertain for task '{taskId}' (session_id '{existingItem.Id}'). Inspect the retained task chat via read_session before retrying.");
                 }
                 var rolledBack = false;
                 lock (_ledger.Gate)
@@ -4722,6 +4726,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 {
                     return ToolError("A Bot follow-up requires the existing delegation thread_id.");
                 }
+            }
+            if (await ValidateBotFollowUpAsync(callerItemId, targetId, ct).ConfigureAwait(false) is { } followUpError)
+            {
+                return ToolError(followUpError);
             }
         }
 

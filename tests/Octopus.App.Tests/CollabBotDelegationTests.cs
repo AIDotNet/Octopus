@@ -40,10 +40,15 @@ public sealed class CollabBotDelegationTests
             foreach (var bot in new[] { manager, worker, other })
                 coordinator.RegisterGuiSession(new RecordingBridge(bot.HomeChatId!, bot.AgentId, home.FullName));
             var rejectFirstDelivery = false;
+            var throwOnFirstDelivery = false;
             bots.Changed += (_, e) =>
             {
                 if (e is not { Kind: BotChangeKind.Chats, Chat: not null, Item: not null } || bridges.ContainsKey(e.Chat.Id)) return;
-                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!) { Reject = rejectFirstDelivery };
+                var bridge = new RecordingBridge(e.Chat.Id, e.Item.AgentId!, e.Item.WorkingDirectory!)
+                {
+                    Reject = rejectFirstDelivery,
+                    ThrowOnDeliver = throwOnFirstDelivery,
+                };
                 bridges.Add(e.Chat.Id, bridge);
                 coordinator.RegisterGuiSession(bridge);
             };
@@ -103,6 +108,10 @@ public sealed class CollabBotDelegationTests
             bots.SetBotPaused(worker.Id, true);
             Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new($"bot:{worker.Id}", "paused target"), default)));
             Assert.True(IsError(await coordinator.DelegateTaskAsync(managerSession, new(workerSession, "cannot bypass pause"), default)));
+            Assert.True(IsError(await coordinator.SendMessageAsync(managerSession, new(workerSession, "follow-up while paused")
+            {
+                ThreadId = second["thread_id"]!.GetValue<string>(),
+            }, default)));
             var reply = await coordinator.ReplyThreadAsync(workerSession,
                 new(second["thread_id"]!.GetValue<string>(), "research result")
                 { Status = "agreed", DeliveryId = second["delivery_id"]!.GetValue<string>() }, default);
@@ -126,6 +135,30 @@ public sealed class CollabBotDelegationTests
             Assert.True(IsError(await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "failed dispatch") { Isolation = "shared" }, default)));
             Assert.Equal(firstChatCount, bots.Bots.Single(b => b.Id == manager.Id).Chats.Count);
             Assert.Equal(taskCount, coordinator.GetTasksForItem(source).Count);
+            rejectFirstDelivery = false;
+
+            // Uncertain bridge exception retains the newly created chat and surfaces its session_id for inspection.
+            throwOnFirstDelivery = true;
+            var uncertain = await coordinator.DelegateTaskAsync(source, new($"bot:{manager.Id}", "uncertain dispatch") { Isolation = "shared" }, default);
+            Assert.True(IsError(uncertain));
+            var uncertainText = uncertain["content"]![0]!["text"]!.GetValue<string>();
+            Assert.Contains("session_id", uncertainText, StringComparison.Ordinal);
+            Assert.Equal(firstChatCount + 1, bots.Bots.Single(b => b.Id == manager.Id).Chats.Count);
+            throwOnFirstDelivery = false;
+
+            // Closing the caller chat mid-task cancels the orphaned child task.
+            var parentChat = bots.CreateChat(social.Id, title: "Ephemeral Caller", activate: false)!;
+            var delegated = Payload(await coordinator.DelegateTaskAsync(parentChat.Id, new($"bot:{manager.Id}", "orphan check") { Isolation = "shared" }, default));
+            var delegatedTaskId = delegated["task_id"]!.GetValue<string>();
+            bots.CloseChat(social.Id, parentChat.Id);
+            var deadline = DateTime.UtcNow.AddSeconds(3);
+            while (DateTime.UtcNow < deadline
+                && coordinator.GetTasksForItem(parentChat.Id).FirstOrDefault(t => t.TaskId == delegatedTaskId)?.Status != CollabTaskStatus.Cancelled)
+            {
+                await Task.Delay(25);
+            }
+            Assert.Equal(CollabTaskStatus.Cancelled,
+                coordinator.GetTasksForItem(parentChat.Id).Single(t => t.TaskId == delegatedTaskId).Status);
         }
         finally
         {
@@ -153,8 +186,10 @@ public sealed class CollabBotDelegationTests
         public string? CurrentStatusDetail => null;
         public List<string> Prompts { get; } = [];
         public bool Reject { get; init; }
+        public bool ThrowOnDeliver { get; init; }
         public Task<bool> DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken = default)
         {
+            if (ThrowOnDeliver) throw new InvalidOperationException("Simulated bridge transport failure");
             if (Reject) return Task.FromResult(false);
             Prompts.Add(request.PromptText);
             return Task.FromResult(true);

@@ -199,7 +199,7 @@ ctx.subscriptions.push(
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
   - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)`
-  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `stopReason`, `cancelled`, `durationSeconds`, `totalTokens`, and `error` (the failure text when the turn ended with an API/agent error; `null` on success)
+  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`
   - `sessions.onDidToolCall(cb)`
 - **Session Draft Attachments & Context** (requires `agents.sessions.draft`, **Medium** risk — never auto-sends):
   - `await sessions.appendDraft({ itemId?, targetPolicy?, text?, attachments?, focus? })` -> `{ itemId, attachmentIds, preservedExistingDraft }`
@@ -254,7 +254,7 @@ ctx.subscriptions.push(item);
 - `panels.register(panelId, provider)`, `panels.setBadge(panelId, text, options)`, `await panels.open(panelId)`
 - `editors.register(editorId, provider)` is present in the SDK and manifest schema, but is **not handled by the current desktop host**: no host path opens a contributed editor, and the `document.*` calls made by the SDK's document object have no router handlers. Do not treat editor contributions as usable yet.
 - `indicators.create(id)` (top-right toolbar indicator + popover)
-- Declarative UI primitives: `ui.column`, `ui.row`, `ui.text`, `ui.button`, `ui.iconButton`, `ui.badge`, `ui.progress`, `ui.divider`, `ui.tabs`, `ui.emptyState`, `ui.input`, `ui.select`, `ui.switch`, `ui.card`, `ui.state(initial)`, `ui.toast(message, options)`, `ui.confirm(...)`, `ui.prompt(...)`, `ui.pick(...)`.
+- Declarative UI primitives: `ui.column`, `ui.row`, `ui.text`, `ui.button`, `ui.iconButton`, `ui.badge`, `ui.progress`, `ui.divider`, `ui.tabs`, `ui.emptyState`, `ui.input`, `ui.select`, `ui.switch`, `ui.card`, `ui.state(initial)`, `ui.toast(message, { kind?, actions?, persistent?, durationMs?, id? })` (`id` is namespaced per plugin; persistent toasts are capped per plugin and dismissed when the plugin resets), `ui.confirm(...)`, `ui.prompt(...)`, `ui.pick(...)`.
 
 ---
 

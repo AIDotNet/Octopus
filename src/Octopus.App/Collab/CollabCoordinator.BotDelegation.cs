@@ -48,7 +48,7 @@ public sealed partial class CollabCoordinator
             if (prior is null) return null;
             if (prior.TargetItemId is not { } sessionId || !IsDirectBotTask(callerItemId, sessionId)
                 || _index.FindProjectOf(sessionId)?.Id != request.Target || prior.Goal != request.Goal
-                || request.BatchId is not null)
+                || !string.Equals(_ledger.FindBatchForTask(prior.TaskId)?.BatchId, request.BatchId, StringComparison.Ordinal))
             {
                 return ToolError("This Bot task dedup_key is already in use. Inspect its task status before submitting new work.");
             }
@@ -86,7 +86,7 @@ public sealed partial class CollabCoordinator
 
     public async Task<IReadOnlyList<(string Id, string Name)>> ListDelegatableBotsAsync(string callerItemId, CancellationToken ct)
     {
-        if (!_settings.Current.Agents.Collab.Enabled) return [];
+        if (!_settings.Current.Agents.Collab.Enabled || CanUseProjectTools(callerItemId)) return [];
         IReadOnlyList<(string Id, string Name)> result = [];
         await InvokeOnUiAsync(() =>
         {
@@ -97,6 +97,29 @@ public sealed partial class CollabCoordinator
                 .Select(b => (b.Id, b.Name)).ToArray();
         }).ConfigureAwait(false);
         return result;
+    }
+
+    private async Task<string?> ValidateBotFollowUpAsync(string callerItemId, string targetItemId, CancellationToken ct)
+    {
+        string? error = null;
+        await InvokeOnUiAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var bots = _botsFactory?.Invoke();
+            if (bots is null) return;
+            var caller = LocalPrivateCaller(bots, callerItemId);
+            if (caller is null)
+            {
+                error = "The delegating Bot is paused or unavailable and cannot send new follow-ups.";
+                return;
+            }
+            var target = bots.FindBotByChatId(targetItemId);
+            if (target is null || !CanReceiveBotDelegation(caller, target))
+            {
+                error = "The target Bot is paused or no longer allows local Bot delegation.";
+            }
+        }).ConfigureAwait(false);
+        return error;
     }
 
     // A Bot's approval is distinct from channel audience settings and doesn't authorize cross-host routing.

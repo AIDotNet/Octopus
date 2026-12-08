@@ -79,8 +79,23 @@ public sealed class AgentDashboardBridgeTests
 
         Assert.NotNull(received);
         Assert.Equal("item-1", received!["itemId"]?.GetValue<string>());
+        Assert.Equal("opencode", received["agentId"]?.GetValue<string>());
         Assert.Equal("error", received["stopReason"]?.GetValue<string>());
         Assert.False(received["cancelled"]?.GetValue<bool>());
         Assert.Equal("Internal error: ECONNREFUSED: Unable to connect.", received["error"]?.GetValue<string>());
+
+        received = null;
+        bridge.NotifyTurnFinished("item-1", "opencode", "end_turn", false, 3.2, 120);
+        Assert.NotNull(received);
+        Assert.Equal("end_turn", received!["stopReason"]?.GetValue<string>());
+        Assert.False(received["cancelled"]?.GetValue<bool>());
+        Assert.Null(received["error"]);
+
+        received = null;
+        bridge.NotifyTurnFinished("item-1", "opencode", "cancelled", true, 1.1, 0);
+        Assert.NotNull(received);
+        Assert.Equal("cancelled", received!["stopReason"]?.GetValue<string>());
+        Assert.True(received["cancelled"]?.GetValue<bool>());
+        Assert.Null(received["error"]);
     }
 }

@@ -4,8 +4,9 @@ using Octopus.Plugins.Runtime;
 namespace Octopus.App.Plugins;
 
 /// <summary>
-/// Validates plugin-supplied working directories against the current local project (and, for agent launches, its
-/// sibling <c>&lt;project&gt;-worktrees</c> directory) by resolving symlinks/junctions across every path segment.
+/// Validates plugin-supplied working directories against the current local project (and, for agent launches and
+/// <c>process.run</c>/<c>process.spawn</c>, its sibling <c>&lt;project&gt;-worktrees</c> directory) by resolving
+/// symlinks/junctions across every path segment.
 /// </summary>
 public static class PluginWorkingDirectoryPolicy
 {
@@ -135,30 +136,18 @@ public static class PluginWorkingDirectoryPolicy
         && project.SshHost is null
         && IsWithinLocalProject(project.Path, candidatePath);
 
-    public static bool IsWithinLocalProject(string? projectPath, string? candidatePath)
-    {
-        if (string.IsNullOrWhiteSpace(projectPath)
-            || string.IsNullOrWhiteSpace(candidatePath)
-            || !Path.IsPathFullyQualified(projectPath)
-            || !Path.IsPathFullyQualified(candidatePath))
-        {
-            return false;
-        }
-
-        return TryResolveRealPath(projectPath, out var projectReal)
-            && TryResolveRealPath(candidatePath, out var candidateReal)
-            && IsSameOrSubdirectory(projectReal, candidateReal);
-    }
+    public static bool IsWithinLocalProject(string? projectPath, string? candidatePath) =>
+        IsWithinLocalProjectCore(projectPath, candidatePath, allowSiblingWorktrees: false);
 
     /// <summary>
     /// Returns <see langword="true"/> when <paramref name="candidatePath"/> is inside the local project or its
     /// sibling <c>&lt;project&gt;-worktrees</c> root. This is the same boundary as
-    /// <c>agents.launch*.workingDirectory</c> and lets <c>process.run</c> publish from a git worktree.
+    /// <c>agents.launch*.workingDirectory</c> and lets <c>process.run</c> and <c>process.spawn</c> operate inside a git worktree.
     /// </summary>
     public static bool IsWithinLocalProjectOrWorktrees(Project? project, string? candidatePath) =>
         project is not null
         && ProjectLocation.IsOnThisComputer(project)
-        && IsWithinLocalProjectOrWorktrees(project.Path, candidatePath);
+        && IsWithinLocalProjectCore(project.Path, candidatePath, allowSiblingWorktrees: true);
 
     /// <summary>
     /// Thread-safe overload for <see cref="IPluginProjectContext.Current"/> snapshots read from plugin threads.
@@ -168,9 +157,12 @@ public static class PluginWorkingDirectoryPolicy
         && string.Equals(project.LocationKind, "local", StringComparison.Ordinal)
         && project.RemoteHost is null
         && project.SshHost is null
-        && IsWithinLocalProjectOrWorktrees(project.Path, candidatePath);
+        && IsWithinLocalProjectCore(project.Path, candidatePath, allowSiblingWorktrees: true);
 
-    public static bool IsWithinLocalProjectOrWorktrees(string? projectPath, string? candidatePath)
+    public static bool IsWithinLocalProjectOrWorktrees(string? projectPath, string? candidatePath) =>
+        IsWithinLocalProjectCore(projectPath, candidatePath, allowSiblingWorktrees: true);
+
+    private static bool IsWithinLocalProjectCore(string? projectPath, string? candidatePath, bool allowSiblingWorktrees)
     {
         if (string.IsNullOrWhiteSpace(projectPath)
             || string.IsNullOrWhiteSpace(candidatePath)
@@ -187,7 +179,7 @@ public static class PluginWorkingDirectoryPolicy
         }
 
         return IsSameOrSubdirectory(projectReal, candidateReal)
-            || IsWithinSiblingWorktrees(projectPath, projectReal, candidateReal);
+            || (allowSiblingWorktrees && IsWithinSiblingWorktrees(projectPath, projectReal, candidateReal));
     }
 
     /// <summary>

@@ -1608,10 +1608,26 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (trayStatusChanged) NotifyOrchestrationProperties();
     }
 
+    private ProjectItem? FindCollabItem(string itemId) =>
+        _projects.FindItem(itemId) ?? _bots?.FindItem(itemId);
+
+    private void ActivateCollabItem(string itemId)
+    {
+        if (_projects.FindItem(itemId) is not null)
+        {
+            _projects.ActivateItem(itemId);
+            return;
+        }
+        if (_bots?.FindBotByChatId(itemId) is { } bot)
+        {
+            _bots.OpenChat(bot.Id, itemId);
+        }
+    }
+
     private void RefreshRibbonNodeLabel(string itemId)
     {
         if (CollabRibbonNodes.Count == 0) return;
-        var item = _projects.FindItem(itemId);
+        var item = FindCollabItem(itemId);
         if (item is null) return;
         foreach (var node in CollabRibbonNodes)
         {
@@ -1646,7 +1662,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var nextNodes = new List<CollabRibbonNodeViewModel>();
         var children = _collab.GetSpawnedChildren(_item.Id);
         var threads = _collab.GetThreadsForItem(_item.Id);
-        var parentItem = !string.IsNullOrEmpty(_item.ParentItemId) ? _projects.FindItem(_item.ParentItemId) : null;
+        var parentItem = !string.IsNullOrEmpty(_item.ParentItemId) ? FindCollabItem(_item.ParentItemId) : null;
 
         // Only populate Scheme C's ribbon when this session participates in parent/child or peer collaboration.
         if (parentItem is not null || children.Count > 0 || threads.Count > 0)
@@ -1661,7 +1677,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     DescribeRibbonStatus(parentItem.Id),
                     null,
                     isCurrent: false,
-                    activate: () => _projects.ActivateItem(parentItem.Id)));
+                    activate: () => ActivateCollabItem(parentItem.Id)));
             }
 
             nextNodes.Add(new CollabRibbonNodeViewModel(
@@ -1694,7 +1710,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     DescribeRibbonStatus(childId),
                     childMeta,
                     isCurrent: false,
-                    activate: () => _projects.ActivateItem(childId)));
+                    activate: () => ActivateCollabItem(childId)));
             }
 
             // Peer negotiation threads (involving sessions that are neither our direct parent nor direct child).
@@ -1703,7 +1719,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var otherId = thread.ParticipantItemIds.FirstOrDefault(pid => pid != _item.Id);
                 if (otherId is null) continue;
                 if (otherId == _item.ParentItemId || children.Any(c => c.Id == otherId)) continue;
-                var other = _projects.FindItem(otherId);
+                var other = FindCollabItem(otherId);
                 if (other is null) continue;
                 var threadId = thread.ThreadId;
                 nextNodes.Add(new CollabRibbonNodeViewModel(
@@ -1775,7 +1791,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             List<CollabBubbledApprovalViewModel> nextApprovalRows = [with(capacity: nextApprovals.Count)];
             foreach (var apr in nextApprovals)
             {
-                nextApprovalRows.Add(new CollabBubbledApprovalViewModel(apr, childId => _projects.ActivateItem(childId)));
+                nextApprovalRows.Add(new CollabBubbledApprovalViewModel(apr, childId => ActivateCollabItem(childId)));
             }
             _bubbledApprovals.ReplaceAll(nextApprovalRows);
         }
@@ -4164,6 +4180,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await RunOnUiAsync(() =>
                 {
                     DrainEventQueue();
+                    _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "cancelled", true, cancelledSeconds, 0);
                     OnStatsTurnCancelled(cancelledSeconds);
                     var closingTurn = _activeTurn ?? assistantTurn;
                     if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
@@ -4212,6 +4229,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 await RunOnUiAsync(() =>
                 {
                     DrainEventQueue();
+                    _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "cancelled", true, cancelledSeconds, 0);
                     OnStatsTurnCancelled(cancelledSeconds);
                     var closingTurn = _activeTurn ?? assistantTurn;
                     if (closingTurn.IsStreaming) closingTurn.Complete(stopReason: "cancelled", stopKind: _manualStopRequested ? AcpStopKinds.ManualStop : AcpStopKinds.Cancelled);
@@ -4256,9 +4274,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
                 var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
                 await RunOnUiAsync(() =>
                 {
                     DrainEventQueue();
+                    _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "auth-required", false, failedSeconds, 0, authMsg);
                     OnStatsTurnFailed(failedSeconds);
                     PopulateAuthMethods(authEx.AuthMethods.Count > 0 ? authEx.AuthMethods : _session?.Initialized?.AuthMethods);
                     var closingTurn = _activeTurn ?? assistantTurn;
@@ -4286,18 +4306,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     RefreshDiagnostics();
                     EnsureLiveTickTimer();
                 });
-                var authMsg = $"{AgentName} needs to be signed in again before it can continue.";
                 _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
-                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "auth-required", false, failedSeconds, 0, authMsg);
                 TurnFinished?.Invoke(_item.Id, operationId, null, false, authMsg);
             }
             catch (Exception ex)
             {
                 RestorePendingHandoffOnFailure(deliveredHandoff, assistantTurn);
                 var failedSeconds = System.Diagnostics.Stopwatch.GetElapsedTime(telemetryStartTs).TotalSeconds;
+                var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
                 await RunOnUiAsync(() =>
                 {
                     DrainEventQueue();
+                    _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "error", false, failedSeconds, 0, errMsg);
                     OnStatsTurnFailed(failedSeconds);
                     var closingTurn = _activeTurn ?? assistantTurn;
                     // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
@@ -4324,9 +4344,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     RefreshDiagnostics();
                     EnsureLiveTickTimer();
                 });
-                var errMsg = $"{AgentName} stopped with an error: {ex.Message}";
                 _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
-                _pluginAgents?.NotifyTurnFinished(_item.Id, AgentId, "error", false, failedSeconds, 0, errMsg);
                 TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
             }
             finally
