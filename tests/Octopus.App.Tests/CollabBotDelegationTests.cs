@@ -90,6 +90,8 @@ public sealed class CollabBotDelegationTests
             Assert.Contains("depth limit", thirdHop.ToJsonString(), StringComparison.Ordinal);
 
             Assert.True(IsError(await coordinator.SendMessageAsync(other.HomeChatId!, new(managerSession, "unrelated"), default)));
+            Assert.True(IsError(await coordinator.SendMessageAsync(source, new(managerSession, "missing thread"), default)));
+            Assert.True(IsError(await coordinator.SendMessageAsync(source, new(managerSession, "unknown thread") { ThreadId = "not-a-task" }, default)));
             var followup = await coordinator.SendMessageAsync(source, new(managerSession, "amended requirements")
             {
                 ThreadId = first["thread_id"]!.GetValue<string>(),

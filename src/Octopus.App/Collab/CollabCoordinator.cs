@@ -4714,6 +4714,16 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var title = request.Title;
         var expectReply = request.ExpectReply;
         var maxTurns = request.MaxTurns;
+        if (IsDirectBotTask(callerItemId, targetId))
+        {
+            lock (_ledger.Gate)
+            {
+                if (string.IsNullOrWhiteSpace(threadId) || !_ledger.Threads.ContainsKey(threadId))
+                {
+                    return ToolError("A Bot follow-up requires the existing delegation thread_id.");
+                }
+            }
+        }
 
         var sent = await SendMessageInternalAsync(
             callerItemId, targetId, message, threadId, title, expectReply, maxTurns, isDirectUserRelay: false, ct: ct).ConfigureAwait(false);
