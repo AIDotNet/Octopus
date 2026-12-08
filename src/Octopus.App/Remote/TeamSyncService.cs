@@ -9,6 +9,7 @@ using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
 using Octopus.Storage;
+using TeamCloudMachineInfo = Octopus.Remote.Client.TeamCloudMachineInfo;
 
 namespace Octopus.App.Remote;
 
