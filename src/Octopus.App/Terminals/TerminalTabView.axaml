@@ -66,6 +66,16 @@
                                         Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortCommand}"
                                         CommandParameter="{Binding Url}"
                                         arc:Tooltip.Tip="{Binding Url}">
+                                    <Button.ContextMenu>
+                                        <ContextMenu>
+                                            <MenuItem Header="{l:AppLangResource TunnelsPreview}"
+                                                      Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortCommand}"
+                                                      CommandParameter="{Binding Url}" />
+                                            <MenuItem Header="{l:AppLangResource WebPreviewOpenExternal}"
+                                                      Command="{Binding $parent[UserControl].((vm:TerminalTabViewModel)DataContext).OpenSandboxPortExternalCommand}"
+                                                      CommandParameter="{Binding Url}" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
                                     <StackPanel Orientation="Horizontal" Spacing="3">
                                         <lucide:LucideIcon Kind="Globe" Size="11" VerticalAlignment="Center"
                                                            Foreground="{arc:ArcDesignTokenResource AccentStrong}" />

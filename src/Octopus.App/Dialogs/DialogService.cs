@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Threading;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
@@ -32,7 +33,8 @@ public sealed class DialogService(
     RemoteFiles? remoteFiles = null,
     IProjectService? projects = null,
     PathComparer? pathComparer = null,
-    ISandboxStore? sandboxStore = null) : IDialogService
+    ISandboxStore? sandboxStore = null,
+    WebViewAirspaceCoordinator? airspace = null) : IDialogService
 {
     public async Task<Octopus.Core.Projects.TunnelSpec?> AskTunnelAsync(Octopus.Core.Projects.TunnelSpec? initial, string host)
     {
@@ -40,6 +42,7 @@ public sealed class DialogService(
         {
             return null;
         }
+        using var airspaceLease = airspace?.Suppress("dialog-tunnel");
         var typed = initial;
         IReadOnlyList<TunnelIssue> issues = [];
         while (true)
@@ -1423,9 +1426,23 @@ public sealed class DialogService(
             return confirmed is true ? model.BuildRequest() : null;
         });
 
-    private static Task<T> OnUiAsync<T>(Func<Task<T>> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private Task<T> OnUiAsync<T>(Func<Task<T>> action)
+    {
+        async Task<T> RunSuppressedAsync()
+        {
+            using var lease = airspace?.Suppress("dialog");
+            return await action();
+        }
+        return Dispatcher.UIThread.CheckAccess() ? RunSuppressedAsync() : Dispatcher.UIThread.InvokeAsync(RunSuppressedAsync);
+    }
 
-    private static Task OnUiAsync(Func<Task> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private Task OnUiAsync(Func<Task> action)
+    {
+        async Task RunSuppressedAsync()
+        {
+            using var lease = airspace?.Suppress("dialog");
+            await action();
+        }
+        return Dispatcher.UIThread.CheckAccess() ? RunSuppressedAsync() : Dispatcher.UIThread.InvokeAsync(RunSuppressedAsync);
+    }
 }

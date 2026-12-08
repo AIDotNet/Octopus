@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 
 namespace Octopus.App.Files.Code;
@@ -111,6 +112,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     public bool HasCursorStatus => ShowCodeEditor && CursorStatusText.Length > 0;
     public bool ShowEditorTools => ShowCodeEditor;
+    public bool ShowHtmlPreview => Context.Remote is null && PreviewUrlPolicy.IsHtmlFilePath(Path);
     public bool CanConvertToUtf8 => Banner == CodeBanner.ReadOnlyNotUtf8 && UseCodeEditor && !_fileIsUtf8;
 
     public string FindTooltip => PluginText.Get("查找 (⌘F / Ctrl+F)", "Find (⌘F / Ctrl+F)");
@@ -124,6 +126,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? ReplaceRequested;
     public event Action? GoToLineOpened;
     public event Action<int, int?>? GoToLineRequested;
+    public event Action? PreviewHtmlRequested;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
@@ -145,6 +148,15 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     [RelayCommand]
     private void RequestReplace() => ReplaceRequested?.Invoke();
+
+    [RelayCommand]
+    private void PreviewHtml()
+    {
+        if (ShowHtmlPreview)
+        {
+            PreviewHtmlRequested?.Invoke();
+        }
+    }
 
     [RelayCommand]
     private void OpenGoToLine()

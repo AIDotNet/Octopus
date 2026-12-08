@@ -93,6 +93,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         ProjectItemKind.Terminal => true,
         ProjectItemKind.Agent => !RestoreAgentsEnabled || ProjectLocation.IsOnRemoteHost(project),
+        ProjectItemKind.WebPreview => false,
         _ => false,
     };
 
@@ -1102,6 +1103,24 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             if (remapped is not null && File.Exists(remapped))
             {
                 item.FilePath = remapped;
+            }
+        }
+        else if (item.Kind == ProjectItemKind.WebPreview
+            && !string.IsNullOrWhiteSpace(item.PreviewFilePath))
+        {
+            var normalizedFile = TryFullPathOrRaw(item.PreviewFilePath);
+            if (!paths.IsUnderOrEqual(oldRoot, normalizedFile))
+            {
+                return;
+            }
+            if (newIsInsideOld && paths.IsUnderOrEqual(newRoot, normalizedFile))
+            {
+                return;
+            }
+            var remapped = RemapSubpath(oldRoot, newRoot, normalizedFile);
+            if (remapped is not null && File.Exists(remapped))
+            {
+                item.PreviewFilePath = remapped;
             }
         }
     }

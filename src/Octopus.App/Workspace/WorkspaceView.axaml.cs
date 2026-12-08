@@ -11,7 +11,9 @@ using Avalonia.Styling;
 using Avalonia.VisualTree;
 using Octopus.App.Appearance;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Preview;
 using TKCode.Arc;
 using TKCode.Arc.Motion;
 
@@ -51,6 +53,7 @@ public partial class WorkspaceView : UserControl
     private WorkspaceViewModel? _model;
     private MenuSurface? _tabContextMenu;
     private string? _renamingPaneId;
+    private bool _dockDragSuppressed;
 
     internal bool IsRenamingTab => _renamingPaneId is not null;
 
@@ -88,6 +91,8 @@ public partial class WorkspaceView : UserControl
         }
         LayoutUpdated += (_, _) => ApplyStrips();
         AddHandler(PointerPressedEvent, OnStripPressedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, OnWorkspacePointerReleasedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, OnWorkspacePointerCaptureLostTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(ContextRequestedEvent, OnTabContextRequestedTunnel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
     }
 
@@ -113,6 +118,12 @@ public partial class WorkspaceView : UserControl
             e.Handled = true;
             BeginTabRename(doubleClickedTab, doubleClickedPane);
             return;
+        }
+        if (e.ClickCount == 1
+            && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
+            && FindDockTab(source) is not null)
+        {
+            SetDockDragAirspaceSuppressed(true);
         }
         if (CurrentLayoutOrNull() is not { IsLocked: false } layout)
         {
@@ -161,7 +172,12 @@ public partial class WorkspaceView : UserControl
 
     internal MenuSurface BuildTabContextMenu(DockLayout layout, Control tab, DockPane pane)
     {
-        _tabContextMenu ??= new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+        if (_tabContextMenu is null)
+        {
+            _tabContextMenu = new MenuSurface { Variant = MenuSurfaceVariant.Context, ClosesOnViewportChange = true };
+            _tabContextMenu.Opened += (_, _) => SetWorkspaceAirspaceOverlay("tab-context-menu", true);
+            _tabContextMenu.Closed += (_, _) => SetWorkspaceAirspaceOverlay("tab-context-menu", false);
+        }
         _tabContextMenu.Close(returnFocus: false);
         _tabContextMenu.Items.Clear();
 
@@ -272,6 +288,7 @@ public partial class WorkspaceView : UserControl
         TabRenameHost.Width = Math.Round(width);
         TabRenameHost.MinHeight = Math.Max(26, Math.Round(tab.Bounds.Height));
         TabRenameHost.IsVisible = true;
+        SetWorkspaceAirspaceOverlay("tab-rename", true);
         InlineRenameHelper.BeginEdit(TabRenameInput, initial);
     }
 
@@ -284,6 +301,7 @@ public partial class WorkspaceView : UserControl
         }
         _renamingPaneId = null;
         TabRenameHost.IsVisible = false;
+        SetWorkspaceAirspaceOverlay("tab-rename", false);
         _model?.CommitPaneRename(paneId, newTitle);
     }
 
@@ -295,6 +313,38 @@ public partial class WorkspaceView : UserControl
         }
         _renamingPaneId = null;
         TabRenameHost.IsVisible = false;
+        SetWorkspaceAirspaceOverlay("tab-rename", false);
+    }
+
+    private void OnWorkspacePointerReleasedTunnel(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_dockDragSuppressed)
+        {
+            SetDockDragAirspaceSuppressed(false);
+        }
+    }
+
+    private void OnWorkspacePointerCaptureLostTunnel(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_dockDragSuppressed)
+        {
+            SetDockDragAirspaceSuppressed(false);
+        }
+    }
+
+    private void SetDockDragAirspaceSuppressed(bool suppressed)
+    {
+        if (_dockDragSuppressed == suppressed) return;
+        _dockDragSuppressed = suppressed;
+        SetWorkspaceAirspaceOverlay("dock-drag", suppressed);
+    }
+
+    private static void SetWorkspaceAirspaceOverlay(string key, bool active)
+    {
+        if (AppHost.Services.GetService(typeof(WebViewAirspaceCoordinator)) is WebViewAirspaceCoordinator airspace)
+        {
+            airspace.SetActive(key, active);
+        }
     }
 
     private void OnTabRenameKeyDown(object? sender, KeyEventArgs e) =>

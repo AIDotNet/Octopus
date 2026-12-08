@@ -701,6 +701,13 @@ public sealed partial class LauncherViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private void NewWebPreview()
+    {
+        _opener.OpenWebPreview("");
+        Close();
+    }
+
+    [RelayCommand]
     private async Task NewBranchWorkspaceAsync()
     {
         Close();
