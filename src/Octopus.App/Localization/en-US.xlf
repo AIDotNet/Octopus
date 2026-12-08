@@ -2745,5 +2745,33 @@
     <unit id="DebugRescanAdapter"><segment><source>Rescan adapter</source></segment></unit>
     <unit id="DebugRunConfigPicker"><segment><source>Run configuration</source></segment></unit>
     <unit id="DebugRunConfigNone"><segment><source>Custom target</source></segment></unit>
+    <unit id="ExplorerUploadFilesMenu"><segment><source>Upload files…</source></segment></unit>
+    <unit id="ExplorerUploadFoldersMenu"><segment><source>Upload folders…</source></segment></unit>
+    <unit id="ExplorerUploadFilesTitle"><segment><source>Select files to upload</source></segment></unit>
+    <unit id="ExplorerUploadFoldersTitle"><segment><source>Select folders to upload</source></segment></unit>
+    <unit id="ExplorerDropIntoHint"><segment><source>Drop to upload to {0}</source></segment></unit>
+    <unit id="ExplorerUploadInProgress"><segment><source>Uploading {0} ({1}/{2})</source></segment></unit>
+    <unit id="ExplorerUploadScanning"><segment><source>Preparing upload…</source></segment></unit>
+    <unit id="ExplorerUploadCancel"><segment><source>Cancel upload</source></segment></unit>
+    <unit id="ExplorerUploadDone"><segment><source>Uploaded {0} file(s) to {1}</source></segment></unit>
+    <unit id="ExplorerUploadDoneWithSkipped"><segment><source>Uploaded {0} file(s), skipped {1}</source></segment></unit>
+    <unit id="ExplorerUploadCancelled"><segment><source>Upload cancelled ({0}/{1} completed)</source></segment></unit>
+    <unit id="ExplorerUploadFailed"><segment><source>Upload failed: {0}</source></segment></unit>
+    <unit id="ExplorerUploadPartialFailed"><segment><source>Uploaded {0} file(s), {1} failed: {2}</source></segment></unit>
+    <unit id="ExplorerUploadNothing"><segment><source>No files found to upload.</source></segment></unit>
+    <unit id="ExplorerUploadSelfCopy"><segment><source>Cannot upload a folder into itself or overwrite the same local file.</source></segment></unit>
+    <unit id="ExplorerConflictTitle"><segment><source>“{0}” already exists</source></segment></unit>
+    <unit id="ExplorerConflictBody"><segment><source>A file with this name already exists in {0}. Choose how to proceed.</source></segment></unit>
+    <unit id="ExplorerConflictOverwrite"><segment><source>Overwrite</source></segment></unit>
+    <unit id="ExplorerConflictSkip"><segment><source>Skip</source></segment></unit>
+    <unit id="ExplorerConflictRename"><segment><source>Keep both</source></segment></unit>
+    <unit id="ExplorerConflictApplyAll"><segment><source>Apply to all remaining conflicts</source></segment></unit>
+    <unit id="TerminalRemoteDropHint"><segment><source>Drop to upload to remote workspace and insert path</source></segment></unit>
+    <unit id="TerminalRemoteDropTitle"><segment><source>Upload local files to remote workspace?</source></segment></unit>
+    <unit id="TerminalRemoteDropBody"><segment><source>This terminal runs on a remote host where local paths cannot be accessed. Upload {0} item(s) to {1} and insert the remote path(s)?</source></segment></unit>
+    <unit id="TerminalRemoteDropConfirm"><segment><source>Upload and insert path</source></segment></unit>
+    <unit id="TerminalRemoteDropUnavailable"><segment><source>Local paths cannot be accessed in a remote terminal. Connect to the host or upload via the Files panel.</source></segment></unit>
+    <unit id="RemoteAgentDropLargeConfirmTitle"><segment><source>Upload to remote workspace?</source></segment></unit>
+    <unit id="RemoteAgentDropLargeConfirmBody"><segment><source>Folders or files over 20 MB cannot be attached as session thumbnails. Upload {0} item(s) to {1} and insert their remote path(s) into the message?</source></segment></unit>
   </file>
 </xliff>

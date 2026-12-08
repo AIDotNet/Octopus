@@ -3,11 +3,15 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Composition;
+using Octopus.App.Explorer.Files;
 using Octopus.App.Localization;
 using Octopus.App.Preview;
+using Octopus.App.Remote;
+using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Platform;
 using Octopus.Terminal.Avalonia;
+using TKCode.Arc;
 
 namespace Octopus.App.Terminals;
 
@@ -106,6 +110,7 @@ public partial class TerminalTabView : UserControl, ITabContent
     }
 
     private TerminalTabViewModel? _boundModel;
+    private CancellationTokenSource? _dropUploadCts;
     private TerminalTabViewModel? Model => DataContext as TerminalTabViewModel;
 
     protected override void OnDataContextChanged(EventArgs e)
@@ -118,7 +123,119 @@ public partial class TerminalTabView : UserControl, ITabContent
         {
             _boundModel = model;
             model.PropertyChanged += OnModelPropertyChanged;
+            ConfigureDropHandling(model);
         }
+        else
+        {
+            Terminal.DropOverlayHint = null;
+            Terminal.ExternalFileDropHandler = null;
+        }
+    }
+
+    private void ConfigureDropHandling(TerminalTabViewModel model)
+    {
+        if (model.IsRemoteTerminal)
+        {
+            Terminal.DropOverlayHint = AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropHint);
+            Terminal.ExternalFileDropHandler = paths => HandleRemoteFileDropAsync(model, paths);
+        }
+        else
+        {
+            Terminal.DropOverlayHint = null;
+            Terminal.ExternalFileDropHandler = null;
+        }
+    }
+
+    private async Task<bool> HandleRemoteFileDropAsync(TerminalTabViewModel model, IReadOnlyList<string> localPaths)
+    {
+        var window = TopLevel.GetTopLevel(this) as Window;
+        var targetDir = model.RemoteUploadDirectory;
+        var tree = AppHost.Get<RemoteProjectAccess>().TreeOf(model.Project, targetDir);
+        if (tree is null || string.IsNullOrWhiteSpace(targetDir))
+        {
+            if (window is not null)
+            {
+                Toast.Show(window, AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropUnavailable), ToastKind.Warning, null, null!, TimeSpan.FromSeconds(5), "terminal-remote-drop");
+            }
+            return false;
+        }
+
+        var dialogs = AppHost.Get<IDialogService>();
+        var confirmed = await dialogs.ConfirmAsync(
+            AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropTitle),
+            AppLangResources.Format(AppLangResourceKind.TerminalRemoteDropBody, localPaths.Count, targetDir),
+            AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropConfirm));
+        if (!confirmed || !this.IsAttachedToVisualTree()) return false;
+
+        if (_dropUploadCts is null || _dropUploadCts.IsCancellationRequested)
+        {
+            _dropUploadCts?.Dispose();
+            _dropUploadCts = new CancellationTokenSource();
+        }
+        var ct = _dropUploadCts.Token;
+
+        var uploader = AppHost.Get<FileUploadService>();
+        try
+        {
+            var result = await uploader.UploadAsync(
+                localPaths,
+                targetDir,
+                tree,
+                isRemote: true,
+                (fileName, folder, hasMore) => dialogs.AskFileConflictAsync(fileName, folder, hasMore),
+                progress: null,
+                ct);
+
+            if (result.TopLevelTargetPaths.Count > 0 && (result.UploadedCount > 0 || result.CreatedDirectoryCount > 0))
+            {
+                var remoteIsWindows = FileUploadService.IsWindowsPath(targetDir);
+                Terminal.DropPaths(result.TopLevelTargetPaths, isWindows: remoteIsWindows);
+            }
+
+            if (window is not null)
+            {
+                if (result.WasCancelled)
+                {
+                    Toast.Show(window, AppLangResources.Format(AppLangResourceKind.ExplorerUploadCancelled, result.UploadedCount, result.TotalFiles), ToastKind.Warning, null, null!, TimeSpan.FromSeconds(4), "terminal-remote-drop");
+                }
+                else if (result.Failures.Count > 0)
+                {
+                    Toast.Show(window, AppLangResources.Format(AppLangResourceKind.ExplorerUploadFailed, result.Failures[0].Message), ToastKind.Error, null, null!, TimeSpan.FromSeconds(6), "terminal-remote-drop");
+                }
+                else if (result.SkippedCount > 0)
+                {
+                    var kind = result.UploadedCount == 0 && result.CreatedDirectoryCount == 0 ? ToastKind.Warning : ToastKind.Success;
+                    Toast.Show(window, AppLangResources.Format(AppLangResourceKind.ExplorerUploadDoneWithSkipped, result.UploadedCount, result.SkippedCount), kind, null, null!, TimeSpan.FromSeconds(4), "terminal-remote-drop");
+                }
+                else if (result.UploadedCount > 0 || result.CreatedDirectoryCount > 0)
+                {
+                    var count = result.UploadedCount > 0 ? result.UploadedCount : result.CreatedDirectoryCount;
+                    Toast.Show(window, AppLangResources.Format(AppLangResourceKind.ExplorerUploadDone, count, targetDir), ToastKind.Success, null, null!, TimeSpan.FromSeconds(4), "terminal-remote-drop");
+                }
+            }
+            return result.UploadedCount > 0 || result.CreatedDirectoryCount > 0;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception e)
+        {
+            if (window is not null)
+            {
+                Toast.Show(window, AppLangResources.Format(AppLangResourceKind.ExplorerUploadFailed, e.Message), ToastKind.Error, null, null!, TimeSpan.FromSeconds(6), "terminal-remote-drop");
+            }
+            return false;
+        }
+    }
+
+    private void CancelDropUploads()
+    {
+        var cts = Interlocked.Exchange(ref _dropUploadCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+        cts.Dispose();
     }
 
     private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
@@ -137,6 +254,12 @@ public partial class TerminalTabView : UserControl, ITabContent
         {
             EnsureStarted();
         }
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        CancelDropUploads();
     }
 
     internal void EnsureStarted(bool startWhenHidden = false)
@@ -301,7 +424,11 @@ public partial class TerminalTabView : UserControl, ITabContent
 
     public Task<bool> HasLiveSessionAsync() => Task.FromResult(Terminal.IsRunning);
 
-    public Task CloseAsync() => Terminal.CloseAsync();
+    public Task CloseAsync()
+    {
+        CancelDropUploads();
+        return Terminal.CloseAsync();
+    }
 
     public Task RestartAsync() => Terminal.RestartAsync();
 

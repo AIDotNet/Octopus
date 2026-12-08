@@ -107,6 +107,11 @@ public interface IHostWorkspace
     Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length);
     /// <summary>One piece of a write; the file is replaced when <paramref name="last"/> arrives.</summary>
     Task WriteAsync(string path, string upload, byte[] data, bool last);
+    /// <summary>Zero-copy overload for streaming writes backed by pooled buffers.</summary>
+    Task WriteAsync(string path, string upload, ReadOnlyMemory<byte> data, bool last) =>
+        WriteAsync(path, upload, data.IsEmpty ? [] : data.ToArray(), last);
+    /// <summary>Aborts an unfinished write for <paramref name="upload"/>, closing any open handle and deleting its temporary file.</summary>
+    Task AbortWriteAsync(string path, string upload) => Task.CompletedTask;
     Task CreateFileAsync(string path);
     Task CreateDirectoryAsync(string path);
     Task RenameAsync(string path, string newPath);
@@ -192,6 +197,9 @@ public interface IHostWorkspace
     /// </summary>
     Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last) =>
         throw new RemoteException(RemoteMethods.NotAllowed, "This host takes no pictures.");
+
+    /// <summary>Aborts an unfinished session upload for <paramref name="uploadId"/>, closing any open handle and deleting its partial file.</summary>
+    Task AbortUploadAsync(string uploadId, CancellationToken ct = default) => Task.CompletedTask;
 
     Task<SystemMetricsSnapshotMessage> GetSystemMetricsAsync(SystemMetricsRequestMessage request, CancellationToken cancellationToken = default) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "System metrics are not supported by this host.");

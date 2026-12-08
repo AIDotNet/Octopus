@@ -83,6 +83,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
                     && client._streamWindows.TryGetValue(header.Channel, out var window))
                 {
                     window.Advance(BinaryPrimitives.ReadUInt64LittleEndian(payload.Span));
+                    return;
+                }
+                if (header.Type == FrameType.StreamEnd
+                    && client._streamWindows.TryGetValue(header.Channel, out var abortedWindow))
+                {
+                    abortedWindow.Abort("The host aborted the file stream.", byHost: true);
                 }
             };
             client._connection.Start();
@@ -759,41 +765,150 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// <summary>Replaces a file's content, piece by piece (or via a pipelined binary stream when <see cref="SupportsFileStream"/>); the host swaps the file in when the last piece arrived.</summary>
     public async Task WriteFileAsync(string path, byte[] bytes, CancellationToken cancellationToken = default)
     {
+        using var stream = new MemoryStream(bytes, writable: false);
+        await WriteFileAsync(path, stream, bytes.Length, bytesWritten: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Streams <paramref name="length"/> bytes from <paramref name="source"/> into <paramref name="path"/> on the host
+    /// without buffering the entire file in memory. Uses the pipelined v2 binary stream when <see cref="SupportsFileStream"/>
+    /// is available, otherwise falls back to chunked v1 <see cref="RemoteMethods.FsWrite"/> calls.
+    /// </summary>
+    public async Task WriteFileAsync(
+        string path,
+        Stream source,
+        long length,
+        IProgress<long>? bytesWritten = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "File length cannot be negative.");
         if (SupportsFileStream)
         {
-            await WriteFileStreamAsync(path, bytes, cancellationToken).ConfigureAwait(false);
+            await WriteFileStreamAsync(path, source, length, bytesWritten, cancellationToken).ConfigureAwait(false);
             return;
         }
         var upload = Guid.NewGuid().ToString("N");
-        var offset = 0;
-        do
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(RemoteMethods.FilePieceBytes);
+        long sent = 0;
+        try
         {
-            var length = Math.Min(RemoteMethods.FilePieceBytes, bytes.Length - offset);
-            var last = offset + length >= bytes.Length;
-            await CallAsync(RemoteMethods.FsWrite, new WriteFileMessage { Path = path, Upload = upload, Data = Convert.ToBase64String(bytes, offset, length), Last = last },
-                RemoteJsonContext.Default.WriteFileMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
-            offset += length;
+            if (length == 0)
+            {
+                await CallAsync(RemoteMethods.FsWrite, new WriteFileMessage { Path = path, Upload = upload, Data = "", Last = true },
+                    RemoteJsonContext.Default.WriteFileMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
+                bytesWritten?.Report(0);
+                return;
+            }
+            while (sent < length)
+            {
+                var toRead = (int)Math.Min(RemoteMethods.FilePieceBytes, length - sent);
+                var read = await ReadChunkAsync(source, buffer, toRead, cancellationToken).ConfigureAwait(false);
+                if (read == 0) throw new IOException($"Unexpected end of source stream at {sent} of {length} bytes.");
+                sent += read;
+                var last = sent >= length;
+                await CallAsync(RemoteMethods.FsWrite, new WriteFileMessage { Path = path, Upload = upload, Data = Convert.ToBase64String(buffer, 0, read), Last = last },
+                    RemoteJsonContext.Default.WriteFileMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
+                bytesWritten?.Report(sent);
+            }
         }
-        while (offset < bytes.Length);
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
-    private async Task WriteFileStreamAsync(string path, byte[] bytes, CancellationToken cancellationToken)
+    private async Task WriteFileStreamAsync(string path, Stream source, long length, IProgress<long>? bytesWritten, CancellationToken cancellationToken)
     {
         var channel = AllocateStreamChannel();
         var window = new ClientStreamWindow();
         _streamWindows[channel] = window;
+        var openSent = false;
+        var streamOpened = false;
+        var streamEnded = false;
         try
         {
-            await CallAsync(RemoteMethods.FsWriteStream, new WriteStreamMessage { Path = path, Channel = channel, Size = bytes.Length },
+            cancellationToken.ThrowIfCancellationRequested();
+            openSent = true;
+            await CallAsync(RemoteMethods.FsWriteStream, new WriteStreamMessage { Path = path, Channel = channel, Size = length },
                 RemoteJsonContext.Default.WriteStreamMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
-            await PumpStreamDataAsync(channel, bytes, window, progress: null, cancellationToken).ConfigureAwait(false);
+            streamOpened = true;
+            await PumpStreamFromSourceAsync(channel, source, length, window, bytesWritten, cancellationToken).ConfigureAwait(false);
+            streamEnded = true;
             await CallAsync(RemoteMethods.FsWriteFinish, new ChannelMessage { Channel = channel },
                 RemoteJsonContext.Default.ChannelMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e)
+        {
+            if (streamOpened && !streamEnded && window.AbortedByHost)
+            {
+                try
+                {
+                    await CallAsync(RemoteMethods.FsWriteFinish, new ChannelMessage { Channel = channel },
+                        RemoteJsonContext.Default.ChannelMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
+                }
+                catch (RemoteException re) when (re.Code != RemoteMethods.NotFound)
+                {
+                    throw;
+                }
+                catch
+                {
+                }
+            }
+            else if ((streamOpened && !streamEnded) || (openSent && !streamOpened && e is OperationCanceledException))
+            {
+                try { await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 1 }, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
+            throw;
         }
         finally
         {
             _streamWindows.TryRemove(channel, out _);
         }
+    }
+
+    private async Task PumpStreamFromSourceAsync(uint channel, Stream source, long length, ClientStreamWindow window, IProgress<long>? bytesWritten, CancellationToken cancellationToken)
+    {
+        if (length == 0)
+        {
+            await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }, cancellationToken).ConfigureAwait(false);
+            bytesWritten?.Report(0);
+            return;
+        }
+        var chunkSize = Math.Clamp(_connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(chunkSize);
+        long sent = 0;
+        try
+        {
+            while (sent < length)
+            {
+                var toRead = (int)Math.Min(chunkSize, length - sent);
+                var read = await ReadChunkAsync(source, buffer, toRead, cancellationToken).ConfigureAwait(false);
+                if (read == 0) throw new IOException($"Unexpected end of source stream at {sent} of {length} bytes.");
+                await window.WaitForCreditAsync((ulong)sent, read, cancellationToken).ConfigureAwait(false);
+                await _connection.SendDataAsync(FrameType.StreamData, channel, buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                sent += read;
+                bytesWritten?.Report(sent);
+            }
+            await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private static async Task<int> ReadChunkAsync(Stream source, byte[] buffer, int maxBytes, CancellationToken cancellationToken)
+    {
+        var total = 0;
+        while (total < maxBytes)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(total, maxBytes - total), cancellationToken).ConfigureAwait(false);
+            if (read == 0) break;
+            total += read;
+        }
+        return total;
     }
 
     /// <summary>
@@ -802,71 +917,120 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// </summary>
     public async Task<string> UploadAsync(string itemId, string name, byte[] bytes, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
-        if (bytes.Length > RemoteMethods.UploadMaxBytes) throw new InvalidDataException($"{bytes.Length} bytes is more than the {RemoteMethods.UploadMaxBytes} bytes a picture may have.");
+        using var stream = new MemoryStream(bytes, writable: false);
+        return await UploadAsync(itemId, name, stream, bytes.Length, progress, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Streams a session attachment from <paramref name="source"/> to the host without buffering the entire file in memory.
+    /// </summary>
+    public async Task<string> UploadAsync(
+        string itemId,
+        string name,
+        Stream source,
+        long length,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (length < 0) throw new ArgumentOutOfRangeException(nameof(length), "Attachment length cannot be negative.");
+        if (length > RemoteMethods.UploadMaxBytes) throw new InvalidDataException($"{length} bytes is more than the {RemoteMethods.UploadMaxBytes} bytes a picture may have.");
         if (SupportsFileStream)
         {
-            return await UploadStreamAsync(itemId, name, bytes, progress, cancellationToken).ConfigureAwait(false);
+            return await UploadStreamFromSourceAsync(itemId, name, source, length, progress, cancellationToken).ConfigureAwait(false);
         }
         var upload = Guid.NewGuid().ToString("N");
-        var offset = 0;
-        while (true)
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(RemoteMethods.FilePieceBytes);
+        long sent = 0;
+        try
         {
-            var length = Math.Min(RemoteMethods.FilePieceBytes, bytes.Length - offset);
-            var last = offset + length >= bytes.Length;
-            var answer = await CallAsync(RemoteMethods.FsUpload,
-                new UploadMessage { ItemId = itemId, Upload = upload, Name = name, Data = Convert.ToBase64String(bytes, offset, length), Last = last },
-                RemoteJsonContext.Default.UploadMessage, RemoteJsonContext.Default.UploadedMessage, cancellationToken).ConfigureAwait(false);
-            offset += length;
-            progress?.Report(bytes.Length == 0 ? 1 : (double)offset / bytes.Length);
-            if (last) return answer.Path is { Length: > 0 } path ? path : throw new RemoteException(RemoteProtocol.InternalError, "The host did not say where it kept the picture.");
+            if (length == 0)
+            {
+                var emptyAnswer = await CallAsync(RemoteMethods.FsUpload,
+                    new UploadMessage { ItemId = itemId, Upload = upload, Name = name, Data = "", Last = true },
+                    RemoteJsonContext.Default.UploadMessage, RemoteJsonContext.Default.UploadedMessage, cancellationToken).ConfigureAwait(false);
+                progress?.Report(1);
+                return emptyAnswer.Path is { Length: > 0 } emptyPath ? emptyPath : throw new RemoteException(RemoteProtocol.InternalError, "The host did not say where it kept the picture.");
+            }
+            while (sent < length)
+            {
+                var toRead = (int)Math.Min(RemoteMethods.FilePieceBytes, length - sent);
+                var read = await ReadChunkAsync(source, buffer, toRead, cancellationToken).ConfigureAwait(false);
+                if (read == 0) throw new IOException($"Unexpected end of attachment stream at {sent} of {length} bytes.");
+                sent += read;
+                var last = sent >= length;
+                var answer = await CallAsync(RemoteMethods.FsUpload,
+                    new UploadMessage { ItemId = itemId, Upload = upload, Name = name, Data = Convert.ToBase64String(buffer, 0, read), Last = last },
+                    RemoteJsonContext.Default.UploadMessage, RemoteJsonContext.Default.UploadedMessage, cancellationToken).ConfigureAwait(false);
+                progress?.Report((double)sent / length);
+                if (last) return answer.Path is { Length: > 0 } path ? path : throw new RemoteException(RemoteProtocol.InternalError, "The host did not say where it kept the picture.");
+            }
+            throw new IOException("The attachment stream ended before completion.");
+        }
+        finally
+        {
+            System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 
-    private async Task<string> UploadStreamAsync(string itemId, string name, byte[] bytes, IProgress<double>? progress, CancellationToken cancellationToken)
+    private async Task<string> UploadStreamFromSourceAsync(
+        string itemId,
+        string name,
+        Stream source,
+        long length,
+        IProgress<double>? progress,
+        CancellationToken cancellationToken)
     {
         var channel = AllocateStreamChannel();
         var window = new ClientStreamWindow();
         _streamWindows[channel] = window;
+        var openSent = false;
+        var streamOpened = false;
+        var streamEnded = false;
         try
         {
-            await CallAsync(RemoteMethods.FsUploadStream, new UploadStreamMessage { ItemId = itemId, Name = name, Channel = channel, Size = bytes.Length },
+            cancellationToken.ThrowIfCancellationRequested();
+            openSent = true;
+            await CallAsync(RemoteMethods.FsUploadStream, new UploadStreamMessage { ItemId = itemId, Name = name, Channel = channel, Size = length },
                 RemoteJsonContext.Default.UploadStreamMessage, RemoteJsonContext.Default.Nothing, cancellationToken).ConfigureAwait(false);
-            await PumpStreamDataAsync(channel, bytes, window, progress, cancellationToken).ConfigureAwait(false);
+            streamOpened = true;
+            var byteProgress = progress is null
+                ? null
+                : new Progress<long>(sent => progress.Report(length == 0 ? 1 : Math.Clamp((double)sent / length, 0, 1)));
+            await PumpStreamFromSourceAsync(channel, source, length, window, byteProgress, cancellationToken).ConfigureAwait(false);
+            streamEnded = true;
             var answer = await CallAsync(RemoteMethods.FsUploadFinish, new ChannelMessage { Channel = channel },
                 RemoteJsonContext.Default.ChannelMessage, RemoteJsonContext.Default.UploadedMessage, cancellationToken).ConfigureAwait(false);
             return answer.Path is { Length: > 0 } path ? path : throw new RemoteException(RemoteProtocol.InternalError, "The host did not say where it kept the picture.");
+        }
+        catch (Exception e)
+        {
+            if (streamOpened && !streamEnded && window.AbortedByHost)
+            {
+                try
+                {
+                    await CallAsync(RemoteMethods.FsUploadFinish, new ChannelMessage { Channel = channel },
+                        RemoteJsonContext.Default.ChannelMessage, RemoteJsonContext.Default.UploadedMessage, cancellationToken).ConfigureAwait(false);
+                }
+                catch (RemoteException re) when (re.Code != RemoteMethods.NotFound)
+                {
+                    throw;
+                }
+                catch
+                {
+                }
+            }
+            else if ((streamOpened && !streamEnded) || (openSent && !streamOpened && e is OperationCanceledException))
+            {
+                try { await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 1 }, CancellationToken.None).ConfigureAwait(false); }
+                catch { }
+            }
+            throw;
         }
         finally
         {
             _streamWindows.TryRemove(channel, out _);
         }
-    }
-
-    private async Task PumpStreamDataAsync(uint channel, byte[] bytes, ClientStreamWindow window, IProgress<double>? progress, CancellationToken cancellationToken)
-    {
-        if (bytes.Length == 0)
-        {
-            await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }, cancellationToken).ConfigureAwait(false);
-            progress?.Report(1);
-            return;
-        }
-        var chunkSize = Math.Clamp(_connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
-        var offset = 0;
-        var nextReportAt = Math.Min(RemoteMethods.FilePieceBytes, bytes.Length);
-        while (offset < bytes.Length)
-        {
-            var length = Math.Min(chunkSize, bytes.Length - offset);
-            await window.WaitForCreditAsync((ulong)offset, length, cancellationToken).ConfigureAwait(false);
-            await _connection.SendDataAsync(FrameType.StreamData, channel, bytes.AsMemory(offset, length), cancellationToken).ConfigureAwait(false);
-            offset += length;
-            if (progress is not null && (offset >= nextReportAt || offset == bytes.Length))
-            {
-                var reported = Math.Min(nextReportAt, bytes.Length);
-                progress.Report((double)reported / bytes.Length);
-                nextReportAt += RemoteMethods.FilePieceBytes;
-            }
-        }
-        await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }, cancellationToken).ConfigureAwait(false);
     }
 
     private uint AllocateStreamChannel()
@@ -936,7 +1100,16 @@ public sealed class RemoteHostClient : IAsyncDisposable
         private readonly object _gate = new();
         private ulong _acknowledged;
         private TaskCompletionSource? _waiter;
-        private bool _aborted;
+        private string? _abortReason;
+        private bool _abortedByHost;
+
+        public bool AbortedByHost
+        {
+            get
+            {
+                lock (_gate) return _abortedByHost;
+            }
+        }
 
         public void Advance(ulong acknowledged)
         {
@@ -953,16 +1126,18 @@ public sealed class RemoteHostClient : IAsyncDisposable
             wake?.TrySetResult();
         }
 
-        public void Abort()
+        public void Abort(string reason = "The connection to the host was lost.", bool byHost = false)
         {
             TaskCompletionSource? wake;
             lock (_gate)
             {
-                _aborted = true;
+                if (_abortReason is not null) return;
+                _abortReason = reason;
+                _abortedByHost = byHost;
                 wake = _waiter;
                 _waiter = null;
             }
-            wake?.TrySetException(new IOException("The connection to the host was lost."));
+            wake?.TrySetException(new IOException(reason));
         }
 
         public async ValueTask WaitForCreditAsync(ulong sentSoFar, int nextBytes, CancellationToken cancellationToken)
@@ -972,7 +1147,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
                 Task wait;
                 lock (_gate)
                 {
-                    if (_aborted) throw new IOException("The connection to the host was lost.");
+                    if (_abortReason is not null) throw new IOException(_abortReason);
                     if (sentSoFar + (ulong)nextBytes - _acknowledged <= RemoteMethods.StreamWindowBytes) return;
                     _waiter ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                     wait = _waiter.Task;

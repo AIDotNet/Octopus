@@ -109,6 +109,10 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
+        if (IsRenamingTab && !ReferenceEquals(source, TabRenameHost) && !TabRenameHost.IsVisualAncestorOf(source))
+        {
+            CommitTabRename(TabRenameInput.Text);
+        }
         if (e.ClickCount == 2
             && e.GetCurrentPoint(this).Properties.IsLeftButtonPressed
             && FindDockTab(source) is { } doubleClickedTab
@@ -269,6 +273,10 @@ public partial class WorkspaceView : UserControl
         {
             return;
         }
+        // Close the context menu without returning focus to the previously focused pane/terminal;
+        // otherwise MenuSurface's focus restoration steals focus from TabRenameInput and immediately
+        // triggers LostFocus -> CommitTabRename.
+        _tabContextMenu?.Close(returnFocus: false);
         _renamingPaneId = pane.Id;
         var initial = _model.GetPaneRenameInitialTitle(pane.Id) ?? pane.Title ?? "";
         var origin = tab.TranslatePoint(default, this) ?? new Point(StripSide + LeftInset, 4);
@@ -345,6 +353,15 @@ public partial class WorkspaceView : UserControl
         {
             airspace.SetActive(key, active);
         }
+    }
+
+    private void OnTabRenameHostPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!TabRenameInput.IsFocused)
+        {
+            TabRenameInput.Focus(NavigationMethod.Pointer);
+        }
+        e.Handled = true;
     }
 
     private void OnTabRenameKeyDown(object? sender, KeyEventArgs e) =>

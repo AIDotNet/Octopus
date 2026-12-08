@@ -327,7 +327,7 @@ public sealed class UpdateService : IUpdateService, IDisposable
 
         var now = _time.GetUtcNow();
         Write(Path.Combine(Root, StateFileName), new UpdateCheckState { LastCheckedAt = now }, UpdatesJsonContext.Default.UpdateCheckState);
-        if (offer is null)
+        if (offer is null || offer.Asset is null)
         {
             // A ready update and a failed install stay what they are: nothing newer replaces them.
             Set(s => s.Status == UpdateStatus.Ready || (s.Status == UpdateStatus.Failed && s.Error == UpdateErrorKind.Install)

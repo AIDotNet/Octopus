@@ -1096,30 +1096,158 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         }).ConfigureAwait(false);
     }
 
-    public async Task WriteAsync(string path, string upload, byte[] data, bool last)
+    private sealed class ActiveWrite(string requestedPath, string fullPath, string tempPath)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
-        if (!upload.All(char.IsAsciiLetterOrDigit)) throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
-        await IoAsync(() =>
+        public string RequestedPath { get; } = requestedPath;
+        public string FullPath { get; } = fullPath;
+        public string TempPath { get; } = tempPath;
+        public SemaphoreSlim Gate { get; } = new(1, 1);
+        public FileStream? Stream { get; set; }
+        public bool Closed { get; set; }
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, ActiveWrite> _activeWrites = new(StringComparer.Ordinal);
+
+    public Task WriteAsync(string path, string upload, byte[] data, bool last) =>
+        WriteAsync(path, upload, (ReadOnlyMemory<byte>)data, last);
+
+    public async Task WriteAsync(string path, string upload, ReadOnlyMemory<byte> data, bool last)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
+
+        if (!_activeWrites.TryGetValue(upload, out var active))
         {
-            // The pieces collect beside the file; the file itself is whole (old or new) at every moment.
+            // Verify project boundary once per upload (avoids marshaling to the UI thread on every 64 KB chunk).
+            var full = await InsideProjectAsync(path).ConfigureAwait(false);
             var temporary = full + ".octopus-" + upload + ".tmp";
-            using (var stream = new FileStream(temporary, FileMode.Append, FileAccess.Write, FileShare.None))
+            var candidate = new ActiveWrite(path, full, temporary);
+            active = _activeWrites.GetOrAdd(upload, candidate);
+            if (!ReferenceEquals(active, candidate))
             {
-                stream.Write(data);
+                candidate.Gate.Dispose();
             }
-            if (!last) return true;
-            if (!OperatingSystem.IsWindows() && File.Exists(full)) File.SetUnixFileMode(temporary, File.GetUnixFileMode(full));
-            File.Move(temporary, full, overwrite: true);
-            return true;
-        }).ConfigureAwait(false);
+        }
+
+        if (!string.Equals(active.RequestedPath, path, StringComparison.Ordinal))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Upload path does not match active write.");
+        }
+
+        await active.Gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (active.Closed)
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Upload is no longer active.");
+            }
+
+            if (active.Stream is null)
+            {
+                try
+                {
+                    active.Stream = await IoAsync(() =>
+                    {
+                        var dir = Path.GetDirectoryName(active.TempPath);
+                        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                        return new FileStream(active.TempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    }).ConfigureAwait(false);
+                }
+                catch
+                {
+                    active.Closed = true;
+                    _activeWrites.TryRemove(new KeyValuePair<string, ActiveWrite>(upload, active));
+                    throw;
+                }
+            }
+
+            if (!data.IsEmpty)
+            {
+                await active.Stream.WriteAsync(data).ConfigureAwait(false);
+            }
+            if (!last) return;
+
+            active.Closed = true;
+            _activeWrites.TryRemove(new KeyValuePair<string, ActiveWrite>(upload, active));
+            var stream = active.Stream;
+            active.Stream = null;
+            try
+            {
+                await stream.FlushAsync().ConfigureAwait(false);
+                await stream.DisposeAsync().ConfigureAwait(false);
+                if (!OperatingSystem.IsWindows() && File.Exists(active.FullPath))
+                {
+                    try { File.SetUnixFileMode(active.TempPath, File.GetUnixFileMode(active.FullPath)); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                if (OperatingSystem.IsWindows() && File.Exists(active.FullPath))
+                {
+                    try
+                    {
+                        var attributes = File.GetAttributes(active.FullPath);
+                        if (attributes.HasFlag(FileAttributes.ReadOnly))
+                        {
+                            File.SetAttributes(active.FullPath, attributes & ~FileAttributes.ReadOnly);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+                }
+                File.Move(active.TempPath, active.FullPath, overwrite: true);
+            }
+            catch
+            {
+                try { await stream.DisposeAsync().ConfigureAwait(false); }
+                catch (Exception) { }
+                TryDeleteFile(active.TempPath);
+                throw;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+        }
+        finally
+        {
+            active.Gate.Release();
+        }
+    }
+
+    public async Task AbortWriteAsync(string path, string upload)
+    {
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit)) return;
+        if (_activeWrites.TryRemove(upload, out var active))
+        {
+            await active.Gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                active.Closed = true;
+                if (active.Stream is { } stream)
+                {
+                    active.Stream = null;
+                    try { await stream.DisposeAsync().ConfigureAwait(false); }
+                    catch (IOException) { }
+                }
+                TryDeleteFile(active.TempPath);
+            }
+            finally
+            {
+                active.Gate.Release();
+            }
+            return;
+        }
+        string full;
+        try { full = await InsideProjectAsync(path).ConfigureAwait(false); }
+        catch (RemoteException) { return; }
+        var temporary = full + ".octopus-" + upload + ".tmp";
+        TryDeleteFile(temporary);
     }
 
     public async Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last)
     {
         // Terminal sessions take pictures (path pasted into the PTY); GUI conversations take both pictures and files.
         var isGui = await OnUi(() => IsGui(FindItem(itemId).Item)).ConfigureAwait(false);
-        if (!upload.All(char.IsAsciiLetterOrDigit)) throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
+        if (string.IsNullOrEmpty(upload) || !upload.All(char.IsAsciiLetterOrDigit))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The upload id may only have letters and digits.");
         var imageExtension = ClipboardImages.ImageExtension(name);
         if (!isGui && imageExtension is null)
             throw new RemoteException(RemoteProtocol.InvalidParams, "Only pictures (png, jpg, gif or webp) can be uploaded.");
@@ -1144,9 +1272,32 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             var path = imageExtension is not null
                 ? ClipboardImages.NewPath(folder, imageExtension)
                 : Path.Combine(folder, $"{DateTime.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid().ToString("N")[..8]}-{safeFileName}");
-            File.Move(partial, path);
+            try
+            {
+                File.Move(partial, path);
+            }
+            catch
+            {
+                TryDeleteFile(partial);
+                throw;
+            }
             return path;
         }).ConfigureAwait(false);
+    }
+
+    public Task AbortUploadAsync(string uploadId, CancellationToken ct = default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrEmpty(uploadId) || !uploadId.All(char.IsAsciiLetterOrDigit)) return Task.CompletedTask;
+        var partial = Path.Combine(ClipboardImages.DefaultFolder, $"upload-{uploadId}.part");
+        TryDeleteFile(partial);
+        return Task.CompletedTask;
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
     private static string SanitizeUploadedFileName(string name)
@@ -1176,8 +1327,10 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
     public async Task DeleteAsync(string path, bool isDirectory)
     {
         var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
-        if (roots.Any(root => _paths.Equals(root, full))) throw new RemoteException(RemoteMethods.NotAllowed, "A project's own folder is not deleted from another device.");
+        if (roots.Any(root => _paths.Equals(root, full) || _paths.Equals(ResolveRealPath(root), realFull)))
+            throw new RemoteException(RemoteMethods.NotAllowed, "A project's own folder is not deleted from another device.");
         await Wrap(_files.DeleteAsync(full, isDirectory)).ConfigureAwait(false);
     }
 
@@ -1264,16 +1417,112 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         string full;
         try { full = Path.GetFullPath(ExpandHome(path.Trim())); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { throw new RemoteException(RemoteProtocol.InvalidParams, e.Message); }
+        var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
-        return roots.Any(root => IsWithin(root, full)) ? full : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
+        return roots.Any(root => IsWithin(ResolveRealPath(root), realFull))
+            ? full
+            : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
     }
 
     private bool IsWithin(string root, string path)
     {
         root = Path.TrimEndingDirectorySeparator(root);
+        path = Path.TrimEndingDirectorySeparator(path);
         if (_paths.Equals(root, path)) return true;
-        var prefix = root + Path.DirectorySeparatorChar;
+        var prefix = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
         return path.Length > prefix.Length && _paths.Equals(prefix, path[..prefix.Length]);
+    }
+
+    /// <summary>Resolves all symbolic links along existing ancestors (and any dangling leaf link) to prevent symlink escapes.</summary>
+    private static string ResolveRealPath(string fullPath)
+    {
+        const int maxSymlinkHops = 40;
+        var normalized = Path.GetFullPath(fullPath);
+        var root = Path.GetPathRoot(normalized);
+        if (string.IsNullOrEmpty(root)) return normalized;
+
+        var remaining = new Stack<string>();
+        PushSegments(remaining, normalized[root.Length..]);
+
+        var current = root;
+        var hops = 0;
+
+        while (remaining.Count > 0)
+        {
+            var segment = remaining.Pop();
+            if (segment is "" or ".") continue;
+            if (segment == "..")
+            {
+                var parent = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(current));
+                if (!string.IsNullOrEmpty(parent)) current = parent;
+                continue;
+            }
+
+            var next = Path.Combine(current, segment);
+            string? target = null;
+            try
+            {
+                FileSystemInfo info = Directory.Exists(next) ? new DirectoryInfo(next) : new FileInfo(next);
+                var rawTarget = info.LinkTarget;
+                if (rawTarget is { Length: > 0 })
+                {
+                    try
+                    {
+                        var resolved = info.ResolveLinkTarget(returnFinalTarget: true);
+                        target = resolved?.FullName;
+                    }
+                    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                    {
+                        // Dangling symlink: resolve its raw target relative to the link's parent directory.
+                    }
+
+                    target ??= Path.IsPathRooted(rawTarget)
+                        ? Path.GetFullPath(rawTarget)
+                        : Path.GetFullPath(Path.Combine(current, rawTarget));
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, $"Unable to resolve path: {e.Message}");
+            }
+
+            if (target is not null)
+            {
+                if (++hops > maxSymlinkHops)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, "Too many levels of symbolic links.");
+                }
+                if (target.StartsWith(@"\\?\UNC\", StringComparison.Ordinal))
+                {
+                    target = @"\\" + target[8..];
+                }
+                else if (target.StartsWith(@"\\?\", StringComparison.Ordinal) || target.StartsWith(@"\??\", StringComparison.Ordinal))
+                {
+                    target = target[4..];
+                }
+                target = Path.GetFullPath(target);
+                var targetRoot = Path.GetPathRoot(target);
+                if (!string.IsNullOrEmpty(targetRoot))
+                {
+                    current = targetRoot;
+                    PushSegments(remaining, target[targetRoot.Length..]);
+                    continue;
+                }
+            }
+
+            current = next;
+        }
+
+        return Path.GetFullPath(current);
+    }
+
+    private static void PushSegments(Stack<string> target, string relativePath)
+    {
+        var parts = relativePath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        for (var i = parts.Length - 1; i >= 0; i--)
+        {
+            target.Push(parts[i]);
+        }
     }
 
     private async Task<bool> IsProjectOrItsRepositoryAsync(string root)
@@ -1316,6 +1565,28 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
         _settings.Changed -= OnAgentsStateChanged;
         _conversations.Dispose();
         _agentModels.Dispose();
+        foreach (var uploadId in _activeWrites.Keys)
+        {
+            if (_activeWrites.TryRemove(uploadId, out var active))
+            {
+                var entered = active.Gate.Wait(TimeSpan.FromSeconds(1));
+                try
+                {
+                    active.Closed = true;
+                    if (active.Stream is { } stream)
+                    {
+                        active.Stream = null;
+                        try { stream.Dispose(); }
+                        catch (IOException) { }
+                    }
+                    TryDeleteFile(active.TempPath);
+                }
+                finally
+                {
+                    if (entered) active.Gate.Release();
+                }
+            }
+        }
     }
 
     private async Task AgentRescanLoopAsync()

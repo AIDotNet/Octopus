@@ -206,7 +206,29 @@ public interface IDialogService
         string existingId,
         string existingName) =>
         Task.FromResult(AcpRegistryConflictResolution.Cancel);
+
+    /// <summary>
+    /// Prompts how to handle a destination file that already exists during upload/copy:
+    /// overwrite, skip, keep both (auto-rename), or cancel, with an optional "apply to all" checkbox.
+    /// </summary>
+    Task<FileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        string targetFolderDisplay,
+        bool allowApplyToAll) =>
+        Task.FromResult(new FileConflictDecision(FileConflictAction.Cancel, false));
 }
+
+/// <summary>User's choice when an uploaded/copied file collides with an existing destination file.</summary>
+public enum FileConflictAction
+{
+    Cancel,
+    Skip,
+    Rename,
+    Overwrite,
+}
+
+/// <summary>Result of <see cref="IDialogService.AskFileConflictAsync"/>.</summary>
+public sealed record FileConflictDecision(FileConflictAction Action, bool ApplyToAll);
 
 /// <summary>User's choice when an ACP Registry entry collides with an existing agent definition.</summary>
 public enum AcpRegistryConflictResolution

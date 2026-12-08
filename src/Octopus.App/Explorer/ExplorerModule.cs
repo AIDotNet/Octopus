@@ -20,6 +20,7 @@ internal static class ExplorerModule
     {
         services.AddOctopusFileSystem();
         services.AddOctopusGit();
+        services.AddSingleton<FileUploadService>();
         services.AddTransient<FileTreeViewModel>();
         services.AddTransient<FileSearchViewModel>();
         services.AddTransient<GitPanelViewModel>();

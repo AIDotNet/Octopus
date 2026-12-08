@@ -17,6 +17,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
+using Octopus.Terminal.Avalonia;
 using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.AgentGui;
@@ -77,6 +78,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private string _historyDraft = "";
     private bool _applyingHistory;
     private CancellationTokenSource? _mentionCts;
+    private readonly SemaphoreSlim _attachGate = new(1, 1);
+    private CancellationTokenSource? _uploadCts;
 
     // Pending uploaded attachments (remote host paths + display labels).
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
@@ -767,31 +770,134 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public async Task AttachFilePathsAsync(IReadOnlyList<string> paths)
     {
-        if (paths.Count == 0 || !SupportsUpload) return;
-        var client = await EnsureClientAsync();
-        if (client is null) return;
+        if (paths.Count == 0 || _disposed || !SupportsUpload) return;
+        if (!_attachGate.Wait(0)) return;
 
+        using var uploadCts = new CancellationTokenSource();
+        _uploadCts = uploadCts;
         IsUploading = true;
         try
         {
-            foreach (var localPath in paths)
+            var client = await EnsureClientAsync();
+            if (client is null || _disposed || uploadCts.IsCancellationRequested) return;
+
+            var (smallFiles, workspaceItems) = await Task.Run(() =>
             {
-                if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) continue;
-                var info = new FileInfo(localPath);
-                if (info.Length > RemoteMethods.UploadMaxBytes) continue;
-                var bytes = await File.ReadAllBytesAsync(localPath).ConfigureAwait(false);
+                var small = new List<string>();
+                var workspace = new List<string>();
+                foreach (var localPath in paths)
+                {
+                    uploadCts.Token.ThrowIfCancellationRequested();
+                    if (string.IsNullOrWhiteSpace(localPath)) continue;
+                    if (Directory.Exists(localPath))
+                    {
+                        workspace.Add(localPath);
+                    }
+                    else if (File.Exists(localPath))
+                    {
+                        var info = new FileInfo(localPath);
+                        if (info.Length > RemoteMethods.UploadMaxBytes)
+                        {
+                            workspace.Add(localPath);
+                        }
+                        else
+                        {
+                            small.Add(localPath);
+                        }
+                    }
+                }
+                return (small, workspace);
+            }, uploadCts.Token).ConfigureAwait(false);
+
+            foreach (var localPath in smallFiles)
+            {
+                uploadCts.Token.ThrowIfCancellationRequested();
                 var fileName = Path.GetFileName(localPath);
-                var remotePath = await client.UploadAsync(_item.Id, fileName, bytes).ConfigureAwait(false);
-                Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: bytes));
+                var ext = Path.GetExtension(fileName).ToLowerInvariant();
+                var isImage = ext is ".png" or ".jpg" or ".jpeg" or ".gif" or ".webp" or ".bmp";
+                if (isImage)
+                {
+                    var bytes = await File.ReadAllBytesAsync(localPath, uploadCts.Token).ConfigureAwait(false);
+                    var remotePath = await client.UploadAsync(_item.Id, fileName, bytes, cancellationToken: uploadCts.Token).ConfigureAwait(false);
+                    Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: bytes));
+                }
+                else
+                {
+                    await using var stream = new FileStream(
+                        localPath,
+                        FileMode.Open,
+                        FileAccess.Read,
+                        FileShare.ReadWrite,
+                        128 * 1024,
+                        FileOptions.Asynchronous | FileOptions.SequentialScan);
+                    var remotePath = await client.UploadAsync(_item.Id, fileName, stream, stream.Length, cancellationToken: uploadCts.Token).ConfigureAwait(false);
+                    Ui(() => AddPendingAttachment(remotePath, fileName, imageBytes: null));
+                }
+            }
+
+            if (workspaceItems.Count > 0)
+            {
+                if (string.IsNullOrWhiteSpace(WorkingDirectory) || string.IsNullOrWhiteSpace(_hostId))
+                {
+                    Ui(() => ErrorBanner = AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropUnavailable));
+                }
+                else
+                {
+                    var dialogs = Composition.AppHost.Get<IDialogService>();
+                    var confirmed = await dialogs.ConfirmAsync(
+                        AppLangResources.Get(AppLangResourceKind.RemoteAgentDropLargeConfirmTitle),
+                        AppLangResources.Format(AppLangResourceKind.RemoteAgentDropLargeConfirmBody, workspaceItems.Count, WorkingDirectory),
+                        AppLangResources.Get(AppLangResourceKind.TerminalRemoteDropConfirm)).ConfigureAwait(false);
+                    if (confirmed && !_disposed && !uploadCts.IsCancellationRequested)
+                    {
+                        var tree = Composition.AppHost.Get<RemoteProjectAccess>().TreeOfHost(_hostId);
+                        var uploader = Composition.AppHost.Get<Explorer.Files.FileUploadService>();
+                        var result = await uploader.UploadAsync(
+                            workspaceItems,
+                            WorkingDirectory,
+                            tree,
+                            isRemote: true,
+                            (fileName, folder, hasMore) => dialogs.AskFileConflictAsync(fileName, folder, hasMore),
+                            progress: null,
+                            uploadCts.Token).ConfigureAwait(false);
+                        if (result.Failures.Count > 0)
+                        {
+                            Ui(() => ErrorBanner = result.Failures[0].Message);
+                        }
+                        if (result.TopLevelTargetPaths.Count > 0 && (result.UploadedCount > 0 || result.CreatedDirectoryCount > 0))
+                        {
+                            var isWindowsRemote = Explorer.Files.FileUploadService.IsWindowsPath(WorkingDirectory);
+                            var insertedPaths = TerminalFileDrop.FormatPaths(result.TopLevelTargetPaths, isWindowsRemote);
+                            if (!string.IsNullOrEmpty(insertedPaths))
+                            {
+                                Ui(() =>
+                                {
+                                    var text = InputText;
+                                    var caret = Math.Clamp(ComposerCaretIndex, 0, text.Length);
+                                    var prefix = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " " : "";
+                                    var suffix = caret < text.Length && !char.IsWhiteSpace(text[caret]) ? " " : "";
+                                    var piece = prefix + insertedPaths + suffix;
+                                    InputText = text.Insert(caret, piece);
+                                    ComposerCaretIndex = caret + piece.Length;
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
-        catch (Exception e) when (e is IOException or RemoteException or InvalidDataException or UnauthorizedAccessException)
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception e) when (e is IOException or RemoteException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
             Ui(() => ErrorBanner = e.Message);
         }
         finally
         {
+            Interlocked.CompareExchange(ref _uploadCts, null, uploadCts);
             Ui(() => IsUploading = false);
+            _attachGate.Release();
         }
     }
 
@@ -2347,6 +2453,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
+        try { _uploadCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
         var client = _client;
         DetachListener();
         if (client is not null)

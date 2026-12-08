@@ -578,6 +578,7 @@
         <Setter Property="FocusAdorner" Value="{x:Null}" />
         <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
         <Setter Property="CaretBrush" Value="{arc:ArcDesignTokenResource Foreground}" />
         <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
         <Setter Property="PlaceholderForeground" Value="{arc:ArcDesignTokenResource TextMuted}" />

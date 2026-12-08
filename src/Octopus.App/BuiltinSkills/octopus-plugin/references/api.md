@@ -309,6 +309,40 @@ A file-backed theme can add a Lottie animation beside local and remote agent com
 | `workingSpeed` | `1.6` | Multiplier while the agent is working, clamped to 0–4; changes blend over 300 ms. |
 | `opacity` | `1.0` | Clamped to 0–1. |
 
+### Composer snowfall & corner frost
+
+A theme file or a standalone plugin using `theme.setOverrides({ effects: { composerSnow: { ... } } })` (with `"theme": true`) can layer falling snowflakes, an organic snowdrift cap along the top border, and crystalline corner frost over every composer input card:
+
+```json
+"effects": {
+  "composerSnow": {
+    "enabled": true,
+    "density": 0.65,
+    "fallSpeed": 1.0,
+    "driftHeight": 6.5,
+    "skyHeight": 88,
+    "frostIntensity": 0.75,
+    "wind": 0.2,
+    "opacity": 1.0,
+    "snowColor": "#FFFFFF",
+    "frostColor": "#D8ECFF"
+  }
+}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `true` | Toggle the effect on or off. |
+| `density` | `0.65` | Falling snowflake density, clamped to 0–1 (`0` disables falling particles while keeping drift and frost). |
+| `fallSpeed` | `1.0` | Fall speed multiplier, clamped to 0–3 (`0` holds static flakes with zero timer). |
+| `driftHeight` | `6.5` | Top-edge snowdrift cap thickness in logical pixels, clamped to 0–14. |
+| `skyHeight` | `88` | Height of the falling-snow band above the composer in logical pixels, clamped to 24–160. |
+| `frostIntensity` | `0.75` | Inner corner dendritic frost crystal and haze strength, clamped to 0–1. |
+| `wind` | `0.2` | Horizontal breeze drift, clamped to `-1`–`1`. |
+| `opacity` | `1.0` | Master opacity, clamped to 0–1. |
+| `snowColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for snowdrift and flakes. |
+| `frostColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for corner frost crystals. |
+
 ---
 
 ## 6. Messaging Channels (`contributes.channels`, `channels`, `socket`, `media`, `crypto`)

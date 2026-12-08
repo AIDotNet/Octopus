@@ -126,6 +126,8 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
     private static SshHostProtocol ProtocolOf(string alias) =>
         AppHost.Get<ISshHostCatalog>().Current.Hosts.FirstOrDefault(h => h.Alias == alias)?.Protocol ?? SshHostProtocol.Ssh;
 
+    public Project Project => _project;
+
     public ProjectItem Item { get; }
 
     /// <summary>The connection of a terminal on an SSH host; null for a terminal on this computer.</summary>
@@ -134,6 +136,20 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     /// <summary>The tab shows a terminal that another computer runs (a project on a remote Octopus host).</summary>
     public bool IsMirror { get; init; }
+
+    /// <summary>True when the terminal runs on another machine (Octopus Cloud, paired remote host, or SSH host).</summary>
+    public bool IsRemoteTerminal =>
+        IsMirror
+        || Connect is not null
+        || !string.IsNullOrWhiteSpace(_project.RemoteHost)
+        || !string.IsNullOrWhiteSpace(_project.SshHost)
+        || (Workspace?.IsOnOtherDevice() == true);
+
+    /// <summary>Target remote directory used when uploading local files dropped onto this terminal.</summary>
+    public string RemoteUploadDirectory =>
+        !string.IsNullOrWhiteSpace(Workspace?.Path) ? Workspace!.Path!
+        : !string.IsNullOrWhiteSpace(Item.WorkingDirectory) ? Item.WorkingDirectory!
+        : _project.Path;
 
     /// <summary>
     /// Where the tab's session is kept, under the item's id: the session then belongs to the item, not to the tab's

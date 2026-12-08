@@ -135,6 +135,36 @@ public sealed class DialogService(
             return new CloseWindowPromptResult(decision, remember.IsChecked == true);
         });
 
+    public Task<FileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        string targetFolderDisplay,
+        bool allowApplyToAll) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null)
+            {
+                return new FileConflictDecision(FileConflictAction.Cancel, false);
+            }
+            var applyAll = allowApplyToAll
+                ? new TKCode.Arc.Checkbox
+                {
+                    Content = AppLangResources.Get(AppLangResourceKind.ExplorerConflictApplyAll),
+                    IsChecked = false,
+                }
+                : null;
+            var result = await Dialog.ShowAsync(
+                windows.Window,
+                AppLangResources.Format(AppLangResourceKind.ExplorerConflictTitle, fileName),
+                applyAll,
+                AppLangResources.Format(AppLangResourceKind.ExplorerConflictBody, targetFolderDisplay),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), FileConflictAction.Cancel),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictSkip), FileConflictAction.Skip),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictRename), FileConflictAction.Rename),
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.ExplorerConflictOverwrite), FileConflictAction.Overwrite, ButtonVariant.Primary));
+            var action = result is FileConflictAction chosen ? chosen : FileConflictAction.Cancel;
+            return new FileConflictDecision(action, applyAll?.IsChecked == true);
+        });
+
     public async Task<string?> AskNameAsync(string title, string label, string? initial, string confirmText)
     {
         if (windows.Window is null)

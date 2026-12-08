@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
@@ -15,6 +16,12 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly ConcurrentDictionary<uint, Subscriber> _subscribers = new();
     private readonly ConcurrentDictionary<uint, StreamSendWindow> _streamSenders = new();
     private readonly ConcurrentDictionary<uint, StreamWriteReceiver> _streamReceivers = new();
+    // Per-connection scope prefix for client-supplied upload IDs so two connections can never collide.
+    private readonly string _uploadScope = Guid.NewGuid().ToString("N");
+    // In-flight v1 chunked writes (scopedUploadId -> path), aborted on disconnect so no .tmp files remain.
+    private readonly ConcurrentDictionary<string, string> _activeV1Writes = new(StringComparer.Ordinal);
+    // In-flight v1 session uploads (scopedUploadId), aborted on disconnect so no partial files remain.
+    private readonly ConcurrentDictionary<string, byte> _activeV1Uploads = new(StringComparer.Ordinal);
     // Git bundles received on this connection, by upload id: files in the temporary folder, deleted once imported or when it closes.
     private readonly ConcurrentDictionary<string, string> _bundles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, (FileStream Stream, string Path)> _bundleWrites = new();
@@ -252,7 +259,21 @@ internal sealed class HostConnection : IAsyncDisposable
         }
         foreach (var channel in _streamReceivers.Keys)
         {
-            if (_streamReceivers.TryRemove(channel, out var receiver)) receiver.Abort();
+            if (_streamReceivers.TryRemove(channel, out var receiver)) receiver.Abort(notifyPeer: false);
+        }
+        foreach (var upload in _activeV1Writes.Keys)
+        {
+            if (_activeV1Writes.TryRemove(upload, out var path))
+            {
+                Forget(AbortV1WriteQuietlyAsync(path, upload));
+            }
+        }
+        foreach (var upload in _activeV1Uploads.Keys)
+        {
+            if (_activeV1Uploads.TryRemove(upload, out _))
+            {
+                Forget(AbortUploadQuietlyAsync(upload));
+            }
         }
         foreach (var project in _watches.Keys)
         {
@@ -283,24 +304,58 @@ internal sealed class HostConnection : IAsyncDisposable
             var (data, size) = await _workspace.ReadAsync(request.Path, request.Offset, request.Length).ConfigureAwait(false);
             return new FilePieceMessage { Size = size, Data = Convert.ToBase64String(data) };
         });
-        _connection.Handle(RemoteMethods.FsWrite, json.WriteFileMessage, json.Nothing, async (request, _) =>
+        _connection.Handle(RemoteMethods.FsWrite, json.WriteFileMessage, json.Nothing, async (request, ct) =>
         {
             _onUserInput?.Invoke();
             byte[] data;
             try { data = Convert.FromBase64String(request.Data); }
             catch (FormatException) { throw new RemoteException(RemoteProtocol.InvalidParams, "The data is not base64."); }
             if (data.Length > RemoteMethods.FilePieceBytes || request.Upload.Length is 0 or > 64) throw new RemoteException(RemoteProtocol.InvalidParams, "A piece is too large.");
-            await _workspace.WriteAsync(request.Path, request.Upload, data, request.Last).ConfigureAwait(false);
+            var scopedUpload = ScopeUploadId(request.Upload);
+            var existingPath = _activeV1Writes.GetOrAdd(scopedUpload, request.Path);
+            if (!string.Equals(existingPath, request.Path, StringComparison.Ordinal))
+            {
+                throw new RemoteException(RemoteProtocol.InvalidParams, "Upload path does not match active write.");
+            }
+            try
+            {
+                await _workspace.WriteAsync(request.Path, scopedUpload, data, request.Last).ConfigureAwait(false);
+                if (request.Last) _activeV1Writes.TryRemove(scopedUpload, out _);
+            }
+            catch
+            {
+                if (_activeV1Writes.TryRemove(scopedUpload, out var failedPath))
+                {
+                    await AbortV1WriteQuietlyAsync(failedPath, scopedUpload).ConfigureAwait(false);
+                }
+                throw;
+            }
             return new Nothing();
         });
-        _connection.Handle(RemoteMethods.FsUpload, json.UploadMessage, json.UploadedMessage, async (request, _) =>
+        _connection.Handle(RemoteMethods.FsUpload, json.UploadMessage, json.UploadedMessage, async (request, ct) =>
         {
+            _ = ct;
             _onUserInput?.Invoke();
             byte[] data;
             try { data = Convert.FromBase64String(request.Data); }
             catch (FormatException) { throw new RemoteException(RemoteProtocol.InvalidParams, "The data is not base64."); }
             if (data.Length > RemoteMethods.FilePieceBytes || request.Upload.Length is 0 or > 64) throw new RemoteException(RemoteProtocol.InvalidParams, "A piece is too large.");
-            return new UploadedMessage { Path = await _workspace.UploadAsync(request.ItemId, request.Upload, request.Name, data, request.Last).ConfigureAwait(false) };
+            var scopedUpload = ScopeUploadId(request.Upload);
+            _activeV1Uploads.TryAdd(scopedUpload, 0);
+            try
+            {
+                var path = await _workspace.UploadAsync(request.ItemId, scopedUpload, request.Name, data, request.Last).ConfigureAwait(false);
+                if (request.Last) _activeV1Uploads.TryRemove(scopedUpload, out _);
+                return new UploadedMessage { Path = path };
+            }
+            catch
+            {
+                if (_activeV1Uploads.TryRemove(scopedUpload, out _))
+                {
+                    await AbortUploadQuietlyAsync(scopedUpload).ConfigureAwait(false);
+                }
+                throw;
+            }
         });
         _connection.Handle(RemoteMethods.FsCreateFile, json.PathMessage, json.Nothing, async (request, _) =>
         {
@@ -868,7 +923,13 @@ internal sealed class HostConnection : IAsyncDisposable
                 receiver.OnData(payload);
                 break;
             case FrameType.StreamEnd when _streamReceivers.TryGetValue(header.Channel, out var receiver):
-                receiver.OnEnd(payload.Length > 0 ? payload.Span[0] : (byte)0);
+                var endStatus = payload.Length > 0 ? payload.Span[0] : (byte)0;
+                receiver.OnEnd(endStatus);
+                if (endStatus != 0)
+                {
+                    _streamReceivers.TryRemove(header.Channel, out _);
+                    receiver.ObserveAbort();
+                }
                 break;
         }
     }
@@ -925,28 +986,55 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
+    private string ScopeUploadId(string upload) => _uploadScope + upload;
+
     private async Task<Nothing> StartWriteStreamAsync(WriteStreamMessage request)
     {
         if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
-        var upload = Guid.NewGuid().ToString("N");
-        // Verify path permissions upfront before opening the stream channel.
-        if (request.Size == 0)
-        {
-            await _workspace.WriteAsync(request.Path, upload, [], last: false).ConfigureAwait(false);
-        }
+        if (request.Size < 0) throw new RemoteException(RemoteProtocol.InvalidParams, "The file size cannot be negative.");
+        if (_streamReceivers.ContainsKey(request.Channel)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        var upload = ScopeUploadId(Guid.NewGuid().ToString("N"));
+        // Verify path permissions upfront and initialize the temporary file before opening the stream channel.
+        await _workspace.WriteAsync(request.Path, upload, [], last: false).ConfigureAwait(false);
+        long written = 0;
         var receiver = new StreamWriteReceiver(this, request.Channel,
-            chunk => _workspace.WriteAsync(request.Path, upload, chunk, last: false),
+            async chunk =>
+            {
+                written += chunk.Length;
+                if (written > request.Size)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The file is larger than announced.");
+                }
+                await _workspace.WriteAsync(request.Path, upload, chunk, last: false).ConfigureAwait(false);
+            },
             async () =>
             {
-                await _workspace.WriteAsync(request.Path, upload, [], last: true).ConfigureAwait(false);
+                if (written != request.Size)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The file arrived incomplete.");
+                }
+                await _workspace.WriteAsync(request.Path, upload, ReadOnlyMemory<byte>.Empty, last: true).ConfigureAwait(false);
                 return null;
-            });
+            },
+            onAbort: () => _workspace.AbortWriteAsync(request.Path, upload));
         if (!_streamReceivers.TryAdd(request.Channel, receiver))
         {
-            receiver.Abort();
+            await receiver.AbortAsync(notifyPeer: false).ConfigureAwait(false);
             throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
         }
         return new Nothing();
+    }
+
+    private async Task AbortV1WriteQuietlyAsync(string path, string upload)
+    {
+        try { await _workspace.AbortWriteAsync(path, upload).ConfigureAwait(false); }
+        catch { }
+    }
+
+    private async Task AbortUploadQuietlyAsync(string uploadId)
+    {
+        try { await _workspace.AbortUploadAsync(uploadId).ConfigureAwait(false); }
+        catch { }
     }
 
     private async Task<Nothing> FinishWriteStreamAsync(uint channel)
@@ -990,7 +1078,7 @@ internal sealed class HostConnection : IAsyncDisposable
             });
         if (!_streamReceivers.TryAdd(request.Channel, receiver))
         {
-            receiver.Abort();
+            receiver.Abort(notifyPeer: false);
             stream.Dispose();
             TryDelete(path);
             throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
@@ -1094,7 +1182,7 @@ internal sealed class HostConnection : IAsyncDisposable
             });
         if (!_streamReceivers.TryAdd(request.Channel, receiver))
         {
-            receiver.Abort();
+            receiver.Abort(notifyPeer: false);
             stream.Dispose();
             TryDelete(path);
             throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
@@ -1256,14 +1344,33 @@ internal sealed class HostConnection : IAsyncDisposable
     private Task<Nothing> StartUploadStreamAsync(UploadStreamMessage request)
     {
         if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
+        if (request.Size < 0) throw new RemoteException(RemoteProtocol.InvalidParams, "The picture size cannot be negative.");
         if (request.Size > RemoteMethods.UploadMaxBytes) throw new RemoteException(RemoteProtocol.InvalidParams, "The picture is too large.");
-        var upload = Guid.NewGuid().ToString("N");
+        if (_streamReceivers.ContainsKey(request.Channel)) throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        var upload = ScopeUploadId(Guid.NewGuid().ToString("N"));
+        long written = 0;
         var receiver = new StreamWriteReceiver(this, request.Channel,
-            chunk => _workspace.UploadAsync(request.ItemId, upload, request.Name, chunk, last: false),
-            () => _workspace.UploadAsync(request.ItemId, upload, request.Name, [], last: true));
+            async chunk =>
+            {
+                written += chunk.Length;
+                if (written > request.Size || written > RemoteMethods.UploadMaxBytes)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The picture is larger than announced.");
+                }
+                await _workspace.UploadAsync(request.ItemId, upload, request.Name, chunk.IsEmpty ? [] : chunk.ToArray(), last: false).ConfigureAwait(false);
+            },
+            async () =>
+            {
+                if (written != request.Size)
+                {
+                    throw new RemoteException(RemoteProtocol.InvalidParams, "The picture arrived incomplete.");
+                }
+                return await _workspace.UploadAsync(request.ItemId, upload, request.Name, [], last: true).ConfigureAwait(false);
+            },
+            onAbort: () => _workspace.AbortUploadAsync(upload));
         if (!_streamReceivers.TryAdd(request.Channel, receiver))
         {
-            receiver.Abort();
+            receiver.Abort(notifyPeer: false);
             throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
         }
         return Task.FromResult(new Nothing());
@@ -1333,42 +1440,87 @@ internal sealed class HostConnection : IAsyncDisposable
         }
     }
 
-    /// <summary>Receives <see cref="FrameType.StreamData"/> chunks on a channel and writes them in order.</summary>
+    /// <summary>Receives <see cref="FrameType.StreamData"/> chunks on a channel and writes them in order using pooled buffers.</summary>
     private sealed class StreamWriteReceiver
     {
+        private const int MaxQueuedChunks = 64;
+        private const long MaxBufferedBytes = RemoteMethods.StreamWindowBytes * 8L;
+
+        private readonly record struct PooledChunk(byte[] Buffer, int Length);
+
         private readonly HostConnection _owner;
         private readonly uint _channel;
-        private readonly Func<byte[], Task> _writeChunk;
+        private readonly Func<ReadOnlyMemory<byte>, Task> _writeChunk;
         private readonly Func<Task<string?>> _commit;
-        private readonly Channel<byte[]?> _chunks = Channel.CreateUnbounded<byte[]?>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly Func<Task>? _onAbort;
+        private readonly Channel<PooledChunk> _chunks = Channel.CreateBounded<PooledChunk>(
+            new BoundedChannelOptions(MaxQueuedChunks) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait });
         private readonly Task<string?> _processing;
-        private byte _endStatus;
+        private volatile byte _endStatus;
+        private volatile bool _closed;
+        private volatile bool _peerEnded;
+        private volatile bool _suppressEndFrame;
+        private long _bufferedBytes;
 
-        public StreamWriteReceiver(HostConnection owner, uint channel, Func<byte[], Task> writeChunk, Func<Task<string?>> commit)
+        public StreamWriteReceiver(HostConnection owner, uint channel, Func<ReadOnlyMemory<byte>, Task> writeChunk, Func<Task<string?>> commit, Func<Task>? onAbort = null)
         {
             _owner = owner;
             _channel = channel;
             _writeChunk = writeChunk;
             _commit = commit;
+            _onAbort = onAbort;
             _processing = Task.Run(ProcessLoopAsync);
         }
 
-        public void OnData(ReadOnlyMemory<byte> payload) => _chunks.Writer.TryWrite(payload.ToArray());
+        public void OnData(ReadOnlyMemory<byte> payload)
+        {
+            if (payload.IsEmpty || _closed) return;
+            if (Interlocked.Add(ref _bufferedBytes, payload.Length) > MaxBufferedBytes)
+            {
+                Interlocked.Add(ref _bufferedBytes, -payload.Length);
+                Abort();
+                return;
+            }
+            var rented = ArrayPool<byte>.Shared.Rent(payload.Length);
+            payload.Span.CopyTo(rented);
+            if (!_chunks.Writer.TryWrite(new PooledChunk(rented, payload.Length)))
+            {
+                Interlocked.Add(ref _bufferedBytes, -payload.Length);
+                ArrayPool<byte>.Shared.Return(rented);
+                if (!_closed) Abort();
+            }
+        }
 
         public void OnEnd(byte status)
         {
+            _peerEnded = true;
             _endStatus = status;
+            _closed = true;
             _chunks.Writer.TryComplete();
         }
 
-        public void Abort()
+        public void Abort(bool notifyPeer = true)
         {
+            if (!notifyPeer) _suppressEndFrame = true;
             _endStatus = 1;
+            _closed = true;
             _chunks.Writer.TryComplete();
+            ObserveAbort();
         }
+
+        public async Task AbortAsync(bool notifyPeer = true)
+        {
+            Abort(notifyPeer);
+            try { await _processing.ConfigureAwait(false); }
+            catch { }
+        }
+
+        public void ObserveAbort() =>
+            _ = _processing.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
 
         public Task<string?> FinishAsync()
         {
+            _closed = true;
             _chunks.Writer.TryComplete();
             return _processing;
         }
@@ -1377,25 +1529,64 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             ulong consumed = 0;
             ulong acknowledged = 0;
-            await foreach (var chunk in _chunks.Reader.ReadAllAsync().ConfigureAwait(false))
+            var committed = false;
+            var eofReached = false;
+            var win = new byte[8];
+            try
             {
-                if (chunk is null) break;
-                if (chunk.Length > 0)
+                await foreach (var item in _chunks.Reader.ReadAllAsync().ConfigureAwait(false))
                 {
-                    await _writeChunk(chunk).ConfigureAwait(false);
-                    consumed += (ulong)chunk.Length;
-                    if (consumed - acknowledged >= RemoteMethods.StreamAckEveryBytes)
+                    try
                     {
-                        acknowledged = consumed;
-                        var win = new byte[8];
-                        BinaryPrimitives.WriteUInt64LittleEndian(win, acknowledged);
-                        try { await _owner._connection.SendDataAsync(FrameType.StreamWindow, _channel, (ReadOnlyMemory<byte>)win).ConfigureAwait(false); }
-                        catch { }
+                        if (_endStatus != 0)
+                        {
+                            throw new RemoteException(RemoteProtocol.InvalidParams, "The binary stream was aborted.");
+                        }
+                        if (item.Length > 0)
+                        {
+                            await _writeChunk(item.Buffer.AsMemory(0, item.Length)).ConfigureAwait(false);
+                            consumed += (ulong)item.Length;
+                            if (consumed - acknowledged >= RemoteMethods.StreamAckEveryBytes)
+                            {
+                                acknowledged = consumed;
+                                BinaryPrimitives.WriteUInt64LittleEndian(win, acknowledged);
+                                try { await _owner._connection.SendDataAsync(FrameType.StreamWindow, _channel, (ReadOnlyMemory<byte>)win).ConfigureAwait(false); }
+                                catch { }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        Interlocked.Add(ref _bufferedBytes, -item.Length);
+                        ArrayPool<byte>.Shared.Return(item.Buffer);
                     }
                 }
+                if (_endStatus != 0) throw new RemoteException(RemoteProtocol.InvalidParams, "The binary stream was aborted.");
+                eofReached = true;
+                var result = await _commit().ConfigureAwait(false);
+                committed = true;
+                return result;
             }
-            if (_endStatus != 0) throw new RemoteException(RemoteProtocol.InvalidParams, "The binary stream was aborted.");
-            return await _commit().ConfigureAwait(false);
+            finally
+            {
+                _closed = true;
+                _chunks.Writer.TryComplete();
+                while (_chunks.Reader.TryRead(out var leftover))
+                {
+                    Interlocked.Add(ref _bufferedBytes, -leftover.Length);
+                    ArrayPool<byte>.Shared.Return(leftover.Buffer);
+                }
+                if (!committed && !eofReached && !_peerEnded && !_suppressEndFrame)
+                {
+                    try { await _owner._connection.SendDataAsync(FrameType.StreamEnd, _channel, new byte[] { 1 }).ConfigureAwait(false); }
+                    catch { }
+                }
+                if (!committed && _onAbort is not null)
+                {
+                    try { await _onAbort().ConfigureAwait(false); }
+                    catch { }
+                }
+            }
         }
     }
 

@@ -2914,6 +2914,9 @@
                                                   CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                   IsAgentWorking="{Binding IsTurnActive}"
                                                   IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
+                <appearance:ThemeSnowOverlay x:Name="ComposerSnowOverlay"
+                                             CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                             IsAgentWorking="{Binding IsTurnActive}" />
                 <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 
