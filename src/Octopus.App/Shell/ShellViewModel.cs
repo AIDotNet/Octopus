@@ -93,7 +93,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Activity.IItemActivityService? activity = null,
         Octopus.Agents.IAgentCatalog? agentCatalog = null,
         Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
-        ITeamConfigService? teamConfig = null)
+        ITeamConfigService? teamConfig = null,
+        TeamSpaceBarViewModel? teamSpace = null)
     {
         _settings = settings;
         _theme = theme;
@@ -112,6 +113,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         _activity = activity;
         _agentCatalog = agentCatalog;
         _teamConfig = teamConfig;
+        TeamSpace = teamSpace;
         CodexSidebar = codexSidebar;
         PluginMarketplace = pluginMarketplace;
         _layout?.Changed += OnLayoutOrSettingsChanged;
@@ -336,6 +338,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public QuickJump.QuickJumpViewModel QuickJump { get; }
 
     public DeviceSwitcherViewModel DeviceSwitcher { get; }
+    /// <summary>Sidebar Personal / Team Space context switcher and shared team cloud machines panel.</summary>
+    public TeamSpaceBarViewModel? TeamSpace { get; }
     /// <summary>Top-bar account capsule, centered sign-in dialog, and account menu (Scheme B).</summary>
     public Account.AccountViewModel Account { get; }
     public ProjectRailViewModel Rail { get; }

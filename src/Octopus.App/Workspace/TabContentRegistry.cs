@@ -265,7 +265,21 @@ public sealed class TabContentRegistry(
             // Also a branch workspace of a local project that lives on another computer (design/27).
             _ when target.IsRemote && target.HostId is { } targetHost && remote is not null =>
                 TryCreateRemoteAgentGui(project, item, targetHost, out createdRemoteAgentModel)
-                ?? new TerminalTabView { DataContext = new TerminalTabViewModel(project, item, launcher, remote.TerminalFactory(targetHost, item), settings) { IsMirror = true } },
+                ?? new TerminalTabView
+                {
+                    DataContext = new TerminalTabViewModel(
+                        project,
+                        item,
+                        launcher,
+                        remote.TerminalFactory(targetHost, item),
+                        settings,
+                        remoteRuntime: remote.Runtime,
+                        teamSync: services.GetService<Octopus.App.Remote.TeamSyncService>(),
+                        remoteHostId: targetHost)
+                    {
+                        IsMirror = true,
+                    },
+                },
             // Local or Docker/Podman sandboxed ACP-capable agent opened in GUI surface: structured Style A conversation view.
             _ when AgentTabSurface.Resolve(project, item, agentDefinition, sandboxAllowsGui) == AgentSurface.Gui
                 && TryCreateAgentGui(project, item, workspace, canUseSandboxGui ? sandboxes : null, out createdAgentModel) is { } guiTab => guiTab,

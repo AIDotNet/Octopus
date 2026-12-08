@@ -100,6 +100,10 @@ public static class RemoteMethods
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
 
+    // Team authentication & short-lived ticket renewal inside the encrypted E2E channel (design/team/02 §5).
+    public const string TeamAuthenticate = "team/authenticate";
+    public const string TeamRefreshTicket = "team/refreshTicket";
+
     // Bots management & multi-chat sessions.
     public const string BotList = "bot/list";
     public const string BotAvatar = "bot/avatar";
@@ -268,6 +272,8 @@ public static class RemoteMethods
     public const string CapabilityUsageSummary = "usage.summary";
     /// <summary>The host exposes SSH hosts and port-forwarding tunnel management (<c>ssh/*</c>, <c>tunnel/*</c>).</summary>
     public const string CapabilitySshTunnels = "ssh.tunnels";
+    /// <summary>The host enforces team-scoped ECDSA P-256 ticket authentication (<c>team/authenticate</c>, <c>team/refreshTicket</c>).</summary>
+    public const string CapabilityTeamAuth = "team.auth";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
     /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>

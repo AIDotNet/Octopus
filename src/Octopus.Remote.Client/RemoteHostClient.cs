@@ -38,7 +38,8 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// refuses this device, <see cref="RemoteException"/> when the two speak different protocol versions.
     /// </summary>
     public static async Task<RemoteHostClient> ConnectAsync(IMessageTransport transport, DeviceIdentity identity, DeviceDescription description,
-        PeerExpectation expected, HelloMessage hello, ConnectOptions? options = null, CancellationToken cancellationToken = default)
+        PeerExpectation expected, HelloMessage hello, ConnectOptions? options = null, CancellationToken cancellationToken = default,
+        TeamAuthenticateMessage? initialTeamAuth = null)
     {
         var channel = await SecureChannel.ConnectAsync(transport, identity, description, expected, options, cancellationToken).ConfigureAwait(false);
         var client = new RemoteHostClient(new RemoteConnection(channel), hello, channel.WasPaired);
@@ -100,6 +101,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
             }, TaskScheduler.Default);
             client.HostHello = await RemoteHello.SendAsync(client._connection, hello, cancellationToken).ConfigureAwait(false);
             client._sharedCapabilities = RemoteHello.Shared(client.OwnHello, client.HostHello).ToFrozenSet(StringComparer.Ordinal);
+            if (initialTeamAuth is not null)
+            {
+                await client.AuthenticateTeamAsync(initialTeamAuth.HostAccessTicket, initialTeamAuth.InferenceTicket, cancellationToken).ConfigureAwait(false);
+            }
             client.Info = client.HostHello.HostInfo
                 ?? await client.CallAsync(RemoteMethods.HostInfo, new Nothing(), json.Nothing, json.HostInfoMessage, cancellationToken).ConfigureAwait(false);
             return client;
@@ -119,8 +124,69 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public HelloMessage OwnHello { get; }
     public HelloMessage HostHello { get; private set; } = new();
     public HostInfoMessage Info { get; private set; } = new();
+    /// <summary>Verified team principal returned by <c>team/authenticate</c> or <c>team/refreshTicket</c>, or null for personal hosts.</summary>
+    public TeamAuthenticateResultMessage? TeamAuth { get; private set; }
+    /// <summary>True when connected to a team cloud host with read-only <c>viewer</c> access.</summary>
+    public bool IsTeamReadOnlyViewer =>
+        TeamAuth is not null && string.Equals(TeamAuth.AccessLevel, "viewer", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Raised whenever <see cref="TeamAuth"/> is established or refreshed.</summary>
+    public event Action<TeamAuthenticateResultMessage>? TeamAuthChanged;
     /// <summary>True when this connection paired the two devices: the caller then remembers <see cref="Host"/>.</summary>
     public bool WasPaired { get; }
+
+    /// <summary>Authenticates this encrypted channel as a team member using a short-lived <c>oht1.*</c> ticket.</summary>
+    public async Task<TeamAuthenticateResultMessage> AuthenticateTeamAsync(
+        string hostAccessTicket,
+        string? inferenceTicket = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(hostAccessTicket))
+        {
+            throw new ArgumentException("Host access ticket is required.", nameof(hostAccessTicket));
+        }
+
+        var json = RemoteJsonContext.Default;
+        var result = await CallAsync(
+            RemoteMethods.TeamAuthenticate,
+            new TeamAuthenticateMessage
+            {
+                HostAccessTicket = hostAccessTicket.Trim(),
+                InferenceTicket = string.IsNullOrWhiteSpace(inferenceTicket) ? null : inferenceTicket.Trim(),
+            },
+            json.TeamAuthenticateMessage,
+            json.TeamAuthenticateResultMessage,
+            cancellationToken).ConfigureAwait(false);
+        TeamAuth = result;
+        TeamAuthChanged?.Invoke(result);
+        return result;
+    }
+
+    /// <summary>Refreshes the team access and inference tickets on this live encrypted channel before expiry.</summary>
+    public async Task<TeamAuthenticateResultMessage> RefreshTeamTicketAsync(
+        string hostAccessTicket,
+        string? inferenceTicket = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(hostAccessTicket))
+        {
+            throw new ArgumentException("Host access ticket is required.", nameof(hostAccessTicket));
+        }
+
+        var json = RemoteJsonContext.Default;
+        var result = await CallAsync(
+            RemoteMethods.TeamRefreshTicket,
+            new TeamAuthenticateMessage
+            {
+                HostAccessTicket = hostAccessTicket.Trim(),
+                InferenceTicket = string.IsNullOrWhiteSpace(inferenceTicket) ? null : inferenceTicket.Trim(),
+            },
+            json.TeamAuthenticateMessage,
+            json.TeamAuthenticateResultMessage,
+            cancellationToken).ConfigureAwait(false);
+        TeamAuth = result;
+        TeamAuthChanged?.Invoke(result);
+        return result;
+    }
     /// <summary>Completes when the connection has ended.</summary>
     public Task Completion => _connection.Completion;
     /// <summary>The negotiated protocol version (1 or 2).</summary>

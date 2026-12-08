@@ -243,6 +243,11 @@ public sealed class RemoteSettings
     /// (design/cloud/01 §8.3). Enabled by default on desktop clients.
     /// </summary>
     public bool AutoStartCloud { get; set; } = true;
+
+    /// <summary>
+    /// Active Octopus Team workspace id (<c>null</c> or empty for Personal space). Persisted across desktop restarts.
+    /// </summary>
+    public string? SelectedTeamId { get; set; }
 }
 
 public static class TrayCloseActions

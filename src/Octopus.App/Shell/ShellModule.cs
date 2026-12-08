@@ -73,6 +73,8 @@ internal static class ShellModule
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
+        services.AddSingleton<Octopus.App.Remote.TeamSyncService>();
+        services.AddSingleton<Octopus.Agents.Providers.ITeamProviderBridge>(p => p.GetRequiredService<Octopus.App.Remote.TeamSyncService>());
         services.AddSingleton<CloseConfirmation>();
         services.AddSingleton<Octopus.App.Preview.WebViewAirspaceCoordinator>();
 
@@ -82,6 +84,7 @@ internal static class ShellModule
         services.AddSingleton<IWorkspaceCommands>(p => p.GetRequiredService<WorkspaceViewModel>());
         services.AddSingleton<Windows.IDetachedWindowService, Windows.DetachedWindowService>();
         services.AddSingleton<DeviceSwitcherViewModel>();
+        services.AddSingleton<TeamSpaceBarViewModel>();
         services.AddSingleton<Account.AccountViewModel>();
         services.AddSingleton<Octopus.App.Plugins.Marketplace.PluginMarketplaceViewModel>();
         services.AddSingleton<ProjectRailViewModel>();

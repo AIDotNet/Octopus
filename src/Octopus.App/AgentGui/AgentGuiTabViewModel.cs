@@ -693,10 +693,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         var profile = settings.Current.Agents.ProfileOf(definition.Id);
         var teamDefaults = _teamConfig?.ResolveEffectiveAgentDefaults(project, definition.Id, WorkingDirectory, item.Launch);
-        var effectivePerm = !string.IsNullOrWhiteSpace(item.Launch?.Permission)
-            ? item.Launch!.Permission!
-            : !string.IsNullOrWhiteSpace(teamDefaults?.Permission)
-                ? teamDefaults.Permission!
+        var effectivePerm = !string.IsNullOrWhiteSpace(teamDefaults?.Permission)
+            ? teamDefaults.Permission!
+            : !string.IsNullOrWhiteSpace(item.Launch?.Permission)
+                ? item.Launch!.Permission!
                 : (compiler.ResolvePermission(definition, profile, settings.Current.Agents.DefaultPermission) ?? PermissionModes.Default);
         var dialect = dialects.Resolve(definition.Acp?.Dialect);
 
@@ -2599,7 +2599,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 ? _teamConfig.ResolveEffectiveMcpServers(_project, WorkingDirectory)
                 : agentSettings.McpServers;
             var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(effectiveMcpRecords, AgentId, WorkingDirectory);
-            var mcpServers = BotConnectorRuntime.MergeMcpServers(agentSettings.AcpMcpServers, userMcpServers);
+            var acpMcpServers = agentSettings.AcpMcpServers;
+            if (_teamConfig?.ResolveEnforcedPolicy(_project)?.BlockedMcpNames is { Count: > 0 } blockedMcpNames)
+            {
+                var blockedSet = new HashSet<string>(
+                    blockedMcpNames.Where(static n => !string.IsNullOrWhiteSpace(n)).Select(static n => Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(n.Trim())),
+                    StringComparer.OrdinalIgnoreCase);
+                acpMcpServers = [.. acpMcpServers.Where(s => !blockedSet.Contains(Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(s.Name)))];
+            }
+            var mcpServers = BotConnectorRuntime.MergeMcpServers(acpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
                 var isCurrent = false;

@@ -498,6 +498,10 @@ public sealed partial class HostWorkspace
 
     public async Task<ConfigPreviewResponseMessage> PreviewConfigImportAsync(string archivePath, CancellationToken cancellationToken = default)
     {
+        if (IsHostConfigExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "host_config_export_disallowed_by_policy");
+        }
         if (_configBackup is null)
         {
             throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");
@@ -534,6 +538,10 @@ public sealed partial class HostWorkspace
         ConfigApplyRequestMessage request,
         CancellationToken cancellationToken = default)
     {
+        if (IsHostConfigExportDisallowed())
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "host_config_export_disallowed_by_policy");
+        }
         if (_configBackup is null)
         {
             throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote configuration sync is unavailable on this host.");

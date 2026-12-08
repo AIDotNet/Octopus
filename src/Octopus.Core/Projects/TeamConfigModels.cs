@@ -10,6 +10,7 @@ namespace Octopus.Core.Projects;
 public static class ConfigOrigins
 {
     public const string Team = "team";
+    public const string TeamCloud = "team-cloud";
 }
 
 /// <summary>
@@ -122,7 +123,39 @@ public sealed record TeamConfigWarning(
     string Location,
     string Message);
 
-/// <summary>Effective non-secret per-agent defaults after applying <c>BuiltIn &lt; Global User &lt; .octopus/team.json &lt; Local Override</c>.</summary>
+/// <summary>
+/// Highest-precedence Team Enforced Policy (Layer 6) synced from <c>Octopus-Server</c> (<c>design/team/02</c> §4 &amp; <c>design/team/04</c> §3.2).
+/// Overrides local user and project overrides to enforce organization security guardrails.
+/// </summary>
+public sealed class TeamEnforcedPolicy
+{
+    /// <summary>Optional maximum agent permission mode allowed (<c>plan</c>, <c>default</c>, <c>acceptEdits</c>, <c>full</c>).</summary>
+    public string? MaxPermissionMode { get; set; }
+    /// <summary>When true, all team agents must route through the team provider instead of personal/BYOK keys.</summary>
+    public bool? EnforceTeamProvider { get; set; }
+    /// <summary>Optional forced model id or allowlist/blocklist enforced over local selections.</summary>
+    public string? ForcedModel { get; set; }
+    public List<string>? AllowedModels { get; set; }
+    public List<string>? BlockedModels { get; set; }
+    /// <summary>MCP server names explicitly blocked by team policy (case-insensitive).</summary>
+    public List<string>? BlockedMcpNames { get; set; }
+    /// <summary>When true, blocks workspace git bundle export (<c>workspace/export</c>, <c>repo/bundleRead</c>).</summary>
+    public bool? DisallowWorkspaceExport { get; set; }
+    /// <summary>When true, blocks host config snapshot export/import.</summary>
+    public bool? DisallowHostConfigExport { get; set; }
+}
+
+/// <summary>
+/// Synced Team Cloud Config (Layer 3) and Team Enforced Policy (Layer 6) snapshot for a single team.
+/// </summary>
+public sealed record TeamCloudConfigSnapshot(
+    string TeamId,
+    long Version,
+    TeamConfigDocument? CloudConfig,
+    TeamEnforcedPolicy? EnforcedPolicy,
+    DateTimeOffset? UpdatedAt = null);
+
+/// <summary>Effective non-secret per-agent defaults after applying the 6-layer precedence chain.</summary>
 public sealed record EffectiveAgentDefaults(
     string? Model,
     string? Effort,
@@ -234,6 +267,7 @@ public sealed record TeamConfigExportResult(
 [JsonSerializable(typeof(TeamMcpServerConfig))]
 [JsonSerializable(typeof(TeamRunConfiguration))]
 [JsonSerializable(typeof(TeamSandboxDefaults))]
+[JsonSerializable(typeof(TeamEnforcedPolicy))]
 public sealed partial class TeamConfigJsonContext : JsonSerializerContext
 {
     public sealed class AgentSurfaceConverter() : JsonStringEnumConverter<AgentSurface>(JsonNamingPolicy.CamelCase);
