@@ -19,7 +19,7 @@ namespace Octopus.Storage;
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
-    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.ProjectItemSortModeConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.WorkspaceSyncStateConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.AcpPermissionStrategyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter), typeof(OctopusJsonContext.SandboxProviderKindConverter), typeof(OctopusJsonContext.SandboxNetworkPolicyConverter), typeof(OctopusJsonContext.SandboxLifecyclePolicyConverter), typeof(OctopusJsonContext.SandboxWorktreeModeConverter), typeof(OctopusJsonContext.SandboxGitMountModeConverter), typeof(OctopusJsonContext.SandboxInstanceStateConverter), typeof(OctopusJsonContext.OnboardingStatusConverter), typeof(OctopusJsonContext.OnboardingStepConverter)])]
+    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.ProjectItemSortModeConverter), typeof(OctopusJsonContext.SessionOutcomeConverter), typeof(OctopusJsonContext.SessionStatusFilterConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.WorkspaceSyncStateConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.AcpPermissionStrategyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter), typeof(OctopusJsonContext.SandboxProviderKindConverter), typeof(OctopusJsonContext.SandboxNetworkPolicyConverter), typeof(OctopusJsonContext.SandboxLifecyclePolicyConverter), typeof(OctopusJsonContext.SandboxWorktreeModeConverter), typeof(OctopusJsonContext.SandboxGitMountModeConverter), typeof(OctopusJsonContext.SandboxInstanceStateConverter), typeof(OctopusJsonContext.OnboardingStatusConverter), typeof(OctopusJsonContext.OnboardingStepConverter)])]
 [JsonSerializable(typeof(ProjectsDocument))]
 [JsonSerializable(typeof(AppSettingsModel))]
 [JsonSerializable(typeof(PluginsDocument))]
@@ -45,6 +45,12 @@ public sealed partial class OctopusJsonContext : JsonSerializerContext
 
     /// <summary>Writes <see cref="ProjectItemSortMode"/> as a camelCase string.</summary>
     public sealed class ProjectItemSortModeConverter() : JsonStringEnumConverter<ProjectItemSortMode>(JsonNamingPolicy.CamelCase);
+
+    /// <summary>Writes <see cref="SessionOutcome"/> as a camelCase string.</summary>
+    public sealed class SessionOutcomeConverter() : JsonStringEnumConverter<SessionOutcome>(JsonNamingPolicy.CamelCase);
+
+    /// <summary>Writes <see cref="SessionStatusFilter"/> as a camelCase string.</summary>
+    public sealed class SessionStatusFilterConverter() : JsonStringEnumConverter<SessionStatusFilter>(JsonNamingPolicy.CamelCase);
 
     public sealed class TunnelKindConverter() : JsonStringEnumConverter<TunnelKind>(JsonNamingPolicy.CamelCase);
 

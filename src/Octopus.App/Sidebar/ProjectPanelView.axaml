@@ -68,7 +68,7 @@
         </StackPanel>
 
         <Panel Grid.Row="2" ClipToBounds="True">
-        <Grid x:Name="ProjectContentRoot" IsVisible="{Binding HasProject}" RowDefinitions="Auto,Auto,Auto,Auto,*">
+        <Grid x:Name="ProjectContentRoot" IsVisible="{Binding HasProject}" RowDefinitions="Auto,Auto,Auto,Auto,Auto,*">
             <!-- The group the project is in: the rail shows a group's name only in its tooltip. -->
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5" HorizontalAlignment="Left" Margin="{DynamicResource OctopusPanelGroupMargin}" IsVisible="{Binding HasGroup}">
                 <TextBlock Grid.Column="0" Classes="caption" Text="{Binding GroupName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
@@ -184,7 +184,55 @@
                              Label="{l:AppLangResource SearchInProject}"
                              Placeholder="{l:AppLangResource SearchInProject}"
                              Text="{Binding Filter, Mode=TwoWay}" />
-            <arc:ScrollArea Grid.Row="4">
+            <!-- Quick status filter 3-segment pill bar (#266): visible once the project has at least one session -->
+            <Border x:Name="StatusFilterBar"
+                    Grid.Row="4"
+                    Classes="status-filter-bar"
+                    Height="26"
+                    Margin="10,0,10,6"
+                    IsVisible="{Binding ShowStatusFilter}">
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2">
+                    <Button x:Name="StatusFilterAllButton"
+                            Grid.Column="0"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterAll}"
+                            Command="{Binding SelectAllFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterAll}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{l:AppLangResource SidebarFilterAll}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding AllCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="StatusFilterWorkingButton"
+                            Grid.Column="1"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterWorking}"
+                            Command="{Binding SelectWorkingFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterWorking}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Ellipse x:Name="StatusFilterWaitingDot"
+                                     Width="5" Height="5"
+                                     Fill="{arc:ArcDesignTokenResource Warning}"
+                                     IsVisible="{Binding HasWaiting}"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{l:AppLangResource SidebarFilterWorking}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding WorkingCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="StatusFilterCompletedButton"
+                            Grid.Column="2"
+                            Classes="status-filter-pill"
+                            Classes.active="{Binding IsStatusFilterCompleted}"
+                            Command="{Binding SelectCompletedFilterCommand}"
+                            AutomationProperties.Name="{l:AppLangResource SidebarFilterCompleted}">
+                        <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <TextBlock Text="{l:AppLangResource SidebarFilterCompleted}" VerticalAlignment="Center" />
+                            <TextBlock Classes="status-filter-count" Text="{Binding CompletedCount}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+            <arc:ScrollArea Grid.Row="5">
                 <StackPanel Margin="{DynamicResource OctopusPanelListMargin}" Spacing="1">
                     <!-- Header: single list when no worktrees exist; workspace tree with "+ New branch" (Scheme C) once a git project has worktrees. -->
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">
@@ -249,6 +297,22 @@
                             <DataTemplate x:DataType="vm:WorkspaceGroupViewModel"><vm:WorkspaceGroupView /></DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <StackPanel x:Name="FilteredEmptyState"
+                                IsVisible="{Binding ShowFilteredEmptyState}"
+                                Margin="10,16"
+                                Spacing="8"
+                                HorizontalAlignment="Center">
+                        <TextBlock Classes="hint"
+                                   Text="{Binding FilteredEmptyMessage}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center" />
+                        <arc:Button x:Name="ResetStatusFilterButton"
+                                    Size="Small"
+                                    Variant="Secondary"
+                                    HorizontalAlignment="Center"
+                                    Content="{l:AppLangResource SidebarFilterShowAll}"
+                                    Command="{Binding ResetStatusFilterCommand}" />
+                    </StackPanel>
                     <TextBlock Classes="hint" Margin="10,2" Text="{l:AppLangResource GroupEmpty}" IsVisible="{Binding NoItems}" />
                 </StackPanel>
             </arc:ScrollArea>

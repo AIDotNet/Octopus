@@ -426,7 +426,13 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ShowSession(RemoteSession session)
     {
         if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: false)) return;
-        ShowResolvedSession(ResolveExecutableSession(session));
+        var originalHostId = session.Project.Host.Id;
+        var resolved = ResolveExecutableSession(session);
+        if (!string.Equals(originalHostId, resolved.Project.Host.Id, StringComparison.Ordinal))
+        {
+            MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
+        }
+        ShowResolvedSession(resolved);
     }
 
     public void ReplaceSession(RemoteSession session)
@@ -443,6 +449,7 @@ public sealed class MobileShell : ContentControl, INavigator
 
     private void ShowResolvedSession(RemoteSession session)
     {
+        MobileSessionReadStore.Current.MarkRead(session.Project.Host.Id, session.Id);
         if (IsShowingSession(session)) return;
         Push(CreateSessionPage(session));
     }
@@ -645,7 +652,13 @@ public sealed class MobileShell : ContentControl, INavigator
     public void ShowConversation(RemoteSession session)
     {
         if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: true)) return;
+        var originalHostId = session.Project.Host.Id;
         session = ResolveExecutableSession(session);
+        MobileSessionReadStore.Current.MarkRead(session.Project.Host.Id, session.Id);
+        if (!string.Equals(originalHostId, session.Project.Host.Id, StringComparison.Ordinal))
+        {
+            MobileSessionReadStore.Current.MarkRead(originalHostId, session.Id);
+        }
         if (Top is ConversationPage { DataContext: ConversationViewModel existing } && ReferenceEquals(existing.Session, session)) return;
         Push(new ConversationPage(new ConversationViewModel(session, _workspace, this, _openBrowser)));
     }

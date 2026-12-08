@@ -1,7 +1,7 @@
 using System.Reflection;
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
-using System.Runtime.ExceptionServices;
 using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
@@ -2654,7 +2654,16 @@ public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
             ExecutionHostName = device?.HostName,
             ExecutionHostIsCloud = isCloud,
             IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
+            CreatedAt = item.CreatedAt,
             LastActivityAt = item.LastActivityAt,
+            LastCompletedAt = item.LastCompletedAt,
+            LastOutcome = item.LastOutcome switch
+            {
+                SessionOutcome.Completed => ItemOutcomes.Completed,
+                SessionOutcome.Error => ItemOutcomes.Error,
+                SessionOutcome.Cancelled => ItemOutcomes.Cancelled,
+                _ => null,
+            },
         };
     }
 

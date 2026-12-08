@@ -473,7 +473,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             {
                 // The host's "something changed" may have brought the new item here already.
                 if (project.Sessions.FirstOrDefault(session => session.Id == item.Id) is { } known) return known;
-                var session = NewSession(_states.GetValueOrDefault(hostId), project, item);
+                var session = NewSession(_states.GetValueOrDefault(hostId), project, item, project.Sessions.Count);
                 project.Sessions.Add(session);
                 return session;
             }).ConfigureAwait(false);
@@ -1217,9 +1217,12 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             var session = state.Host.Projects.FirstOrDefault(project => project.Id == item.ProjectId)?.Sessions.FirstOrDefault(known => known.Id == item.Id);
             if (session is not null)
             {
+                var previousActivity = session.Activity;
+                var nextActivity = ActivityOf(item.Activity);
                 session.Title = item.Title;
-                session.Activity = ActivityOf(item.Activity);
+                ApplyMetadata(session, item, previousActivity, nextActivity);
                 ApplyOrigin(session, item);
+                session.Activity = nextActivity;
             }
             else if (_connections.ClientOf(hostId) is { } client)
             {
@@ -1421,15 +1424,20 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             project.DefaultBranch = message.DefaultBranch;
             var workspaces = (message.Workspaces ?? []).Select(MapWorkspace).ToList();
             ReplaceValues(project.Workspaces, workspaces);
-            var sessions = items.GetValueOrDefault(project.Id, []).Select(item =>
+            var projectItems = items.GetValueOrDefault(project.Id, []);
+            var sessions = projectItems.Select((item, index) =>
             {
                 // Switched between GUI and terminal on the host: a new object, since how it opens changed.
                 if (project.Sessions.FirstOrDefault(known => known.Id == item.Id && known.IsGui == (item.Surface == ItemSurfaces.Gui)) is not { } session)
-                    return NewSession(state, project, item);
+                    return NewSession(state, project, item, index);
+                var previousActivity = session.Activity;
+                var nextActivity = ActivityOf(item.Activity);
+                session.HostOrderIndex = index;
                 session.Title = item.Title;
-                session.Activity = ActivityOf(item.Activity);
+                ApplyMetadata(session, item, previousActivity, nextActivity);
                 UpdateSessionWorkspace(project, session, item);
                 ApplyOrigin(session, item);
+                session.Activity = nextActivity;
                 return session;
             }).ToList();
             Replace(project.Sessions, sessions);
@@ -1537,7 +1545,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         session.WorkspaceTaskKey = ws?.TaskKey;
     }
 
-    private static RemoteSession NewSession(HostState? state, RemoteProject project, ItemMessage item)
+    private static RemoteSession NewSession(HostState? state, RemoteProject project, ItemMessage item, int hostOrderIndex)
     {
         var agent = item.AgentId is null ? null : state?.Agents.GetValueOrDefault(item.AgentId);
         var isAgent = item.Kind == ItemKinds.Agent;
@@ -1567,8 +1575,46 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             ExecutionHostId = item.ExecutionHostId,
             ExecutionHostName = item.ExecutionHostName,
             ExecutionHostIsCloud = item.ExecutionHostIsCloud,
+            CreatedAt = item.CreatedAt,
+            LastActivityAt = item.LastActivityAt,
+            LastCompletedAt = item.LastCompletedAt,
+            LastOutcome = ParseOutcome(item.LastOutcome),
+            IsPinned = item.IsPinned,
+            HostOrderIndex = hostOrderIndex,
         };
     }
+
+    private static void ApplyMetadata(RemoteSession session, ItemMessage item, SessionActivity previousActivity, SessionActivity nextActivity)
+    {
+        session.IsPinned = item.IsPinned;
+        if (item.CreatedAt is { } createdAt) session.CreatedAt = createdAt;
+        if (item.LastActivityAt is { } lastActivity) session.LastActivityAt = lastActivity;
+        if (item.LastCompletedAt is { } lastCompleted) session.LastCompletedAt = lastCompleted;
+        if (ParseOutcome(item.LastOutcome) is { } parsedOutcome) session.LastOutcome = parsedOutcome;
+
+        // Legacy host fallback: older hosts omit LastCompletedAt/LastOutcome; stamp completion on live transitions.
+        if (item.LastCompletedAt is null
+            && item.LastOutcome is null
+            && previousActivity is SessionActivity.Working or SessionActivity.Waiting
+            && nextActivity is SessionActivity.Idle or SessionActivity.Error)
+        {
+            var now = DateTimeOffset.UtcNow;
+            session.LastCompletedAt = now;
+            session.LastOutcome = nextActivity == SessionActivity.Error ? SessionOutcome.Error : SessionOutcome.Completed;
+            if (session.LastActivityAt is null || now > session.LastActivityAt.Value)
+            {
+                session.LastActivityAt = now;
+            }
+        }
+    }
+
+    private static SessionOutcome? ParseOutcome(string? outcome) => outcome switch
+    {
+        ItemOutcomes.Completed => SessionOutcome.Completed,
+        ItemOutcomes.Error => SessionOutcome.Error,
+        ItemOutcomes.Cancelled => SessionOutcome.Cancelled,
+        _ => null,
+    };
 
     /// <summary>Who started the session (an agent of the host, or another computer's agent), as the host says now.</summary>
     private static void ApplyOrigin(RemoteSession session, ItemMessage item)

@@ -408,6 +408,10 @@ public sealed class RemoteProjects : IDisposable
             CollabOriginSessionId = isSelfOrigin ? null : message.OriginSessionId,
             WorkspaceId = workspaceId,
             WorkingDirectory = workingDirectory,
+            CreatedAt = message.CreatedAt ?? DateTimeOffset.UtcNow,
+            LastActivityAt = message.LastActivityAt,
+            LastCompletedAt = message.LastCompletedAt,
+            LastOutcome = ParseOutcome(message.LastOutcome),
         };
     }
 
@@ -993,21 +997,48 @@ public sealed class RemoteProjects : IDisposable
             }
         }
         if (ParseSurface(message.Surface) is { } surface) item.Surface = surface;
+        if (message.CreatedAt is { } createdAt) item.CreatedAt = createdAt;
         if (message.LastActivityAt is { } lastActivity) item.LastActivityAt = lastActivity;
+        if (message.LastCompletedAt is { } lastCompleted) item.LastCompletedAt = lastCompleted;
+        if (ParseOutcome(message.LastOutcome) is { } parsedOutcome) item.LastOutcome = parsedOutcome;
         if (item.Title != message.Title && string.IsNullOrEmpty(item.CustomTitle)) _projects.SetItemTitle(item.Id, message.Title);
         if (activityBaselineSeq is null
             || !_lastLiveItemSeq.TryGetValue(item.Id, out var lastLiveSeq)
             || lastLiveSeq <= activityBaselineSeq.Value)
         {
-            _activity.ReportRemote(item.Id, message.Activity switch
+            var previousActivity = _activity.Of(item.Id);
+            var nextActivity = message.Activity switch
             {
                 ItemActivities.Working => ItemActivity.Working,
                 ItemActivities.Waiting => ItemActivity.Waiting,
                 ItemActivities.Error => ItemActivity.Error,
                 _ => ItemActivity.Idle,
-            });
+            };
+            // Legacy host fallback: older hosts do not populate LastCompletedAt/LastOutcome; infer completion on live transitions.
+            if (message.LastCompletedAt is null
+                && message.LastOutcome is null
+                && previousActivity is ItemActivity.Working or ItemActivity.Waiting
+                && nextActivity is ItemActivity.Idle or ItemActivity.Error)
+            {
+                var now = DateTimeOffset.UtcNow;
+                item.LastCompletedAt = now;
+                item.LastOutcome = nextActivity == ItemActivity.Error ? SessionOutcome.Error : SessionOutcome.Completed;
+                if (item.LastActivityAt is null || now > item.LastActivityAt.Value)
+                {
+                    item.LastActivityAt = now;
+                }
+            }
+            _activity.ReportRemote(item.Id, nextActivity);
         }
     }
+
+    private static SessionOutcome? ParseOutcome(string? outcome) => outcome switch
+    {
+        ItemOutcomes.Completed => SessionOutcome.Completed,
+        ItemOutcomes.Error => SessionOutcome.Error,
+        ItemOutcomes.Cancelled => SessionOutcome.Cancelled,
+        _ => null,
+    };
 
     private static AgentSurface? ParseSurface(string? surface) => surface switch
     {

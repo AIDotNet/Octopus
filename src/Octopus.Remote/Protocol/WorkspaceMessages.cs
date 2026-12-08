@@ -314,6 +314,14 @@ public static class ItemActivities
     public const string Error = "error";
 }
 
+/// <summary>Outcome of the latest finished or cancelled turn (<see cref="ItemMessage.LastOutcome"/>).</summary>
+public static class ItemOutcomes
+{
+    public const string Completed = "completed";
+    public const string Error = "error";
+    public const string Cancelled = "cancelled";
+}
+
 public static class ItemKinds
 {
     public const string Terminal = "terminal";
@@ -759,8 +767,14 @@ public sealed class ItemMessage
     public bool ExecutionHostIsCloud { get; set; }
     /// <summary>True when this top-level session is pinned to the top of its project's sidebar.</summary>
     public bool IsPinned { get; set; }
+    /// <summary>When the item was created on the host; null from older hosts.</summary>
+    public DateTimeOffset? CreatedAt { get; set; }
     /// <summary>Latest activity timestamp used for automatic sorting; null when not recorded.</summary>
     public DateTimeOffset? LastActivityAt { get; set; }
+    /// <summary>Latest UTC timestamp when a turn finished (completed or errored); null when never finished or from older hosts.</summary>
+    public DateTimeOffset? LastCompletedAt { get; set; }
+    /// <summary>One of <see cref="ItemOutcomes"/>; null when never finished or from older hosts.</summary>
+    public string? LastOutcome { get; set; }
 }
 
 public sealed class ItemListMessage

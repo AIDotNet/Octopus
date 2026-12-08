@@ -328,12 +328,22 @@ public sealed class WindowSettings
     public bool IsMaximized { get; set; }
 }
 
+/// <summary>Quick status filter for the desktop sidebar session list.</summary>
+public enum SessionStatusFilter
+{
+    All,
+    Working,
+    Completed,
+}
+
 public sealed class SidebarSettings
 {
     public bool IsCollapsed { get; set; }
     public double Width { get; set; } = 260;
     /// <summary>When true, the Plugin Marketplace icon is pinned permanently above Settings on the left rail instead of tucked into the overflow drawer.</summary>
     public bool IsPluginMarketplacePinned { get; set; }
+    /// <summary>Saved sidebar status filter per project id; entries with <see cref="SessionStatusFilter.All"/> are omitted.</summary>
+    public Dictionary<string, SessionStatusFilter> ProjectStatusFilters { get; set; } = [];
 }
 
 /// <summary>Well-known built-in workbench layout preset ids.</summary>
