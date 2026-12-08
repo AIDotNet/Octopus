@@ -61,9 +61,10 @@ public sealed class RemoteHostRuntime : IDisposable
         CancellationToken cancellationToken = default,
         string? hostVersion = null,
         bool? hotUpdateSupported = null,
-        string? baseImageVersion = null) =>
+        string? baseImageVersion = null,
+        string? hostArch = null) =>
         _relayLink is { } link
-            ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken, hostVersion, hotUpdateSupported, baseImageVersion)
+            ? link.ReportActivityAsync(busy, lastInputAt, cancellationToken, hostVersion, hotUpdateSupported, baseImageVersion, hostArch)
             : Task.CompletedTask;
 
     /// <summary>Reports isolated hot-update status to the relay when online.</summary>

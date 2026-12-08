@@ -108,6 +108,8 @@ internal sealed class RelayControlMessage
     public bool? HotUpdateSupported { get; set; }
     /// <summary>Container base OS/toolchain version (<c>type == "activity"</c>).</summary>
     public string? BaseImageVersion { get; set; }
+    /// <summary>Process CPU architecture of octopus-host (<c>x64</c> or <c>arm64</c>, <c>type == "activity"</c>).</summary>
+    public string? HostArch { get; set; }
     /// <summary>Seconds remaining before auto-hibernation (<c>type == "idle-warning"</c>).</summary>
     public int? SecondsRemaining { get; set; }
     /// <summary>Target host version (<c>type == "host-update"</c> or <c>type == "host-update-status"</c>).</summary>
@@ -873,7 +875,8 @@ public sealed class RelayHostLink : IAsyncDisposable
         CancellationToken cancellationToken = default,
         string? hostVersion = null,
         bool? hotUpdateSupported = null,
-        string? baseImageVersion = null)
+        string? baseImageVersion = null,
+        string? hostArch = null)
     {
         if (Volatile.Read(ref _socket) is not { State: WebSocketState.Open } socket) return;
         var message = new RelayControlMessage
@@ -884,6 +887,7 @@ public sealed class RelayHostLink : IAsyncDisposable
             HostVersion = hostVersion,
             HotUpdateSupported = hotUpdateSupported,
             BaseImageVersion = baseImageVersion,
+            HostArch = hostArch,
         };
         await SendControlBestEffortAsync(socket, message, cancellationToken).ConfigureAwait(false);
     }
