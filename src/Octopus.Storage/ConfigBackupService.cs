@@ -1456,6 +1456,8 @@ public sealed class ConfigBackupService : IConfigBackupService
         current.Terminal.FontFamily ??= incoming.Terminal.FontFamily;
         current.Terminal.Shell ??= incoming.Terminal.Shell;
         current.Updates.Channel ??= incoming.Updates.Channel;
+        if (current.Updates.DeferDays == Octopus.Core.Updates.UpdateSettingValues.DeferImmediate)
+            current.Updates.DeferDays = incoming.Updates.DeferDays;
         current.Workspaces.RootDirectory ??= incoming.Workspaces.RootDirectory;
         current.Remote.DeviceName ??= incoming.Remote.DeviceName;
         current.Remote.RelayUrl ??= incoming.Remote.RelayUrl;

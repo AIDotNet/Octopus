@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Octopus.Core.Updates;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
 using TKCode.Arc.Mobile.DesignTokens;
@@ -58,6 +59,10 @@ public sealed class MobilePreferences
     private bool _notifyApprovals = true;
     private bool _notifyCompleted = true;
     private bool _notifyFailed = true;
+    private int _updateDeferDays = UpdateSettingValues.DeferImmediate;
+    private DateTimeOffset? _updateCooldownBaselineAt;
+    private DateTimeOffset? _updateDeferredUntil;
+    private string? _updateLastSeenVersion;
 
     public const int DefaultImageCacheMaxMb = 128;
     public const int MinImageCacheMaxMb = 32;
@@ -238,6 +243,62 @@ public sealed class MobilePreferences
         }
     }
 
+    /// <summary>Minimum days between quiet startup update checks on mobile: 0 (immediate), 3, 7, 14, or 30.</summary>
+    public int UpdateDeferDays
+    {
+        get => _updateDeferDays;
+        set => SetUpdateDeferDays(value, DateTimeOffset.UtcNow);
+    }
+
+    internal void SetUpdateDeferDays(int days, DateTimeOffset now)
+    {
+        var normalized = UpdateSettingValues.NormalizeDeferDays(days);
+        if (_updateDeferDays == normalized) return;
+        var previous = _updateDeferDays;
+        _updateDeferDays = normalized;
+        if (normalized > 0 && (previous == 0 || _updateCooldownBaselineAt is null))
+        {
+            _updateCooldownBaselineAt = now;
+        }
+        SaveAndNotify();
+    }
+
+    /// <summary>UTC baseline timestamp used with <see cref="UpdateDeferDays"/> to determine the next automatic check.</summary>
+    public DateTimeOffset? UpdateCooldownBaselineAt
+    {
+        get => _updateCooldownBaselineAt;
+        set
+        {
+            if (_updateCooldownBaselineAt == value) return;
+            _updateCooldownBaselineAt = value;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>UTC deadline set when the user explicitly defers an update banner or sheet.</summary>
+    public DateTimeOffset? UpdateDeferredUntil
+    {
+        get => _updateDeferredUntil;
+        set
+        {
+            if (_updateDeferredUntil == value) return;
+            _updateDeferredUntil = value;
+            SaveAndNotify();
+        }
+    }
+
+    /// <summary>Last installed mobile version seen by the updater, used to reset cooldown after an upgrade.</summary>
+    public string? UpdateLastSeenVersion
+    {
+        get => _updateLastSeenVersion;
+        set
+        {
+            if (string.Equals(_updateLastSeenVersion, value, StringComparison.Ordinal)) return;
+            _updateLastSeenVersion = value;
+            SaveAndNotify();
+        }
+    }
+
     /// <summary>Loads persisted preferences from <paramref name="dataDirectory"/> if present and applies theme.</summary>
     public void Load(string? dataDirectory)
     {
@@ -267,6 +328,10 @@ public sealed class MobilePreferences
                         _notifyApprovals = data.NotifyApprovals;
                         _notifyCompleted = data.NotifyCompleted;
                         _notifyFailed = data.NotifyFailed;
+                        _updateDeferDays = UpdateSettingValues.NormalizeDeferDays(data.UpdateDeferDays);
+                        _updateCooldownBaselineAt = data.UpdateCooldownBaselineAt;
+                        _updateDeferredUntil = data.UpdateDeferredUntil;
+                        _updateLastSeenVersion = data.UpdateLastSeenVersion;
                     }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
@@ -338,6 +403,10 @@ public sealed class MobilePreferences
             _notifyApprovals = true;
             _notifyCompleted = true;
             _notifyFailed = true;
+            _updateDeferDays = UpdateSettingValues.DeferImmediate;
+            _updateCooldownBaselineAt = null;
+            _updateDeferredUntil = null;
+            _updateLastSeenVersion = null;
         }
         Diagnostics.MobileDiagnostics.SetCollectionEnabled(false);
         ApplyThemeToApplication(_themeMode);
@@ -368,6 +437,10 @@ public sealed class MobilePreferences
                 NotifyApprovals = _notifyApprovals,
                 NotifyCompleted = _notifyCompleted,
                 NotifyFailed = _notifyFailed,
+                UpdateDeferDays = _updateDeferDays,
+                UpdateCooldownBaselineAt = _updateCooldownBaselineAt,
+                UpdateDeferredUntil = _updateDeferredUntil,
+                UpdateLastSeenVersion = _updateLastSeenVersion,
             };
         }
         if (path is not null)
@@ -498,6 +571,10 @@ internal sealed class MobilePreferencesData
     public bool NotifyApprovals { get; set; } = true;
     public bool NotifyCompleted { get; set; } = true;
     public bool NotifyFailed { get; set; } = true;
+    public int UpdateDeferDays { get; set; } = UpdateSettingValues.DeferImmediate;
+    public DateTimeOffset? UpdateCooldownBaselineAt { get; set; }
+    public DateTimeOffset? UpdateDeferredUntil { get; set; }
+    public string? UpdateLastSeenVersion { get; set; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]

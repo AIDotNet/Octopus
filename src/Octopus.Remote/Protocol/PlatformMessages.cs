@@ -182,6 +182,7 @@ public sealed class HostSettingsSnapshotMessage
     public bool CloseToTray { get; set; }
     public string UpdateMode { get; set; } = "notify";
     public string UpdateChannel { get; set; } = "stable";
+    public int UpdateDeferDays { get; set; }
 
     // Terminal
     public double TerminalFontSize { get; set; } = 13;
@@ -319,6 +320,7 @@ public sealed class UpdateHostSettingsMessage
     public bool? CloseToTray { get; set; }
     public string? UpdateMode { get; set; }
     public string? UpdateChannel { get; set; }
+    public int? UpdateDeferDays { get; set; }
     public double? TerminalFontSize { get; set; }
     public int? ScrollbackLines { get; set; }
     public string? Shell { get; set; }

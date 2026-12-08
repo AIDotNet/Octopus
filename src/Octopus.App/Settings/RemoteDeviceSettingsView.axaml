@@ -634,6 +634,10 @@
                         <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
                                     ItemsSource="{Binding UpdateChannelOptions}" SelectedValue="{Binding UpdateChannel, Mode=TwoWay}" />
                     </arc:SettingsRow>
+                    <arc:SettingsRow Header="延迟更新" IsVisible="{Binding ShowDesktopOnlyGeneral}">
+                        <arc:Select Size="Small" AutoScrollToSelectedItem="False" HorizontalAlignment="Stretch"
+                                    ItemsSource="{Binding UpdateDeferOptions}" SelectedValue="{Binding UpdateDeferDays, Mode=TwoWay}" />
+                    </arc:SettingsRow>
                 </arc:SettingsGroup>
             </StackPanel>
 

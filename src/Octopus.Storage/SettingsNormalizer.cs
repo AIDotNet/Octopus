@@ -62,6 +62,7 @@ internal static class SettingsNormalizer
             settings.Updates.Mode = Octopus.Core.Updates.UpdateSettingValues.Auto;
         if (!Octopus.Core.Updates.UpdateSettingValues.IsKnownChannel(settings.Updates.Channel))
             settings.Updates.Channel = null;
+        settings.Updates.DeferDays = Octopus.Core.Updates.UpdateSettingValues.NormalizeDeferDays(settings.Updates.DeferDays);
         settings.Agents.Profiles ??= [];
         settings.Agents.ExpansionStates ??= [];
         settings.Agents.AcpMcpServers ??= [];

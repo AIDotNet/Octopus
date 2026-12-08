@@ -546,6 +546,10 @@
     <unit id="ClosePromptRemember"><segment><source>Remember my choice</source></segment></unit>
     <unit id="UpdateSkip"><segment><source>Skip this version</source></segment></unit>
     <unit id="UpdateLater"><segment><source>Later</source></segment></unit>
+    <unit id="UpdateDefer"><segment><source>Defer</source></segment></unit>
+    <unit id="UpdateDefer1Day"><segment><source>Remind in 1 day</source></segment></unit>
+    <unit id="UpdateDefer3Days"><segment><source>Remind in 3 days</source></segment></unit>
+    <unit id="UpdateDefer7Days"><segment><source>Remind in 7 days</source></segment></unit>
     <unit id="UpdateDownload"><segment><source>Download and update</source></segment></unit>
     <unit id="UpdateRestart"><segment><source>Restart and update</source></segment></unit>
     <unit id="UpdateOpenPage"><segment><source>Open download page</source></segment></unit>
@@ -575,6 +579,15 @@
     <unit id="SettingsUpdateChannelFollow"><segment><source>Same as this version ({0})</source></segment></unit>
     <unit id="SettingsUpdateChannelStable"><segment><source>Releases</source></segment></unit>
     <unit id="SettingsUpdateChannelPreview"><segment><source>Previews</source></segment></unit>
+    <unit id="SettingsUpdateDefer"><segment><source>Update delay</source></segment></unit>
+    <unit id="SettingsUpdateDeferHint"><segment><source>Reduce how often automatic updates check and prompt. Manual checks always run immediately.</source></segment></unit>
+    <unit id="SettingsUpdateDeferImmediate"><segment><source>Immediately</source></segment></unit>
+    <unit id="SettingsUpdateDefer3Days"><segment><source>Every 3 days</source></segment></unit>
+    <unit id="SettingsUpdateDefer7Days"><segment><source>Every 7 days</source></segment></unit>
+    <unit id="SettingsUpdateDefer14Days"><segment><source>Every 14 days</source></segment></unit>
+    <unit id="SettingsUpdateDefer30Days"><segment><source>Every 30 days</source></segment></unit>
+    <unit id="SettingsUpdateStatusDeferred"><segment><source>Automatic updates deferred until {0}</source></segment></unit>
+    <unit id="SettingsUpdateStatusNextCheck"><segment><source>Up to date · next automatic check {0}</source></segment></unit>
     <unit id="SettingsUpdateStatusUpToDate"><segment><source>Up to date · checked {0}</source></segment></unit>
     <unit id="SettingsUpdateStatusNever"><segment><source>Not checked yet</source></segment></unit>
     <unit id="SettingsUpdateStatusChecking"><segment><source>Checking…</source></segment></unit>

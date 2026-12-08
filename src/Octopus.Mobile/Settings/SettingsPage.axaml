@@ -204,6 +204,35 @@
             </arcm:ListItem>
         </arcm:ListGroup>
 
+        <!-- 5. App Updates (Android self-updater) -->
+        <arcm:ListGroup Name="SettingsUpdatesGroup"
+                        Header="{l:MobileLangResource SettingsSectionUpdates}"
+                        IsVisible="{Binding IsUpdateSupported}">
+            <arcm:ListCell Name="SettingsUpdateDeferRow">
+                <StackPanel Spacing="10">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="{l:MobileLangResource SettingsUpdateDefer}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   FontWeight="SemiBold" />
+                        <TextBlock Classes="secondary"
+                                   Text="{l:MobileLangResource SettingsUpdateDeferHint}"
+                                   TextWrapping="Wrap"
+                                   TextTrimming="None" />
+                    </StackPanel>
+                    <arcm:Segmented Name="UpdateDeferSegmented"
+                                    ItemsSource="{Binding UpdateDeferLabels}"
+                                    SelectedIndex="{Binding SelectedUpdateDeferIndex, Mode=TwoWay}" />
+                    <TextBlock Name="UpdateDeferStatusHint"
+                               Classes="secondary"
+                               Foreground="{arc:ArcDesignTokenResource Accent}"
+                               Text="{Binding UpdateDeferHintText}"
+                               IsVisible="{Binding HasUpdateDeferHint}"
+                               TextWrapping="Wrap"
+                               TextTrimming="None" />
+                </StackPanel>
+            </arcm:ListCell>
+        </arcm:ListGroup>
+
         <!-- Quiet footer: Reset preferences + Version -->
         <StackPanel Margin="16,4,16,0" Spacing="6" HorizontalAlignment="Center">
             <arcm:Button Name="ResetDefaultsButton"

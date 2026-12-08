@@ -377,16 +377,25 @@
                                      Maximum="100"
                                      Value="{Binding Updater.ProgressPercent}"
                                      IsVisible="{Binding Updater.IsDownloading}" />
-                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
-                            <arcm:Button Name="UpdateBannerNotesButton"
+                        <Grid ColumnDefinitions="Auto,*,*" ColumnSpacing="0">
+                            <arcm:Button Name="UpdateBannerDeferButton"
                                          Grid.Column="0"
+                                         Margin="0,0,8,0"
+                                         Variant="Tinted"
+                                         HorizontalContentAlignment="Center"
+                                         Content="{l:MobileLangResource UpdateDefer}"
+                                         Command="{Binding Updater.OpenDeferCommand}"
+                                         IsVisible="{Binding Updater.CanDefer}" />
+                            <arcm:Button Name="UpdateBannerNotesButton"
+                                         Grid.Column="1"
+                                         Margin="0,0,8,0"
                                          Variant="Tinted"
                                          HorizontalAlignment="Stretch"
                                          HorizontalContentAlignment="Center"
                                          Content="{l:MobileLangResource UpdateNotes}"
                                          Command="{Binding Updater.OpenNotesCommand}"
                                          IsVisible="{Binding Updater.HasOffer}" />
-                            <Panel Grid.Column="1">
+                            <Panel Grid.Column="2">
                                 <arcm:Button Name="UpdateBannerPrimaryButton"
                                              Variant="Filled"
                                              HorizontalAlignment="Stretch"
@@ -1162,16 +1171,54 @@
                                                  Content="{l:MobileLangResource Cancel}"
                                                  Command="{Binding Updater.CancelDownloadCommand}" />
                                 </Grid>
-                                <arcm:Button Name="NotesPrimaryActionButton"
-                                             Variant="Filled"
-                                             HorizontalAlignment="Stretch"
-                                             HorizontalContentAlignment="Center"
-                                             Content="{Binding Updater.PrimaryModalActionText}"
-                                             Command="{Binding Updater.ActCommand}"
-                                             IsVisible="{Binding Updater.HasPrimaryModalAction}" />
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="0" IsVisible="{Binding Updater.HasPrimaryModalAction}">
+                                    <arcm:Button Name="NotesDeferButton"
+                                                 Grid.Column="0"
+                                                 Margin="0,0,10,0"
+                                                 Variant="Tinted"
+                                                 HorizontalContentAlignment="Center"
+                                                 Content="{l:MobileLangResource UpdateDefer}"
+                                                 Command="{Binding Updater.OpenDeferCommand}"
+                                                 IsVisible="{Binding Updater.CanDefer}" />
+                                    <arcm:Button Name="NotesPrimaryActionButton"
+                                                 Grid.Column="1"
+                                                 Variant="Filled"
+                                                 HorizontalAlignment="Stretch"
+                                                 HorizontalContentAlignment="Center"
+                                                 Content="{Binding Updater.PrimaryModalActionText}"
+                                                 Command="{Binding Updater.ActCommand}" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </Grid>
+                </arcm:Sheet>
+
+                <!-- Update deferral picker sheet -->
+                <arcm:Sheet Name="UpdateDeferSheet"
+                            IsOpen="{Binding Updater.IsDeferOpen, Mode=TwoWay}"
+                            Title="{l:MobileLangResource UpdateDeferTitle}">
+                    <StackPanel Margin="0,4,0,20" Spacing="10">
+                        <arcm:ListGroup>
+                            <arcm:ListItem Name="Defer1DayRow"
+                                           Content="{l:MobileLangResource UpdateDefer1Day}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="1" />
+                            <arcm:ListItem Name="Defer3DaysRow"
+                                           Content="{l:MobileLangResource UpdateDefer3Days}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="3" />
+                            <arcm:ListItem Name="Defer7DaysRow"
+                                           Content="{l:MobileLangResource UpdateDefer7Days}"
+                                           Command="{Binding Updater.DeferCommand}"
+                                           CommandParameter="7" />
+                        </arcm:ListGroup>
+                        <arcm:Button Margin="16,0"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource Cancel}"
+                                     Command="{Binding Updater.CloseDeferCommand}" />
+                    </StackPanel>
                 </arcm:Sheet>
             </Panel>
         </Panel>

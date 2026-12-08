@@ -286,6 +286,8 @@ public sealed partial class HostWorkspace
                 }
                 if (request.UpdateMode is "auto" or "notify" or "off") model.Updates.Mode = request.UpdateMode;
                 if (request.UpdateChannel is "stable" or "preview") model.Updates.Channel = request.UpdateChannel;
+                if (request.UpdateDeferDays is { } deferDays && Octopus.Core.Updates.UpdateSettingValues.IsKnownDeferDays(deferDays))
+                    model.Updates.DeferDays = deferDays;
                 if (request.TerminalFontSize is { } fontSize) model.Terminal.FontSize = Math.Clamp(fontSize, 8, 28);
                 if (request.ScrollbackLines is { } scrollback) model.Terminal.ScrollbackLines = Math.Clamp(scrollback, 100, 100_000);
                 if (request.ClearShell == true)
@@ -676,6 +678,7 @@ public sealed partial class HostWorkspace
             CloseToTray = cfg.Tray.EffectiveCloseAction() == TrayCloseActions.MinimizeToTray,
             UpdateMode = cfg.Updates.Mode,
             UpdateChannel = cfg.Updates.Channel ?? "stable",
+            UpdateDeferDays = cfg.Updates.DeferDays,
             TerminalFontSize = cfg.Terminal.FontSize,
             ScrollbackLines = cfg.Terminal.ScrollbackLines,
             Shell = cfg.Terminal.Shell ?? _shells.GetDefaultShell().Name,

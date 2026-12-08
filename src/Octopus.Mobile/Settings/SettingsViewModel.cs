@@ -2,6 +2,7 @@ using System.Reflection;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Common;
+using Octopus.Core.Updates;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Notifications;
@@ -20,9 +21,18 @@ namespace Octopus.Mobile.Settings;
 public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 {
     private static readonly int[] CacheLimitMbOptions = [64, 128, 256, 512];
+    private static readonly int[] UpdateDeferDayOptions =
+    [
+        UpdateSettingValues.DeferImmediate,
+        UpdateSettingValues.Defer3Days,
+        UpdateSettingValues.Defer7Days,
+        UpdateSettingValues.Defer14Days,
+        UpdateSettingValues.Defer30Days,
+    ];
 
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly MobileUpdater _updater;
     private bool _syncingPrefs;
     private Task? _refreshCacheTask;
     private bool _disposed;
@@ -36,12 +46,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     {
         _ = account;
         _ = openBrowser;
-        _ = updater;
         _workspace = workspace;
         _navigator = navigator;
+        _updater = updater ?? MobileUpdater.Unsupported;
 
         ThemeLabels = BuildThemeLabels();
         LanguageLabels = BuildLanguageLabels();
+        UpdateDeferLabels = BuildUpdateDeferLabels();
 
         CacheLimitLabels = [.. CacheLimitMbOptions.Select(mb => $"{mb} MB")];
         CacheUsageSummary = MobileLangResources.Get(MobileLangResourceKind.SettingsCacheUsageLoading);
@@ -50,6 +61,7 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MobilePreferences.Current.Changed += OnPreferencesChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
         MobileHost.Foregrounded += OnAppForegrounded;
+        _updater.PropertyChanged += OnUpdaterPropertyChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         _ = RefreshCacheUsageAsync();
         _ = RefreshNotificationPermissionAsync();
@@ -59,10 +71,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial IReadOnlyList<string> ThemeLabels { get; private set; }
     [ObservableProperty] public partial IReadOnlyList<string> LanguageLabels { get; private set; }
+    [ObservableProperty] public partial IReadOnlyList<string> UpdateDeferLabels { get; private set; }
     public IReadOnlyList<string> CacheLimitLabels { get; }
 
     [ObservableProperty] public partial int SelectedThemeIndex { get; set; }
     [ObservableProperty] public partial int SelectedLanguageIndex { get; set; }
+    [ObservableProperty] public partial int SelectedUpdateDeferIndex { get; set; }
     [ObservableProperty] public partial bool CompactDensity { get; set; }
     [ObservableProperty] public partial bool SuspendStreamInBackground { get; set; }
     [ObservableProperty] public partial bool SnapshotResyncOnResume { get; set; }
@@ -106,6 +120,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool CanLargerFont => TerminalFontSize < 19.95;
     public bool IsVoiceSupported => MobileHost.Voice.IsSupported;
     public string VoiceEngineName => VoiceService.NameOf(MobileHost.Voice.Settings.Engine);
+    public bool IsUpdateSupported => _updater.IsSupported;
+    public bool HasUpdateDeferHint => !string.IsNullOrWhiteSpace(_updater.DeferredHintText);
+    public string? UpdateDeferHintText => _updater.DeferredHintText;
 
     public string AppVersionText =>
         typeof(SettingsViewModel).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
@@ -134,6 +151,12 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             _ => MobileLanguageMode.System,
         };
         MobilePreferences.Current.LanguageMode = mode;
+    }
+
+    partial void OnSelectedUpdateDeferIndexChanged(int value)
+    {
+        if (_syncingPrefs || value < 0 || value >= UpdateDeferDayOptions.Length) return;
+        MobilePreferences.Current.UpdateDeferDays = UpdateDeferDayOptions[value];
     }
 
     partial void OnCompactDensityChanged(bool value)
@@ -353,6 +376,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         MobilePreferences.Current.TerminalFontSize = 12;
         MobilePreferences.Current.TerminalPasteConfirm = true;
         MobilePreferences.Current.MarkdownImageCacheMaxMb = MobilePreferences.DefaultImageCacheMaxMb;
+        MobilePreferences.Current.UpdateDeferDays = UpdateSettingValues.DeferImmediate;
+        MobilePreferences.Current.UpdateDeferredUntil = null;
         _ = ApplyCacheLimitAsync(MobilePreferences.DefaultImageCacheMaxMb);
         ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.SettingsResetDone));
     }
@@ -394,7 +419,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             TerminalFontSize = prefs.TerminalFontSize;
             TerminalPasteConfirm = prefs.TerminalPasteConfirm;
             SelectedCacheLimitIndex = IndexOfCacheLimit(prefs.MarkdownImageCacheMaxMb);
+            SelectedUpdateDeferIndex = IndexOfUpdateDeferDays(prefs.UpdateDeferDays);
             OnPropertyChanged(nameof(BackgroundAntiFreezeProtection));
+            OnPropertyChanged(nameof(HasUpdateDeferHint));
+            OnPropertyChanged(nameof(UpdateDeferHintText));
         }
         finally
         {
@@ -418,6 +446,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         return bestIdx;
     }
 
+    private static int IndexOfUpdateDeferDays(int days)
+    {
+        var normalized = UpdateSettingValues.NormalizeDeferDays(days);
+        var idx = Array.IndexOf(UpdateDeferDayOptions, normalized);
+        return idx >= 0 ? idx : 0;
+    }
+
     private static Task OnUiAsync(Action action)
     {
         if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
@@ -431,6 +466,17 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     private void OnPreferencesChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(SyncFromPreferences);
     private void OnVoiceChanged() => Avalonia.Threading.Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(VoiceEngineName)));
     private void OnAppForegrounded() => _ = RefreshNotificationPermissionAsync();
+    private void OnUpdaterPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MobileUpdater.DeferredHintText) or nameof(MobileUpdater.EffectiveDeferredUntil) or nameof(MobileUpdater.IsDeferred))
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                OnPropertyChanged(nameof(HasUpdateDeferHint));
+                OnPropertyChanged(nameof(UpdateDeferHintText));
+            });
+        }
+    }
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
     {
@@ -442,10 +488,13 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
                 var prefs = MobilePreferences.Current;
                 ThemeLabels = BuildThemeLabels();
                 LanguageLabels = BuildLanguageLabels();
+                UpdateDeferLabels = BuildUpdateDeferLabels();
                 SelectedThemeIndex = (int)prefs.ThemeMode;
                 SelectedLanguageIndex = (int)prefs.LanguageMode;
+                SelectedUpdateDeferIndex = IndexOfUpdateDeferDays(prefs.UpdateDeferDays);
                 OnPropertyChanged(nameof(SelectedThemeIndex));
                 OnPropertyChanged(nameof(SelectedLanguageIndex));
+                OnPropertyChanged(nameof(SelectedUpdateDeferIndex));
             }
             finally
             {
@@ -453,6 +502,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             }
             OnPropertyChanged(nameof(TerminalFontPreviewText));
             OnPropertyChanged(nameof(VoiceEngineName));
+            OnPropertyChanged(nameof(HasUpdateDeferHint));
+            OnPropertyChanged(nameof(UpdateDeferHintText));
             _ = RefreshCacheUsageAsync();
         }
         if (Avalonia.Threading.Dispatcher.UIThread.CheckAccess()) RefreshLabels();
@@ -473,12 +524,22 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         "English",
     ];
 
+    private static IReadOnlyList<string> BuildUpdateDeferLabels() =>
+    [
+        MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDeferImmediate),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer3Days),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer7Days),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer14Days),
+        MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer30Days),
+    ];
+
     public void Dispose()
     {
         _disposed = true;
         MobilePreferences.Current.Changed -= OnPreferencesChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
         MobileHost.Foregrounded -= OnAppForegrounded;
+        _updater.PropertyChanged -= OnUpdaterPropertyChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
     }
 }

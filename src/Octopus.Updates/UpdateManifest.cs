@@ -92,10 +92,14 @@ public sealed class PendingUpdate
     public int Failures { get; set; }
 }
 
-/// <summary><c>updates/state.json</c>: when the last check ran. Not in settings.json, which holds choices only.</summary>
+/// <summary><c>updates/state.json</c>: runtime update timing state. Not in settings.json, which holds choices only.</summary>
 public sealed class UpdateCheckState
 {
     public DateTimeOffset? LastCheckedAt { get; set; }
+    /// <summary>UTC baseline for periodic deferral (advanced after updates install, automatic checks succeed, or deferral is enabled).</summary>
+    public DateTimeOffset? CooldownBaselineAt { get; set; }
+    /// <summary>UTC deadline set when the user explicitly defers/snoozes an offered or ready update.</summary>
+    public DateTimeOffset? DeferredUntil { get; set; }
 }
 
 /// <summary>The part of GitHub's "list releases" answer the feed reads.</summary>

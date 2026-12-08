@@ -291,6 +291,8 @@ public sealed class UpdateSettings
     public string Mode { get; set; } = Octopus.Core.Updates.UpdateSettingValues.Auto;
     /// <summary><c>stable</c> or <c>preview</c>; null follows the running version (a preview receives previews).</summary>
     public string? Channel { get; set; }
+    /// <summary>Minimum days between automatic update checks/prompts: 0 (immediate), 3, 7, 14, or 30.</summary>
+    public int DeferDays { get; set; } = Octopus.Core.Updates.UpdateSettingValues.DeferImmediate;
     /// <summary>The version the person chose to skip; only a newer one is offered.</summary>
     public string? SkippedVersion { get; set; }
 }

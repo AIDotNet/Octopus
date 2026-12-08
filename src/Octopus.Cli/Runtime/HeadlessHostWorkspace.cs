@@ -982,6 +982,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             CloseToTray = cfg.Tray.EffectiveCloseAction() == TrayCloseActions.MinimizeToTray,
             UpdateMode = cfg.Updates.Mode,
             UpdateChannel = cfg.Updates.Channel ?? "stable",
+            UpdateDeferDays = cfg.Updates.DeferDays,
             TerminalFontSize = cfg.Terminal.FontSize,
             ScrollbackLines = cfg.Terminal.ScrollbackLines,
             Shell = cfg.Terminal.Shell ?? _shells.GetDefaultShell().Name,

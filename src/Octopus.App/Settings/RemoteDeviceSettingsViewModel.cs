@@ -434,6 +434,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     [ObservableProperty] private bool _closeToTray;
     [ObservableProperty] private string _updateMode = "notify";
     [ObservableProperty] private string _updateChannel = "stable";
+    [ObservableProperty] private string _updateDeferDays = "0";
 
     public ObservableCollection<RemoteAgentRowViewModel> Agents { get; } = [];
     public ObservableCollection<RemoteProviderRowViewModel> Providers { get; } = [];
@@ -449,6 +450,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     [ObservableProperty] private IReadOnlyList<SelectOption> _budgetActionOptions = [];
     [ObservableProperty] private IReadOnlyList<SelectOption> _updateModeOptions = [];
     [ObservableProperty] private IReadOnlyList<SelectOption> _updateChannelOptions = [];
+    [ObservableProperty] private IReadOnlyList<SelectOption> _updateDeferOptions = [];
 
     // Section visibility
     public bool IsAgentsSection => ActiveSectionKey == "agents";
@@ -1088,6 +1090,13 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     partial void OnCloseToTrayChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CloseToTray = value });
     partial void OnUpdateModeChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { UpdateMode = value });
     partial void OnUpdateChannelChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { UpdateChannel = value });
+    partial void OnUpdateDeferDaysChanged(string value)
+    {
+        if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
+        {
+            PushIfInteractive(new UpdateHostSettingsMessage { UpdateDeferDays = days });
+        }
+    }
 
     private void PushIfInteractive(UpdateHostSettingsMessage update)
     {
@@ -1157,6 +1166,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
             CloseToTray = s.CloseToTray;
             UpdateMode = string.IsNullOrWhiteSpace(s.UpdateMode) ? "notify" : s.UpdateMode;
             UpdateChannel = string.IsNullOrWhiteSpace(s.UpdateChannel) ? "stable" : s.UpdateChannel;
+            UpdateDeferDays = Octopus.Core.Updates.UpdateSettingValues.NormalizeDeferDays(s.UpdateDeferDays).ToString(CultureInfo.InvariantCulture);
 
             ClearCollections();
             foreach (var a in s.Agents)
@@ -1290,6 +1300,14 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
         [
             new SelectOption("stable", SettingsText.Get("正式版 (Stable)", "Stable")),
             new SelectOption("preview", SettingsText.Get("预览版 (Preview)", "Preview")),
+        ];
+        UpdateDeferOptions =
+        [
+            new SelectOption("0", SettingsText.Get("立即更新（不延迟）", "Immediately")),
+            new SelectOption("3", SettingsText.Get("每 3 天", "Every 3 days")),
+            new SelectOption("7", SettingsText.Get("每 7 天", "Every 7 days")),
+            new SelectOption("14", SettingsText.Get("每 14 天", "Every 14 days")),
+            new SelectOption("30", SettingsText.Get("每 30 天", "Every 30 days")),
         ];
     }
 

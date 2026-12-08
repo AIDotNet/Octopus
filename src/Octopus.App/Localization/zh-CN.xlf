@@ -546,6 +546,10 @@
     <unit id="ClosePromptRemember"><segment><source>Remember my choice</source><target state="translated">记住我的选择</target></segment></unit>
     <unit id="UpdateSkip"><segment><source>Skip this version</source><target state="translated">跳过此版本</target></segment></unit>
     <unit id="UpdateLater"><segment><source>Later</source><target state="translated">稍后</target></segment></unit>
+    <unit id="UpdateDefer"><segment><source>Defer</source><target state="translated">推迟</target></segment></unit>
+    <unit id="UpdateDefer1Day"><segment><source>Remind in 1 day</source><target state="translated">推迟 1 天</target></segment></unit>
+    <unit id="UpdateDefer3Days"><segment><source>Remind in 3 days</source><target state="translated">推迟 3 天</target></segment></unit>
+    <unit id="UpdateDefer7Days"><segment><source>Remind in 7 days</source><target state="translated">推迟 7 天</target></segment></unit>
     <unit id="UpdateDownload"><segment><source>Download and update</source><target state="translated">下载并更新</target></segment></unit>
     <unit id="UpdateRestart"><segment><source>Restart and update</source><target state="translated">立即重启并更新</target></segment></unit>
     <unit id="UpdateOpenPage"><segment><source>Open download page</source><target state="translated">打开下载页</target></segment></unit>
@@ -575,6 +579,15 @@
     <unit id="SettingsUpdateChannelFollow"><segment><source>Same as this version ({0})</source><target state="translated">跟随当前版本（{0}）</target></segment></unit>
     <unit id="SettingsUpdateChannelStable"><segment><source>Releases</source><target state="translated">正式版</target></segment></unit>
     <unit id="SettingsUpdateChannelPreview"><segment><source>Previews</source><target state="translated">预览版</target></segment></unit>
+    <unit id="SettingsUpdateDefer"><segment><source>Update delay</source><target state="translated">延迟更新</target></segment></unit>
+    <unit id="SettingsUpdateDeferHint"><segment><source>Reduce how often automatic updates check and prompt. Manual checks always run immediately.</source><target state="translated">拉长自动检查与更新的间隔，避免更新过于频繁。仍可随时手动检查更新。</target></segment></unit>
+    <unit id="SettingsUpdateDeferImmediate"><segment><source>Immediately</source><target state="translated">立即更新（不延迟）</target></segment></unit>
+    <unit id="SettingsUpdateDefer3Days"><segment><source>Every 3 days</source><target state="translated">每 3 天</target></segment></unit>
+    <unit id="SettingsUpdateDefer7Days"><segment><source>Every 7 days</source><target state="translated">每 7 天</target></segment></unit>
+    <unit id="SettingsUpdateDefer14Days"><segment><source>Every 14 days</source><target state="translated">每 14 天</target></segment></unit>
+    <unit id="SettingsUpdateDefer30Days"><segment><source>Every 30 days</source><target state="translated">每 30 天</target></segment></unit>
+    <unit id="SettingsUpdateStatusDeferred"><segment><source>Automatic updates deferred until {0}</source><target state="translated">已推迟自动更新至 {0}</target></segment></unit>
+    <unit id="SettingsUpdateStatusNextCheck"><segment><source>Up to date · next automatic check {0}</source><target state="translated">已是最新 · 下次自动检查：{0}</target></segment></unit>
     <unit id="SettingsUpdateStatusUpToDate"><segment><source>Up to date · checked {0}</source><target state="translated">已是最新 · {0}检查</target></segment></unit>
     <unit id="SettingsUpdateStatusNever"><segment><source>Not checked yet</source><target state="translated">尚未检查</target></segment></unit>
     <unit id="SettingsUpdateStatusChecking"><segment><source>Checking…</source><target state="translated">正在检查…</target></segment></unit>
