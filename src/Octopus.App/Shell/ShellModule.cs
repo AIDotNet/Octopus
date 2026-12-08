@@ -42,6 +42,8 @@ internal static class ShellModule
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<IRunConfigurationService, RunConfigurationService>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();
+        services.AddSingleton<Octopus.App.Debug.IBreakpointStore, Octopus.App.Debug.BreakpointStore>();
+        services.AddSingleton<Octopus.App.Debug.IDebugSessionManager, Octopus.App.Debug.DebugSessionManager>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IGitHubTaskProvider, Octopus.App.Services.Workspaces.GhCliTaskProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestProvider, Octopus.App.Services.Forge.GhCliPullRequestProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestReviewSessionStore, Octopus.App.Services.Forge.PullRequestReviewSessionStore>();

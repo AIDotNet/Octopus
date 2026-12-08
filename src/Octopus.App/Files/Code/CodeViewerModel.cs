@@ -57,6 +57,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         FontSize = context.FontSize;
         UseCodeEditor = context.Settings?.Current.Experiments.CodeEditor ?? true;
         UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
+        UseDebugger = ComputeUseDebugger(UseCodeEditor);
         if (context.Settings is { } settings) settings.Changed += OnSettingsChanged;
     }
 
@@ -85,6 +86,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     /// <summary>Controlled by <c>Experiments.LanguageServer</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
     [ObservableProperty] public partial bool UseLanguageServer { get; private set; }
+
+    /// <summary>Controlled by <c>Experiments.Debugger</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
+    [ObservableProperty] public partial bool UseDebugger { get; private set; }
 
     /// <summary>The file's text as loaded from disk (line endings normalized to LF).</summary>
     [ObservableProperty] public partial string Text { get; private set; } = "";
@@ -311,6 +315,12 @@ public sealed partial class CodeViewerModel : FileViewerModel
         && !Context.IsReadOnly
         && !string.IsNullOrWhiteSpace(Path);
 
+    private bool ComputeUseDebugger(bool codeEditorEnabled) =>
+        codeEditorEnabled
+        && (Context.Settings?.Current.Experiments.Debugger ?? false)
+        && Context.Remote is null
+        && !string.IsNullOrWhiteSpace(Path);
+
     private void OnSettingsChanged(object? sender, EventArgs e)
     {
         if (Disposed || Context.Settings is not { } settings) return;
@@ -339,6 +349,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
                 }
             }
             UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
+            UseDebugger = ComputeUseDebugger(UseCodeEditor);
         });
     }
 

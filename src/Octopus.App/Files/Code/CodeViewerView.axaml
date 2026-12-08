@@ -172,6 +172,9 @@
                             BorderThickness="0"
                             CornerRadius="0"
                             AutomationProperties.Name="{Binding Location.Label}" />
+            <code:DebugEditorGutterOverlay x:Name="DebugOverlay"
+                                           IsVisible="{Binding ShowCodeEditor}"
+                                           IsHitTestVisible="False" />
             <code:CodeSurface x:Name="Fallback"
                               IsVisible="{Binding ShowReadOnlyFallback}"
                               Text="{Binding Text}"

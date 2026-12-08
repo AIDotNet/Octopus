@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -9,7 +10,9 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.App.Composition;
+using Octopus.App.Debug;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Services;
 using TKCode.Arc;
@@ -31,13 +34,23 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private int _loadedId;
     private IDisposable? _lspAttachment;
     private CancellationTokenSource? _lspCts;
+    private readonly CodeEditorInterop.GutterColumnHandle? _breakpointGutter;
+    private IBreakpointStore? _breakpointStore;
+    private IDebugSessionManager? _debugSessions;
+    private ScrollBar? _verticalScrollBar;
+    private string? _pausedLineDecorationId;
+    private int? _pausedLine;
 
     public CodeViewerView()
     {
         InitializeComponent();
+        DebugOverlay.Attach(Editor);
+        _breakpointGutter = CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
+        CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
         Editor.TextChanged += OnEditorTextChanged;
         Editor.SizeChanged += OnEditorSizeChanged;
         Editor.LinkOpening += OnLinkOpening;
+        Editor.AddHandler(PointerPressedEvent, OnEditorPointerPressed, RoutingStrategies.Tunnel);
         Editor.AddHandler(KeyUpEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         Editor.AddHandler(PointerReleasedEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         GoToLineInputBox.AddHandler(KeyDownEvent, OnGoToLineKeyDown, RoutingStrategies.Tunnel);
@@ -50,6 +63,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     public CodeEditor EditorControl => Editor;
     public CodeSurface FallbackSurface => Fallback;
     public DiffEditor InlineAiDiffControl => InlineAiDiff;
+    public DebugEditorGutterOverlay DebugOverlayControl => DebugOverlay;
+    internal CodeEditorInterop.GutterColumnHandle? BreakpointGutterColumn => _breakpointGutter;
+    internal string? PausedLineDecorationId => _pausedLineDecorationId;
 
     public bool OpenFind() => RunEditorAction(CodeEditorInterop.ActionStartFind);
     public bool OpenReplace() => RunEditorAction(CodeEditorInterop.ActionStartFindReplace);
@@ -113,18 +129,27 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         else Focus();
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        SyncDebuggerState();
+    }
+
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         base.OnUnloaded(e);
         DetachLanguageServer();
         InlineAiDiff.OriginalText = "";
         InlineAiDiff.ModifiedText = "";
+        DetachDebuggerServices();
+        DetachVerticalScrollBar();
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
         DetachLanguageServer();
+        DetachDebuggerServices();
         if (_model is not null)
         {
             _model.PropertyChanged -= OnModelPropertyChanged;
@@ -150,6 +175,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             InlineAiDiff.OriginalText = "";
             InlineAiDiff.ModifiedText = "";
             InlineAiDiff.ClearValue(FontFamilyProperty);
+            SyncDebuggerState();
             return;
         }
         ApplyFont(_model.MonoFontFamily);
@@ -172,6 +198,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             GoToLine(navLine, navCol);
         }
         SyncLanguageServer();
+        SyncDebuggerState();
     }
 
     private void ApplyFont(string? family)
@@ -193,9 +220,21 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     {
         var show = e.NewSize.Width >= MinimapMinWidth;
         if (Editor.ShowMinimap != show) Editor.ShowMinimap = show;
+        AttachVerticalScrollBarIfNeeded();
+        DebugOverlay.InvalidateVisual();
     }
 
-    private void OnEditorTextChanged(object? sender, EventArgs e) => _model?.EditorChanged();
+    private void OnEditorLayoutChanged(Size _)
+    {
+        AttachVerticalScrollBarIfNeeded();
+        DebugOverlay.InvalidateVisual();
+    }
+
+    private void OnEditorTextChanged(object? sender, EventArgs e)
+    {
+        _model?.EditorChanged();
+        DebugOverlay.InvalidateVisual();
+    }
 
     private void OnFindRequested() => OpenFind();
     private void OnReplaceRequested() => OpenReplace();
@@ -428,10 +467,13 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             case nameof(CodeViewerModel.LoadId):
                 LoadEditorIfNeeded();
                 SyncLanguageServer();
+                SyncDebuggerState();
                 break;
             case nameof(CodeViewerModel.UseLanguageServer):
             case nameof(CodeViewerModel.UseCodeEditor):
+            case nameof(CodeViewerModel.UseDebugger):
                 SyncLanguageServer();
+                SyncDebuggerState();
                 break;
         }
     }
@@ -452,6 +494,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
 
         model.BeginEditorLoad();
         Editor.Text = model.EditorText;
+        _pausedLineDecorationId = null;
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
 
@@ -463,6 +506,8 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         {
             RestoreViewport(savedVertical, savedHorizontal);
         }
+        AttachVerticalScrollBarIfNeeded();
+        SyncDebuggerState();
     }
 
     private void RestoreViewport(double? vertical, double? horizontal)
@@ -558,4 +603,121 @@ public partial class CodeViewerView : UserControl, IFileViewerView
 
     internal ScrollBar? FindScrollBar(Orientation orientation) =>
         Editor.GetVisualDescendants().OfType<ScrollBar>().FirstOrDefault(s => s.Orientation == orientation);
+
+    // ---- Debug gutter breakpoints & paused-line highlight ------------------------------------------------------
+
+    private void AttachVerticalScrollBarIfNeeded()
+    {
+        var current = FindScrollBar(Orientation.Vertical);
+        if (ReferenceEquals(_verticalScrollBar, current)) return;
+        DetachVerticalScrollBar();
+        _verticalScrollBar = current;
+        _verticalScrollBar?.ValueChanged += OnVerticalScrollChanged;
+    }
+
+    private void DetachVerticalScrollBar()
+    {
+        if (_verticalScrollBar is null) return;
+        _verticalScrollBar.ValueChanged -= OnVerticalScrollChanged;
+        _verticalScrollBar = null;
+    }
+
+    private void OnVerticalScrollChanged(object? sender, RangeBaseValueChangedEventArgs e) =>
+        DebugOverlay.InvalidateVisual();
+
+    private void EnsureDebuggerServicesAttached()
+    {
+        if (_breakpointStore is null
+            && AppHost.Services.GetService(typeof(IBreakpointStore)) is IBreakpointStore store)
+        {
+            _breakpointStore = store;
+            _breakpointStore.Changed += OnBreakpointsChanged;
+        }
+        if (_debugSessions is null
+            && AppHost.Services.GetService(typeof(IDebugSessionManager)) is IDebugSessionManager sessions)
+        {
+            _debugSessions = sessions;
+            _debugSessions.StateChanged += OnDebugSessionStateChanged;
+        }
+    }
+
+    private void DetachDebuggerServices()
+    {
+        _breakpointStore?.Changed -= OnBreakpointsChanged;
+        _breakpointStore = null;
+        _debugSessions?.StateChanged -= OnDebugSessionStateChanged;
+        _debugSessions = null;
+    }
+
+    private void OnEditorPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (_model is not { ShowCodeEditor: true, UseDebugger: true } model
+            || string.IsNullOrWhiteSpace(model.Path)
+            || !e.GetCurrentPoint(Editor).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        if (!CodeEditorInterop.TryHitTestBreakpointGutter(Editor, e, out var modelLine))
+        {
+            return;
+        }
+        ToggleBreakpointAtLine(modelLine);
+        e.Handled = true;
+    }
+
+    internal bool ToggleBreakpointAtLine(int modelLine)
+    {
+        if (_model is not { UseDebugger: true } model || string.IsNullOrWhiteSpace(model.Path) || modelLine < 1)
+        {
+            return false;
+        }
+        EnsureDebuggerServicesAttached();
+        if (_breakpointStore is null) return false;
+        var root = ResolveDebugProjectRoot(model);
+        var added = _breakpointStore.Toggle(root, model.Path, modelLine);
+        SyncDebuggerState();
+        return added;
+    }
+
+    private void OnBreakpointsChanged(object? sender, BreakpointsChangedEventArgs e) =>
+        UiContext.PostToUi(SyncDebuggerState);
+
+    private void OnDebugSessionStateChanged(object? sender, DebugSessionStateChangedEventArgs e) =>
+        UiContext.PostToUi(SyncDebuggerState);
+
+    internal void SyncDebuggerState()
+    {
+        var enabled = _model is { ShowCodeEditor: true, UseDebugger: true }
+            && !string.IsNullOrWhiteSpace(_model.Path);
+        _breakpointGutter?.IsVisible = enabled;
+        if (!enabled || _model is null)
+        {
+            _pausedLine = null;
+            _pausedLineDecorationId = CodeEditorInterop.SetPausedLineDecoration(Editor, null);
+            DebugOverlay.UpdateState(isEnabled: false, [], null);
+            return;
+        }
+
+        EnsureDebuggerServicesAttached();
+        var root = ResolveDebugProjectRoot(_model);
+        var breakpoints = _breakpointStore?.GetForFile(root, _model.Path) ?? [];
+        var pausedSnap = _debugSessions?.GetPausedSnapshotForFile(_model.Path);
+        var pausedLine = pausedSnap is { Status: DebugSessionStatus.Paused, PausedLine: >= 1 }
+            ? pausedSnap.PausedLine
+            : null;
+
+        if (_pausedLine != pausedLine || (pausedLine is not null && _pausedLineDecorationId is null))
+        {
+            _pausedLine = pausedLine;
+            _pausedLineDecorationId = CodeEditorInterop.SetPausedLineDecoration(Editor, pausedLine);
+        }
+
+        DebugOverlay.UpdateState(isEnabled: true, breakpoints, pausedLine);
+        _breakpointGutter?.Invalidate();
+    }
+
+    private static string ResolveDebugProjectRoot(CodeViewerModel model) =>
+        !string.IsNullOrWhiteSpace(model.ProjectRoot)
+            ? model.ProjectRoot
+            : Path.GetDirectoryName(model.Path) ?? model.Path;
 }

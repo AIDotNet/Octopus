@@ -10,6 +10,8 @@ public enum ExplorerTab
     Sessions,
     /// <summary>Read-only collaboration runtime diagnostics (batches, tasks, approvals, cancel/resume).</summary>
     Collab,
+    /// <summary>Integrated local DAP debugger panel (Issue #72 P0).</summary>
+    Debug,
     /// <summary>Dynamic singleton message panel for inspecting an active or finished subagent (Scheme A).</summary>
     Subagent
 }

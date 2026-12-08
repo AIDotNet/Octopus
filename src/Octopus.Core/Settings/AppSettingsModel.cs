@@ -155,6 +155,12 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
+
+    /// <summary>
+    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
+    /// and the Debug explorer panel.
+    /// </summary>
+    public bool Debugger { get; set; }
 }
 
 /// <summary>Preferred provider and model for in-editor <c>Cmd/Ctrl+K</c> inline AI edit and ask (Issue #73).</summary>

@@ -38,6 +38,7 @@ internal static class ExplorerModule
         services.AddSingleton<ISessionMigrationDialog, SessionMigrationDialog>();
         services.AddTransient<SessionsPanelViewModel>();
         services.AddTransient<CollabDiagnosticsViewModel>();
+        services.AddTransient<Octopus.App.Debug.DebugPanelViewModel>();
         services.AddTransient<SubagentPanelViewModel>();
         services.AddTransient<ExplorerPanelViewModel>();
     }
