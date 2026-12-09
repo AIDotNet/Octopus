@@ -23,6 +23,7 @@ using Octopus.Plugins.Runtime.Modules;
 using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc;
+using TKCode.Arc.DesignTokens;
 
 namespace Octopus.App.Plugins;
 
@@ -878,17 +879,34 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         var instanceId = call.RequiredString("instanceId");
         var renderer = new UiRenderer(Workbench.SinkFor(plugin, instanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
         // The dialog's own panel sets the width (its size token); a minimum of the host's own would stick out of a panel
-        // that is narrower (the medium one is) and cut the content off on both sides.
-        var host = new Border { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, MaxHeight = 640 };
+        // that is narrower (the medium one is) and cut the content off on both sides. A plugin that needs more room than
+        // the three presets can ask for an explicit width/height, which overrides that token the same way DialogService
+        // does for the host's own dialogs.
+        var host = new Border
+        {
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            MaxHeight = call.Long("height") is { } wantedHeight ? Math.Clamp((double)wantedHeight, 240d, 1600d) : 640,
+        };
         var surface = new DialogSurface(renderer, host);
         surface.Update(Take(call, "tree"));
+        var size = call.String("size") switch { "sm" => ControlSize.Small, "lg" => ControlSize.Large, _ => ControlSize.Medium };
         var dialog = new Dialog
         {
             Title = call.String("title") ?? "",
             Description = Signed("", plugin),
             Content = host,
-            Size = call.String("size") switch { "sm" => ControlSize.Small, "lg" => ControlSize.Large, _ => ControlSize.Medium },
+            Size = size,
         };
+        if (call.Long("width") is { } width)
+        {
+            var panel = size switch
+            {
+                ControlSize.Small => DialogSurfaceTokenKind.PanelWidthSM,
+                ControlSize.Large => DialogSurfaceTokenKind.PanelWidthLG,
+                _ => DialogSurfaceTokenKind.PanelWidthMD,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(panel)] = Math.Clamp((double)width, 320d, 1600d);
+        }
         _dialogs[(plugin.Id, instanceId)] = dialog;
         Workbench.Attach(plugin.Id, instanceId, surface);
         try

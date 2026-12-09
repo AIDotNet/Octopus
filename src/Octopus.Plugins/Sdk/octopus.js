@@ -540,7 +540,14 @@ export const ui = Object.freeze({
     let close;
     const closed = new Promise(resolve => { close = resolve; });
     view.instance = { render: () => options.render({ close: r => { close(r); notify('ui.dialog.close', { instanceId: view.instanceId }); }, invalidate: () => view.invalidate() }) };
-    const result = request('ui.dialog.open', { instanceId: view.instanceId, title: options.title, size: options.size ?? 'md', tree: view.renderTree() });
+    const result = request('ui.dialog.open', {
+      instanceId: view.instanceId,
+      title: options.title,
+      size: options.size ?? 'md',
+      width: options.width,
+      height: options.height,
+      tree: view.renderTree(),
+    });
     const value = await Promise.race([closed, result]);
     viewInstances.delete(view.instanceId);
     return value;
