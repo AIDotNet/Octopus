@@ -215,6 +215,7 @@ internal sealed class PinnedBotService : IBotService, IDisposable
     public void ResolveWorkItem(string botId, string itemId, string? chosenOption = null) => _inner.ResolveWorkItem(botId, itemId, chosenOption);
     public ProjectItem? OpenFile(string botId, string filePath) => _inner.OpenFile(botId, filePath);
     public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null) => _inner.OpenFile(botId, filePath, line, column);
+    public ProjectItem? OpenFile(string botId, string filePath, int? line, int? column, int? length) => _inner.OpenFile(botId, filePath, line, column, length);
     public ProjectItem? OpenWebPreview(string botId, string urlOrHtmlPath) => _inner.OpenWebPreview(botId, urlOrHtmlPath);
     public Project GetBackingProject(BotDefinition bot) => _inner.GetBackingProject(bot);
     public BotDefinition? FindBotByBackingProjectId(string projectId) => _inner.FindBotByBackingProjectId(projectId);

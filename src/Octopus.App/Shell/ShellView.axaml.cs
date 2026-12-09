@@ -94,6 +94,7 @@ public partial class ShellView : UserControl
         Toolbar.SizeChanged += (_, _) => UpdateInsets();
         TopRight.SizeChanged += (_, _) => UpdateInsets();
         RightPanel.FileOpenRequested += (_, path) => _model?.OpenFileFromPanel(path);
+        RightPanel.FileOpenAtRequested += (_, request) => _model?.OpenFileFromPanel(request.Path, request.Line, request.Column, request.Length);
         RightPanel.DiffRequested += (_, request) => _model?.OpenDiffFromPanel(request);
         QuickJumpModal.CloseRequested += (_, _) => _model?.Workspace.FocusActive();
         // Built on first use (DeferredContent): they take the current insets when they appear.

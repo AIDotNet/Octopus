@@ -151,6 +151,11 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
         files.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         search.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
+        search.OpenMatchRequested += (_, request) =>
+        {
+            if (FileOpenAtRequested is { } handler) handler.Invoke(this, request);
+            else FileOpenRequested?.Invoke(this, request.Path);
+        };
         gitPanel.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         gitPanel.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
         gitPanel.StatusChanged += OnGitStatusChanged;
@@ -362,6 +367,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     /// <summary>Raised with the absolute path of a file the person wants opened.</summary>
     public event EventHandler<string>? FileOpenRequested;
+
+    /// <summary>Raised with a content-search hit that should open at a specific line/column.</summary>
+    public event EventHandler<SearchOpenRequest>? FileOpenAtRequested;
 
     /// <summary>Raised with the change whose read-only diff the person wants to see.</summary>
     public event EventHandler<DiffTabRequest>? DiffRequested;

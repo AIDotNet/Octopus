@@ -82,27 +82,33 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     public bool InsertCursorAbove() => RunEditorAction(CodeEditorInterop.ActionInsertCursorAbove);
     public bool InsertCursorBelow() => RunEditorAction(CodeEditorInterop.ActionInsertCursorBelow);
 
-    public void GoToLine(int line, int? column = null)
+    public void GoToLine(int line, int? column = null, int? length = null)
     {
         if (_model is not { ShowCodeEditor: true } model || line < 1) return;
         var clampedLine = model.LineCount > 0 ? Math.Clamp(line, 1, model.LineCount) : line;
-        var targetCol = column is { } c and >= 1 ? c : 1;
+        var applyColumn = clampedLine == line && column is >= 1;
+        var targetCol = applyColumn ? column!.Value : 1;
         CodeEditorInterop.GoToLine(Editor, clampedLine);
-        if (column is { } col and >= 1)
+        if (applyColumn)
         {
-            var clamped = new TextSelection(clampedLine, col, clampedLine, col);
-            CodeEditorInterop.SetSelection(Editor, clamped, "goToLine");
+            var endColumn = length is { } len and >= 1 ? targetCol + len : targetCol;
+            var selection = new TextSelection(clampedLine, targetCol, clampedLine, endColumn);
+            CodeEditorInterop.SetSelection(Editor, selection, "goToLine");
         }
-        RevealTarget(clampedLine, column is >= 1 ? targetCol : null);
-        // When a newly opened file tab jumps before its first layout pass, the editor viewport height may still be 0.
-        // Re-center once layout settles while the caret is still on the requested line.
+        RevealTarget(clampedLine, applyColumn ? targetCol : null);
+        // When a newly opened file tab jumps before its first layout pass or visual-tree attachment,
+        // the viewport height may still be 0 and Focus() may no-op. Re-center and focus once loaded.
         Dispatcher.UIThread.Post(() =>
         {
             if (!ReferenceEquals(_model, model) || !model.ShowCodeEditor) return;
             var current = CodeEditorInterop.GetSelection(Editor);
             if (current is { } sel && sel.PositionLineNumber == clampedLine)
             {
-                RevealTarget(clampedLine, column is >= 1 ? targetCol : null);
+                RevealTarget(clampedLine, applyColumn ? targetCol : null);
+                if (!Editor.IsKeyboardFocusWithin)
+                {
+                    Editor.Focus();
+                }
             }
         }, DispatcherPriority.Loaded);
         RefreshCursorStatus();
@@ -219,9 +225,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         _model.EditorChatMessageAppended += OnEditorChatMessageAppended;
         _model.PreviewHtmlRequested += OnPreviewHtmlRequested;
         LoadEditorIfNeeded();
-        if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
+        if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol, out var navLength))
         {
-            GoToLine(navLine, navCol);
+            GoToLine(navLine, navCol, navLength);
         }
         SyncLanguageServer();
         SyncDebuggerState();
@@ -714,9 +720,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
 
-        if (model.TryConsumePendingNavigation(out var pendingLine, out var pendingCol))
+        if (model.TryConsumePendingNavigation(out var pendingLine, out var pendingCol, out var pendingLength))
         {
-            GoToLine(pendingLine, pendingCol);
+            GoToLine(pendingLine, pendingCol, pendingLength);
         }
         else if (reloading)
         {

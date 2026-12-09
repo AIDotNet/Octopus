@@ -15,6 +15,8 @@ public interface IItemOpener
     ProjectItem? OpenFile(string path);
     /// <summary>Opens a file tab and scrolls to a 1-based line (and optional column) when supported.</summary>
     ProjectItem? OpenFile(string path, int? line, int? column = null) => OpenFile(path);
+    /// <summary>Opens a file tab, scrolls to a 1-based line/column, and selects <paramref name="length"/> characters when supported.</summary>
+    ProjectItem? OpenFile(string path, int? line, int? column, int? length) => OpenFile(path, line, column);
     /// <summary>A file of the project's SSH host: copied here read-only and opened (see <c>ItemOpener</c>).</summary>
     Task<ProjectItem?> OpenRemoteFileAsync(string remotePath);
     /// <summary>Opens a plugin view tab with optional initial state belonging to the package that supplied it.</summary>

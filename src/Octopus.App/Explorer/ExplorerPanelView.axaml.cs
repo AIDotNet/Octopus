@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Composition;
+using Octopus.App.Explorer.Search;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Rendering;
@@ -67,6 +68,11 @@ public partial class ExplorerPanelView : UserControl
     {
         Model = AppHost.Get<ExplorerPanelViewModel>();
         Model.FileOpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
+        Model.FileOpenAtRequested += (_, request) =>
+        {
+            if (FileOpenAtRequested is { } handler) handler.Invoke(this, request);
+            else FileOpenRequested?.Invoke(this, request.Path);
+        };
         Model.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
         // The view model is attached after the tree is built: a child with its own DataContext binding would otherwise
         // inherit this one for a moment and its compiled bindings would throw an InvalidCastException.
@@ -450,6 +456,9 @@ public partial class ExplorerPanelView : UserControl
 
     /// <summary>Raised with the absolute path of a file the user wants opened as a tab.</summary>
     public event EventHandler<string>? FileOpenRequested;
+
+    /// <summary>Raised with a content-search hit to open at a line/column.</summary>
+    public event EventHandler<SearchOpenRequest>? FileOpenAtRequested;
 
     /// <summary>Raised with the changed file whose diff the user wants opened as a tab.</summary>
     public event EventHandler<Octopus.App.Files.DiffTabRequest>? DiffRequested;

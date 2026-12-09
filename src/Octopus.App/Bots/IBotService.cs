@@ -161,6 +161,8 @@ public interface IBotService
     ProjectItem? OpenFile(string botId, string filePath);
     /// <summary>Opens a file inside a bot's center dock and navigates to a 1-based line (and optional column).</summary>
     ProjectItem? OpenFile(string botId, string filePath, int? line, int? column = null) => OpenFile(botId, filePath);
+    /// <summary>Opens a file inside a bot's center dock, navigates to a 1-based line/column, and selects <paramref name="length"/> characters.</summary>
+    ProjectItem? OpenFile(string botId, string filePath, int? line, int? column, int? length) => OpenFile(botId, filePath, line, column);
     /// <summary>Opens a local HTML file or allowlisted preview URL in a built-in WebView tab inside that bot's dock.</summary>
     ProjectItem? OpenWebPreview(string botId, string urlOrHtmlPath) => null;
 
