@@ -885,7 +885,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         var host = new Border
         {
             HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
-            MaxHeight = call.Long("height") is { } wantedHeight ? Math.Clamp((double)wantedHeight, 240d, 1600d) : 640,
+            MaxHeight = call.Long("height") is { } wantedHeight ? Math.Clamp(wantedHeight, 240d, 1600d) : 640,
         };
         var surface = new DialogSurface(renderer, host);
         surface.Update(Take(call, "tree"));
@@ -905,7 +905,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 ControlSize.Large => DialogSurfaceTokenKind.PanelWidthLG,
                 _ => DialogSurfaceTokenKind.PanelWidthMD,
             };
-            dialog.Resources[DialogSurfaceTokens.Key(panel)] = Math.Clamp((double)width, 320d, 1600d);
+            dialog.Resources[DialogSurfaceTokens.Key(panel)] = Math.Clamp(width, 320d, 1600d);
         }
         _dialogs[(plugin.Id, instanceId)] = dialog;
         Workbench.Attach(plugin.Id, instanceId, surface);
