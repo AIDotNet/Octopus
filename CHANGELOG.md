@@ -2,6 +2,21 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3040 — 2026-12-09
+
+### 新功能与改进
+
+- **插件系统 Phase 2 能力扩展**：新增插件浮层渲染层（`PluginOverlayLayer`）、输入框扩展与时间线贡献点、插件定时任务调度器（`PluginTimerScheduler`）、运行看门狗（`PluginWatchdog`）及性能面板展示，并同步更新内置插件开发文档与 `octopus.d.ts` 类型声明。
+- **云端无头运行时解耦（`Octopus.Runtime`）**：拆分无界面 `Octopus.Runtime` 核心运行时层，使云端 `Octopus.Host` 脱离 `Octopus.App` / Avalonia / Skia UI 依赖并显著降低容器内存与镜像体积；同步将 `ISettingsStore` 下沉至 `Octopus.Core`，彻底切断移动端 `Octopus.Mobile` 对 SQLite 的传递依赖。
+- **性能与内存治理**：优化 `TerminalHistoryRing` 环形缓冲与终端内联图片缓存回收、重构 SQLite 会话扫描查询与 `PRAGMA` 重连配置、优化移动端大图单次缩放解码与切后台缓存清理、修复多处静态事件与 `Bitmap` 释放遗漏，以及渲染热路径分配。
+- **依赖更新**：升级 `TKCode.Arc.*` 至 `1.3.4-preview.3`，同步更新 `Jaunt`（`1.0.4`）、`Microsoft.Data.Sqlite`（`10.0.16`）、`Microsoft.Extensions.DependencyInjection`（`11.0.1`）、`Microsoft.NET.Test.Sdk`（`18.13.0`）与 `Microsoft.Windows.Console.ConPTY`（`1.25.261109001`）。
+
+### 修复
+
+- **Markdown 表格打开与窗口缩放崩溃卡死**：通过升级 `TKCode.Arc.StreamMark` 至 `1.3.4-preview.3`，修复 `TextRunCache` 中引用计数 `ShapedTextRun` 二次释放导致的 `ShapedBuffer.SplitAscending` `IndexOutOfRangeException`（打开含右对齐表格的 Markdown 文档或缩放窗口时崩溃）。
+- **布局异常恢复后窗口永久冻结**：在 `CrashLog.OnDispatcherUnhandledException` 恢复布局阶段异常时，自动重置 Avalonia `LayoutManager._queued` 卡死标志，避免单次布局异常导致整个窗口永久停止排版与响应。
+- **桌面端 NativeAOT 发布与并发产物上传**：修复 `PluginComposerService` 与 `PluginTimelineService` 中 `JsonArray` 集合表达式触发的 `IL3050` AOT 编译错误，并为 `publish-release-server.py` 增加草稿转发布瞬间的 `409 already_published` 资产上传重试（补齐 `v1.0.3039` 缺失的桌面端与 CLI 包）。
+
 ## 1.0.3039 — 2026-12-09
 
 ### 新功能与改进

@@ -212,7 +212,7 @@ public sealed class PluginTimelineService
         var json = await PluginWorkbench.InvokeQuietlyAsync(
             entry.Plugin,
             $"timeline.action:{entry.Id}",
-            [context],
+            new JsonArray(context),
             ActionTimeout).ConfigureAwait(false);
         return ParseRenderedTree(json, $"timelineAction:{entry.Id}");
     }
@@ -222,7 +222,7 @@ public sealed class PluginTimelineService
         var json = await PluginWorkbench.InvokeQuietlyAsync(
             entry.Plugin,
             $"timeline.card.render:{entry.Id}",
-            [JsonValue.Create(instanceId), context],
+            new JsonArray(JsonValue.Create(instanceId), context),
             CardRenderTimeout).ConfigureAwait(false);
         return ParseRenderedTree(json, instanceId);
     }
@@ -233,7 +233,7 @@ public sealed class PluginTimelineService
         _ = PluginWorkbench.InvokeQuietlyAsync(
             entry.Plugin,
             $"timeline.card.dispose:{entry.Id}",
-            [JsonValue.Create(instanceId)],
+            new JsonArray(JsonValue.Create(instanceId)),
             CardRenderTimeout);
     }
 
@@ -501,7 +501,7 @@ public sealed class PluginTimelineActionStrip : Panel
             UiRenderer.DisposeTree(_renderedPopover);
             _renderedPopover = null;
             _popover.Content = null;
-            _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", [JsonValue.Create(instanceId)]);
+            _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(instanceId)));
         };
         _popover.Closed += closed;
         _popover.ShowAt(anchor);

@@ -167,7 +167,7 @@ public sealed class PluginComposerService
         var json = await PluginWorkbench.InvokeQuietlyAsync(
             entry.Plugin,
             $"composer.slash:{entry.Id}",
-            [context],
+            new JsonArray(context),
             SlashCommandTimeout).ConfigureAwait(false);
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
@@ -351,7 +351,7 @@ public sealed class PluginComposerToolbarStrip : Panel
                 UiRenderer.DisposeTree(_rendered);
                 _rendered = null;
                 _popover.Content = null;
-                _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", [JsonValue.Create(instanceId)]);
+                _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(instanceId)));
             };
             _popover.Closed += closed;
             _popover.ShowAt(this);
