@@ -32,6 +32,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         DataTemplates.AddRange(TimelineView.DataTemplates);
         _richPaste = new ComposerRichPaste(ComposerInput);
         ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
+        ComposerResizeGrip.Attach(ComposerHeightGrip, ComposerInput);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         ComposerInput.TemplateApplied += OnComposerTemplateApplied;
         EnsureComposerImePreeditPresenter();

@@ -186,6 +186,7 @@
                 <GridSplitter x:Name="RightSplitter"
                               Grid.Column="1"
                               Width="{DynamicResource OctopusSplitterWidth}"
+                              ResizeDirection="Columns" Cursor="SizeWestEast" ZIndex="20"
                               Background="{DynamicResource OctopusThemeSplitterBackground}"
                               IsVisible="{Binding IsRightPanelOpen}" />
 

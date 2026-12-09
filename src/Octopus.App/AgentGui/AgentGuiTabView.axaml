@@ -2948,6 +2948,10 @@
                                                CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                IsAgentWorking="{Binding IsTurnActive}" />
                 <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
+                <!-- Drag to set the input's height; double-click returns to auto height (ComposerResizeGrip). -->
+                <Border x:Name="ComposerHeightGrip" Classes="composerResizeGrip">
+                    <Border Classes="composerResizeGripPill" />
+                </Border>
                 </Panel>
 
                 <!-- Scheme 3: Minimal frameless input footer caption (live telemetry with rich hover card + quiet shortcut hint) -->
