@@ -2852,5 +2852,12 @@
     <unit id="BotWorkItemDialogFollowUpWeekdays9"><segment><source>Weekdays at 09:00 (0 9 * * 1-5)</source></segment></unit>
     <unit id="BotWorkItemDialogFollowUpTwiceDaily"><segment><source>Daily 10:00 &amp; 16:00 (0 10,16 * * *)</source></segment></unit>
     <unit id="BotWorkItemDialogFollowUpCustom"><segment><source>Custom cron…</source></segment></unit>
+    <unit id="SettingsComposerSendShortcut"><segment><source>Send &amp; newline shortcut</source></segment></unit>
+    <unit id="SettingsComposerSendShortcutHint"><segment><source>Choose which key sends messages and which inserts a newline in chat inputs.</source></segment></unit>
+    <unit id="SettingsComposerSendEnterOption"><segment><source>Enter to send, Shift+Enter for newline</source></segment></unit>
+    <unit id="SettingsComposerSendModEnterOption"><segment><source>{0} to send, Enter for newline</source></segment></unit>
+    <unit id="AgentGuiComposerPlaceholderModEnter"><segment><source>Message {0}… ({1} to send, Enter for newline)</source></segment></unit>
+    <unit id="AgentGuiComposerHintModEnter"><segment><source>{0} send · Enter newline · ↑↓ history</source></segment></unit>
+    <unit id="AgentGuiQueuePromptTipWithKey"><segment><source>Add to send queue ({0})</source></segment></unit>
   </file>
 </xliff>

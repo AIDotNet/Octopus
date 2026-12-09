@@ -32,11 +32,32 @@ public sealed class AppSettingsModel
     public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>
     public Dictionary<string, string> ShortcutOverrides { get; set; } = [];
+    /// <summary>Chat composer send/newline keyboard mode (<see cref="ComposerSendShortcuts"/>).</summary>
+    public string ComposerSendShortcut { get; set; } = ComposerSendShortcuts.Enter;
     /// <summary>Machine-local Workspace Trust approvals mapping project key to approved canonical SHA-256 hash of <c>.octopus/team.json</c> executable entries.</summary>
     public Dictionary<string, string> TrustedTeamConfigHashes { get; set; } = [];
 
     /// <summary>Creates a shallow copy so persistence can substitute disk-only nested lists without mutating <see cref="AppSettingsModel"/> in place.</summary>
     public AppSettingsModel ShallowClone() => (AppSettingsModel)MemberwiseClone();
+}
+
+/// <summary>Supported chat composer send/newline shortcut modes.</summary>
+public static class ComposerSendShortcuts
+{
+    /// <summary>Enter sends, Shift+Enter inserts a newline (default).</summary>
+    public const string Enter = "enter";
+
+    /// <summary>Ctrl+Enter (or Cmd+Enter on macOS) sends, Enter inserts a newline.</summary>
+    public const string ModEnter = "modEnter";
+
+    public static bool IsKnown(string? value) => value is Enter or ModEnter;
+
+    public static string Normalize(string? value) =>
+        string.Equals(value, ModEnter, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, "ctrlEnter", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(value, "cmdEnter", StringComparison.OrdinalIgnoreCase)
+            ? ModEnter
+            : Enter;
 }
 
 /// <summary>Disk cache preferences for Markdown and cross-machine remote images.</summary>

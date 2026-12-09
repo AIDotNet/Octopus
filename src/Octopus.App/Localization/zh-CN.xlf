@@ -2853,5 +2853,12 @@
     <unit id="BotWorkItemDialogFollowUpWeekdays9"><segment><source>Weekdays at 09:00 (0 9 * * 1-5)</source><target state="translated">工作日 09:00（0 9 * * 1-5）</target></segment></unit>
     <unit id="BotWorkItemDialogFollowUpTwiceDaily"><segment><source>Daily 10:00 &amp; 16:00 (0 10,16 * * *)</source><target state="translated">每天 10:00 与 16:00（0 10,16 * * *）</target></segment></unit>
     <unit id="BotWorkItemDialogFollowUpCustom"><segment><source>Custom cron…</source><target state="translated">自定义 Cron…</target></segment></unit>
+    <unit id="SettingsComposerSendShortcut"><segment><source>Send &amp; newline shortcut</source><target state="translated">发送与换行快捷键</target></segment></unit>
+    <unit id="SettingsComposerSendShortcutHint"><segment><source>Choose which key sends messages and which inserts a newline in chat inputs.</source><target state="translated">选择聊天输入框中用于发送消息和换行的按键组合。</target></segment></unit>
+    <unit id="SettingsComposerSendEnterOption"><segment><source>Enter to send, Shift+Enter for newline</source><target state="translated">Enter 发送，Shift+Enter 换行</target></segment></unit>
+    <unit id="SettingsComposerSendModEnterOption"><segment><source>{0} to send, Enter for newline</source><target state="translated">{0} 发送，Enter 换行</target></segment></unit>
+    <unit id="AgentGuiComposerPlaceholderModEnter"><segment><source>Message {0}… ({1} to send, Enter for newline)</source><target state="translated">向 {0} 发送消息…（{1} 发送，Enter 换行）</target></segment></unit>
+    <unit id="AgentGuiComposerHintModEnter"><segment><source>{0} send · Enter newline · ↑↓ history</source><target state="translated">{0} 发送 · Enter 换行 · ↑↓ 历史</target></segment></unit>
+    <unit id="AgentGuiQueuePromptTipWithKey"><segment><source>Add to send queue ({0})</source><target state="translated">加入待发送队列（{0}）</target></segment></unit>
   </file>
 </xliff>

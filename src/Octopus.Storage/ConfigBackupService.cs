@@ -1744,6 +1744,7 @@ public sealed class ConfigBackupService : IConfigBackupService
         target.CoWorkPrompt = source.CoWorkPrompt;
         target.Onboarding = source.Onboarding;
         target.UsageBudget = source.UsageBudget;
+        target.ComposerSendShortcut = source.ComposerSendShortcut;
         target.TrustedTeamConfigHashes = source.TrustedTeamConfigHashes;
     }
 

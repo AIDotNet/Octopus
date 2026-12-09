@@ -826,6 +826,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(ComposerHint));
+        OnPropertyChanged(nameof(SendNowTooltip));
+        OnPropertyChanged(nameof(SendButtonTooltip));
         NotifyPromptSuggestionPresentationChanged();
         NotifyPromptSuggestionSettingsChanged();
     });
@@ -841,6 +844,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 ClearPromptSuggestion();
             }
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendNowTooltip));
+            OnPropertyChanged(nameof(SendButtonTooltip));
             NotifyPromptSuggestionSettingsChanged();
         });
     }
@@ -2168,11 +2176,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string FirstQueuedPreview => QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : "";
     public bool ShowCollapsedQueuePreview => !IsQueueExpanded && HasQueuedPrompts;
     public string QueuedBadgeText => AppLangResources.Format(AppLangResourceKind.AgentGuiQueuedBadge, QueuedPrompts.Count);
-    public string SendNowTooltip => AppLangResources.Format(AppLangResourceKind.AgentGuiSendNowTip, OperatingSystem.IsMacOS() ? "⌘↵" : "Ctrl+↵");
+    internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
+    public string SendNowTooltip => ComposerSendShortcut.FormatSendNowTooltip(ComposerSendShortcutMode);
     public string SendButtonTooltip => ShowComposerLoading
         ? StopButtonLabel
         : IsTurnActive
-            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)
+            ? ComposerSendShortcut.FormatQueuePromptTooltip(ComposerSendShortcutMode)
             : AppLangResources.Get(AppLangResourceKind.AgentGuiSend);
     public string StopButtonLabel => IsCancelling
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiStopping)
@@ -2189,7 +2198,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         && !IsConnecting;
 
     public string EmptyTitle => AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, AgentName);
-    public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
+    public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
+    public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
     public string? PromptSuggestion => _promptSuggestion.Suggestion;
     public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
     public bool IsPromptSuggestionsEnabled => _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);

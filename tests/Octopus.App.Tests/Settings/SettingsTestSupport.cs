@@ -22,6 +22,7 @@ internal static class SettingsTestSupport
         s.Startup = new StartupSettings();
         s.WorkspaceCleanup = new WorkspaceCleanupSettings();
         s.ShortcutOverrides = [];
+        s.ComposerSendShortcut = ComposerSendShortcuts.Enter;
     });
 
     public static AgentServices Services() => new(

@@ -10,6 +10,7 @@ using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.Collab;
 using Octopus.App.Common.Mentions;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -17,6 +18,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
+using Octopus.Storage;
 using Octopus.Terminal.Avalonia;
 using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Localization;
@@ -86,6 +88,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
     // Maps each mirrored QueuedPrompt to its host-side queue item id for acp/queueAction commands.
     private readonly Dictionary<QueuedPrompt, string> _queuedRemoteIds = [];
+    private readonly ISettingsStore? _settings;
 
     public RemoteAgentGuiTabViewModel(
         Project project,
@@ -98,7 +101,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         ICollabCoordinator? collab = null,
         IProjectService? projects = null,
         Services.Workspaces.IWorkspaceManager? workspaces = null,
-        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null)
+        Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
+        ISettingsStore? settings = null)
     {
         _project = project;
         _item = item;
@@ -109,6 +113,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _projects = projects;
         _workspaces = workspaces;
         _tunnelProviderFactory = tunnelProviderFactory;
+        _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
@@ -157,6 +162,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
         _runtime.StateChanged += OnHostStateChanged;
         _projects?.Changed += OnProjectsChanged;
+        _settings?.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
     }
@@ -179,6 +185,21 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             if (_disposed) return;
             OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
             OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendButtonTooltip));
+        });
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(ComposerHint));
+            OnPropertyChanged(nameof(SendButtonTooltip));
         });
     }
 
@@ -559,7 +580,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             _ => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected),
         };
 
-    public string ComposerPlaceholder => AppLangResources.Format(AppLangResourceKind.AgentGuiComposerPlaceholder, AgentName);
+    internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
+    public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
+    public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
 
     public bool HasDraftContent => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => !_disposed && !IsUploading && State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting && HasDraftContent;
@@ -568,7 +591,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public string SendButtonTooltip => ShowComposerLoading
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiStop)
         : IsTurnActive
-            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)
+            ? ComposerSendShortcut.FormatQueuePromptTooltip(ComposerSendShortcutMode)
             : AppLangResources.Get(AppLangResourceKind.AgentGuiSend);
 
     public event EventHandler<bool>? ScrollToBottomRequested;
@@ -2531,6 +2554,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _disposed = true;
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;
+        _settings?.Changed -= OnSettingsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
         Composer.PropertyChanged -= OnComposerPropertyChanged;
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;

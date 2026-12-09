@@ -24,6 +24,9 @@ public static class AppHost
 
     public static T Get<T>() where T : notnull => Services.GetRequiredService<T>();
 
+    /// <summary>Returns a service from the already-built container without triggering a full host build (safe for isolated tests).</summary>
+    public static T? TryGetExisting<T>() where T : class => s_services?.GetService<T>();
+
     /// <summary>
     /// Disposes the container and drops it, so the next use builds a fresh one (tests, and the end of the app).
     /// Safe to call more than once.

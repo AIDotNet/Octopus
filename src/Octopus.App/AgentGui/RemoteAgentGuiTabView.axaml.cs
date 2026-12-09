@@ -305,21 +305,28 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             }
         }
 
-        if (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+        if (e.Key == Key.Enter)
         {
-            var sendNowModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-            if (e.KeyModifiers.HasFlag(sendNowModifier))
+            var action = ComposerSendShortcut.ClassifyEnter(e.Key, e.KeyModifiers, _model.ComposerSendShortcutMode);
+            if (action == ComposerEnterAction.SendNow)
+            {
+                e.Handled = true;
+                if (_model.CanSend)
+                {
+                    _ = _model.SendPromptNowAsync();
+                }
+            }
+            else if (action == ComposerEnterAction.Send)
             {
                 if (_model.CanSend)
                 {
                     e.Handled = true;
-                    _ = _model.SendPromptNowAsync();
+                    _ = _model.SendPromptAsync();
                 }
-            }
-            else if (e.KeyModifiers == KeyModifiers.None && _model.CanSend)
-            {
-                e.Handled = true;
-                _ = _model.SendPromptAsync();
+                else if (_model.ComposerSendShortcutMode == Octopus.Core.Settings.ComposerSendShortcuts.ModEnter)
+                {
+                    e.Handled = true;
+                }
             }
         }
     }

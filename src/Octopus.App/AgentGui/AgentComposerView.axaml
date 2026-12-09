@@ -465,7 +465,7 @@
                                 <Border Classes="composerInlineHintHost" VerticalAlignment="Center">
                                     <TextBlock x:Name="ComposerInlineHint" Classes="hint" Opacity="0.6" VerticalAlignment="Center"
                                                IsVisible="{Binding !IsTurnActive}"
-                                               Text="{l:AppLangResource AgentGuiComposerHint}" />
+                                               Text="{Binding ComposerHint}" />
                                 </Border>
                                 <arc:Button x:Name="SendButton"
                                             Size="Small"

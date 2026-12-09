@@ -2909,4 +2909,11 @@ public enum AppLangResourceKind
     BotWorkItemDialogFollowUpWeekdays9,
     BotWorkItemDialogFollowUpTwiceDaily,
     BotWorkItemDialogFollowUpCustom,
+    SettingsComposerSendShortcut,
+    SettingsComposerSendShortcutHint,
+    SettingsComposerSendEnterOption,
+    SettingsComposerSendModEnterOption,
+    AgentGuiComposerPlaceholderModEnter,
+    AgentGuiComposerHintModEnter,
+    AgentGuiQueuePromptTipWithKey,
 }
