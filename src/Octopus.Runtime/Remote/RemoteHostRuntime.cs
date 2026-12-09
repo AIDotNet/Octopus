@@ -2,8 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
-using Avalonia;
-using Avalonia.Styling;
+using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
@@ -22,7 +21,8 @@ public sealed class RemoteHostRuntime : IDisposable
 {
     private readonly ISettingsStore _settings;
     private readonly RemoteIdentityProvider _identity;
-    private readonly HostWorkspace _workspace;
+    private readonly IHostWorkspaceRuntime _workspace;
+    private readonly HelloMessage _hello;
     private readonly SemaphoreSlim _starting = new(1, 1);
     private readonly SemaphoreSlim _applying = new(1, 1);
     private readonly SemaphoreSlim _passwordGate = new(1, 1);
@@ -36,16 +36,26 @@ public sealed class RemoteHostRuntime : IDisposable
     // The relay and the account the link was made for: another address or another account means another link.
     private (Uri Url, string AccountId)? _relayLinkFor;
 
-    public RemoteHostRuntime(ISettingsStore settings, RemoteIdentityProvider identity, HostWorkspace workspace, RelayAccess? relay = null)
+    public RemoteHostRuntime(
+        ISettingsStore settings,
+        RemoteIdentityProvider identity,
+        IHostWorkspaceRuntime workspace,
+        RelayAccess? relay = null,
+        HelloMessage? hello = null,
+        Func<bool>? isDark = null)
     {
         _relay = relay;
         _settings = settings;
         _identity = identity;
         _workspace = workspace;
+        _hello = hello ?? Hello;
         // Signed in, signed out, or signed out by the relay: the standing connection follows, whether or not the
         // settings page is open.
         relay?.Changed += OnRelayAccessChanged;
-        workspace.IsDark = static () => Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
+        if (isDark is not null)
+        {
+            workspace.IsDark = isDark;
+        }
     }
 
     /// <summary>The service, once something needed it.</summary>
@@ -143,7 +153,7 @@ public sealed class RemoteHostRuntime : IDisposable
     public string? RelayError => _relayLink is { State: RelayLinkState.Failed } link ? link.Error : null;
 
     /// <summary>What a device is given to reach this computer through the relay; null while it is not registered there.</summary>
-    public string? RelayAddress => _relayLink is { State: RelayLinkState.Online } && _service is { } service ? RemoteClientRuntime.RelayAddress(service.Identity.Id).ToString() : null;
+    public string? RelayAddress => _relayLink is { State: RelayLinkState.Online } && _service is { } service ? RemoteHostConnections.RelayAddress(service.Identity.Id).ToString() : null;
 
     /// <summary>The listening state, the relay's state or an error changed. Raised on any thread.</summary>
     public event Action? Changed;
@@ -161,13 +171,17 @@ public sealed class RemoteHostRuntime : IDisposable
     /// <summary>The name other devices see: the one from the settings, or the computer's.</summary>
     public string DeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName) ? Environment.MachineName : _settings.Current.Remote.DeviceName!.Trim();
 
-    /// <summary>What this app says about itself to a device: its version, what it can do, and its terminal library's build.</summary>
-    public static HelloMessage Hello { get; } = new()
+    private static string ResolveAppVersion() =>
+        (Assembly.GetEntryAssembly() ?? typeof(RemoteHostRuntime).Assembly).GetName().Version is { } v
+            ? $"{v.Major}.{v.Minor}.{v.Build}"
+            : "0.0.0";
+
+    private static HelloMessage s_hello = new()
     {
         Protocol = RemoteProtocol.Version,
         MinProtocol = RemoteProtocol.Version,
         MaxProtocol = RemoteProtocol.LatestVersion,
-        AppVersion = HostWorkspace.AppVersion,
+        AppVersion = ResolveAppVersion(),
         Capabilities =
         [
             RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityNativeSnapshot, RemoteMethods.CapabilityFiles,
@@ -185,9 +199,29 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
             RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityCrossHostBotGroups,
         ],
-        TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
+        TerminalBuild = null,
         Transport = TransportNegotiation.CreateDefault(),
     };
+
+    /// <summary>What this app says about itself to a device: its version, what it can do, and its terminal library's build.</summary>
+    public static HelloMessage Hello => Volatile.Read(ref s_hello);
+
+    /// <summary>Populates <see cref="HelloMessage.TerminalBuild"/> from the desktop terminal assembly without coupling <c>Octopus.Runtime</c> to <c>TKCode.Arc.Terminal</c>.</summary>
+    public static void ConfigureDesktopTerminalBuild(string? terminalBuild)
+    {
+        if (string.IsNullOrEmpty(terminalBuild)) return;
+        var current = Volatile.Read(ref s_hello);
+        Volatile.Write(ref s_hello, new HelloMessage
+        {
+            Protocol = current.Protocol,
+            MinProtocol = current.MinProtocol,
+            MaxProtocol = current.MaxProtocol,
+            AppVersion = current.AppVersion,
+            Capabilities = current.Capabilities,
+            TerminalBuild = terminalBuild,
+            Transport = current.Transport,
+        });
+    }
 
     /// <summary>The service, made on first use: the device key is read from the keystore (or made), the paired devices from their file.</summary>
     public async Task<RemoteHostService> GetAsync()
@@ -199,7 +233,7 @@ public sealed class RemoteHostRuntime : IDisposable
             if (_service is { } made) return made;
             var identity = await _identity.GetAsync().ConfigureAwait(false);
             var devices = new PairedPeerStore(Path.Combine(_identity.Folder, "devices.json"));
-            var service = new RemoteHostService(identity, () => new DeviceDescription(DeviceName, DeviceKind.Desktop), devices, _workspace, Hello);
+            var service = new RemoteHostService(identity, () => new DeviceDescription(DeviceName, DeviceKind.Desktop), devices, _workspace, _hello);
             service.PasswordAccessSuspendedChanged += OnPasswordAccessChanged;
             service.TeamPolicyHashObserved += OnTeamPolicyHashObserved;
             var password = await LoadAccessPasswordAsync().ConfigureAwait(false);

@@ -178,6 +178,7 @@ public sealed class ComposerLayoutTests
             var footer = view.FindControl<Grid>("ComposerFooterCaption")!;
             var footerMetric = view.FindControl<Border>("ComposerFooterTelemetryTrigger")!;
             var footerShortcut = view.FindControl<TextBlock>("ComposerFooterShortcutText")!;
+            var settingsButton = view.FindControl<TKCode.Arc.Button>("ComposerSettingsButton")!;
 
             // 1. Wide 1000px empty state: single-row toolbar, unified 26px control heights, symmetric card padding.
             Assert.Equal(UiDensityMetrics.Compact.AgentGuiComposerPadding, card.Padding);
@@ -203,10 +204,17 @@ public sealed class ComposerLayoutTests
             Assert.True(inlineHint.IsEffectivelyVisible);
             Assert.True(footerShortcut.IsEffectivelyVisible);
 
-            // Footer metric and shortcut never collide.
+            // Footer metric, shortcut, and composer settings button sit below the card and never collide.
+            var wideCardRect = BoundsIn(card, window);
             var wideMetricRect = BoundsIn(footerMetric, footer);
             var wideShortcutRect = BoundsIn(footerShortcut, footer);
+            var wideSettingsRect = BoundsIn(settingsButton, footer);
+            var wideSettingsInWindow = BoundsIn(settingsButton, window);
+            Assert.True(settingsButton.IsEffectivelyVisible);
+            Assert.True(wideSettingsInWindow.Top >= wideCardRect.Bottom - 0.5);
             Assert.True(wideShortcutRect.Left - wideMetricRect.Right >= 8 - 0.5);
+            Assert.True(wideSettingsRect.Left >= wideShortcutRect.Right - 0.5);
+            Assert.True(wideSettingsRect.Right <= footer.Bounds.Width + 0.5);
 
             SaveVisualIfRequested(window, "01-wide-1000-empty-compact.png");
 
@@ -272,6 +280,11 @@ public sealed class ComposerLayoutTests
             Assert.False(inlineHint.IsEffectivelyVisible);
             Assert.False(footerShortcut.IsEffectivelyVisible);
             Assert.True(footerMetric.IsEffectivelyVisible);
+            Assert.True(settingsButton.IsEffectivelyVisible);
+            var narrowMetricRect340 = BoundsIn(footerMetric, footer);
+            var narrowSettingsRect340 = BoundsIn(settingsButton, footer);
+            Assert.True(narrowSettingsRect340.Left >= narrowMetricRect340.Right + 4 - 0.5);
+            Assert.True(narrowSettingsRect340.Right <= footer.Bounds.Width + 0.5);
 
             var agentRect340 = BoundsIn(agent, card);
             var capsuleRect340 = BoundsIn(capsule, card);

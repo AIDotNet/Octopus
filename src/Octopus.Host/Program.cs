@@ -1,48 +1,30 @@
 using System.Runtime.InteropServices;
-using Avalonia;
-using Avalonia.Headless;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Agents.Providers;
-using Octopus.App;
-using Octopus.App.Composition;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Platform;
 using Octopus.Remote.Relay;
+using Octopus.Runtime.Diagnostics;
+using Octopus.Runtime.Headless;
 using Octopus.Storage;
 
 namespace Octopus.Host;
 
 /// <summary>
-/// Headless Octopus host for cloud sandboxes (design/cloud/01 §4): boots the real app services on Avalonia's
-/// headless platform (no window, no X11/Wayland), enrolls with <c>OCTOPUS_ENROLL_TOKEN</c> when needed, and keeps
+/// Pure .NET headless Octopus host for cloud sandboxes (design/cloud/01 §4): runs on <c>Octopus.Runtime</c> with
+/// zero Avalonia, Skia, Arc, or GUI dependencies, enrolls with <c>OCTOPUS_ENROLL_TOKEN</c> when needed, and keeps
 /// the standing relay host connection alive until SIGTERM/SIGINT.
 /// </summary>
 internal static class Program
 {
     public static int Main(string[] args)
     {
+        _ = args;
         var options = CloudHostOptions.FromEnvironment();
-        var logDirectory = CrashLog.ResolveLogDirectory(options.DataDirectory);
-        CrashLog.Install(logDirectory);
-
-        // Keep the cloud container free of GUI-only background daemons (updater, star prompt, workspace cleanup).
-        AppHost.ConfigureOverrides = services =>
-        {
-            if (!string.IsNullOrWhiteSpace(options.DataDirectory))
-            {
-                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new CloudAppPaths(options.DataDirectory)));
-            }
-
-            // Containers have no OS keyring (D-Bus/libsecret); use 0600 files under <DataDirectory>/remote/.
-            services.Replace(ServiceDescriptor.Singleton<ISecretStore, NoSecretStore>());
-            services.Replace(ServiceDescriptor.Singleton(new Octopus.Updates.UpdateOptions { CurrentVersion = null, IsDevelopment = true }));
-            services.Replace(ServiceDescriptor.Singleton(new Octopus.App.StarPrompt.StarPromptOptions { AutoStart = false }));
-            services.Replace(ServiceDescriptor.Singleton(new Octopus.App.Services.Workspaces.WorkspaceCleanupOptions { AutoStart = false }));
-            services.Replace(ServiceDescriptor.Singleton(new Octopus.App.Remote.CloudAutoStartOptions { AutoStart = false }));
-        };
+        var logDirectory = CrashLogCore.ResolveLogDirectory(options.DataDirectory);
+        CrashLogCore.Install(logDirectory, out _);
 
         using var cts = new CancellationTokenSource();
         using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, ctx =>
@@ -61,69 +43,115 @@ internal static class Program
             cts.Cancel();
         };
 
+        ServiceProvider? services = null;
         try
         {
-            Console.WriteLine("[octopus-host] booting Avalonia headless runtime...");
-            AppBuilder.Configure<Octopus.App.App>()
-                .UseArcApp()
-                .UseSkia()
-                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true })
-                .AfterSetup(_ => CrashLog.AttachDispatcher())
-                .SetupWithoutStarting();
+            Console.WriteLine("[octopus-host] booting pure headless runtime...");
+            services = BuildHostServices(options);
 
-            using var deviceTrust = new AccountDeviceTrust(AppHost.Get<RelayAccess>());
+            using var deviceTrust = new AccountDeviceTrust(services.GetRequiredService<RelayAccess>());
             var hotReloadRequested = 0;
-            var startupTask = Task.Run(() => StartHostAsync(options, deviceTrust, () =>
-            {
-                Interlocked.Exchange(ref hotReloadRequested, 1);
-                cts.Cancel();
-            }, cts.Token), cts.Token);
-            _ = startupTask.ContinueWith(
-                t =>
-                {
-                    if (t.Exception is { } agg)
-                    {
-                        CrashLog.WriteCrash("Octopus.Host.StartHostAsync", agg.Flatten(), isTerminating: false, directory: logDirectory);
-                    }
-                },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
 
-            var exitCode = CrashLog.RunGuardedMainLoop(
-                token => Dispatcher.UIThread.MainLoop(token),
-                cts.Token,
-                source: "Octopus.Host.MainLoop",
-                directory: logDirectory);
-
-            Console.WriteLine("[octopus-host] shutting down...");
+            var exitCode = 0;
             try
             {
-                startupTask.Wait(TimeSpan.FromSeconds(5));
+                StartHostAsync(
+                    services,
+                    options,
+                    deviceTrust,
+                    () =>
+                    {
+                        Interlocked.Exchange(ref hotReloadRequested, 1);
+                        cts.Cancel();
+                    },
+                    cts.Token).GetAwaiter().GetResult();
             }
-            catch (AggregateException)
+            catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
             }
+            catch (Exception ex)
+            {
+                CrashLogCore.WriteCrash("Octopus.Host.StartHostAsync", ex, isTerminating: true, directory: logDirectory);
+                exitCode = 1;
+            }
 
-            ShutdownHost();
+            Console.WriteLine("[octopus-host] shutting down...");
+            ShutdownHost(services);
             return Volatile.Read(ref hotReloadRequested) == 1 ? CloudHostUpdater.HotReloadExitCode : exitCode;
         }
         catch (Exception ex)
         {
-            CrashLog.WriteCrash("Octopus.Host.Main", ex, isTerminating: true, directory: logDirectory);
+            CrashLogCore.WriteCrash("Octopus.Host.Main", ex, isTerminating: true, directory: logDirectory);
+            if (services is not null)
+            {
+                ShutdownHost(services);
+            }
             return 1;
         }
     }
 
-    private static async Task StartHostAsync(CloudHostOptions options, AccountDeviceTrust deviceTrust, Action requestHotReload, CancellationToken cancellationToken)
+    private static ServiceProvider BuildHostServices(CloudHostOptions options)
     {
-        var paths = AppHost.Get<IAppPaths>();
-        var settings = AppHost.Get<ISettingsStore>();
-        var relay = AppHost.Get<RelayAccess>();
-        var cowork = AppHost.Get<CoWorkIntegrationService>();
-        var providers = AppHost.Get<IModelProviderService>();
-        var hostRuntime = AppHost.Get<RemoteHostRuntime>();
-        var projects = AppHost.Get<Octopus.App.Services.IProjectService>();
+        var services = new ServiceCollection();
+        AddCurrentPlatform(services);
+        services.AddOctopusHeadlessRuntime();
+        ConfigureCloudOverrides(services, options);
+        var provider = services.BuildServiceProvider();
+        provider.GetRequiredService<ISettingsStore>().Load();
+        return provider;
+    }
+
+    private static void AddCurrentPlatform(IServiceCollection services)
+    {
+#if OCTOPUS_HOST_LINUX_ONLY
+        Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+#elif OCTOPUS_HOST_MACOS_ONLY
+        Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+#elif OCTOPUS_HOST_WINDOWS_ONLY
+        Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+#else
+        if (OperatingSystem.IsMacOS())
+        {
+            Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+        }
+        else
+        {
+            Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+        }
+#endif
+    }
+
+    internal static void ConfigureCloudOverrides(IServiceCollection services, CloudHostOptions options)
+    {
+        if (!string.IsNullOrWhiteSpace(options.DataDirectory))
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new CloudAppPaths(options.DataDirectory)));
+        }
+
+        // Containers have no OS keyring (D-Bus/libsecret); keep remote identity/session files under
+        // <DataDirectory>/remote/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
+        services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new CloudSecretStore(sp.GetRequiredService<IAppPaths>())));
+    }
+
+    private static async Task StartHostAsync(
+        IServiceProvider services,
+        CloudHostOptions options,
+        AccountDeviceTrust deviceTrust,
+        Action requestHotReload,
+        CancellationToken cancellationToken)
+    {
+        var paths = services.GetRequiredService<IAppPaths>();
+        var settings = services.GetRequiredService<ISettingsStore>();
+        var relay = services.GetRequiredService<RelayAccess>();
+        var cowork = services.GetRequiredService<CoWorkIntegrationService>();
+        var providers = services.GetRequiredService<IModelProviderService>();
+        var workspace = services.GetRequiredService<HeadlessHostWorkspace>();
+        var hostRuntime = services.GetRequiredService<RemoteHostRuntime>();
+        var projects = services.GetRequiredService<IProjectService>();
         using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);
 
         // Seed standard shell init files when a fresh persistent volume is mounted over /home/octo so bash login shells
@@ -134,8 +162,9 @@ internal static class Program
         // initial provisioning, whereas team cloud hosts keep Default permission so Team Enforced Policy governs.
         ApplyFirstBootAgentDefaultsIfNeeded(settings, paths.DataDirectory, isTeamHost: options.TeamMode);
 
-        // Ensure projects are loaded and provision a default ~/workspace project on brand-new cloud machines
-        // so desktop & mobile clients can immediately open terminals and run agents without manual setup.
+        // Load projects, scan installed coding agents, and provision a default ~/workspace project on brand-new cloud
+        // machines so desktop & mobile clients can immediately open terminals and run agents without manual setup.
+        await workspace.InitializeAsync(cancellationToken).ConfigureAwait(false);
         await EnsureDefaultWorkspaceProjectAsync(projects, options.TeamId).ConfigureAwait(false);
 
         // Wire trust policy and logging before touching relay/settings so background relay activation triggered by
@@ -206,9 +235,6 @@ internal static class Program
         // Team shared cloud hosts MUST NOT sync the owner's personal CoWork wallet; they route through TeamGatewayLoopbackProxy.
         if (!options.TeamMode)
         {
-            // Ensure CoWork managed providers (cowork-anthropic, cowork-openai-responses, cowork-openai-chat) are synced
-            // with retry on transient relay/gateway errors. Give a fresh machine a brief bounded wait so the first Codex/Claude
-            // launch immediately inherits CoWork instead of falling back to unauthenticated default CLI state.
             var coworkSyncTask = SyncCoWorkProvidersWithRetryAsync(cowork, providers, cancellationToken);
             if (relay.Account is not null && !HasSyncedCoWorkProviders(providers))
             {
@@ -260,7 +286,7 @@ internal static class Program
 
                 if (!string.IsNullOrWhiteSpace(options.TeamId))
                 {
-                    var teamConfig = AppHost.Get<Octopus.Core.Projects.ITeamConfigService>();
+                    var teamConfig = services.GetRequiredService<Octopus.Core.Projects.ITeamConfigService>();
                     teamConfigSync = new TeamConfigSyncService(
                         options.TeamId,
                         teamConfig,
@@ -331,8 +357,6 @@ internal static class Program
             return false;
         }
 
-        // If a fresh enrollment token was injected (for example after long hibernation), verify whether the existing
-        // refresh token is still accepted by the relay; if not, GetAsync clears it and the caller falls through to re-enroll.
         if (!string.IsNullOrWhiteSpace(options.EnrollToken))
         {
             try
@@ -446,7 +470,7 @@ internal static class Program
         }
     }
 
-    private static async Task EnsureDefaultWorkspaceProjectAsync(Octopus.App.Services.IProjectService projects, string? teamId = null)
+    private static async Task EnsureDefaultWorkspaceProjectAsync(IProjectService projects, string? teamId = null)
     {
         try
         {
@@ -457,18 +481,15 @@ internal static class Program
                 {
                     var normalizedTeamId = teamId.Trim();
                     var updated = false;
-                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    foreach (var existing in projects.Projects)
                     {
-                        foreach (var existing in projects.Projects)
+                        if (Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(existing)
+                            && string.IsNullOrWhiteSpace(existing.TeamId))
                         {
-                            if (Octopus.Core.Projects.ProjectLocation.IsOnThisComputer(existing)
-                                && string.IsNullOrWhiteSpace(existing.TeamId))
-                            {
-                                existing.TeamId = normalizedTeamId;
-                                updated = true;
-                            }
+                            existing.TeamId = normalizedTeamId;
+                            updated = true;
                         }
-                    });
+                    }
                     if (updated)
                     {
                         await projects.FlushAsync().ConfigureAwait(false);
@@ -482,17 +503,14 @@ internal static class Program
             var workspaceDir = Path.Combine(home, "workspace");
             Directory.CreateDirectory(workspaceDir);
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            if (projects.Projects.Count == 0)
             {
-                if (projects.Projects.Count == 0)
+                var project = projects.AddProject(workspaceDir, "workspace", activate: true);
+                if (!string.IsNullOrWhiteSpace(teamId))
                 {
-                    var project = projects.AddProject(workspaceDir, "workspace", activate: true);
-                    if (!string.IsNullOrWhiteSpace(teamId))
-                    {
-                        project.TeamId = teamId.Trim();
-                    }
+                    project.TeamId = teamId.Trim();
                 }
-            });
+            }
             await projects.FlushAsync().ConfigureAwait(false);
             Console.WriteLine($"[octopus-host] initialized default workspace project at {workspaceDir}");
         }
@@ -574,22 +592,20 @@ internal static class Program
         }
     }
 
-    private static void ShutdownHost()
+    private static void ShutdownHost(ServiceProvider services)
     {
         try
         {
-            AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();
-            AppHost.Get<ISettingsStore>().Flush();
-            AppHost.Get<IBotStore>().Flush();
-            AppHost.Get<IBotChannelStore>().Flush();
-            AppHost.Get<RemoteHostRuntime>().Dispose();
+            services.GetService<ITunnelService>()?.StopAll();
+            services.GetService<ISettingsStore>()?.Flush();
+            services.GetService<RemoteHostRuntime>()?.Dispose();
         }
         catch (InvalidOperationException)
         {
         }
         finally
         {
-            AppHost.Reset();
+            services.Dispose();
         }
     }
 }

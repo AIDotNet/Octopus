@@ -29,8 +29,18 @@ public sealed record PluginLaunchAugmentation(
 /// (<c>contributes.mcpTools</c>), plus dynamic/static external MCP server resolution (<c>contributes.mcpServers</c>)
 /// and pre-launch augmentation (<c>contributes.launchContributors</c>) for both ACP GUI and CLI terminal agents.
 /// </summary>
-public sealed class PluginMcpServer : ICollabToolHandler, IDisposable
+public sealed class PluginMcpServer : ICollabToolHandler, IPluginMcpAttachmentPlanner, IDisposable
 {
+    PluginMcpPlan? IPluginMcpAttachmentPlanner.PlanCliAttachment(
+        string agentId,
+        string itemId,
+        string workingDirectory,
+        string cacheDirectory,
+        McpConfigInjector? mcpInjector,
+        string? leaseId) =>
+        PlanCliAttachment(agentId, itemId, workingDirectory, cacheDirectory, mcpInjector, leaseId) is { } r
+            ? new PluginMcpPlan(r.Attachment, r.Lease)
+            : null;
     public const string ServerName = "octopus-plugins";
 
     private const string Instructions =

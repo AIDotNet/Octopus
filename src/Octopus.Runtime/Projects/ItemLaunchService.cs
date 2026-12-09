@@ -2,7 +2,6 @@ using Octopus.Agents;
 using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
 using Octopus.Agents.Signals;
-using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -31,7 +30,7 @@ public sealed class ItemLaunchService(
     ISystemProxy? systemProxy = null,
     PathComparer? paths = null,
     IAgentAccountService? accounts = null,
-    CollabCliMcpInjector? collabInjector = null,
+    ICollabCliAttachmentPlanner? collabInjector = null,
     IAgentBackendResolver? backends = null,
     ProviderMaterializer? materializer = null,
     ISandboxManager? sandboxes = null,
@@ -39,8 +38,9 @@ public sealed class ItemLaunchService(
     Octopus.Agents.Mcp.McpConfigInjector? mcpInjector = null,
     IAppPaths? appPaths = null,
     Octopus.Agents.Memory.IProjectMemoryService? projectMemory = null,
-    Octopus.App.Plugins.PluginMcpServer? pluginMcp = null,
-    ITeamConfigService? teamConfig = null) : IItemLaunchService
+    IPluginMcpAttachmentPlanner? pluginMcp = null,
+    ITeamConfigService? teamConfig = null,
+    Octopus.Sandbox.Signals.SandboxSignalBridge? sandboxSignalBridge = null) : IItemLaunchService
 {
     /// <summary>Points at an <c>octopus-signal</c> build when it is not next to the app (development).</summary>
     public const string ForwarderVariable = "OCTOPUS_SIGNAL_FORWARDER";
@@ -325,8 +325,7 @@ public sealed class ItemLaunchService(
             var extraHookArgs = new List<string>();
             // Bridge container-side agent status hooks back to host SignalHub via authenticated HTTP loopback bridge.
             if (signals?.Endpoint is { Address.Length: > 0, Token.Length: > 0 } sigEndpoint
-                && Composition.AppHost.Services.GetService(typeof(Octopus.Sandbox.Signals.SandboxSignalBridge))
-                    is Octopus.Sandbox.Signals.SandboxSignalBridge bridge
+                && sandboxSignalBridge is { } bridge
                 && (bridge.IsRunning || bridge.Start(sigEndpoint.Address, sigEndpoint.Token)))
             {
                 containerEnv["OCTOPUS_SIGNAL_HTTP_URL"] = bridge.ContainerUrl;
@@ -348,7 +347,7 @@ public sealed class ItemLaunchService(
         // the forwarder. Nothing of the user's own configuration is changed; without a hub or forwarder the agent
         // simply starts as before.
         var signal = Attach(definition, item, cwd, command);
-        CollabCliAttachment? collab = null;
+        CollabCliPlan? collab = null;
         string? conditionalExpectedExecutable = null;
         if (collabInjector is not null && current.Agents.Collab is { Enabled: true, EnableTerminalBridge: true })
         {
@@ -474,8 +473,8 @@ public sealed class ItemLaunchService(
                 // OCTOPUS_ITEM_ID) while always removing collaboration-only credentials and URL on detach.
                 var detachedUnsetVariables = collab.Environment.Keys
                     .Where(key => !detachedCommand.Environment.ContainsKey(key)
-                        || string.Equals(key, CollabMcpServer.TokenEnvVariable, StringComparison.Ordinal)
-                        || string.Equals(key, CollabMcpServer.UrlEnvVariable, StringComparison.Ordinal))
+                        || string.Equals(key, collabInjector?.TokenEnvVariable, StringComparison.Ordinal)
+                        || string.Equals(key, collabInjector?.UrlEnvVariable, StringComparison.Ordinal))
                     .ToList();
 
                 var conditionalSpec = planner.PlanConditionalAgent(

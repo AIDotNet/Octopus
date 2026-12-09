@@ -42,12 +42,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private string? _pausedLineDecorationId;
     private int? _pausedLine;
 
+    private bool _didLayoutSubscribed;
+
     public CodeViewerView()
     {
         InitializeComponent();
         DebugOverlay.Attach(Editor);
         _breakpointGutter = CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
         CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
+        _didLayoutSubscribed = true;
         Editor.TextChanged += OnEditorTextChanged;
         Editor.SizeChanged += OnEditorSizeChanged;
         Editor.LinkOpening += OnLinkOpening;
@@ -133,12 +136,22 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        if (!_didLayoutSubscribed)
+        {
+            CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
+            _didLayoutSubscribed = true;
+        }
         SyncDebuggerState();
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         base.OnUnloaded(e);
+        if (_didLayoutSubscribed)
+        {
+            CodeEditorInterop.UnsubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
+            _didLayoutSubscribed = false;
+        }
         DetachLanguageServer();
         InlineAiDiff.OriginalText = "";
         InlineAiDiff.ModifiedText = "";

@@ -2,14 +2,14 @@ using Octopus.Core.Terminals;
 using Octopus.Remote.Host;
 using Octopus.Terminal;
 
-namespace Octopus.Cli.Runtime;
+namespace Octopus.Runtime.Headless;
 
 /// <summary>
 /// Pure .NET headless PTY session backed by <see cref="ITerminalConnection"/> (MiniPty) and a 1 MiB circular output
 /// byte ring buffer. Serves remote viewers using raw VT snapshots (<see cref="ISessionAttachment.IsNative"/> = false)
 /// and incremental <c>resumeFrom</c> replay without requiring Avalonia, Skia, or <c>libghostty-vt</c>.
 /// </summary>
-internal sealed class HeadlessTerminalSession : IAsyncDisposable
+public sealed class HeadlessTerminalSession : IAsyncDisposable
 {
     public const int RingCapacity = 1024 * 1024; // 1 MiB history ring buffer
 
@@ -449,7 +449,7 @@ internal sealed class HeadlessTerminalSession : IAsyncDisposable
 }
 
 /// <summary>Thread-safe registry of running <see cref="HeadlessTerminalSession"/> instances keyed by item id.</summary>
-internal sealed class HeadlessTerminalRegistry : IAsyncDisposable
+public sealed class HeadlessTerminalRegistry : IAsyncDisposable
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, HeadlessTerminalSession> _sessions = new(StringComparer.Ordinal);

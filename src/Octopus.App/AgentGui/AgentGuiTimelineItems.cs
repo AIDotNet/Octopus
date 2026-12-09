@@ -32,7 +32,7 @@ public closed class AgentTimelineItem : ObservableObject
 }
 
 /// <summary>A user-authored prompt rendered as a compact right-aligned capsule.</summary>
-public sealed partial class UserTurnItem : AgentTimelineItem
+public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 {
     private readonly Action<string>? _onReuse;
     private readonly Action<UserTurnItem>? _onEdit;
@@ -320,6 +320,10 @@ public sealed partial class UserTurnItem : AgentTimelineItem
         }
         if (!sameAttachments)
         {
+            foreach (var oldChip in Attachments)
+            {
+                oldChip.Dispose();
+            }
             Attachments.Clear();
             foreach (var name in nextNames)
             {
@@ -336,6 +340,15 @@ public sealed partial class UserTurnItem : AgentTimelineItem
             }
             OnPropertyChanged(nameof(HasAttachments));
         }
+    }
+
+    public void Dispose()
+    {
+        foreach (var chip in Attachments)
+        {
+            chip.Dispose();
+        }
+        Attachments.Clear();
     }
 
 }
@@ -931,6 +944,46 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Reads a bounded output preview without loading multi-MB spilled files into memory on the UI thread.
+    /// </summary>
+    public string? ReadBoundedOutputPreview(int maxChars)
+    {
+        if (maxChars <= 0) return null;
+        var sb = new StringBuilder(Math.Min(maxChars, 1024));
+        void AppendPart(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text) || sb.Length >= maxChars) return;
+            if (sb.Length > 0) sb.Append('\n');
+            var remaining = maxChars - sb.Length;
+            if (text.Length <= remaining) sb.Append(text);
+            else sb.Append(text.AsSpan(0, remaining)).Append('…');
+        }
+        AppendPart(Stdout);
+        AppendPart(Stderr);
+        AppendPart(OutputText);
+        return sb.Length > 0 ? sb.ToString() : null;
+    }
+
+    /// <summary>
+    /// Reads a bounded diff preview from in-memory diff data without synchronously reading spilled diff files on the UI thread.
+    /// </summary>
+    public string? ReadBoundedDiffPreview(int maxChars)
+    {
+        if (maxChars <= 0) return null;
+        string? text = null;
+        if (_rawDiffs is { Count: > 0 } diffs)
+        {
+            text = FormatFullDiffText(diffs);
+        }
+        else if (_remoteDiffLines is { Count: > 0 } remote)
+        {
+            text = string.Join("\n", remote);
+        }
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        return text.Length <= maxChars ? text : string.Concat(text.AsSpan(0, maxChars), "…");
     }
 
     /// <summary>

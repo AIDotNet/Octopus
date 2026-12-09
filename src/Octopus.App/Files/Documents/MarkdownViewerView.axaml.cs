@@ -95,6 +95,7 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
             DetachEditor();
             Source.Text = "";
             Source.ClearValue(FontFamilyProperty);
+            Preview.Text = "";
             return;
         }
         ApplySourceFont(_model.MonoFontFamily);

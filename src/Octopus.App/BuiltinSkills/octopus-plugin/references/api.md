@@ -1,6 +1,8 @@
 # Octopus Plugin Host API Reference (API v0)
 
-All host APIs are imported as ES modules from `'octopus'`.
+All host APIs are imported as ES modules from `'octopus'` (full TypeScript definitions in `references/octopus.d.ts`).
+
+- **Capability detection**: inspect `env.capabilities` or `env.hasCapability(name)` (e.g. `env.hasCapability('effects.composerSnow')`, `env.hasCapability('ui.serverRack')`) before using newer additive features so plugins stay backward-compatible across host versions.
 
 ```js
 import {
@@ -343,6 +345,46 @@ A theme file or a standalone plugin using `theme.setOverrides({ effects: { compo
 | `snowColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for snowdrift and flakes. |
 | `frostColor` | Theme-adaptive | Optional `#RRGGBB` / `#RRGGBBAA` tint for corner frost crystals. |
 
+### Generic Visual Overlays (`overlays`, capability `overlays.v1`)
+
+Requires `"permissions": { "theme": true }`. Lets any plugin compose non-interactive GPU Skia visual effects (sakura petals, rain, fireflies, aurora borders, SVG snowdrifts, radial corner glows) over `composer.above`, `composer.inside`, `composer.border`, or `workspace.background` without modifying the host:
+
+```js
+import { overlays } from 'octopus';
+
+const handle = overlays.register('sakura', {
+  anchor: 'composer.above',
+  layers: [
+    { kind: 'particles', shape: 'petal', count: 36, colors: ['#FBCFE8', '#F9A8D4', '#FFFFFF'], speed: 0.9, wind: 0.35, bandHeight: 92 },
+  ],
+});
+// handle.update(nextSpec); handle.dispose();
+```
+
+Supported layer kinds:
+- `particles`: `shape` (`circle` | `snowflake` | `petal` | `rain` | `spark` | `star`), `count` (1–96), `colors` (up to 6 hex), `minSize`, `maxSize`, `speed`, `wind`, `sway`, `bandHeight` (24–180), `opacity`, `accelerateOnAgentWorking`.
+- `gradientBorder`: `colors`, `thickness`, `glow`, `animated`, `speed`, `opacity`.
+- `canvas`: `coords` (`pixels` | `relative`), `ops` (up to 256 draw ops: `circle`, `rect`, `line`, `path` (SVG `d`), `linearGradientRect`, `radialGlow`).
+
+### Composer Toolbar Actions & Custom Slash Commands (`composer`, capabilities `composer.actions`, `composer.slashCommands`)
+
+Declare actions under `contributes.composerActions` (`[{ id, title, icon, tooltip, order }]`) and slash commands under `contributes.slashCommands` (`[{ id, name, title, description, icon }]`):
+
+```js
+import { composer, ui } from 'octopus';
+
+const btn = composer.createAction('acme.demo.polish');
+btn.update({ icon: 'lucide:sparkles', tooltip: 'Polish prompt' });
+btn.popover = { render: () => ui.column({ gap: 1, width: 240 }, [ui.text('Quick Polish')]) };
+ctx.subscriptions.push(btn);
+
+ctx.subscriptions.push(
+  composer.registerSlashCommand('acme.demo.template', ctx => ({
+    insertText: 'Please review the diff focusing on edge cases and performance.',
+  })),
+);
+```
+
 ---
 
 ## 6. Messaging Channels (`contributes.channels`, `channels`, `socket`, `media`, `crypto`)
@@ -385,7 +427,7 @@ This boundary is the current desktop host implementation, not a promise of futur
 | `agents.registerStatusProvider()` | **Export-only / unimplemented.** `status.register` and `status.unregister` have no host handlers. Other documented `agents` hooks/providers listed in §3 are separate and are handled. |
 | `editors.register()` / `document.*` | **Manifest/export surface without a host consumer.** The current host never opens contributed editors; `document.readText`, `readBytes`, `writeText`, and `writeBytes` have no router handlers. |
 | `sidebar.registerLayout()` / `registerSection()` | **Handled** for declared layouts/sections. The imperative `sidebar.refresh()` notification is currently unhandled, so model refreshes through host re-rendering or state invalidation rather than depending on that call. |
-| `views`, `panels`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
+| `views`, `panels`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, `overlays`, `composer`, `timeline`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
 
 Event caveat: `settings.onDidChange`, `git.onDidChange`, `view` focus events, editor `document.*` events, and all `terminals.*` events currently have no host emitter even where related snapshot/request APIs exist. Project, workspace, app state/wake, theme appearance, language, configuration, permission, device, usage, layout, session, file-watch/search, resize, and progress-cancellation events do have host emitters.
 

@@ -10,12 +10,14 @@ namespace Octopus.Plugins.Jaunt;
 /// execution with its own budget that hands the message to the SDK's dispatcher. Promises left pending stay in the
 /// realm and settle in later turns. Turns run one at a time on the thread pool, never on the UI thread.
 /// </summary>
-public sealed class JauntPluginRuntime : IPluginRuntime
+public sealed class JauntPluginRuntime : IPluginCoalescingRuntime, IPluginRuntimeDiagnostics
 {
     /// <summary>A mailbox this long means the plugin does not keep up; it is treated as hung.</summary>
     public const int MailboxLimit = 10_000;
 
     private readonly Channel<PluginInbound> _mailbox = Channel.CreateUnbounded<PluginInbound>(new UnboundedChannelOptions { SingleReader = true });
+    private readonly object _coalesceGate = new();
+    private readonly Dictionary<string, PluginInbound> _coalesced = [with(StringComparer.Ordinal)];
     private JsEngine? _engine;
     private JsFunction? _dispatch;
     private JsValue _activate;
@@ -25,6 +27,8 @@ public sealed class JauntPluginRuntime : IPluginRuntime
     private Task? _loop;
     private long _queued;
     private long _turns;
+    private long _totalTurnTicks;
+    private long _coalescedDropped;
     private double _longestTurnMs;
     private volatile bool _faulted;
     private volatile bool _disposing;
@@ -33,8 +37,15 @@ public sealed class JauntPluginRuntime : IPluginRuntime
 
     public bool IsFaulted => _faulted;
 
-    public PluginRuntimeStats Stats => new(Interlocked.Read(ref _turns), Interlocked.Read(ref _queued), _longestTurnMs,
-        _engine is { IsFaulted: false } engine && !engine.IsExecuting ? SafeTracked(engine) : 0);
+    public PluginRuntimeStats Stats => new(
+        Interlocked.Read(ref _turns),
+        Interlocked.Read(ref _queued),
+        Volatile.Read(ref _longestTurnMs),
+        _engine is { IsFaulted: false } engine && !engine.IsExecuting ? SafeTracked(engine) : 0,
+        TimeSpan.FromTicks(Interlocked.Read(ref _totalTurnTicks)).TotalMilliseconds,
+        Interlocked.Read(ref _coalescedDropped));
+
+    public void ResetPeakStats() => Volatile.Write(ref _longestTurnMs, 0);
 
     public Task StartAsync(PluginRuntimeOptions options, IPluginRuntimeSink sink, CancellationToken cancellationToken = default)
     {
@@ -119,6 +130,28 @@ public sealed class JauntPluginRuntime : IPluginRuntime
         _mailbox.Writer.TryWrite(message);
     }
 
+    public void PostCoalesced(string coalesceKey, in PluginInbound message)
+    {
+        if (_faulted)
+        {
+            return;
+        }
+        bool shouldEnqueue;
+        lock (_coalesceGate)
+        {
+            shouldEnqueue = !_coalesced.ContainsKey(coalesceKey);
+            _coalesced[coalesceKey] = message;
+        }
+        if (shouldEnqueue)
+        {
+            Post(new PluginInbound(InboundKind.Event, -1, coalesceKey, ""));
+        }
+        else
+        {
+            Interlocked.Increment(ref _coalescedDropped);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposing = true;
@@ -145,7 +178,15 @@ public sealed class JauntPluginRuntime : IPluginRuntime
             {
                 continue;
             }
-            RunTurn(message);
+            var actual = message;
+            if (message.Kind == InboundKind.Event && message.Id == -1)
+            {
+                lock (_coalesceGate)
+                {
+                    if (!_coalesced.Remove(message.Name, out actual)) continue;
+                }
+            }
+            RunTurn(actual);
         }
     }
 
@@ -196,8 +237,10 @@ public sealed class JauntPluginRuntime : IPluginRuntime
         finally
         {
             Interlocked.Increment(ref _turns);
-            var ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-            if (ms > _longestTurnMs) _longestTurnMs = ms;
+            var elapsed = Stopwatch.GetElapsedTime(started);
+            Interlocked.Add(ref _totalTurnTicks, elapsed.Ticks);
+            var ms = elapsed.TotalMilliseconds;
+            if (ms > Volatile.Read(ref _longestTurnMs)) Volatile.Write(ref _longestTurnMs, ms);
         }
     }
 

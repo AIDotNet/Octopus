@@ -1308,6 +1308,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         LinkStopped = null;
         SizeOwnerChanged = null;
         PendingInputRecoveryChanged = null;
+        ClipboardWriteRequested = null;
     }
 
     private bool StartLink(long? expectedEpoch, bool allowNullLaunch, out ITerminalConnection? abortedConnection)

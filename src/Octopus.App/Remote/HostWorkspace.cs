@@ -38,7 +38,7 @@ namespace Octopus.App.Remote;
 /// and sessions the window shows. Requests arrive on network threads and are carried out on the UI thread, where the
 /// project service lives. What a device adds appears in the window too, but never takes its front tab or project.
 /// </summary>
-public sealed partial class HostWorkspace : IHostWorkspace, IDisposable
+public sealed partial class HostWorkspace : IHostWorkspaceRuntime
 {
     private readonly IProjectService _projects;
     private readonly IItemLaunchService _launcher;

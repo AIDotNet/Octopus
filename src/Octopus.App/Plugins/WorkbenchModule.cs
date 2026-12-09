@@ -56,6 +56,9 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private PluginStatusBar StatusBar => services.GetRequiredService<PluginStatusBar>();
     private PluginPanels Panels => services.GetRequiredService<PluginPanels>();
     private PluginThemes Themes => services.GetRequiredService<PluginThemes>();
+    private PluginOverlays? Overlays => services.GetService<PluginOverlays>();
+    private PluginComposerService? ComposerService => services.GetService<PluginComposerService>();
+    private PluginTimelineService? TimelineService => services.GetService<PluginTimelineService>();
     private PluginMcpServer? PluginMcp => services.GetService<PluginMcpServer>();
     private PluginAgentBridge? PluginAgents => services.GetService<PluginAgentBridge>();
     private WorkbenchLayoutService? Layout => services.GetService<WorkbenchLayoutService>();
@@ -381,6 +384,39 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         });
         router.Notify("theme.override.remove", call => Themes.RemoveOverride(call.Plugin.Id, call.RequiredString("key")));
 
+        // generic visual overlays (requires low-risk "theme" permission)
+        router.Notify("overlays.set", call =>
+        {
+            if (!call.Plugin.Grants.Has("theme"))
+            {
+                call.Plugin.Write(PluginLogLevel.Warn, "overlays.register needs the \"theme\" permission.");
+                return;
+            }
+            var id = call.RequiredString("id");
+            if (Overlays is { } overlays && !overlays.Set(call.Plugin.Id, id, Take(call, "spec")))
+            {
+                call.Plugin.Write(PluginLogLevel.Warn, $"overlays.register(\"{id}\"): invalid spec or per-plugin overlay limit ({PluginOverlays.MaxOverlaysPerPlugin}) reached.");
+            }
+        });
+        router.Notify("overlays.remove", call => Overlays?.Remove(call.Plugin.Id, call.RequiredString("id")));
+
+        // composer slots: toolbar actions & custom slash commands
+        router.Notify("composer.action.create", call => ComposerService?.CreateAction(call.Plugin, call.RequiredString("id")));
+        router.Notify("composer.action.update", call =>
+        {
+            if (call["state"] is JsonObject state) ComposerService?.UpdateAction(call.Plugin, call.RequiredString("id"), state);
+        });
+        router.Notify("composer.action.remove", call => ComposerService?.RemoveAction(call.Plugin, call.RequiredString("id")));
+        router.Notify("composer.slash.register", call => ComposerService?.RegisterSlashCommand(call.Plugin, call.RequiredString("id")));
+        router.Notify("composer.slash.unregister", call => ComposerService?.UnregisterSlashCommand(call.Plugin, call.RequiredString("id")));
+
+        // timeline slots: per-message action buttons & inline declarative cards
+        router.Notify("timeline.action.register", call => TimelineService?.RegisterAction(call.Plugin, call.RequiredString("id")));
+        router.Notify("timeline.action.unregister", call => TimelineService?.UnregisterAction(call.Plugin, call.RequiredString("id")));
+        router.Notify("timeline.card.register", call => TimelineService?.RegisterCard(call.Plugin, call.RequiredString("id")));
+        router.Notify("timeline.card.unregister", call => TimelineService?.UnregisterCard(call.Plugin, call.RequiredString("id")));
+        router.Notify("timeline.card.refresh", call => TimelineService?.RefreshCards(call.Plugin, call.String("id")));
+
         // agents
         router.Request("agents.launch", (call, _) =>
         {
@@ -463,6 +499,9 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         StatusBar.RemoveAll(plugin);
         Panels.RemoveBadgesFor(plugin);
         Themes.Forget(plugin.Id);
+        Overlays?.RemoveAll(plugin.Id);
+        ComposerService?.RemoveAll(plugin);
+        TimelineService?.RemoveAll(plugin);
         foreach (var key in _progress.Keys.Where(k => k.Plugin == plugin.Id).ToList())
         {
             if (_progress.TryRemove(key, out var toast)) Dispatcher.UIThread.Post(() => DismissToast(toast));

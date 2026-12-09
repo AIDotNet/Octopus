@@ -6,6 +6,7 @@ using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
 using Octopus.Agents.Providers;
+using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
@@ -13,14 +14,14 @@ using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
 
-namespace Octopus.Cli.Runtime;
+namespace Octopus.Runtime.Headless;
 
 /// <summary>
 /// Manages headless ACP GUI conversations for <see cref="HeadlessHostWorkspace"/>, allowing mobile and desktop
-/// clients to launch, stream, approve, and steer ACP agent sessions on a lightweight <c>octopus</c> CLI host
+/// clients to launch, stream, approve, and steer ACP agent sessions on a lightweight headless host
 /// without Avalonia or UI-thread dependencies.
 /// </summary>
-internal sealed class HeadlessAcpManager : IAsyncDisposable
+public sealed class HeadlessAcpManager : IAsyncDisposable
 {
     private readonly ISettingsStore _settings;
     private readonly IAgentCatalog _catalog;
@@ -28,6 +29,7 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
     private readonly McpConfigInjector _mcpInjector;
     private readonly AcpLaunchResolver _launchResolver;
     private readonly IAcpSessionFactory _sessionFactory;
+    private readonly ITeamConfigService? _teamConfig;
     private readonly ConcurrentDictionary<string, HeadlessAcpConversation> _conversations = new(StringComparer.Ordinal);
 
     public HeadlessAcpManager(
@@ -36,7 +38,8 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
         IAgentBackendResolver backendResolver,
         McpConfigInjector mcpInjector,
         AcpLaunchResolver launchResolver,
-        IAcpSessionFactory sessionFactory)
+        IAcpSessionFactory sessionFactory,
+        ITeamConfigService? teamConfig = null)
     {
         _settings = settings;
         _catalog = catalog;
@@ -44,6 +47,7 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
         _mcpInjector = mcpInjector;
         _launchResolver = launchResolver;
         _sessionFactory = sessionFactory;
+        _teamConfig = teamConfig;
     }
 
     public event Action<string>? ActivityChanged;
@@ -51,6 +55,7 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
 
     public int Count => _conversations.Count;
     public int ActiveCount => _conversations.Values.Count(static c => c.IsRunning);
+    public bool HasActiveAgentTurns => _conversations.Values.Any(static c => c.IsTurnActive);
 
     public HeadlessAcpConversation? Find(string itemId) =>
         _conversations.TryGetValue(itemId, out var conv) ? conv : null;
@@ -81,7 +86,8 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
                 _mcpInjector,
                 _launchResolver,
                 _sessionFactory,
-                isAllowedAttachmentPath);
+                isAllowedAttachmentPath,
+                _teamConfig);
 
             conversation.ActivityChanged += () => ActivityChanged?.Invoke(item.Id);
             conversation.TitleChanged += title => TitleChanged?.Invoke(item.Id, title);
@@ -123,7 +129,7 @@ internal sealed class HeadlessAcpManager : IAsyncDisposable
 /// <see cref="AgentSurface.Gui"/>. Projects ACP runtime events into remote <see cref="AcpSnapshotMessage"/> and
 /// <see cref="AcpUpdateMessage"/> frames (supporting both v1 fields and v2 chronological blocks/deltas).
 /// </summary>
-internal sealed class HeadlessAcpConversation : IAsyncDisposable
+public sealed class HeadlessAcpConversation : IAsyncDisposable
 {
     private const int MaxRetainedEntries = 500;
     private const int MaxImageAttachmentBytes = 10 * 1024 * 1024;
@@ -138,6 +144,7 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
     private readonly AcpLaunchResolver _launchResolver;
     private readonly IAcpSessionFactory _sessionFactory;
     private readonly Func<string, bool> _isAllowedAttachmentPath;
+    private readonly ITeamConfigService? _teamConfig;
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _lifecycleCts = new();
@@ -201,7 +208,8 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
         McpConfigInjector mcpInjector,
         AcpLaunchResolver launchResolver,
         IAcpSessionFactory sessionFactory,
-        Func<string, bool> isAllowedAttachmentPath)
+        Func<string, bool> isAllowedAttachmentPath,
+        ITeamConfigService? teamConfig = null)
     {
         _project = project;
         _item = item;
@@ -213,12 +221,17 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
         _launchResolver = launchResolver;
         _sessionFactory = sessionFactory;
         _isAllowedAttachmentPath = isAllowedAttachmentPath;
+        _teamConfig = teamConfig;
 
         _title = item.Title;
         var profile = settings.Current.Agents.ProfileOf(definition.Id);
         _permissionMode = NormalizePermissionMode(item.Launch?.Permission ?? profile.Permission ?? settings.Current.Agents.DefaultPermission);
-        _selectedModelId = Blank(item.Launch?.Model) ?? Blank(profile.Model);
-        _selectedEffortId = Blank(item.Launch?.Effort) ?? Blank(profile.Effort);
+        _selectedModelId = item.Launch?.ModelPinned == true
+            ? Blank(item.Launch.Model)
+            : Blank(item.Launch?.Model) ?? Blank(profile.Model) ?? Blank(settings.Current.Agents.DefaultModel);
+        _selectedEffortId = item.Launch?.EffortPinned == true
+            ? Blank(item.Launch.Effort)
+            : Blank(item.Launch?.Effort) ?? Blank(profile.Effort);
         _pendingInitialPrompt = Blank(item.Launch?.Prompt);
         _composer = BuildComposerLocked();
     }
@@ -233,6 +246,18 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
             lock (_gate)
             {
                 return !_disposed && _state is AcpStates.Connecting or AcpStates.Ready or AcpStates.Working or AcpStates.Waiting;
+            }
+        }
+    }
+
+    /// <summary>True only while a prompt turn is actively executing (used by cloud host idle hibernation).</summary>
+    public bool IsTurnActive
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return !_disposed && (_isTurnActive || _state is AcpStates.Working or AcpStates.Waiting);
             }
         }
     }
@@ -830,15 +855,17 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
                 ? backend.ModelPrefix + initialModel
                 : initialModel;
 
-            var mcpServers = BuildMcpServers(agentSettings, _definition.Id, _project.Path);
+            var workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
+            var mcpServers = BuildMcpServers(agentSettings, _definition.Id, workingDirectory);
 
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
                 _installation,
                 agentSettings,
-                _project.Path,
+                workingDirectory,
                 permissionMode,
                 accountEnv: backend.Environment,
+                launchEnv: _item.Launch?.Env,
                 unsetEnv: backend.UnsetEnvironment,
                 cancellationToken: ct,
                 onProgress: status => UpdateStatusDetail(status),
@@ -850,7 +877,9 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
             {
                 EnableClientFileSystem = true,
                 EnableClientTerminal = true,
-                AllowedFileSystemRoots = [_project.Path],
+                AllowedFileSystemRoots = string.Equals(workingDirectory, _project.Path, StringComparison.Ordinal)
+                    ? [_project.Path]
+                    : [_project.Path, workingDirectory],
                 McpServers = mcpServers,
                 GetActivePermissionMode = () =>
                 {
@@ -866,7 +895,7 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
 
             UpdateStatusDetail($"Connecting to {_definition.Name}...");
             var started = await createdSession.StartAsync(
-                _project.Path,
+                workingDirectory,
                 resumeSessionId: resumeSessionId,
                 cancellationToken: ct).ConfigureAwait(false);
 
@@ -2307,7 +2336,10 @@ internal sealed class HeadlessAcpConversation : IAsyncDisposable
     {
         var list = new List<AcpMcpServerConfig>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var cfg in _mcpInjector.ResolveForAgent(agentSettings.McpServers, agentId, projectPath))
+        var effectiveMcpServers = _teamConfig is not null
+            ? _teamConfig.ResolveEffectiveMcpServers(_project, projectPath)
+            : agentSettings.McpServers;
+        foreach (var cfg in _mcpInjector.ResolveForAgent(effectiveMcpServers, agentId, projectPath))
         {
             if (seen.Add(cfg.Name)) list.Add(cfg);
         }

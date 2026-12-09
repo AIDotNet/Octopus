@@ -745,6 +745,7 @@ public sealed partial class AgentGuiTabViewModel
                 _desiredEffortId = targetEffort;
                 _desiredFast = targetFast;
                 _confirmedModelId = null;
+                ClearActiveEnvBackedModel();
                 _hasSyncedInitialPreferences = false;
 
                 // Reset context window metrics since the target agent starts a separate context window.

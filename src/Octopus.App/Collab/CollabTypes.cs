@@ -602,7 +602,8 @@ public sealed record CollabAvailableAgentInfo(
     string[] Aliases,
     string? ModelVendor = null,
     string? ModelVendorSource = null,
-    string? BackendRefKind = null);
+    string? BackendRefKind = null,
+    string? DefaultModel = null);
 
 /// <summary>Descriptor of a structured mention inserted in the composer.</summary>
 public sealed record CollabMentionReference(

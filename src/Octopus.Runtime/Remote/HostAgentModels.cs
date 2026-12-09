@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using Octopus.Agents;
-using Octopus.App.Bots;
 using Octopus.Core.Agents;
 
 namespace Octopus.App.Remote;
@@ -25,7 +24,7 @@ internal sealed class HostAgentModels(IModelDiscovery? discovery, Action changed
     {
         var builtIn = definition.Capabilities.Model?.Options ?? [];
         if (discovery is null || definition.Capabilities.Model?.Discover is null || string.IsNullOrWhiteSpace(executable)) return builtIn;
-        var environment = NewBotDialogViewModel.BuildDiscoveryEnvironmentOverrides(definition, profile);
+        var environment = AgentDiscoveryEnvironment.BuildOverrides(definition, profile);
         var fingerprint = string.Join('\n', environment.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value));
         var key = definition.Id + "\0" + executable + "\0" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(fingerprint)));
         lock (_gate)

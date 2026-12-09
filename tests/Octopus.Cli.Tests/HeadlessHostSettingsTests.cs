@@ -6,6 +6,7 @@ using Octopus.Acp;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Cli.Runtime;
+using Octopus.Runtime.Headless;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Terminals;

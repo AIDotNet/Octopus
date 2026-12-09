@@ -72,6 +72,29 @@ public class FileSecretStoreTests
             if (Directory.Exists(root)) Directory.Delete(root, true);
         }
     }
+
+    [Fact]
+    public async Task The_file_store_creates_missing_data_directory_on_write()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var root = Path.Combine(Path.GetTempPath(), "octopus-secrets-new-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var store = new FileSecretStore(new UncreatedAppPaths(root));
+            await store.SetAsync("Octopus/providers", "p1", "sk-new", ct);
+            Assert.Equal("sk-new", await store.GetAsync("Octopus/providers", "p1", ct));
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+    }
+
+    private sealed class UncreatedAppPaths(string root) : IAppPaths
+    {
+        public string DataDirectory => Path.Combine(root, "nested");
+        public string CacheDirectory => Path.Combine(root, "cache");
+    }
 }
 
 public class FallbackSecretStoreTests

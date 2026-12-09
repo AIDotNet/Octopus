@@ -6,6 +6,7 @@
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.RemoteAgentGuiTabView"
              x:DataType="gui:RemoteAgentGuiTabViewModel">
@@ -348,7 +349,8 @@
                                     <ItemsControl ItemsSource="{Binding MentionSuggestions}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:FileMentionSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
                                                         Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertMentionCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
@@ -384,7 +386,8 @@
                                     <ItemsControl ItemsSource="{Binding FilteredCommands}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:SlashCommandSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="7,4"
+                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
+                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
                                                         Command="{Binding $parent[gui:RemoteAgentGuiTabView].((gui:RemoteAgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -543,6 +546,7 @@
                                                 arc:Tooltip.Tip="{l:AppLangResource AgentGuiAttachImage}">
                                         <lucide:LucideIcon Kind="ImagePlus" Size="14" />
                                     </arc:Button>
+                                    <plugins:PluginComposerToolbarStrip />
 
                                     <!-- Dynamic Mode Selector -->
                                     <arc:Popover x:Name="ModePickerPopover"
@@ -904,6 +908,7 @@
                                                                                         <Button Grid.Column="0" Classes="row"
                                                                                                 Classes.selected="{Binding IsSelected}"
                                                                                                 Classes.kbFocus="{Binding IsKeyboardFocused}"
+                                                                                                common:ScrollIntoView.When="{Binding IsKeyboardFocused}"
                                                                                                 Padding="8,5"
                                                                                                 Command="{Binding SelectCommand}"
                                                                                                 AutomationProperties.Name="{Binding Label}"
@@ -1213,6 +1218,8 @@
                                                       IsTargetFocused="{Binding #ComposerCard.IsKeyboardFocusWithin}" />
                     <appearance:ThemeSnowOverlay CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                  IsAgentWorking="{Binding IsTurnActive}" />
+                    <appearance:PluginOverlayLayer CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                                   IsAgentWorking="{Binding IsTurnActive}" />
                     <appearance:ThemeMascotOverlay IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 

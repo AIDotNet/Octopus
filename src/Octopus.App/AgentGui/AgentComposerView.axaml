@@ -6,6 +6,7 @@
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AgentComposerView"
              x:DataType="gui:IAgentComposerContext">
@@ -103,6 +104,8 @@
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiAttachImage}">
                                     <lucide:LucideIcon Kind="ImagePlus" Size="14" />
                                 </arc:Button>
+
+                                <plugins:PluginComposerToolbarStrip />
 
                                 <arc:Button x:Name="FanOutComposerButton"
                                             Classes="icon composerIcon" Variant="Ghost"
@@ -502,5 +505,8 @@
                 <appearance:ThemeSnowOverlay x:Name="ComposerSnowOverlay"
                                              CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                              IsAgentWorking="{Binding IsTurnActive}" />
+                <appearance:PluginOverlayLayer x:Name="ComposerPluginOverlay"
+                                               CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
+                                               IsAgentWorking="{Binding IsTurnActive}" />
                 </Panel>
 </UserControl>

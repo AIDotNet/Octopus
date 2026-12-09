@@ -20,8 +20,15 @@ public sealed class CollabCliMcpInjector(
     CollabMcpServer server,
     IAppPaths paths,
     IAgentCatalog catalog,
-    IProjectService? projects = null) : IDisposable
+    IProjectService? projects = null) : ICollabCliAttachmentPlanner, IDisposable
 {
+    string ICollabCliAttachmentPlanner.TokenEnvVariable => CollabMcpServer.TokenEnvVariable;
+    string ICollabCliAttachmentPlanner.UrlEnvVariable => CollabMcpServer.UrlEnvVariable;
+    bool ICollabCliAttachmentPlanner.RequiresVersionEvidence(AgentDefinition definition) => RequiresVersionEvidence(definition);
+    CollabCliPlan? ICollabCliAttachmentPlanner.Plan(AgentDefinition definition, ProjectItem item, string? forwarderExecutable, string? effectiveExecutable, string? installedVersion) =>
+        Plan(definition, item, forwarderExecutable, effectiveExecutable, installedVersion) is { } a ? new CollabCliPlan(a.Arguments, a.Environment, a.Lease) : null;
+    CollabCliPlan? ICollabCliAttachmentPlanner.PlanLease(AgentDefinition definition, ProjectItem item, string? forwarderExecutable, string? effectiveExecutable, string? installedVersion, string? leaseId) =>
+        PlanLease(definition, item, forwarderExecutable, effectiveExecutable, installedVersion, leaseId) is { } a ? new CollabCliPlan(a.Arguments, a.Environment, a.Lease) : null;
     private const string FolderName = "collab-mcp";
     private const string OwnershipFileName = "collab-mcp-owners.json";
     internal const string DefaultCliLeaseId = "cli";

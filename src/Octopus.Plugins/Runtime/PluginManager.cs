@@ -50,6 +50,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     private readonly ConcurrentDictionary<string, List<DateTimeOffset>> _crashes = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
     private string? _currentProjectPath;
+    private volatile bool _appVisible = true;
 
     public PluginManager(
         IPluginCatalog catalog,
@@ -98,12 +99,24 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     // ---------------------------------------------------------------- start and stop
 
     /// <summary>Reads the catalog, creates the hosts of enabled plugins and activates those that ask for <c>onStartup</c>.</summary>
-    public Task StartAsync()
+    public async Task StartAsync()
     {
         _catalog.Refresh();
         SyncHosts();
         var startup = _hosts.Values.Where(h => h.Manifest.Activation.Contains("onStartup")).ToList();
-        return Task.WhenAll(startup.Select(h => ActivateQuietlyAsync(h)));
+        if (startup.Count <= 1)
+        {
+            foreach (var host in startup) await ActivateQuietlyAsync(host).ConfigureAwait(false);
+            return;
+        }
+        // Bound concurrent JS engine cold-starts so many onStartup plugins do not saturate CPU during app boot.
+        using var gate = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 4));
+        await Task.WhenAll(startup.Select(async host =>
+        {
+            await gate.WaitAsync().ConfigureAwait(false);
+            try { await ActivateQuietlyAsync(host).ConfigureAwait(false); }
+            finally { gate.Release(); }
+        })).ConfigureAwait(false);
     }
 
     /// <summary>Creates hosts for newly enabled plugins and removes hosts of plugins that are gone or disabled.</summary>
@@ -127,6 +140,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
         {
             if (_hosts.ContainsKey(id)) continue;
             var host = new PluginHost(package, GrantsFor(package), this);
+            if (!_appVisible) host.SetBackgroundThrottled(true);
             if (_hosts.TryAdd(id, host)) HostChanged?.Invoke(this, host);
         }
     }
@@ -226,6 +240,17 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     }
 
     // ---------------------------------------------------------------- activation
+
+    /// <summary>Updates background timer throttling across active plugins when the main app window hides or minimizes.</summary>
+    public void SetAppVisibility(bool visible)
+    {
+        if (_appVisible == visible) return;
+        _appVisible = visible;
+        foreach (var host in _hosts.Values)
+        {
+            host.SetBackgroundThrottled(!visible);
+        }
+    }
 
     /// <summary>Activates a plugin if needed; returns its host once running, null when it cannot run.</summary>
     public Task<PluginHost?> EnsureActiveAsync(string id, CancellationToken cancellationToken = default) =>

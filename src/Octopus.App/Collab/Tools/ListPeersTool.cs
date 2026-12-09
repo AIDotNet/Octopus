@@ -56,7 +56,7 @@ public sealed class ListPeersTool : ICollabTool
         {
             var aliasArr = new JsonArray();
             foreach (var al in a.Aliases) aliasArr.Add((JsonNode)JsonValue.Create(al));
-            agentsArr.Add((JsonNode)new JsonObject
+            var agentObj = new JsonObject
             {
                 ["agent_id"] = a.AgentId,
                 ["name"] = a.Name,
@@ -66,7 +66,12 @@ public sealed class ListPeersTool : ICollabTool
                 ["model_vendor"] = a.ModelVendor,
                 ["model_vendor_source"] = a.ModelVendorSource,
                 ["backend_ref_kind"] = a.BackendRefKind,
-            });
+            };
+            if (!string.IsNullOrWhiteSpace(a.DefaultModel))
+            {
+                agentObj["default_model"] = a.DefaultModel;
+            }
+            agentsArr.Add((JsonNode)agentObj);
         }
 
         var payload = new JsonObject

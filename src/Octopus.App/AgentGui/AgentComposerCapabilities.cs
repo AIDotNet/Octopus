@@ -22,7 +22,8 @@ public sealed partial class SlashCommandSuggestion(
     string? inputHint,
     bool isSkill,
     char tokenPrefix = '/',
-    string? skillPath = null) : ObservableObject
+    string? skillPath = null,
+    string? pluginCommandId = null) : ObservableObject
 {
     public string Name { get; } = name;
     public string Description { get; } = description;
@@ -30,6 +31,7 @@ public sealed partial class SlashCommandSuggestion(
     public bool IsSkill { get; } = isSkill;
     public char TokenPrefix { get; } = tokenPrefix;
     public string? SkillPath { get; } = skillPath;
+    public string? PluginCommandId { get; } = pluginCommandId;
     public string InsertToken => $"{TokenPrefix}{Name}";
     public string DisplayName => InsertToken;
 
@@ -721,6 +723,48 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
     }
 
+    /// <summary>Ensures an env-backed custom default model exists in the picker without firing outbound callbacks.</summary>
+    public void EnsureCustomModelChoiceSilently(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return;
+        var id = modelId.Trim();
+        if (ModelChoices.Any(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))) return;
+        _syncing = true;
+        try
+        {
+            if (_customModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))
+                && _sessionModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase))
+                && _discoveredModelItems.All(c => !string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase)))
+            {
+                _customModelItems.Insert(0, (id, id, null, null));
+            }
+            if (_sessionInitialized)
+            {
+                RebuildEffectiveSessionModels();
+            }
+            else
+            {
+                var iconKey = ModelIcons.KeyFor(id, id, null, _definition.Id);
+                var tag = ResolveModelProviderTag(id, id, null, null, iconKey);
+                ModelChoices.Insert(0, new ComposerChoiceItem(id, id, SelectModel, modelIconKey: iconKey, providerTag: tag, togglePin: TogglePinModel)
+                {
+                    IsPinned = IsModelPinned(id),
+                });
+                ModelOptions = [.. ModelChoices.Select(c => new SelectOption(c.Id, c.Label))];
+                ShowModelSelector = true;
+                RebuildModelProviderTags();
+                RebuildPinnedModelChoices();
+                ApplyModelFilter();
+                OnPropertyChanged(nameof(ShowModelSearch));
+            }
+            SyncAllSelectionStates();
+        }
+        finally
+        {
+            _syncing = false;
+        }
+    }
+
     public void SyncPermissionSelectionSilently(string? permissionId)
     {
         _syncing = true;
@@ -1055,7 +1099,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         AcpSessionModelState? models,
         IReadOnlyList<AcpSessionConfigOption> configOptions,
         IReadOnlyList<AcpAvailableCommand> commands,
-        bool preserveConfiguredPermission = false)
+        bool preserveConfiguredPermission = false,
+        string? preserveModelId = null)
     {
         _syncing = true;
         try
@@ -1205,21 +1250,27 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 _sessionModelConfigOptions = modelOpt.Options;
                 _hasSessionModels = true;
                 _sessionModelItems = modelOpt.Options.Select(o => (o.Value, o.Name, o.Description, o.GroupName)).ToList();
-                SelectedModelId = modelOpt.CurrentValue ?? modelOpt.Options[0].Value;
+                var sessionModelId = modelOpt.CurrentValue ?? modelOpt.Options[0].Value;
                 RebuildEffectiveSessionModels();
+                SelectedModelId = ResolvePreservedModelId(preserveModelId) ?? sessionModelId;
             }
             else if (models is { AvailableModels.Count: > 0 })
             {
                 _hasSessionModels = true;
                 _sessionModelItems = models.AvailableModels.Select(m => (m.ModelId, m.Name, m.Description, (string?)null)).ToList();
-                SelectedModelId = string.IsNullOrEmpty(models.CurrentModelId) ? models.AvailableModels[0].ModelId : models.CurrentModelId;
+                var sessionModelId = string.IsNullOrEmpty(models.CurrentModelId) ? models.AvailableModels[0].ModelId : models.CurrentModelId;
                 RebuildEffectiveSessionModels();
+                SelectedModelId = ResolvePreservedModelId(preserveModelId) ?? sessionModelId;
             }
             else if (initialized is not null)
             {
                 _hasSessionModels = false;
                 _sessionModelItems = [];
                 RebuildEffectiveSessionModels();
+                if (ResolvePreservedModelId(preserveModelId) is { } preservedModelId)
+                {
+                    SelectedModelId = preservedModelId;
+                }
             }
 
             if (effortOpt is not null)
@@ -1459,6 +1510,11 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         finally { _syncing = false; }
     }
+
+    private string? ResolvePreservedModelId(string? preserveModelId) =>
+        string.IsNullOrWhiteSpace(preserveModelId)
+            ? null
+            : ModelChoices.FirstOrDefault(c => string.Equals(c.Id, preserveModelId, StringComparison.OrdinalIgnoreCase))?.Id;
 
     internal static bool IsEffortOption(AcpSessionConfigOption opt) =>
         string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)

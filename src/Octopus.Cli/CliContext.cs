@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp;
 using Octopus.Agents;
 using Octopus.Cli.Runtime;
+using Octopus.Runtime.Headless;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;

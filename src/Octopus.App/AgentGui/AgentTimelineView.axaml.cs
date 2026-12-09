@@ -1196,6 +1196,7 @@ public partial class AgentTimelineView : UserControl
         HideBlockCopyOverlay();
         ClearFocusedStandaloneBlock();
         DisposeEdgeAutoScrollTimer();
+        _searchDebounceTimer?.Stop();
         _activeContextMenu?.Close(returnFocus: false);
         _activeContextMenu = null;
         _selectionPointerDown = false;

@@ -475,7 +475,7 @@ public sealed class CollabMcpServer : IDisposable
                         ["name"] = _serverName,
                         ["version"] = "1.0.0",
                     },
-                    ["instructions"] = _instructions ?? "Octopus local multi-agent collaboration bus. Use list_peers to inspect active sessions, remote devices and available agents (e.g. codex, agy, claude), read_session to inspect context, delegate_task to assign work asynchronously to another agent (nested under you in Octopus; device delegations default to full access and auto_fetch), send_message to negotiate with an existing session, reply_thread to answer a thread, await_events to poll (timeout_seconds=0) or wait for parallel updates, workspace_status / fetch_workspace / remove_workspace to inspect, fetch and clean up delegated worktrees, and cancel_task to stop a delegated task you no longer need.",
+                    ["instructions"] = _instructions ?? "Octopus local multi-agent collaboration bus. Use list_peers to inspect active sessions, remote devices and available agents (e.g. codex, agy, claude), read_session to inspect context, delegate_task to assign work asynchronously to another agent (nested under you in Octopus; omit model/effort unless the user explicitly asks for an override so the target agent uses its configured default model; device delegations default to full access and auto_fetch), send_message to negotiate with an existing session, reply_thread to answer a thread, await_events to poll (timeout_seconds=0) or wait for parallel updates, workspace_status / fetch_workspace / remove_workspace to inspect, fetch and clean up delegated worktrees, and cancel_task to stop a delegated task you no longer need.",
                 });
 
             case "ping":

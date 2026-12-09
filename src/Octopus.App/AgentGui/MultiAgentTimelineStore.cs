@@ -64,8 +64,8 @@ internal static class MultiAgentTimelineStore
                             CommandText = t.CommandText,
                             InputSummary = t.InputSummary,
                             ExitCode = t.ExitCode,
-                            OutputText = Truncate(t.ReadFullOutput(), MaxToolOutputChars),
-                            DiffText = Truncate(t.ReadFullDiff(), MaxToolOutputChars),
+                            OutputText = t.ReadBoundedOutputPreview(MaxToolOutputChars),
+                            DiffText = t.ReadBoundedDiffPreview(MaxToolOutputChars),
                         }).ToList()
                         : null;
                     doc.Entries.Add(new SavedTimelineEntry

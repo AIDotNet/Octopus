@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Remote;
+using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
@@ -8,19 +11,22 @@ using Octopus.Core.Terminals;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
+using Octopus.Platform.SystemMetrics;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
 
-namespace Octopus.Cli.Runtime;
+namespace Octopus.Runtime.Headless;
 
 /// <summary>
-/// Pure .NET implementation of <see cref="IHostWorkspace"/> for the CLI daemon (design/cli/01 §1.2).
-/// Serves local projects, PTY terminal &amp; coding-agent sessions, files, folder browsing, and git operations
-/// without any Avalonia, Skia, or UI-thread dependency.
+/// Pure .NET implementation of <see cref="IHostWorkspaceRuntime"/> for headless hosts (<c>Octopus.Host</c> cloud
+/// sandboxes and <c>octopus</c> CLI daemon). Serves local projects, PTY terminal &amp; coding-agent sessions,
+/// ACP GUI conversations, files, folder browsing, git, system metrics, SSH tunnels, and Team Mode policies
+/// without any Avalonia, Skia, Arc, or UI-thread dependency.
 /// </summary>
-internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
+public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyncDisposable
 {
     private const long MaxUploadBytes = 20 * 1024 * 1024;
 
@@ -37,6 +43,17 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     private readonly IShellResolver _shells;
     private readonly IModelProviderService? _providers;
     private readonly IConfigBackupService? _configBackup;
+    private readonly IProjectService? _projectService;
+    private readonly IItemLaunchService? _launchService;
+    private readonly ITeamConfigService? _teamConfig;
+    private readonly ILocalSystemMetricsCollector? _metrics;
+    private readonly IExecutableLocator? _locator;
+    private readonly ILoginEnvironment? _login;
+    private readonly ITunnelService? _tunnels;
+    private readonly ISshHostCatalog? _sshHosts;
+    private readonly ISshHostTester? _sshTester;
+    private readonly CoWorkIntegrationService? _cowork;
+    private readonly HostAgentModels _agentModels;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
     private sealed class ActiveFileUpload(string requestedPath, string resolvedPath, string tempPath)
@@ -50,7 +67,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     }
     private readonly ConcurrentDictionary<string, ActiveFileUpload> _uploads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionUpload> _sessionUploads = new(StringComparer.Ordinal);
-    private readonly string _uploadRoot = Path.Combine(Path.GetTempPath(), "octopus-cli-uploads", Guid.NewGuid().ToString("N")[..8]);
+    private readonly string _uploadRoot = Path.Combine(Path.GetTempPath(), "octopus-headless-uploads", Guid.NewGuid().ToString("N")[..8]);
     private List<Project> _projects = [];
     private AgentScanResult _scannedAgents = new();
 
@@ -67,7 +84,18 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         HeadlessAcpManager conversations,
         IShellResolver shells,
         IModelProviderService? providers = null,
-        IConfigBackupService? configBackup = null)
+        IConfigBackupService? configBackup = null,
+        IProjectService? projectService = null,
+        IItemLaunchService? launchService = null,
+        ITeamConfigService? teamConfig = null,
+        ILocalSystemMetricsCollector? metrics = null,
+        IExecutableLocator? locator = null,
+        ILoginEnvironment? login = null,
+        ITunnelService? tunnels = null,
+        ISshHostCatalog? sshHosts = null,
+        ISshHostTester? sshTester = null,
+        IModelDiscovery? modelDiscovery = null,
+        CoWorkIntegrationService? cowork = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -82,18 +110,37 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         _shells = shells;
         _providers = providers;
         _configBackup = configBackup;
+        _projectService = projectService;
+        _launchService = launchService;
+        _teamConfig = teamConfig;
+        _metrics = metrics;
+        _locator = locator;
+        _login = login;
+        _tunnels = tunnels;
+        _sshHosts = sshHosts;
+        _sshTester = sshTester;
+        _cowork = cowork;
+        _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
     }
 
     public int SessionCount => _sessions.Count + _conversations.Count;
     public int ActiveSessionCount => _sessions.ActiveCount + _conversations.ActiveCount;
+    public bool HasActiveAgentTurns => _conversations.HasActiveAgentTurns;
+    public string? HostTeamId { get; set; }
+    public Func<bool> IsDark { get; set; } = static () => true;
+
+    private static string ResolveAppVersion() =>
+        (Assembly.GetEntryAssembly() ?? typeof(HeadlessHostWorkspace).Assembly).GetName().Version is { } v
+            ? $"{v.Major}.{v.Minor}.{v.Build}"
+            : "0.0.0";
 
     public HostInfoMessage Info => new()
     {
         Name = ResolveDeviceName(),
         Os = OperatingSystem.IsMacOS() ? "macos" : OperatingSystem.IsWindows() ? "windows" : "linux",
-        AppVersion = CliBuildInfo.VersionString,
+        AppVersion = ResolveAppVersion(),
         Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
     };
 
@@ -101,12 +148,22 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     public event Action? AgentCatalogChanged;
     public event Action<ItemMessage>? ItemChanged;
 
+    private IReadOnlyList<Project> ActiveProjectsLocked() =>
+        _projectService is not null ? _projectService.Projects : _projects;
+
     public async Task InitializeAsync(CancellationToken cancellationToken = default)
     {
-        var loaded = await _projectsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
-        lock (_projectsGate)
+        if (_projectService is not null)
         {
-            _projects = [.. loaded.Projects];
+            await _projectService.LoadAsync().ConfigureAwait(false);
+        }
+        else
+        {
+            var loaded = await _projectsStore.LoadAsync(cancellationToken).ConfigureAwait(false);
+            lock (_projectsGate)
+            {
+                _projects = [.. loaded.Projects];
+            }
         }
 
         try
@@ -124,7 +181,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     {
         lock (_projectsGate)
         {
-            IReadOnlyList<ProjectMessage> list = [.. _projects.Select(ToProjectMessage)];
+            IReadOnlyList<ProjectMessage> list = [.. ActiveProjectsLocked().Where(ProjectLocation.IsOnThisComputer).Select(ToProjectMessage)];
             return Task.FromResult(list);
         }
     }
@@ -136,20 +193,35 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             throw new RemoteException(RemoteMethods.NotAllowed, "Project path is required.");
         }
 
-        var fullPath = Path.GetFullPath(request.Path.Trim());
+        var fullPath = Path.GetFullPath(ExpandHome(request.Path.Trim()));
         if (!Directory.Exists(fullPath))
         {
-            throw new RemoteException(RemoteMethods.NotFound, $"Directory does not exist: {fullPath}");
+            if (!request.CreateFolder)
+            {
+                throw new RemoteException(RemoteMethods.NotFound, $"Directory does not exist: {fullPath}");
+            }
+            try { Directory.CreateDirectory(fullPath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+            }
         }
 
         Project project;
         var added = false;
         lock (_projectsGate)
         {
-            var existing = _projects.FirstOrDefault(p => PathsEqual(p.Path, fullPath));
+            var existing = ActiveProjectsLocked().FirstOrDefault(p => ProjectLocation.IsOnThisComputer(p) && PathsEqual(p.Path, fullPath));
             if (existing is not null)
             {
                 project = existing;
+                EnsureProjectTeamId(project);
+            }
+            else if (_projectService is not null)
+            {
+                project = _projectService.AddProject(fullPath, string.IsNullOrWhiteSpace(request.Name) ? null : request.Name.Trim(), activate: false);
+                EnsureProjectTeamId(project);
+                added = true;
             }
             else
             {
@@ -165,6 +237,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
                     Path = fullPath,
                     Items = [],
                 };
+                EnsureProjectTeamId(project);
                 _projects.Add(project);
                 added = true;
             }
@@ -183,14 +256,17 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     {
         lock (_projectsGate)
         {
-            var project = _projects.FirstOrDefault(p => p.Id == projectId)
+            var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == projectId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {projectId}");
             IReadOnlyList<ItemMessage> items = [.. project.Items.Select(ToItemMessage)];
             return Task.FromResult(items);
         }
     }
 
-    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request)
+    public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) =>
+        CreateItemAsync(request, teamProxy: null);
+
+    public async Task<ItemMessage> CreateItemAsync(CreateItemMessage request, TeamSessionProxyContext? teamProxy)
     {
         var isAgent = string.Equals(request.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
             && !string.IsNullOrWhiteSpace(request.AgentId);
@@ -206,8 +282,9 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ProjectItem item;
         lock (_projectsGate)
         {
-            var project = _projects.FirstOrDefault(p => p.Id == request.ProjectId)
+            var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == request.ProjectId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
+            EnsureProjectTeamId(project, teamProxy?.TeamId);
 
             if (isAgent)
             {
@@ -231,13 +308,15 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
                     Surface = requestedSurface,
                     Launch = new AgentLaunchOptions
                     {
-                        Model = request.Model,
-                        Effort = request.Effort,
+                        Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+                        Effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
                         Permission = request.Permission,
                         Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
                         Surface = requestedSurface,
                     },
                 };
+                ApplyTeamSessionProxy(item, teamProxy);
+                ApplyEnforcedAgentLaunchPolicy(project, item);
             }
             else
             {
@@ -264,7 +343,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         var removed = false;
         lock (_projectsGate)
         {
-            foreach (var project in _projects)
+            foreach (var project in ActiveProjectsLocked())
             {
                 if (project.Items.RemoveAll(i => i.Id == itemId) > 0)
                 {
@@ -327,7 +406,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
                 continue;
             }
             var capabilities = def.Capabilities;
-            var models = capabilities.Model?.Options ?? [];
+            var models = _agentModels.GetModels(def, scan.Path ?? "", profile);
             result.Add(new AgentMessage
             {
                 Id = def.Id,
@@ -350,7 +429,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
     }
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) =>
-        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null);
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom: null, supportsClipboardWrite: false, tunnelProvider: null);
 
     public Task<ISessionAttachment> AttachAsync(
         string itemId,
@@ -359,8 +438,32 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         bool nativeSnapshot,
         bool claimSize,
         ISessionSink sink,
-        ulong? resumeFrom)
+        ulong? resumeFrom) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite: false, tunnelProvider: null);
+
+    public Task<ISessionAttachment> AttachAsync(
+        string itemId,
+        int columns,
+        int rows,
+        bool nativeSnapshot,
+        bool claimSize,
+        ISessionSink sink,
+        ulong? resumeFrom,
+        bool supportsClipboardWrite) =>
+        AttachAsync(itemId, columns, rows, nativeSnapshot, claimSize, sink, resumeFrom, supportsClipboardWrite, tunnelProvider: null);
+
+    public Task<ISessionAttachment> AttachAsync(
+        string itemId,
+        int columns,
+        int rows,
+        bool nativeSnapshot,
+        bool claimSize,
+        ISessionSink sink,
+        ulong? resumeFrom,
+        bool supportsClipboardWrite,
+        LlmTunnelProviderMessage? tunnelProvider)
     {
+        _ = supportsClipboardWrite;
         Project project;
         ProjectItem item;
         lock (_projectsGate)
@@ -370,6 +473,8 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
             {
                 throw new RemoteException(RemoteMethods.NotAllowed, "This item is a GUI conversation.");
             }
+            ApplyTunnelProvider(item, tunnelProvider);
+            ApplyEnforcedAgentLaunchPolicy(project, item);
         }
 
         var session = _sessions.GetOrCreate(
@@ -384,8 +489,23 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         return Task.FromResult(attachment);
     }
 
-    public async Task RestartAsync(string itemId)
+    public Task RestartAsync(string itemId) => RestartAsync(itemId, tunnelProvider: null, teamProxy: null);
+
+    public Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider) =>
+        RestartAsync(itemId, tunnelProvider, teamProxy: null);
+
+    public async Task RestartAsync(string itemId, LlmTunnelProviderMessage? tunnelProvider, TeamSessionProxyContext? teamProxy)
     {
+        lock (_projectsGate)
+        {
+            if (TryFindItemLocked(itemId, out var project, out var item))
+            {
+                ApplyTeamSessionProxy(item, teamProxy);
+                ApplyTunnelProvider(item, tunnelProvider);
+                ApplyEnforcedAgentLaunchPolicy(project, item);
+            }
+        }
+
         var session = _sessions.Find(itemId);
         if (session is not null)
         {
@@ -715,16 +835,33 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         return Task.FromResult(combined);
     }
 
-    public Task<string> GitAsync(string method, string arguments)
+    public async Task<string> GitAsync(string method, string arguments)
     {
-        _ = _git;
-        _ = method;
-        _ = arguments;
-        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote git RPC is not yet enabled on CLI daemon.");
+        var root = RemoteGitDispatcher.RootOf(arguments);
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Git repository root is required.");
+        }
+        EnsureAllowedPath(root);
+        return await RemoteGitDispatcher.CallAsync(_git, method, arguments).ConfigureAwait(false);
     }
 
-    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+    public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated) =>
+        AttachConversationAsync(itemId, updated, tunnelProvider: null, reconnect: false);
+
+    public Task<IAcpAttachment> AttachConversationAsync(
+        string itemId,
+        Action<AcpUpdateMessage> updated,
+        LlmTunnelProviderMessage? tunnelProvider,
+        bool reconnect = false)
     {
+        _ = reconnect;
+        lock (_projectsGate)
+        {
+            var (project, item) = FindItemLocked(itemId);
+            ApplyTunnelProvider(item, tunnelProvider);
+            ApplyEnforcedAgentLaunchPolicy(project, item);
+        }
         var conversation = GetOrCreateConversation(itemId);
         return Task.FromResult(conversation.Attach(updated));
     }
@@ -757,6 +894,11 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
 
     public Task SetConversationOptionAsync(AcpSetOptionMessage option)
     {
+        lock (_projectsGate)
+        {
+            var (project, item) = FindItemLocked(option.ItemId);
+            ValidateConversationOptionAgainstPolicy(project, item, option);
+        }
         var conversation = GetOrCreateConversation(option.ItemId);
         return conversation.SetOptionAsync(option);
     }
@@ -840,6 +982,16 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
         {
             _providers?.SetEnabled(request.ToggleProviderId, providerEnabled);
+        }
+        if (request.SyncCoWorkProviders == true && _cowork is not null)
+        {
+            try
+            {
+                await _cowork.SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
         }
 
         return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
@@ -1164,11 +1316,19 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
 
         await _conversations.DisposeAsync().ConfigureAwait(false);
         await _sessions.DisposeAsync().ConfigureAwait(false);
+        _agentModels.Dispose();
         try { if (Directory.Exists(_uploadRoot)) Directory.Delete(_uploadRoot, recursive: true); } catch { }
     }
 
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
     private LaunchSpec PlanItemLaunch(Project project, ProjectItem item)
     {
+        if (_launchService is not null)
+        {
+            return _launchService.PlanLaunch(project, item).Spec;
+        }
+
         if (item.Kind == ProjectItemKind.Agent && !string.IsNullOrWhiteSpace(item.AgentId))
         {
             var agent = _catalog.Find(item.AgentId);
@@ -1183,21 +1343,37 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
                     Launch: item.Launch,
                     GlobalPermission: agents.DefaultPermission,
                     InstalledPath: installation?.Path));
-                return _planner.PlanAgent(command, project.Path, _settings.Current.Terminal.Shell);
+                return _planner.PlanAgent(command, AgentLaunchPaths.EffectiveWorkingDirectory(project, item), _settings.Current.Terminal.Shell);
             }
         }
 
-        return _planner.PlanShell(project.Path, _settings.Current.Terminal.Shell);
+        return _planner.PlanShell(AgentLaunchPaths.EffectiveWorkingDirectory(project, item), _settings.Current.Terminal.Shell);
     }
 
     private (Project Project, ProjectItem Item) FindItemLocked(string itemId)
     {
-        foreach (var project in _projects)
+        if (TryFindItemLocked(itemId, out var project, out var item))
         {
-            var item = project.Items.FirstOrDefault(i => i.Id == itemId);
-            if (item is not null) return (project, item);
+            return (project, item);
         }
         throw new RemoteException(RemoteMethods.NotFound, $"Item not found: {itemId}");
+    }
+
+    private bool TryFindItemLocked(string itemId, out Project project, out ProjectItem item)
+    {
+        foreach (var candidate in ActiveProjectsLocked())
+        {
+            var found = candidate.Items.FirstOrDefault(i => i.Id == itemId);
+            if (found is not null)
+            {
+                project = candidate;
+                item = found;
+                return true;
+            }
+        }
+        project = null!;
+        item = null!;
+        return false;
     }
 
     private string EnsureAllowedPath(string path)
@@ -1218,7 +1394,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         List<string> projectRoots;
         lock (_projectsGate)
         {
-            projectRoots = [.. _projects.Select(static p => p.Path)];
+            projectRoots = [.. ActiveProjectsLocked().Select(static p => p.Path)];
         }
         var allowed = projectRoots.Any(root => IsUnderDirectory(realFull, ResolveRealPath(root)));
         if (!allowed)
@@ -1347,6 +1523,11 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
 
     private async Task SaveProjectsAsync()
     {
+        if (_projectService is not null)
+        {
+            await _projectService.FlushAsync().ConfigureAwait(false);
+            return;
+        }
         List<Project> snapshot;
         lock (_projectsGate)
         {
@@ -1362,6 +1543,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         Id = project.Id,
         Name = project.Name,
         Path = project.Path,
+        GroupId = project.GroupId,
     };
 
     private ItemMessage ToItemMessage(ProjectItem item)
@@ -1423,7 +1605,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ItemMessage? message = null;
         lock (_projectsGate)
         {
-            foreach (var project in _projects)
+            foreach (var project in ActiveProjectsLocked())
             {
                 var item = project.Items.FirstOrDefault(i => i.Id == itemId);
                 if (item is not null)
@@ -1444,7 +1626,7 @@ internal sealed class HeadlessHostWorkspace : IHostWorkspace, IAsyncDisposable
         ItemMessage? message = null;
         lock (_projectsGate)
         {
-            foreach (var project in _projects)
+            foreach (var project in ActiveProjectsLocked())
             {
                 var item = project.Items.FirstOrDefault(i => i.Id == itemId);
                 if (item is not null)
