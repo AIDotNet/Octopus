@@ -1,7 +1,6 @@
-using Avalonia.Threading;
 using Octopus.App.Collab;
-using Octopus.App.Workspace;
 using Octopus.Core.Bots;
+using Octopus.Runtime;
 
 namespace Octopus.App.Bots;
 
@@ -32,16 +31,16 @@ public sealed class BotScheduler : IDisposable
         "or preference per line, and move long notes into memory/. Do not invent facts. Reply with a one-line summary of what changed.";
 
     private readonly IBotService _bots;
-    private readonly Func<ITabContentRegistry?> _tabs;
+    private readonly Func<IRuntimeSessionHost?> _tabs;
     private readonly TimeProvider _time;
     private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
-    private DispatcherTimer? _timer;
+    private IDisposable? _timer;
     private bool _ticking;
     private bool _syncing;
 
     public BotScheduler(
         IBotService bots,
-        Func<ITabContentRegistry?> tabs,
+        Func<IRuntimeSessionHost?> tabs,
         TimeProvider? time = null,
         Func<Channels.BotChannelRuntime?>? channelRuntime = null)
     {
@@ -63,9 +62,7 @@ public sealed class BotScheduler : IDisposable
         }
         if (_timer is null)
         {
-            _timer = new DispatcherTimer { Interval = TickInterval };
-            _timer.Tick += (_, _) => _ = TickAsync();
-            _timer.Start();
+            _timer = HostDispatcher.StartPeriodic(TickInterval, TickAsync, _time);
         }
         _ = TickAsync();
     }
@@ -516,13 +513,9 @@ public sealed class BotScheduler : IDisposable
             var updated = _bots.Bots.FirstOrDefault(b => b.Id == botId);
             if (item is null || updated is null) return (false, "The chat no longer exists.");
             var project = _bots.GetBackingProject(updated);
-            var control = _tabs()?.GetOrCreate(project, item);
-            if (control?.DataContext is not ICollabSessionBridge session)
-            {
-                return (false, "This chat runs in a terminal; scheduled runs need a chat in the Octopus conversation view.");
-            }
-
-            if (control.DataContext is AgentGui.AgentGuiTabViewModel guiVm)
+            var host = _tabs();
+            var target = host?.GetOrCreateConversationTarget(project, item);
+            if (target is not null)
             {
                 var opId = $"sched_{schedule.Id}_{Guid.NewGuid():N}"[..20];
                 var deliverTarget = string.IsNullOrWhiteSpace(schedule.DeliverToChannel) ? null : schedule.DeliverToChannel;
@@ -531,12 +524,12 @@ public sealed class BotScheduler : IDisposable
                 void OnFinished(string finishedItemId, string? finishedOpId, string? finalMarkdown, bool aborted, string? turnError)
                 {
                     if (!string.Equals(finishedOpId, opId, StringComparison.Ordinal)) return;
-                    guiVm.TurnFinished -= OnFinished;
+                    target.TurnFinished -= OnFinished;
 
                     var summary = SummarizeReply(finalMarkdown);
                     if (!string.IsNullOrWhiteSpace(summary) || !string.IsNullOrWhiteSpace(turnError))
                     {
-                        Dispatcher.UIThread.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary, turnError));
+                        HostDispatcher.Post(() => RecordRunSummary(botId, schedule.Id, executedAt, summary, turnError));
                     }
 
                     if (deliverTarget is not null && runtime is not null && !string.IsNullOrWhiteSpace(finalMarkdown))
@@ -546,16 +539,21 @@ public sealed class BotScheduler : IDisposable
                             var (sent, err) = await runtime.SendProactiveMessageAsync(botId, finalMarkdown, deliverTarget).ConfigureAwait(false);
                             if (!sent && !string.IsNullOrWhiteSpace(err))
                             {
-                                Dispatcher.UIThread.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}", executedAt));
+                                HostDispatcher.Post(() => RecordFailure(botId, schedule, $"Channel push failed: {err}", executedAt));
                             }
                         });
                     }
                 }
 
-                guiVm.TurnFinished += OnFinished;
-                var accepted = await guiVm.DeliverPromptAsync(text, attachments: null, opId: opId, permissionOverride: null, CancellationToken.None).ConfigureAwait(true);
-                if (!accepted) guiVm.TurnFinished -= OnFinished;
+                target.TurnFinished += OnFinished;
+                var accepted = await target.DeliverPromptAsync(text, attachments: null, opId: opId, permissionOverride: null, CancellationToken.None).ConfigureAwait(true);
+                if (!accepted) target.TurnFinished -= OnFinished;
                 return accepted ? (true, null) : (false, "The chat did not accept the prompt.");
+            }
+
+            if (host?.GetOrCreateCollabBridge(project, item) is not ICollabSessionBridge session)
+            {
+                return (false, "This chat runs in a terminal; scheduled runs need a chat in the Octopus conversation view.");
             }
 
             var ok = await session.DeliverCollabPromptAsync(text).ConfigureAwait(true);
@@ -758,7 +756,7 @@ public sealed class BotScheduler : IDisposable
     public void Dispose()
     {
         _bots.Changed -= OnBotsChanged;
-        _timer?.Stop();
+        _timer?.Dispose();
         _timer = null;
     }
 }

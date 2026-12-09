@@ -1,10 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- Pure .NET 11 headless Octopus cloud sandbox host (zero Avalonia, Skia, TKCode.Arc, Ghostty, or Jaunt). -->
+    <!-- Pure .NET 11 headless Octopus cloud sandbox host (zero Avalonia, Skia, TKCode.Arc, or Ghostty; full Jaunt plugin & Bot support). -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <AssemblyName>octopus-host</AssemblyName>
         <RootNamespace>Octopus.Host</RootNamespace>
         <IsAotCompatible>true</IsAotCompatible>
+        <!-- Workstation GC avoids per-vCPU heap overhead in containerized cloud sandboxes. -->
+        <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And $(RuntimeIdentifier.StartsWith('osx'))">
@@ -18,12 +20,14 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <!-- Cloud sandboxes run with tight memory limits; keep the managed heap compact. -->
+        <!-- Cloud sandboxes run with tight memory limits; keep the managed heap compact and release freed VM back to the OS. -->
         <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="9" />
+        <RuntimeHostConfigurationOption Include="System.GC.RetainVM" Value="false" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="../Octopus.Runtime/Octopus.Runtime.csproj" />
+        <ProjectReference Include="../Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
         <ProjectReference Include="../Octopus.Platform.MacOS/Octopus.Platform.MacOS.csproj"
                           Condition="'$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx'))" />
         <ProjectReference Include="../Octopus.Platform.Linux/Octopus.Platform.Linux.csproj"
@@ -35,7 +39,20 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- Ship built-in plugins (IM channel bridges, agent-usage, telemetry) and built-in skills beside octopus-host. -->
+        <None Include="../Octopus.App/BuiltinPlugins/**/*"
+              Link="BuiltinPlugins/%(RecursiveDir)%(Filename)%(Extension)"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+        <None Include="../Octopus.App/BuiltinSkills/**/*"
+              Link="BuiltinSkills/%(RecursiveDir)%(Filename)%(Extension)"
+              CopyToOutputDirectory="PreserveNewest"
+              CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+
+    <ItemGroup>
         <InternalsVisibleTo Include="Octopus.App.Tests" />
+        <InternalsVisibleTo Include="Octopus.Cli.Tests" />
     </ItemGroup>
 
     <!-- Copy the signal forwarder beside octopus-host so agents launched inside the cloud host report signals. -->

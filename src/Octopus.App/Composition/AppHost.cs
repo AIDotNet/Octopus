@@ -35,6 +35,7 @@ public static class AppHost
 
     private static IServiceProvider Build()
     {
+        Octopus.Runtime.HostDispatcher.Configure(Octopus.App.Common.AvaloniaHostDispatcher.Instance);
         var services = new ServiceCollection();
         services.AddCurrentPlatform();     // shell, environment, paths: the only OS switch in the app
         services.AddOctopusStorage();      // projects.json, settings.json

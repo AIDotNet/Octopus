@@ -413,9 +413,10 @@ public sealed class PluginMcpServer : ICollabToolHandler, IPluginMcpAttachmentPl
             var exposedName = NormalizeToolName(host.Id, tool, meta?.Name);
             if (!lookup.TryAdd(exposedName, (host, tool))) continue;
 
+            var language = _settings?.Current.Appearance.Language;
             var description = !string.IsNullOrWhiteSpace(meta?.Description)
                 ? meta!.Description!
-                : (tool.Localized.Pick(PluginText.Language, "description") ?? tool.Description);
+                : (tool.Localized.Pick(language, "description") ?? tool.Description);
             JsonObject inputSchema;
             if (meta?.InputSchema is not null)
             {
@@ -434,7 +435,7 @@ public sealed class PluginMcpServer : ICollabToolHandler, IPluginMcpAttachmentPl
             schemas.Add((JsonNode)new JsonObject
             {
                 ["name"] = exposedName,
-                ["description"] = $"[{PluginWorkbench.NameOf(host)}] {description}".Trim(),
+                ["description"] = $"[{host.Manifest.NameFor(language)}] {description}".Trim(),
                 ["inputSchema"] = inputSchema,
             });
         }

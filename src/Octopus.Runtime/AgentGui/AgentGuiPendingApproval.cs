@@ -2,7 +2,7 @@ using Octopus.Acp.Protocol;
 
 namespace Octopus.App.AgentGui;
 
-/// <summary>Live permission/approval request raised by an open <see cref="AgentGuiTabViewModel"/>.</summary>
+/// <summary>Live permission/approval request raised by an open ACP conversation (desktop or headless).</summary>
 public sealed class AgentGuiPendingApproval(
     string approvalId,
     string itemId,

@@ -5,6 +5,8 @@ using Octopus.Agents.Providers;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.Platform;
+using Octopus.Plugins.Jaunt;
+using Octopus.Plugins.Runtime;
 using Octopus.Remote.Relay;
 using Octopus.Runtime.Diagnostics;
 using Octopus.Runtime.Headless;
@@ -94,10 +96,17 @@ internal static class Program
     {
         var services = new ServiceCollection();
         AddCurrentPlatform(services);
-        services.AddOctopusHeadlessRuntime();
+        services.AddOctopusHeadlessRuntime(new HeadlessRuntimeOptions
+        {
+            BuiltinPluginRoots = [Path.Combine(AppContext.BaseDirectory, "BuiltinPlugins")],
+            DevPluginDirectories = static () => (Environment.GetEnvironmentVariable("OCTOPUS_DEV_PLUGINS") ?? "")
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+        });
+        services.Replace(ServiceDescriptor.Singleton<IPluginRuntimeFactory, JauntPluginRuntimeFactory>());
         ConfigureCloudOverrides(services, options);
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ISettingsStore>().Load();
+        provider.GetRequiredService<IPluginStateStore>().Load();
         return provider;
     }
 
@@ -152,6 +161,7 @@ internal static class Program
         var workspace = services.GetRequiredService<HeadlessHostWorkspace>();
         var hostRuntime = services.GetRequiredService<RemoteHostRuntime>();
         var projects = services.GetRequiredService<IProjectService>();
+        var bootstrapper = services.GetRequiredService<HeadlessRuntimeBootstrapper>();
         using var updater = new CloudHostUpdater(options, hostRuntime, requestHotReload);
 
         // Seed standard shell init files when a fresh persistent volume is mounted over /home/octo so bash login shells
@@ -162,10 +172,12 @@ internal static class Program
         // initial provisioning, whereas team cloud hosts keep Default permission so Team Enforced Policy governs.
         ApplyFirstBootAgentDefaultsIfNeeded(settings, paths.DataDirectory, isTeamHost: options.TeamMode);
 
-        // Load projects, scan installed coding agents, and provision a default ~/workspace project on brand-new cloud
-        // machines so desktop & mobile clients can immediately open terminals and run agents without manual setup.
-        await workspace.InitializeAsync(cancellationToken).ConfigureAwait(false);
+        // Fast-path init: load projects, bots, bot groups, and cached agent scan without blocking on CLI --version probes,
+        // provision a default ~/workspace project on brand-new cloud machines, and start local signal/MCP listeners so
+        // Relay connects immediately while full agent scanning & plugin activation run concurrently in the background.
+        await workspace.InitializeAsync(deferAgentScan: true, cancellationToken).ConfigureAwait(false);
         await EnsureDefaultWorkspaceProjectAsync(projects, options.TeamId).ConfigureAwait(false);
+        bootstrapper.StartCoreServices();
 
         // Wire trust policy and logging before touching relay/settings so background relay activation triggered by
         // RelayAccess.Changed never accepts peers without AutoTrustPeer configured.
@@ -302,6 +314,10 @@ internal static class Program
             }
 
             await hostRuntime.ApplyAsync().ConfigureAwait(false);
+
+            // Start full agent CLI scan (+ 5-min periodic rescan), Jaunt plugins, IM Bot channels, Bot & Project
+            // schedulers, pending Bot Group deliveries, and post-startup GC compaction without delaying Relay online.
+            _ = bootstrapper.StartBackgroundServicesAsync(enablePlugins: true, cancellationToken);
 
             Console.WriteLine($"[octopus-host] ready deviceId={service.Identity.Id} name=\"{hostRuntime.DeviceName}\" version={updater.CurrentVersion} arch={updater.HostArch} hotUpdate={updater.HotUpdateSupported} baseImage={updater.BaseImageVersion ?? "legacy"} relay={relay.Url} account={relay.Account?.Id ?? "unsigned"} trustAccount={options.TrustAccountDevices}");
             if (options.PrintAccessPassword)
@@ -596,11 +612,18 @@ internal static class Program
     {
         try
         {
-            services.GetService<ITunnelService>()?.StopAll();
-            services.GetService<ISettingsStore>()?.Flush();
-            services.GetService<RemoteHostRuntime>()?.Dispose();
+            if (services.GetService<HeadlessRuntimeBootstrapper>() is { } bootstrapper)
+            {
+                bootstrapper.ShutdownAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+            }
+            else
+            {
+                services.GetService<ITunnelService>()?.StopAll();
+                services.GetService<ISettingsStore>()?.Flush();
+                services.GetService<RemoteHostRuntime>()?.Dispose();
+            }
         }
-        catch (InvalidOperationException)
+        catch (Exception)
         {
         }
         finally

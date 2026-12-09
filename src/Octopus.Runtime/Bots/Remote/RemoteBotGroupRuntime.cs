@@ -397,13 +397,21 @@ public sealed class RemoteBotGroupRuntime : IBotGroupRemoteRuntime, IDisposable
             return _callbacks.Settled(null, cancelled, message + cancellationDetail);
         }
 
+        private static string? Tail(string? text, int max)
+        {
+            if (text is null || text.Length <= max) return text;
+            var start = text.Length - (max - 1);
+            if (char.IsLowSurrogate(text[start])) start++;
+            return "…" + text[start..];
+        }
+
         private (string? Text, string? Error)? Evaluate()
         {
             var fresh = _timeline.Entries.Where(e => !_baseline.Contains(e.Id)).ToList();
             foreach (var user in fresh.Where(e => e.Kind == AcpEntryKinds.User))
             {
                 if (_userId == user.Id) continue;
-                var expected = HostConversations.Tail(_turn.Prompt.Trim(), AcpLimits.TextChars);
+                var expected = Tail(_turn.Prompt.Trim(), AcpLimits.TextChars);
                 // Use the same clipping rule as the host, including its ellipsis and surrogate handling.
                 if (_userId is not null || user.Text != expected)
                 {

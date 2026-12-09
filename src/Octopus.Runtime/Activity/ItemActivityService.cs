@@ -1,13 +1,11 @@
 using System.Collections.Concurrent;
-using Avalonia;
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Signals;
-using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Runtime;
 
 namespace Octopus.App.Activity;
 
@@ -45,7 +43,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         _subscription = signals?.Subscribe(null, null, signal =>
         {
             if (signal.ItemId.Length == 0 || signal.Channel.StartsWith("probe:", StringComparison.Ordinal)) return;
-            UiContext.Run(() => OnSignal(signal));
+            HostDispatcher.Run(() => OnSignal(signal));
         });
         _projects.Changed += OnProjectsChanged;
     }
@@ -80,17 +78,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
     public event EventHandler<string>? Changed;
     public event EventHandler<string>? TurnCancelled;
 
-    private static void RunOnUi(Action action)
-    {
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(action);
-        }
-    }
+    private static void RunOnUi(Action action) => HostDispatcher.Run(action);
 
     public ItemActivity Of(string itemId) => _activity.GetValueOrDefault(itemId);
 
@@ -220,7 +208,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
                 if (!read.IsCompletedSuccessfully) return;
                 var stored = read.Result;
                 if (stored.Title is null && stored.FallbackPrompt is null) return;
-                UiContext.Run(() =>
+                HostDispatcher.Run(() =>
                 {
                     if (FindAnyItem(itemId) is not { } currentItem) return;
                     if (expectedSessionId is { Length: > 0 }

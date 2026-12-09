@@ -19,6 +19,7 @@
         <ProjectReference Include="../Octopus.Git/Octopus.Git.csproj" />
         <ProjectReference Include="../Octopus.Ssh/Octopus.Ssh.csproj" />
         <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
+        <ProjectReference Include="../Octopus.Plugins/Octopus.Plugins.csproj" />
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />

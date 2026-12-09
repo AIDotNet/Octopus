@@ -3,15 +3,25 @@ using System.Text;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Common;
-using Octopus.App.Localization;
 using Octopus.App.Preview;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Projects;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Bots;
+
+/// <summary>Optional localized string overrides wired by <c>Octopus.App</c>; headless hosts fall back to built-in defaults.</summary>
+public static class BotServiceStrings
+{
+    public static Func<string> DefaultBotName { get; set; } = static () => "My Bot";
+    public static Func<string, string> HomeChatSubtitle { get; set; } = static name => $"Home chat with {name}";
+    public static Func<string> ConnectorConnected { get; set; } = static () => "Connected";
+    public static Func<string> ConnectorAuthOAuthSignedIn { get; set; } = static () => "OAuth signed in";
+    public static Action<string, int, int?, int?>? FileLineNavigationHandler { get; set; }
+}
 
 /// <summary>In-memory coordinator for Bots, persisted via <see cref="IBotStore"/> and backed by <see cref="BotHomeManager"/>.</summary>
 public sealed class BotService : IBotService
@@ -24,7 +34,7 @@ public sealed class BotService : IBotService
     private readonly ISettingsStore _settings;
     private readonly PathComparer _paths;
     private readonly IItemActivityService? _activity;
-    private readonly Func<Workspace.ITabContentRegistry?>? _tabs;
+    private readonly Func<IRuntimeSessionHost?>? _tabs;
     private readonly Dictionary<string, Project> _backingProjects = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ProjectItem> _groupMemberItems = new(StringComparer.Ordinal);
     private bool _loaded;
@@ -38,7 +48,7 @@ public sealed class BotService : IBotService
         BotHomeManager home,
         IItemActivityService? activity = null,
         BotConnectorRuntime? connectorRuntime = null,
-        Func<Workspace.ITabContentRegistry?>? tabs = null)
+        Func<IRuntimeSessionHost?>? tabs = null)
     {
         _store = store;
         _catalog = catalog;
@@ -192,7 +202,7 @@ public sealed class BotService : IBotService
             }
         }
         var name = string.IsNullOrWhiteSpace(request.Name)
-            ? AppLangResources.Get(AppLangResourceKind.BotDefaultName)
+            ? BotServiceStrings.DefaultBotName()
             : request.Name.Trim();
         var agentId = ResolveAgentId(request.AgentId);
         var color = string.IsNullOrWhiteSpace(request.Color)
@@ -207,7 +217,7 @@ public sealed class BotService : IBotService
             Kind = BotChatKind.Home,
             Title = "Home Chat",
             AgentId = agentId,
-            Subtitle = AppLangResources.Format(AppLangResourceKind.BotHomeChatSubtitle, name),
+            Subtitle = BotServiceStrings.HomeChatSubtitle(name),
             Surface = ResolveRequestedSurface(request.Surface, agentId),
             Status = BotChatStatus.Idle,
             IsOpen = true,
@@ -506,7 +516,7 @@ public sealed class BotService : IBotService
         {
             Kind = BotChatKind.Home,
             Title = "Home Chat",
-            Subtitle = AppLangResources.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name),
+            Subtitle = BotServiceStrings.HomeChatSubtitle(bot.Name),
             AgentId = bot.AgentId,
             Surface = ResolveSurface(bot.AgentId),
             CreatedAt = now,
@@ -1180,7 +1190,7 @@ public sealed class BotService : IBotService
             AuthMode = app.AuthMode,
             VariableValue = app.UrlVariable?.DefaultValue,
             Enabled = true,
-            StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorConnected),
+            StatusText = BotServiceStrings.ConnectorConnected(),
             ConnectedAt = DateTimeOffset.UtcNow,
         };
 
@@ -1243,7 +1253,7 @@ public sealed class BotService : IBotService
             HasSecret = hasToken,
             VariableValue = string.IsNullOrWhiteSpace(variableValue) ? app.UrlVariable?.DefaultValue : variableValue.Trim(),
             Enabled = true,
-            StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorConnected),
+            StatusText = BotServiceStrings.ConnectorConnected(),
             ConnectedAt = DateTimeOffset.UtcNow,
         };
 
@@ -1285,7 +1295,7 @@ public sealed class BotService : IBotService
             Transport = "http",
             AuthMode = "none",
             Enabled = true,
-            StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorConnected),
+            StatusText = BotServiceStrings.ConnectorConnected(),
             ConnectedAt = DateTimeOffset.UtcNow,
         };
 
@@ -1331,7 +1341,7 @@ public sealed class BotService : IBotService
             AuthMode = hasToken ? "bearer" : "none",
             HasSecret = hasToken,
             Enabled = true,
-            StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorConnected),
+            StatusText = BotServiceStrings.ConnectorConnected(),
             ConnectedAt = DateTimeOffset.UtcNow,
         };
 
@@ -1447,7 +1457,7 @@ public sealed class BotService : IBotService
             target.HasSecret = true;
             target.AuthMode = "oauth";
             target.Enabled = true;
-            target.StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorAuthOAuthSignedIn);
+            target.StatusText = BotServiceStrings.ConnectorAuthOAuthSignedIn();
         });
 
         var updated = FindBot(botId)!;
@@ -1505,7 +1515,7 @@ public sealed class BotService : IBotService
     {
         EnsureLoaded();
         var name = string.IsNullOrWhiteSpace(payload.Name)
-            ? AppLangResources.Get(AppLangResourceKind.BotDefaultName)
+            ? BotServiceStrings.DefaultBotName()
             : payload.Name.Trim();
         var agentId = ResolveAgentId(payload.AgentId);
         var color = string.IsNullOrWhiteSpace(payload.Color)
@@ -1520,7 +1530,7 @@ public sealed class BotService : IBotService
             Kind = BotChatKind.Home,
             Title = "Home Chat",
             AgentId = agentId,
-            Subtitle = AppLangResources.Format(AppLangResourceKind.BotHomeChatSubtitle, name),
+            Subtitle = BotServiceStrings.HomeChatSubtitle(name),
             Surface = ResolveSurface(agentId),
             Status = BotChatStatus.Idle,
             IsOpen = true,
@@ -1548,7 +1558,7 @@ public sealed class BotService : IBotService
                 HasSecret = false,
                 VariableValue = string.IsNullOrWhiteSpace(dto.VariableValue) ? app?.UrlVariable?.DefaultValue : dto.VariableValue.Trim(),
                 Enabled = true,
-                StatusText = AppLangResources.Get(AppLangResourceKind.BotConnectorConnected),
+                StatusText = BotServiceStrings.ConnectorConnected(),
                 ConnectedAt = now,
             });
         }
@@ -1928,7 +1938,7 @@ public sealed class BotService : IBotService
                 SelectBot(botId);
             }
             Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.ActiveChat, bot, Item: existing));
-            if (line is >= 1) Files.FileLineNavigation.Request(existing.Id, line.Value, column, length);
+            if (line is >= 1) BotServiceStrings.FileLineNavigationHandler?.Invoke(existing.Id, line.Value, column, length);
             return existing;
         }
 
@@ -1938,7 +1948,7 @@ public sealed class BotService : IBotService
             FilePath = filePath,
             Title = Path.GetFileName(filePath),
         };
-        if (line is >= 1) Files.FileLineNavigation.Request(item.Id, line.Value, column, length);
+        if (line is >= 1) BotServiceStrings.FileLineNavigationHandler?.Invoke(item.Id, line.Value, column, length);
         backing.Items.Add(item);
         backing.ActiveItemId = item.Id;
 

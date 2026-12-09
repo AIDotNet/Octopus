@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using Octopus.Platform;
 using Octopus.Platform.Unix;
@@ -5,7 +6,9 @@ using Octopus.Platform.Unix;
 namespace Octopus.Host;
 
 /// <summary>
-/// File-backed <see cref="ISecretStore"/> for headless cloud containers where no OS keyring (D-Bus/libsecret) exists.
+/// File-backed <see cref="ISecretStore"/> for headless cloud containers where no OS keyring (D-Bus/libsecret) exists,
+/// with a lock-free read-through / write-through memory cache so repeated lookups (IM channels, bot connectors,
+/// model providers, relay session checks) avoid redundant disk I/O and JSON parsing.
 /// <list type="bullet">
 /// <item>
 /// Remote identity &amp; relay session secrets (<c>Octopus/remote</c>: <c>device-key</c>, <c>relay-session</c>,
@@ -28,20 +31,34 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
 
     private readonly FileSecretStore _fileStore = new(paths);
     private readonly SemaphoreSlim _remoteGate = new(1, 1);
+    private readonly ConcurrentDictionary<(string Service, string Name), string?> _cache = new();
 
     public bool IsAvailable => true;
 
     public async Task<string?> GetAsync(string service, string name, CancellationToken cancellationToken = default)
     {
+        var key = (service, name);
+        if (_cache.TryGetValue(key, out var cached))
+        {
+            return cached;
+        }
+
         if (TryResolveRemoteFilePath(service, name) is { } filePath)
         {
             await _remoteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
+                if (_cache.TryGetValue(key, out cached))
+                {
+                    return cached;
+                }
+
                 if (File.Exists(filePath))
                 {
                     var text = await File.ReadAllTextAsync(filePath, cancellationToken).ConfigureAwait(false);
-                    return ShouldTrim(name) ? text.Trim() : text;
+                    var value = ShouldTrim(name) ? text.Trim() : text;
+                    _cache[key] = value;
+                    return value;
                 }
             }
             finally
@@ -50,17 +67,21 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
             }
         }
 
-        return await _fileStore.GetAsync(service, name, cancellationToken).ConfigureAwait(false);
+        var loaded = await _fileStore.GetAsync(service, name, cancellationToken).ConfigureAwait(false);
+        _cache[key] = loaded;
+        return loaded;
     }
 
     public async Task SetAsync(string service, string name, string value, CancellationToken cancellationToken = default)
     {
+        var key = (service, name);
         if (TryResolveRemoteFilePath(service, name) is { } filePath)
         {
             await _remoteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 await WriteRemoteFileAtomicAsync(filePath, value, cancellationToken).ConfigureAwait(false);
+                _cache[key] = ShouldTrim(name) ? value.Trim() : value;
             }
             finally
             {
@@ -72,10 +93,12 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
         }
 
         await _fileStore.SetAsync(service, name, value, cancellationToken).ConfigureAwait(false);
+        _cache[key] = value;
     }
 
     public async Task DeleteAsync(string service, string name, CancellationToken cancellationToken = default)
     {
+        var key = (service, name);
         if (TryResolveRemoteFilePath(service, name) is { } filePath)
         {
             await _remoteGate.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -85,6 +108,7 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
                 {
                     File.Delete(filePath);
                 }
+                _cache[key] = null;
             }
             finally
             {
@@ -93,6 +117,7 @@ internal sealed class CloudSecretStore(IAppPaths paths) : ISecretStore
         }
 
         await _fileStore.DeleteAsync(service, name, cancellationToken).ConfigureAwait(false);
+        _cache[key] = null;
     }
 
     private string? TryResolveRemoteFilePath(string service, string name)

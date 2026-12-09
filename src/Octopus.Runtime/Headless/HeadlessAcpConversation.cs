@@ -6,6 +6,11 @@ using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
 using Octopus.Agents.Providers;
+using Octopus.App.Activity;
+using Octopus.App.AgentGui;
+using Octopus.App.Bots;
+using Octopus.App.Collab;
+using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -17,9 +22,9 @@ using Octopus.Storage;
 namespace Octopus.Runtime.Headless;
 
 /// <summary>
-/// Manages headless ACP GUI conversations for <see cref="HeadlessHostWorkspace"/>, allowing mobile and desktop
-/// clients to launch, stream, approve, and steer ACP agent sessions on a lightweight headless host
-/// without Avalonia or UI-thread dependencies.
+/// Manages headless ACP GUI conversations for <see cref="HeadlessHostWorkspace"/>, allowing mobile, desktop,
+/// Bot Channels, Bot Scheduler, Bot Groups, Project Scheduler, and Collab to launch, stream, approve, and steer
+/// ACP agent sessions on a lightweight headless host without Avalonia or UI-thread dependencies.
 /// </summary>
 public sealed class HeadlessAcpManager : IAsyncDisposable
 {
@@ -30,7 +35,13 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     private readonly AcpLaunchResolver _launchResolver;
     private readonly IAcpSessionFactory _sessionFactory;
     private readonly ITeamConfigService? _teamConfig;
+    private readonly Func<IBotService?>? _bots;
+    private readonly Func<BotScheduleMcpServer?>? _botScheduleMcp;
+    private readonly Func<PluginMcpServer?>? _pluginMcp;
+    private readonly Func<CollabMcpServer?>? _collabMcp;
+    private readonly ISessionTelemetryService? _telemetry;
     private readonly ConcurrentDictionary<string, HeadlessAcpConversation> _conversations = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _inFlightReleases = new(StringComparer.Ordinal);
 
     public HeadlessAcpManager(
         ISettingsStore settings,
@@ -39,7 +50,12 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         McpConfigInjector mcpInjector,
         AcpLaunchResolver launchResolver,
         IAcpSessionFactory sessionFactory,
-        ITeamConfigService? teamConfig = null)
+        ITeamConfigService? teamConfig = null,
+        Func<IBotService?>? bots = null,
+        Func<BotScheduleMcpServer?>? botScheduleMcp = null,
+        Func<PluginMcpServer?>? pluginMcp = null,
+        Func<CollabMcpServer?>? collabMcp = null,
+        ISessionTelemetryService? telemetry = null)
     {
         _settings = settings;
         _catalog = catalog;
@@ -48,6 +64,11 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         _launchResolver = launchResolver;
         _sessionFactory = sessionFactory;
         _teamConfig = teamConfig;
+        _bots = bots;
+        _botScheduleMcp = botScheduleMcp;
+        _pluginMcp = pluginMcp;
+        _collabMcp = collabMcp;
+        _telemetry = telemetry;
     }
 
     public event Action<string>? ActivityChanged;
@@ -87,12 +108,46 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
                 _launchResolver,
                 _sessionFactory,
                 isAllowedAttachmentPath,
-                _teamConfig);
+                _teamConfig,
+                _bots?.Invoke(),
+                _botScheduleMcp?.Invoke(),
+                _pluginMcp?.Invoke(),
+                _collabMcp?.Invoke(),
+                _telemetry);
 
             conversation.ActivityChanged += () => ActivityChanged?.Invoke(item.Id);
             conversation.TitleChanged += title => TitleChanged?.Invoke(item.Id, title);
             return conversation;
         });
+    }
+
+    public Func<Task>? CaptureForRelease(string itemId)
+    {
+        if (!_conversations.TryRemove(itemId, out var conversation))
+        {
+            return null;
+        }
+        return () =>
+        {
+            var releaseTask = DisposeConversationAsync(itemId, conversation);
+            _inFlightReleases[itemId] = releaseTask;
+            return releaseTask;
+        };
+    }
+
+    public Task WaitForReleaseAsync(string itemId) =>
+        _inFlightReleases.TryGetValue(itemId, out var task) ? task : Task.CompletedTask;
+
+    private async Task DisposeConversationAsync(string itemId, HeadlessAcpConversation conversation)
+    {
+        try
+        {
+            await conversation.DisposeAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            _inFlightReleases.TryRemove(itemId, out _);
+        }
     }
 
     public IReadOnlyList<PendingApprovalMessage> ListPendingApprovals()
@@ -129,10 +184,11 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
 /// <see cref="AgentSurface.Gui"/>. Projects ACP runtime events into remote <see cref="AcpSnapshotMessage"/> and
 /// <see cref="AcpUpdateMessage"/> frames (supporting both v1 fields and v2 chronological blocks/deltas).
 /// </summary>
-public sealed class HeadlessAcpConversation : IAsyncDisposable
+public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, IAsyncDisposable
 {
     private const int MaxRetainedEntries = 500;
     private const int MaxImageAttachmentBytes = 10 * 1024 * 1024;
+    private const long TurnStreamingIntervalMs = 80;
 
     private readonly Project _project;
     private readonly ProjectItem _item;
@@ -145,6 +201,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
     private readonly IAcpSessionFactory _sessionFactory;
     private readonly Func<string, bool> _isAllowedAttachmentPath;
     private readonly ITeamConfigService? _teamConfig;
+    private readonly IBotService? _bots;
+    private readonly BotScheduleMcpServer? _botScheduleMcp;
+    private readonly PluginMcpServer? _pluginMcp;
+    private readonly CollabMcpServer? _collabMcp;
+    private readonly ISessionTelemetryService? _telemetry;
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _lifecycleCts = new();
@@ -153,11 +214,16 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
     private readonly List<Action<AcpUpdateMessage>> _subscribers = [];
     private readonly Dictionary<string, PendingPermission> _pendingPermissions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PendingQuestion> _pendingQuestions = new(StringComparer.Ordinal);
+    private readonly List<IDisposable> _sessionMcpLeases = [];
 
     private IAcpSession? _session;
     private Task? _connectTask;
     private Task? _pumpTask;
     private CancellationTokenSource? _activeTurnCts;
+    private QueuedPromptItem? _activePrompt;
+    private long _sessionGeneration;
+    private CollabLaunchEvidence? _launchedEvidence;
+    private long _lastTurnStreamTickMs;
     private int _entrySeq;
     private int _blockSeq;
     private int _queueSeq;
@@ -209,7 +275,12 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         AcpLaunchResolver launchResolver,
         IAcpSessionFactory sessionFactory,
         Func<string, bool> isAllowedAttachmentPath,
-        ITeamConfigService? teamConfig = null)
+        ITeamConfigService? teamConfig = null,
+        IBotService? bots = null,
+        BotScheduleMcpServer? botScheduleMcp = null,
+        PluginMcpServer? pluginMcp = null,
+        CollabMcpServer? collabMcp = null,
+        ISessionTelemetryService? telemetry = null)
     {
         _project = project;
         _item = item;
@@ -222,8 +293,14 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         _sessionFactory = sessionFactory;
         _isAllowedAttachmentPath = isAllowedAttachmentPath;
         _teamConfig = teamConfig;
+        _bots = bots;
+        _botScheduleMcp = botScheduleMcp;
+        _pluginMcp = pluginMcp;
+        _collabMcp = collabMcp;
+        _telemetry = telemetry;
 
         _title = item.Title;
+        _resumeSessionId = Blank(item.AcpSessionId) ?? Blank(item.Launch?.SessionId);
         var profile = settings.Current.Agents.ProfileOf(definition.Id);
         _permissionMode = NormalizePermissionMode(item.Launch?.Permission ?? profile.Permission ?? settings.Current.Agents.DefaultPermission);
         _selectedModelId = item.Launch?.ModelPinned == true
@@ -234,6 +311,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             : Blank(item.Launch?.Effort) ?? Blank(profile.Effort);
         _pendingInitialPrompt = Blank(item.Launch?.Prompt);
         _composer = BuildComposerLocked();
+        _telemetry?.RegisterSession(item.Id, definition.Id, definition.Name, _selectedModelId);
     }
 
     public event Action? ActivityChanged;
@@ -495,6 +573,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         if (permission is not null)
         {
             permission.Tcs.TrySetResult(Blank(answer.OptionId));
+            PermissionApprovalCleared?.Invoke(permission.Approval.ApprovalId);
         }
         else
         {
@@ -780,6 +859,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         foreach (var p in permissions)
         {
             p.Tcs.TrySetResult(null);
+            PermissionApprovalCleared?.Invoke(p.Approval.ApprovalId);
         }
         foreach (var q in questions)
         {
@@ -794,6 +874,8 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
         }
 
+        DisposeSessionMcpLeases();
+        _telemetry?.Remove(_item.Id);
         _lifecycleCts.Dispose();
     }
 
@@ -856,7 +938,20 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 : initialModel;
 
             var workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(_project, _item);
-            var mcpServers = BuildMcpServers(agentSettings, _definition.Id, workingDirectory);
+            DisposeSessionMcpLeases();
+            var (mcpServers, pluginEnv) = await BuildMcpServersAsync(agentSettings, _definition.Id, workingDirectory, ct).ConfigureAwait(false);
+
+            IReadOnlyDictionary<string, string>? mergedLaunchEnv = _item.Launch?.Env;
+            if (pluginEnv is { Count: > 0 })
+            {
+                var combined = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var (k, v) in pluginEnv) combined[k] = v;
+                if (_item.Launch?.Env is { Count: > 0 } existing)
+                {
+                    foreach (var (k, v) in existing) combined[k] = v;
+                }
+                mergedLaunchEnv = combined;
+            }
 
             var plan = await _launchResolver.ResolveAsync(
                 _definition,
@@ -865,7 +960,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 workingDirectory,
                 permissionMode,
                 accountEnv: backend.Environment,
-                launchEnv: _item.Launch?.Env,
+                launchEnv: mergedLaunchEnv,
                 unsetEnv: backend.UnsetEnvironment,
                 cancellationToken: ct,
                 onProgress: status => UpdateStatusDetail(status),
@@ -912,11 +1007,25 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 _session = createdSession;
                 _permissionStrategy = plan.PermissionStrategy;
                 _resumeSessionId = Blank(started.SessionId) ?? _resumeSessionId;
+                var gen = Interlocked.Increment(ref _sessionGeneration);
+                _launchedEvidence = new CollabLaunchEvidence(
+                    AccountDirectory: null,
+                    WorkingDirectory: workingDirectory,
+                    AccountId: _item.Launch?.AccountId,
+                    BackendRef: backend.BackendRef,
+                    Generation: gen,
+                    RuntimeSessionId: _resumeSessionId);
                 _modelsState = started.Models ?? createdSession.Models;
                 _modesState = started.Modes ?? createdSession.Modes;
                 _configOptions = started.ConfigOptions.Count > 0 ? started.ConfigOptions : createdSession.ConfigOptions;
                 _availableCommands = createdSession.AvailableCommands;
                 _composer = BuildComposerLocked();
+            }
+
+            if (!string.IsNullOrWhiteSpace(_resumeSessionId))
+            {
+                _item.AcpSessionId = _resumeSessionId;
+                _bots?.SetChatSessionId(_item.Id, _resumeSessionId, isAcp: true);
             }
 
             // Apply initial AgentMode permission before declaring Ready (matching Desktop startup semantics).
@@ -1051,6 +1160,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
 
     private void SetConnectError(string message)
     {
+        List<QueuedPromptItem> dropped;
         lock (_gate)
         {
             _connectTask = null;
@@ -1059,7 +1169,16 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             _state = AcpStates.Error;
             _statusDetail = null;
             _errorText = message;
+            dropped = [.. _queuedPrompts];
             _queuedPrompts.Clear();
+        }
+
+        for (var i = 0; i < dropped.Count; i++)
+        {
+            if (dropped[i].OperationId is { Length: > 0 } opId)
+            {
+                TurnFinished?.Invoke(_item.Id, opId, null, false, message);
+            }
         }
 
         Broadcast(new AcpUpdateMessage
@@ -1133,13 +1252,24 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
 
         AcpEntryMessage userEntry;
         AcpEntryMessage assistantEntry;
+        AcpUpdateMessage? startUpdate = null;
         string? afterUserId;
+        string? previousPermission = null;
+        string? selectedModel;
         using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token);
 
         lock (_gate)
         {
             _activeTurnCts = turnCts;
+            _activePrompt = prompt;
             _activeTurnWatch = Stopwatch.StartNew();
+            _lastTurnStreamTickMs = 0;
+            selectedModel = _selectedModelId;
+            if (!string.IsNullOrWhiteSpace(prompt.PermissionOverride))
+            {
+                previousPermission = _permissionMode;
+                _permissionMode = NormalizePermissionMode(prompt.PermissionOverride);
+            }
 
             afterUserId = _entries.Count > 0 ? _entries[^1].Id : null;
             userEntry = new AcpEntryMessage
@@ -1167,28 +1297,37 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             _state = AcpStates.Working;
             _statusDetail = null;
             _errorText = null;
+
+            if (_subscribers.Count > 0)
+            {
+                startUpdate = new AcpUpdateMessage
+                {
+                    ItemId = _item.Id,
+                    Upserts = [CloneEntry(userEntry), CloneEntry(assistantEntry)],
+                    State = AcpStates.Working,
+                    StatusDetail = "",
+                    ErrorText = "",
+                };
+            }
         }
 
-        Broadcast(new AcpUpdateMessage
-        {
-            ItemId = _item.Id,
-            Upserts = [CloneEntry(userEntry), CloneEntry(assistantEntry)],
-            State = AcpStates.Working,
-            StatusDetail = "",
-            ErrorText = "",
-        });
+        if (startUpdate is not null) Broadcast(startUpdate);
+        _telemetry?.RecordTurnStart(_item.Id, _definition.Id, _definition.Name, selectedModel);
+        TurnStarted?.Invoke(_item.Id, prompt.OperationId);
         ActivityChanged?.Invoke();
 
         string? stopReason = null;
         string? stopKind = null;
         string? errorText = null;
         var transportLost = false;
+        AcpUsage? turnUsage = null;
 
         try
         {
             var result = await session.PromptAsync(prompt.Text, attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
             stopReason = Blank(result.StopReason);
             stopKind = ClassifyStopKind(stopReason, _manualStopRequested);
+            turnUsage = result.Usage;
         }
         catch (OperationCanceledException)
         {
@@ -1202,14 +1341,25 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             stopKind = transportLost ? AcpStopKinds.TransportLost : AcpStopKinds.Error;
         }
 
-        AcpEntryMessage finishedSnapshot;
+        AcpEntryMessage? finishedSnapshot = null;
         string nextState;
+        string? finalMarkdown;
+        double elapsedSeconds;
+        var wasCancelled = string.Equals(stopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal)
+            || string.Equals(stopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal);
+
         lock (_gate)
         {
             _activeTurnCts = null;
+            _activePrompt = null;
             _isTurnActive = false;
+            if (previousPermission is not null)
+            {
+                _permissionMode = previousPermission;
+            }
 
             var elapsed = _activeTurnWatch?.Elapsed ?? TimeSpan.Zero;
+            elapsedSeconds = elapsed.TotalSeconds;
             _activeTurnWatch = null;
 
             assistantEntry.IsStreaming = false;
@@ -1233,7 +1383,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             }
 
             _activeAssistant = null;
-            finishedSnapshot = CloneEntry(assistantEntry);
+            finalMarkdown = ExtractFinalMarkdown(assistantEntry);
+            if (_subscribers.Count > 0)
+            {
+                finishedSnapshot = CloneEntry(assistantEntry);
+            }
 
             if (transportLost || _session is not { IsConnected: true })
             {
@@ -1247,13 +1401,25 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             nextState = _state;
         }
 
-        Broadcast(new AcpUpdateMessage
+        if (finishedSnapshot is not null)
         {
-            ItemId = _item.Id,
-            Upserts = [finishedSnapshot],
-            State = nextState,
-            ErrorText = nextState == AcpStates.Error ? (_errorText ?? "") : null,
-        });
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                Upserts = [finishedSnapshot],
+                State = nextState,
+                ErrorText = nextState == AcpStates.Error ? (_errorText ?? "") : null,
+            });
+        }
+        if (wasCancelled)
+        {
+            _telemetry?.RecordTurnCancelled(_item.Id);
+        }
+        else
+        {
+            _telemetry?.RecordTurnComplete(_item.Id, _definition.Id, _definition.Name, selectedModel, turnUsage, elapsedSeconds);
+        }
+        TurnFinished?.Invoke(_item.Id, prompt.OperationId, finalMarkdown, wasCancelled, errorText);
         ActivityChanged?.Invoke();
     }
 
@@ -1395,7 +1561,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         var isReasoning = string.Equals(evt.Channel, "reasoning", StringComparison.OrdinalIgnoreCase);
         var blockKind = isReasoning ? AcpBlockKinds.Thought : AcpBlockKinds.Markdown;
 
-        AcpUpdateMessage update;
+        AcpUpdateMessage? update = null;
+        string? streamPreview = null;
+        string? activeOpId = null;
+        var hasTurnStreamingListener = !isReasoning && TurnStreaming is not null;
+
         lock (_gate)
         {
             var entry = EnsureAssistantEntryLocked(out var createdEntry);
@@ -1435,38 +1605,58 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 entry.Blocks.Add(block);
             }
 
-            var entrySnapshot = CloneEntry(entry);
-            if (createdEntry)
+            if (hasTurnStreamingListener)
             {
-                update = new AcpUpdateMessage
+                var nowTick = Environment.TickCount64;
+                if (nowTick - _lastTurnStreamTickMs >= TurnStreamingIntervalMs)
                 {
-                    ItemId = _item.Id,
-                    Upserts = [entrySnapshot],
-                };
+                    _lastTurnStreamTickMs = nowTick;
+                    streamPreview = ExtractFinalMarkdown(entry);
+                    activeOpId = _activePrompt?.OperationId;
+                }
             }
-            else
+
+            // Skip expensive deep-clone and AcpUpdateMessage allocation when no remote client is attached.
+            if (_subscribers.Count > 0)
             {
-                update = new AcpUpdateMessage
+                var entrySnapshot = CloneEntry(entry);
+                if (createdEntry)
                 {
-                    ItemId = _item.Id,
-                    BlockDeltas =
-                    [
-                        new AcpBlockDeltaMessage
-                        {
-                            EntryId = entry.Id,
-                            BlockId = block.Id,
-                            Kind = blockKind,
-                            AfterBlockId = afterBlockId,
-                            AppendText = evt.Text,
-                            IsStreaming = block.IsStreaming,
-                        },
-                    ],
-                    LegacyFallbackUpserts = [entrySnapshot],
-                };
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        Upserts = [entrySnapshot],
+                    };
+                }
+                else
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        BlockDeltas =
+                        [
+                            new AcpBlockDeltaMessage
+                            {
+                                EntryId = entry.Id,
+                                BlockId = block.Id,
+                                Kind = blockKind,
+                                AfterBlockId = afterBlockId,
+                                AppendText = evt.Text,
+                                IsStreaming = block.IsStreaming,
+                            },
+                        ],
+                        LegacyFallbackUpserts = [entrySnapshot],
+                    };
+                }
             }
         }
 
-        Broadcast(update);
+        _telemetry?.RecordStreamChunk(_item.Id, evt.Text, isReasoning);
+        if (update is not null) Broadcast(update);
+        if (streamPreview is not null)
+        {
+            TurnStreaming?.Invoke(_item.Id, activeOpId, streamPreview);
+        }
     }
 
     private void HandleImageEvent(AcpImageEvent evt)
@@ -1507,8 +1697,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             return;
         }
 
-        AcpEntryMessage snapshot;
+        AcpEntryMessage? snapshot = null;
         List<AcpWorkflowTaskMessage>? tasksUpdate = null;
+        string? activityOpId = null;
+        string? activityKind = null;
+        string? activityLabel = null;
 
         lock (_gate)
         {
@@ -1590,18 +1783,38 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             if (toolUpdate.WorkflowTasks.Count > 0)
             {
                 _tasks = MapWorkflowTasks(toolUpdate.WorkflowTasks);
-                tasksUpdate = [.. _tasks.Select(CloneWorkflowTask)];
+                if (_subscribers.Count > 0)
+                {
+                    tasksUpdate = [.. _tasks.Select(CloneWorkflowTask)];
+                }
             }
 
-            snapshot = CloneEntry(entry);
+            if (TurnActivity is not null)
+            {
+                activityOpId = _activePrompt?.OperationId;
+                activityKind = tool.Kind;
+                activityLabel = Blank(tool.Title) ?? Blank(tool.Path) ?? tool.Kind;
+            }
+
+            if (_subscribers.Count > 0)
+            {
+                snapshot = CloneEntry(entry);
+            }
         }
 
-        Broadcast(new AcpUpdateMessage
+        if (snapshot is not null)
         {
-            ItemId = _item.Id,
-            Upserts = [snapshot],
-            Tasks = tasksUpdate,
-        });
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                Upserts = [snapshot],
+                Tasks = tasksUpdate,
+            });
+        }
+        if (activityLabel is not null)
+        {
+            TurnActivity?.Invoke(_item.Id, activityOpId, activityKind ?? "tool", activityLabel);
+        }
     }
 
     private void HandlePlanEvent(AcpPlanEvent evt)
@@ -1685,7 +1898,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             _errorText = errorMessage;
         }
 
-        foreach (var p in permissions) p.Tcs.TrySetResult(null);
+        foreach (var p in permissions)
+        {
+            p.Tcs.TrySetResult(null);
+            PermissionApprovalCleared?.Invoke(p.Approval.ApprovalId);
+        }
         foreach (var q in questions) q.Tcs.TrySetResult(new AcpFormElicitationResponse(AcpElicitationAction.Cancel));
 
         var update = new AcpUpdateMessage
@@ -1707,6 +1924,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
     {
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         AcpEntryMessage entry;
+        AgentGuiPendingApproval approval;
 
         lock (_gate)
         {
@@ -1720,9 +1938,10 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 ? Blank(request.PlanMarkdown) ?? Blank(request.ActionDetail)
                 : Blank(request.ActionDetail) ?? Blank(request.ToolCall.Command) ?? request.ToolCall.Locations.FirstOrDefault()?.Path;
 
+            var entryId = NextEntryIdLocked();
             entry = new AcpEntryMessage
             {
-                Id = NextEntryIdLocked(),
+                Id = entryId,
                 Kind = AcpEntryKinds.Permission,
                 AfterId = afterId,
                 Permission = new AcpPermissionMessage
@@ -1739,10 +1958,24 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 },
             };
             AppendEntryLocked(entry);
-            _pendingPermissions[entry.Id] = new PendingPermission(request, entry, tcs);
+            approval = new AgentGuiPendingApproval(
+                entryId,
+                _item.Id,
+                title,
+                detail,
+                Blank(request.WarningMessage),
+                request.Options,
+                optionId => _ = RespondAsync(new AcpRespondMessage
+                {
+                    ItemId = _item.Id,
+                    EntryId = entryId,
+                    OptionId = optionId,
+                }));
+            _pendingPermissions[entryId] = new PendingPermission(request, entry, tcs, approval);
             _state = AcpStates.Waiting;
         }
 
+        PermissionApprovalAdded?.Invoke(approval);
         Broadcast(new AcpUpdateMessage
         {
             ItemId = _item.Id,
@@ -1843,6 +2076,7 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
             }
         }
         if (update is not null) Broadcast(update);
+        PermissionApprovalCleared?.Invoke(entryId);
         if (activityChanged) ActivityChanged?.Invoke();
     }
 
@@ -2332,7 +2566,11 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         return list;
     }
 
-    private List<AcpMcpServerConfig> BuildMcpServers(AgentSettings agentSettings, string agentId, string projectPath)
+    private async Task<(List<AcpMcpServerConfig> Servers, IReadOnlyDictionary<string, string>? PluginEnv)> BuildMcpServersAsync(
+        AgentSettings agentSettings,
+        string agentId,
+        string projectPath,
+        CancellationToken ct)
     {
         var list = new List<AcpMcpServerConfig>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -2350,7 +2588,90 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
                 list.Add(cfg);
             }
         }
-        return list;
+
+        // Bot connectors & octopus-bot schedule/work-item MCP server when running inside a Bot backing project.
+        if (_project.Id.StartsWith(BotService.BackingProjectPrefix, StringComparison.Ordinal))
+        {
+            var botId = _project.Id[BotService.BackingProjectPrefix.Length..];
+            if (_bots is not null)
+            {
+                try
+                {
+                    var botMcps = await _bots.BuildAcpMcpServersAsync(botId, ct).ConfigureAwait(false);
+                    for (var i = 0; i < botMcps.Count; i++)
+                    {
+                        if (seen.Add(botMcps[i].Name)) list.Add(botMcps[i]);
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            }
+            if (_botScheduleMcp is not null)
+            {
+                try
+                {
+                    var issued = await _botScheduleMcp.TryBuildAcpServerConfigLeaseAsync(_item.Id, ct).ConfigureAwait(false);
+                    if (issued is { } botLease)
+                    {
+                        lock (_gate) { _sessionMcpLeases.Add(botLease.Lease); }
+                        if (seen.Add(botLease.Config.Name)) list.Add(botLease.Config);
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            }
+        }
+
+        var forwarder = ItemLaunchService.ResolveForwarderPath();
+
+        // Collab MCP server when multi-agent collaboration is enabled.
+        if (_collabMcp is { IsRunning: true } && agentSettings.Collab.Enabled)
+        {
+            if (_collabMcp.TryBuildAcpServerConfigLease(_item.Id, forwarder) is { } collabLease)
+            {
+                lock (_gate) { _sessionMcpLeases.Add(collabLease.Lease); }
+                if (seen.Add(collabLease.Config.Name)) list.Add(collabLease.Config);
+            }
+        }
+
+        // Plugin MCP tools, external MCP servers, and pre-launch contributors.
+        IReadOnlyDictionary<string, string>? pluginEnv = null;
+        if (_pluginMcp is not null)
+        {
+            try
+            {
+                var externalPluginMcps = await _pluginMcp.ResolveExternalMcpServersAsync(agentId, projectPath, _item.Id, ct).ConfigureAwait(false);
+                for (var i = 0; i < externalPluginMcps.Count; i++)
+                {
+                    if (seen.Add(externalPluginMcps[i].Name)) list.Add(externalPluginMcps[i]);
+                }
+
+                var aug = await _pluginMcp.RunLaunchContributorsAsync(agentId, projectPath, _item.Id, ct).ConfigureAwait(false);
+                if (aug.McpServers.Count > 0)
+                {
+                    for (var i = 0; i < aug.McpServers.Count; i++)
+                    {
+                        if (seen.Add(aug.McpServers[i].Name)) list.Add(aug.McpServers[i]);
+                    }
+                }
+                if (aug.Environment.Count > 0)
+                {
+                    pluginEnv = aug.Environment;
+                }
+                if (_pluginMcp.TryBuildAcpGatewayLease(_item.Id, agentId, projectPath, forwarder) is { } pluginLease)
+                {
+                    lock (_gate) { _sessionMcpLeases.Add(pluginLease.Lease); }
+                    if (seen.Add(pluginLease.Config.Name)) list.Add(pluginLease.Config);
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        return (list, pluginEnv);
     }
 
     private string NextEntryIdLocked() => $"e{++_entrySeq}";
@@ -2638,12 +2959,21 @@ public sealed class HeadlessAcpConversation : IAsyncDisposable
         AgentName = e.AgentName,
     };
 
-    private sealed record QueuedPromptItem(string Id, string Text, List<string>? Attachments);
+    private sealed record QueuedPromptItem(
+        string Id,
+        string Text,
+        List<string>? Attachments,
+        string? OperationId = null,
+        string? CollabThreadId = null,
+        string? CollabTaskId = null,
+        string? CollabDeliveryId = null,
+        string? PermissionOverride = null);
 
     private sealed record PendingPermission(
         AcpPermissionRequest Request,
         AcpEntryMessage Entry,
-        TaskCompletionSource<string?> Tcs);
+        TaskCompletionSource<string?> Tcs,
+        AgentGuiPendingApproval Approval);
 
     private sealed class PendingQuestion(
         AcpQuestionRequest request,

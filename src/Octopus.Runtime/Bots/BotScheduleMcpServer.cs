@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
-using Avalonia.Threading;
 using Octopus.App.Collab;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Runtime;
 
 namespace Octopus.App.Bots;
 
@@ -119,7 +119,7 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         {
             return Task.FromCanceled<(AcpMcpServerConfig Config, IDisposable Lease)?>(cancellationToken);
         }
-        if (Dispatcher.UIThread.CheckAccess())
+        if (HostDispatcher.CheckAccess())
         {
             var issued = BuildAcpServerConfigOnUi(chatId, leaseId: null, cancellationToken);
             if (cancellationToken.IsCancellationRequested)
@@ -129,10 +129,10 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
             }
             return Task.FromResult(issued);
         }
-        // Inspect IBotService on the UI thread so concurrent bot/chat list mutations cannot throw InvalidOperationException.
+        // Inspect IBotService on the owner thread so concurrent bot/chat list mutations cannot throw InvalidOperationException.
         return MarshalLeaseIssuanceAsync(
             ct => BuildAcpServerConfigOnUi(chatId, leaseId: null, ct),
-            static (work, ct) => Dispatcher.UIThread.InvokeAsync(work, DispatcherPriority.Normal, ct).GetTask(),
+            static (work, ct) => HostDispatcher.InvokeAsync(work, ct),
             cancellationToken);
     }
 
@@ -332,11 +332,11 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     public async Task<JsonObject> CallToolAsync(string callerItemId, string toolName, JsonObject? arguments, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (Dispatcher.UIThread.CheckAccess())
+        if (HostDispatcher.CheckAccess())
         {
             return await CallOnUiAsync(callerItemId, toolName, arguments).ConfigureAwait(true);
         }
-        return await Dispatcher.UIThread.InvokeAsync(() =>
+        return await HostDispatcher.InvokeAsync(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
             return CallOnUiAsync(callerItemId, toolName, arguments);

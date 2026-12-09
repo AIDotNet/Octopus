@@ -2,8 +2,6 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Octopus.App.AgentGui;
-using Octopus.App.Workspace;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
@@ -11,6 +9,7 @@ using Octopus.Platform;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Bots.Channels;
@@ -40,7 +39,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
     private readonly IPluginCatalog _catalog;
     private readonly ChannelsModule _channelsModule;
     private readonly MediaModule _media;
-    private readonly Func<ITabContentRegistry?> _tabs;
+    private readonly Func<IRuntimeSessionHost?> _tabs;
     private readonly TimeProvider _time;
     private readonly IChannelVoiceTranscriber? _voiceTranscriber;
     private readonly Func<Groups.IBotGroupService?>? _groups;
@@ -114,7 +113,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         IPluginCatalog catalog,
         ChannelsModule channelsModule,
         MediaModule media,
-        Func<ITabContentRegistry?> tabs,
+        Func<IRuntimeSessionHost?> tabs,
         TimeProvider? time = null,
         IChannelVoiceTranscriber? voiceTranscriber = null,
         Func<Groups.IBotGroupService?>? groups = null)
@@ -1069,8 +1068,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
             var item = _bots.EnsureChatOpenInBackground(bot.Id, chatId);
             if (item is null) return null;
             var project = _bots.GetBackingProject(bot);
-            var control = _tabs()?.GetOrCreate(project, item);
-            return control?.DataContext is AgentGuiTabViewModel vm ? new AgentGuiChannelTurnTarget(vm) : null;
+            return _tabs()?.GetOrCreateConversationTarget(project, item);
         }).ConfigureAwait(false);
     }
 
@@ -1946,14 +1944,7 @@ public sealed class BotChannelRuntime : IChannelPluginBridge, IAsyncDisposable, 
         return doc.RootElement.Clone();
     }
 
-    private static Task<T> RunOnUiAsync<T>(Func<T> action)
-    {
-        if (Avalonia.Application.Current is null || Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
-        {
-            return Task.FromResult(action());
-        }
-        return Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(action).GetTask();
-    }
+    private static Task<T> RunOnUiAsync<T>(Func<T> action) => HostDispatcher.InvokeAsync(action);
 
     private DateTimeOffset ParseEventTimestamp(JsonNode? node)
     {

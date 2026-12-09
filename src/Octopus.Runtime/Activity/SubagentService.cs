@@ -1,9 +1,8 @@
-using Avalonia.Threading;
 using Octopus.Agents.Signals;
 using Octopus.Agents.Subagents;
-using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.Core.Projects;
+using Octopus.Runtime;
 
 namespace Octopus.App.Activity;
 
@@ -38,7 +37,7 @@ public sealed class SubagentService : ISubagentService, IDisposable
     private readonly IDisposable? _subscription;
     private readonly Dictionary<string, SubagentTracker> _trackers = [];
     private readonly Dictionary<string, IReadOnlyList<SubagentRun>> _external = [];
-    private DispatcherTimer? _timer;
+    private IDisposable? _timer;
     private bool _polling;
     private bool _pollAgain;
 
@@ -48,7 +47,7 @@ public sealed class SubagentService : ISubagentService, IDisposable
         _subscription = signals?.Subscribe(null, null, signal =>
         {
             if (signal.ItemId.Length == 0 || signal.Channel.StartsWith("probe:", StringComparison.Ordinal)) return;
-            UiContext.Run(() => OnSignal(signal));
+            HostDispatcher.Run(() => OnSignal(signal));
         });
         _projects.Changed += OnProjectsChanged;
     }
@@ -64,7 +63,7 @@ public sealed class SubagentService : ISubagentService, IDisposable
     public void ReportExternal(string itemId, IReadOnlyList<SubagentRun> runs)
     {
         if (string.IsNullOrEmpty(itemId)) return;
-        UiContext.Run(() =>
+        HostDispatcher.Run(() =>
         {
             if (runs.Count == 0)
             {
@@ -137,18 +136,16 @@ public sealed class SubagentService : ISubagentService, IDisposable
             || _external.Values.Any(list => list.Any(r => r.State == SubagentState.Running));
         if (running && _timer is null)
         {
-            _timer = new DispatcherTimer { Interval = PollInterval };
-            _timer.Tick += (_, _) =>
+            _timer = HostDispatcher.StartPeriodic(PollInterval, () =>
             {
                 Poll();
                 Tick?.Invoke(this, EventArgs.Empty);
                 UpdateTimer();
-            };
-            _timer.Start();
+            });
         }
         else if (!running && _timer is not null)
         {
-            _timer.Stop();
+            _timer.Dispose();
             _timer = null;
         }
     }
@@ -171,7 +168,7 @@ public sealed class SubagentService : ISubagentService, IDisposable
         }
         _polling = true;
         _ = Task.Run(() => Read(work))
-            .ContinueWith(read => UiContext.Run(() =>
+            .ContinueWith(read => HostDispatcher.Run(() =>
             {
                 _polling = false;
                 if (read.IsCompletedSuccessfully)
@@ -246,7 +243,8 @@ public sealed class SubagentService : ISubagentService, IDisposable
     {
         _subscription?.Dispose();
         _projects.Changed -= OnProjectsChanged;
-        _timer?.Stop();
+        _timer?.Dispose();
+        _timer = null;
     }
 
     /// <param name="Finished">The run had ended when the read started, so this read is its last.</param>

@@ -1,9 +1,11 @@
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Agents.Providers;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Host;
 using Octopus.Platform;
+using Octopus.Runtime.Headless;
 using Octopus.Storage;
 using Xunit;
 
@@ -148,6 +150,79 @@ public sealed class CloudSecretStoreTests
 
             Assert.Null(await service.ReadSecretAsync("any-provider", ct));
             Assert.False(await service.HasSecretAsync("any-provider", ct));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Cloud_secret_store_caches_reads_and_invalidates_on_write_and_delete()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("octopus-cloud-cache-").FullName;
+        try
+        {
+            var paths = new FixedAppPaths(tempDir);
+            var store = new CloudSecretStore(paths);
+
+            await store.SetAsync("plugin:qqbot", "appSecret", "secret-v1", ct);
+            Assert.Equal("secret-v1", await store.GetAsync("plugin:qqbot", "appSecret", ct));
+
+            // Remove underlying secrets.json; cached read still succeeds without hitting disk.
+            File.Delete(Path.Combine(paths.DataDirectory, "secrets.json"));
+            Assert.Equal("secret-v1", await store.GetAsync("plugin:qqbot", "appSecret", ct));
+
+            // Updating invalidates & refreshes cache and persists again.
+            await store.SetAsync("plugin:qqbot", "appSecret", "secret-v2", ct);
+            Assert.Equal("secret-v2", await store.GetAsync("plugin:qqbot", "appSecret", ct));
+
+            // Deleting clears cache immediately.
+            await store.DeleteAsync("plugin:qqbot", "appSecret", ct);
+            Assert.Null(await store.GetAsync("plugin:qqbot", "appSecret", ct));
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task Cloud_host_runtime_loads_builtin_plugins_and_channels_with_jaunt()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-cloud-jaunt-").FullName;
+        try
+        {
+            var builtinRoot = Path.Combine(AppContext.BaseDirectory, "BuiltinPlugins");
+            Assert.True(Directory.Exists(builtinRoot), $"Expected BuiltinPlugins at {builtinRoot}");
+
+            var services = new ServiceCollection();
+            if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+            else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+            else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+            services.AddOctopusHeadlessRuntime(new Octopus.Runtime.Headless.HeadlessRuntimeOptions
+            {
+                BuiltinPluginRoots = [builtinRoot],
+            });
+            services.Replace(ServiceDescriptor.Singleton<Octopus.Plugins.Runtime.IPluginRuntimeFactory, Octopus.Plugins.Jaunt.JauntPluginRuntimeFactory>());
+            Octopus.Host.Program.ConfigureCloudOverrides(services, new CloudHostOptions { DataDirectory = tempDir });
+
+            await using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<ISettingsStore>().Load();
+            provider.GetRequiredService<IPluginStateStore>().Load();
+
+            var catalog = provider.GetRequiredService<Octopus.Plugins.Catalog.IPluginCatalog>();
+            catalog.Refresh();
+            var packages = catalog.Packages;
+            Assert.Contains(packages, p => p.Manifest?.Id == "octopus.channel-qqbot");
+            Assert.Contains(packages, p => p.Manifest?.Id == "octopus.channel-feishu");
+            Assert.Contains(packages, p => p.Manifest?.Id == "octopus.agent-usage");
+
+            var channels = provider.GetRequiredService<Octopus.App.Bots.Channels.BotChannelRuntime>();
+            var channelProviders = channels.DiscoverProviders();
+            Assert.NotEmpty(channelProviders);
         }
         finally
         {

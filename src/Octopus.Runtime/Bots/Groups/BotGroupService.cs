@@ -2,11 +2,10 @@ using System.Collections.Concurrent;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
-using Octopus.App.Common;
-using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Bots.Groups;
@@ -19,7 +18,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 {
     private readonly IBotGroupStore _store;
     private readonly IBotService _bots;
-    private readonly Func<ITabContentRegistry?> _tabs;
+    private readonly Func<IRuntimeSessionHost?> _tabs;
     private readonly IBotGroupRemoteRuntime? _remote;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _groupLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _inFlightDeliveries = new(StringComparer.Ordinal);
@@ -34,29 +33,29 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
     private bool _disposed;
 
     private sealed class WiredTabRegistration(
-        AgentGuiTabViewModel vm,
+        IAgentConversationTarget target,
         Action<string, string?> onTurnStarted,
         Action<string, string?, string> onTurnStreaming,
         Action<string, string?, string?, bool, string?> onTurnFinished,
         Action<AgentGuiPendingApproval> onApprovalAdded,
         Action<string> onApprovalCleared)
     {
-        public AgentGuiTabViewModel ViewModel { get; } = vm;
+        public IAgentConversationTarget Target { get; } = target;
 
         public void Unsubscribe()
         {
-            ViewModel.TurnStarted -= onTurnStarted;
-            ViewModel.TurnStreaming -= onTurnStreaming;
-            ViewModel.TurnFinished -= onTurnFinished;
-            ViewModel.PermissionApprovalAdded -= onApprovalAdded;
-            ViewModel.PermissionApprovalCleared -= onApprovalCleared;
+            Target.TurnStarted -= onTurnStarted;
+            Target.TurnStreaming -= onTurnStreaming;
+            Target.TurnFinished -= onTurnFinished;
+            Target.PermissionApprovalAdded -= onApprovalAdded;
+            Target.PermissionApprovalCleared -= onApprovalCleared;
         }
     }
 
     public BotGroupService(
         IBotGroupStore store,
         IBotService bots,
-        Func<ITabContentRegistry?> tabs,
+        Func<IRuntimeSessionHost?> tabs,
         IBotGroupRemoteRuntime? remote = null)
     {
         _store = store;
@@ -960,10 +959,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 item.AcpSessionId = null;
                 item.Launch?.SessionId = null;
             }
-            var foundVm = _tabs()?.Find(chatId) is Avalonia.Controls.Control ctrl
-                ? ctrl.DataContext as AgentGuiTabViewModel
-                : null;
-            return Task.FromResult(foundVm);
+            var foundTarget = _tabs()?.FindConversationTarget(chatId);
+            return Task.FromResult(foundTarget);
         }).ConfigureAwait(false);
 
         if (liveVm is not null)
@@ -1105,7 +1102,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             {
                 continue;
             }
-            var liveChanges = ExtractLiveFileChanges(liveVm, latestTurnOnly: false);
+            var liveChanges = liveVm.ExtractLiveFileChanges(latestTurnOnly: false);
             if (liveChanges.Count == 0)
             {
                 continue;
@@ -1372,24 +1369,21 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         {
             isRunning = DigestOf(groupId).IsBusy(threadId, botId);
 
-            if (TryGetLiveMemberTab(member.BotId, member.ChatId) is { } liveVm)
+            if (TryGetLiveMemberTab(member.BotId, member.ChatId) is { } liveTarget)
             {
-                var lastTurn = LastAssistantTurn(liveVm.Timeline);
-                if (lastTurn is not null)
+                var (streaming, toolTitle, count) = liveTarget.GetLiveTurnSummary(includeToolTitle: isRunning || hasPending);
+                if (streaming)
                 {
-                    if (lastTurn.IsStreaming)
+                    isRunning = true;
+                    if (toolTitle is null)
                     {
-                        isRunning = true;
+                        (_, toolTitle, count) = liveTarget.GetLiveTurnSummary(includeToolTitle: true);
                     }
-                    var tools = lastTurn.ToolCalls.ToArray();
-                    toolCount = tools.Length;
-                    var activeTool = tools.LastOrDefault(t => t.IsRunning) ?? tools.LastOrDefault();
-                    if (activeTool is not null && (isRunning || hasPending))
-                    {
-                        currentTool = !string.IsNullOrWhiteSpace(activeTool.DisplayTitle)
-                            ? activeTool.DisplayTitle
-                            : activeTool.PrimaryPath;
-                    }
+                }
+                toolCount = count;
+                if (isRunning || hasPending)
+                {
+                    currentTool = toolTitle;
                 }
             }
         }
@@ -1407,19 +1401,6 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             hasPending);
     }
 
-    // From the end: a member session's timeline only grows, and this runs for every streamed preview.
-    private static AssistantTurnItem? LastAssistantTurn(AgentTimelineCollection timeline)
-    {
-        for (var i = timeline.Count - 1; i >= 0; i--)
-        {
-            if (timeline[i] is AssistantTurnItem turn)
-            {
-                return turn;
-            }
-        }
-        return null;
-    }
-
     public IReadOnlyList<BotGroupTraceStep> GetMemberTraceSteps(string groupId, string? threadId, string botId)
     {
         EnsureLoaded();
@@ -1435,56 +1416,11 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             return [];
         }
 
-        var steps = new List<BotGroupTraceStep>();
         try
         {
-            if (TryGetLiveMemberTab(member.BotId, member.ChatId) is { } liveVm)
+            if (TryGetLiveMemberTab(member.BotId, member.ChatId) is { } liveTarget)
             {
-                var turns = liveVm.Timeline.ToArray().OfType<AssistantTurnItem>().TakeLast(2).ToList();
-                var seq = 0;
-                foreach (var turn in turns)
-                {
-                    var workSteps = turn.WorkSteps.ToArray();
-                    foreach (var ws in workSteps)
-                    {
-                        seq++;
-                        if (ws.IsThought && !string.IsNullOrWhiteSpace(ws.ThoughtText))
-                        {
-                            var text = ws.ThoughtText.Trim();
-                            if (text.Length > 1200)
-                            {
-                                text = text[..1200] + "…";
-                            }
-                            steps.Add(new BotGroupTraceStep(
-                                $"thought-{seq}",
-                                IsThought: true,
-                                Title: Plugins.PluginText.Get("思考过程", "Thinking"),
-                                StatusLabel: ws.IsRunning
-                                    ? Plugins.PluginText.Get("进行中", "Running")
-                                    : Plugins.PluginText.Get("已完成", "Done"),
-                                Body: text,
-                                IsRunning: ws.IsRunning,
-                                IsFailed: false));
-                        }
-                        else if (ws.IsTool && ws.Tool is { } tool)
-                        {
-                            var body = FormatTraceToolBody(tool);
-                            var statusLabel = tool.IsRunning
-                                ? Plugins.PluginText.Get("进行中", "Running")
-                                : tool.IsFailed
-                                    ? Plugins.PluginText.Get("失败", "Failed")
-                                    : Plugins.PluginText.Get("已完成", "Done");
-                            steps.Add(new BotGroupTraceStep(
-                                $"tool-{seq}",
-                                IsThought: false,
-                                Title: string.IsNullOrWhiteSpace(tool.DisplayTitle) ? tool.Kind : tool.DisplayTitle,
-                                StatusLabel: statusLabel,
-                                Body: body,
-                                IsRunning: tool.IsRunning,
-                                IsFailed: tool.IsFailed));
-                        }
-                    }
-                }
+                return liveTarget.GetGroupTraceSteps();
             }
         }
         catch (Exception)
@@ -1492,45 +1428,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             // Defensive: live timeline may mutate concurrently.
         }
 
-        return steps;
-    }
-
-    private static string FormatTraceToolBody(ToolCallItemViewModel tool)
-    {
-        List<string> parts = [with(capacity: 3)];
-        if (!string.IsNullOrWhiteSpace(tool.CommandText))
-        {
-            parts.Add(tool.CommandText!.Trim());
-        }
-        else if (!string.IsNullOrWhiteSpace(tool.InputSummary))
-        {
-            parts.Add(tool.InputSummary!.Trim());
-        }
-        else if (!string.IsNullOrWhiteSpace(tool.PrimaryPath))
-        {
-            parts.Add(tool.PrimaryPath!.Trim());
-        }
-
-        if (tool.HasDiff && (tool.AddedLines > 0 || tool.RemovedLines > 0))
-        {
-            parts.Add($"+{tool.AddedLines} / -{tool.RemovedLines}");
-        }
-
-        var output = !string.IsNullOrWhiteSpace(tool.Stderr)
-            ? tool.Stderr!
-            : !string.IsNullOrWhiteSpace(tool.Stdout)
-                ? tool.Stdout!
-                : tool.OutputText;
-        if (!string.IsNullOrWhiteSpace(output))
-        {
-            var trimmed = output.Trim();
-            if (trimmed.Length > 600)
-            {
-                trimmed = trimmed[..600] + "…";
-            }
-            parts.Add(trimmed);
-        }
-        return parts.Count > 0 ? string.Join("\n", parts) : "";
+        return [];
     }
 
     public string? ResolveHandoffContent(string groupId, BotGroupMessage message)
@@ -1875,28 +1773,29 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         var registry = _tabs();
         if (registry is null) return Task.FromResult(false);
 
-        var control = registry.GetOrCreate(backing, item);
-        if (control?.DataContext is not ICollabSessionBridge bridge)
+        var target = registry.GetOrCreateConversationTarget(backing, item);
+        var bridge = (ICollabSessionBridge?)target ?? registry.GetOrCreateCollabBridge(backing, item);
+        if (bridge is null)
         {
             return Task.FromResult(false);
         }
-        if (control.DataContext is AgentGuiTabViewModel guiVm)
+        if (target is not null)
         {
-            ApplyEffectivePermissionToTab(currentGroup, currentBot, guiVm, resetToDefaultWhenNull: false);
-            WireAgentTab(groupId, threadId, currentBot, chatId, guiVm);
+            ApplyEffectivePermissionToTab(currentGroup, currentBot, target, resetToDefaultWhenNull: false);
+            WireAgentTab(groupId, threadId, currentBot, chatId, target);
         }
 
         var roomKey = $"bot-group:{groupId}:{threadId ?? "main"}";
         return bridge.DeliverCollabPromptAsync(promptEnvelope, threadId: roomKey, taskId: operationId, cancellationToken);
     });
 
-    private void WireAgentTab(string groupId, string? threadId, BotDefinition bot, string chatId, AgentGuiTabViewModel vm)
+    private void WireAgentTab(string groupId, string? threadId, BotDefinition bot, string chatId, IAgentConversationTarget vm)
     {
         lock (_wireGate)
         {
             if (_wiredTabs.TryGetValue(chatId, out var existing))
             {
-                if (ReferenceEquals(existing.ViewModel, vm))
+                if (ReferenceEquals(existing.Target, vm))
                 {
                     SyncExistingApprovals(groupId, threadId, bot, chatId, vm);
                     return;
@@ -1992,7 +1891,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         }
     }
 
-    private void SyncExistingApprovals(string groupId, string? threadId, BotDefinition bot, string chatId, AgentGuiTabViewModel vm)
+    private void SyncExistingApprovals(string groupId, string? threadId, BotDefinition bot, string chatId, IAgentConversationTarget vm)
     {
         foreach (var approval in vm.PendingApprovals)
         {
@@ -2099,7 +1998,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
     private static void ApplyEffectivePermissionToTab(
         BotGroupDefinition? group,
         BotDefinition? bot,
-        AgentGuiTabViewModel vm,
+        IAgentConversationTarget target,
         bool resetToDefaultWhenNull)
     {
         var effectiveAgentPerm = BotGroupPermissionModes.ToAgentPermissionMode(group?.PermissionMode, bot?.PermissionMode);
@@ -2110,13 +2009,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         {
             return;
         }
-        UiContext.Run(() =>
-        {
-            if (!string.Equals(vm.Composer.SelectedPermissionId, targetPerm, StringComparison.OrdinalIgnoreCase))
-            {
-                vm.Composer.SelectedPermissionId = targetPerm;
-            }
-        });
+        HostDispatcher.Run(() => target.SetPermissionMode(targetPerm));
     }
 
     private bool TryAutoApproveIfAllowed(
@@ -2179,10 +2072,10 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         ?? options.FirstOrDefault(o => string.Equals(o.Kind, "allow", StringComparison.OrdinalIgnoreCase))?.OptionId;
 
     // A remote member's logical chat ID is scoped to its source and must never resolve against local tabs.
-    private AgentGuiTabViewModel? TryGetLiveMemberTab(string botId, string chatId) =>
+    private IAgentConversationTarget? TryGetLiveMemberTab(string botId, string chatId) =>
         BotGroupMemberIdentity.TryParse(botId, out _, out _) ? null : TryGetLiveAgentTab(chatId);
 
-    private AgentGuiTabViewModel? TryGetLiveAgentTab(string chatId)
+    private IAgentConversationTarget? TryGetLiveAgentTab(string chatId)
     {
         if (string.IsNullOrWhiteSpace(chatId))
         {
@@ -2190,107 +2083,20 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         }
         if (_wiredTabs.TryGetValue(chatId, out var wired))
         {
-            return wired.ViewModel;
+            return wired.Target;
         }
-        var registry = _tabs();
-        if (registry is null)
-        {
-            return null;
-        }
-        if (registry.Find(chatId) is Avalonia.Controls.Control ctrl && ctrl.DataContext is AgentGuiTabViewModel found)
-        {
-            return found;
-        }
-        return registry.GetOpenAgentGuis()
-            .FirstOrDefault(vm => string.Equals(vm.Item.Id, chatId, StringComparison.Ordinal));
+        return _tabs()?.FindConversationTarget(chatId);
     }
 
     private List<BotGroupFileChange>? ExtractLiveFileChangesForChat(string botId, string chatId, bool latestTurnOnly)
     {
-        var liveVm = TryGetLiveMemberTab(botId, chatId);
-        if (liveVm is null)
+        var liveTarget = TryGetLiveMemberTab(botId, chatId);
+        if (liveTarget is null)
         {
             return null;
         }
-        var changes = ExtractLiveFileChanges(liveVm, latestTurnOnly);
+        var changes = liveTarget.ExtractLiveFileChanges(latestTurnOnly);
         return changes.Count > 0 ? changes : null;
-    }
-
-    private static List<BotGroupFileChange> ExtractLiveFileChanges(AgentGuiTabViewModel guiVm, bool latestTurnOnly)
-    {
-        var result = new List<BotGroupFileChange>();
-        try
-        {
-            var timelineSnapshot = guiVm.Timeline.ToArray();
-            var turns = timelineSnapshot.OfType<AssistantTurnItem>();
-            if (latestTurnOnly)
-            {
-                var last = turns.LastOrDefault();
-                turns = last is null ? [] : [last];
-            }
-
-            var byPath = new Dictionary<string, BotGroupFileChange>(StringComparer.OrdinalIgnoreCase);
-            foreach (var turn in turns)
-            {
-                var toolSnapshot = turn.ToolCalls.ToArray();
-                foreach (var tc in toolSnapshot)
-                {
-                    if (string.IsNullOrWhiteSpace(tc.PrimaryPath))
-                    {
-                        continue;
-                    }
-                    if (!tc.HasDiff && !IsFileMutatingToolKind(tc.Kind))
-                    {
-                        continue;
-                    }
-                    var path = tc.PrimaryPath.Trim();
-                    var kind = ClassifyFileChangeKind(tc);
-                    if (byPath.TryGetValue(path, out var existing))
-                    {
-                        existing.Kind = kind;
-                        existing.AddedLines += tc.AddedLines;
-                        existing.RemovedLines += tc.RemovedLines;
-                    }
-                    else
-                    {
-                        var item = new BotGroupFileChange
-                        {
-                            Path = path,
-                            Kind = kind,
-                            AddedLines = tc.AddedLines,
-                            RemovedLines = tc.RemovedLines,
-                        };
-                        byPath[path] = item;
-                        result.Add(item);
-                    }
-                }
-            }
-        }
-        catch (Exception)
-        {
-            // Defensive: live timeline may mutate concurrently.
-        }
-        return result;
-    }
-
-    private static bool IsFileMutatingToolKind(string? kind) =>
-        kind is "edit" or "write" or "create" or "delete" or "move";
-
-    private static string ClassifyFileChangeKind(ToolCallItemViewModel tc)
-    {
-        if (tc.Kind is "delete" or "move" or "create")
-        {
-            return tc.Kind;
-        }
-        if (tc.Kind == "write"
-            || (tc.RemovedLines == 0 && tc.AddedLines > 0
-                && !string.IsNullOrWhiteSpace(tc.Title)
-                && (tc.Title.Contains("create", StringComparison.OrdinalIgnoreCase)
-                    || tc.Title.Contains("write", StringComparison.OrdinalIgnoreCase))))
-        {
-            return "create";
-        }
-        return "edit";
     }
 
     private static string NormalizeFileChangeKind(string? kind) => kind?.Trim().ToLowerInvariant() switch
@@ -2702,16 +2508,11 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     private ICollabSessionBridge? TryGetLiveBridge(string chatId)
     {
-        if (TryGetLiveAgentTab(chatId) is { } liveVm)
+        if (TryGetLiveAgentTab(chatId) is { } liveTarget)
         {
-            return liveVm;
+            return liveTarget;
         }
-        if (_tabs()?.Find(chatId) is Avalonia.Controls.Control avaloniaControl
-            && avaloniaControl.DataContext is ICollabSessionBridge bridge)
-        {
-            return bridge;
-        }
-        return null;
+        return _tabs()?.FindCollabBridge(chatId);
     }
 
     private void CancelOperationToken(string operationId)

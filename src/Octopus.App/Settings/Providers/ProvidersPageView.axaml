@@ -347,10 +347,12 @@
         </StackPanel>
 
         <!-- ==================== VIEW 1: STEP 2 WIZARD / PROVIDER EDITOR ==================== -->
-        <StackPanel DataContext="{Binding Editor}"
-                    x:DataType="vm:ProviderEditorViewModel"
-                    IsVisible="{Binding $parent[UserControl].((vm:ProvidersSettingsViewModel)DataContext).ShowEditor}"
-                    Spacing="14">
+        <StackPanel IsVisible="{Binding ShowEditor}">
+            <common:DeferredContent IsRealized="{Binding ShowEditor}">
+                <DataTemplate x:DataType="vm:ProvidersSettingsViewModel">
+                    <StackPanel DataContext="{Binding Editor}"
+                                x:DataType="vm:ProviderEditorViewModel"
+                                Spacing="14">
             <!-- Top Wizard / Editor Header -->
             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                 <arc:Button Variant="Ghost"
@@ -798,12 +800,18 @@
                                 IsEnabled="{Binding !IsBusy}"
                                 Content="{l:AppLangResource ProvidersWizardSaveAndEnable}"
                                 Command="{Binding SaveCommand}" />
-                </Grid>
-            </Border>
+                        </Grid>
+                    </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </common:DeferredContent>
         </StackPanel>
 
         <!-- ==================== VIEW 2: STEP 1 TEMPLATE GALLERY (SCHEME B) ==================== -->
-        <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding ShowTemplateGallery}">
+        <StackPanel IsVisible="{Binding ShowTemplateGallery}">
+            <common:DeferredContent IsRealized="{Binding ShowTemplateGallery}">
+                <DataTemplate x:DataType="vm:ProvidersSettingsViewModel">
+                    <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
             <!-- Wizard Top Bar -->
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                 <arc:Button Variant="Ghost" Size="Small" VerticalAlignment="Center" Command="{Binding CancelWizardCommand}">
@@ -915,7 +923,7 @@
                           Margin="-5">
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
-                        <UniformGrid Columns="{Binding #Root.GalleryColumns}" />
+                        <UniformGrid Columns="{Binding $parent[vm:ProvidersPageView].GalleryColumns}" />
                     </ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>
                 <ItemsControl.ItemTemplate>
@@ -1034,8 +1042,11 @@
                                 VerticalAlignment="Center"
                                 Content="{l:AppLangResource ProvidersWizardBlankAction}"
                                 Command="{Binding AddCustomCommand}" />
-                </Grid>
-            </Border>
+                        </Grid>
+                    </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </common:DeferredContent>
         </StackPanel>
     </Panel>
 </UserControl>

@@ -883,7 +883,7 @@ public partial class ShellView : UserControl
             _settings.ShowSection(section);
             return;
         }
-        var view = _settings = new SettingsView { InitialSection = section };
+        var view = _settings = new SettingsView(section);
         SetAirspaceOverlay("settings", true);
         _model?.SetSettingsOverlayOpen(true);
         view.CloseRequested += (_, _) =>
