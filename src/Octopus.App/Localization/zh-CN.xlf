@@ -2860,5 +2860,24 @@
     <unit id="AgentGuiComposerPlaceholderModEnter"><segment><source>Message {0}… ({1} to send, Enter for newline)</source><target state="translated">向 {0} 发送消息…（{1} 发送，Enter 换行）</target></segment></unit>
     <unit id="AgentGuiComposerHintModEnter"><segment><source>{0} send · Enter newline · ↑↓ history</source><target state="translated">{0} 发送 · Enter 换行 · ↑↓ 历史</target></segment></unit>
     <unit id="AgentGuiQueuePromptTipWithKey"><segment><source>Add to send queue ({0})</source><target state="translated">加入待发送队列（{0}）</target></segment></unit>
+    <unit id="SettingsExpInlineCompletion"><segment><source>Inline AI Tab completion</source><target state="translated">编辑器内联 AI Tab 补全</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionHint"><segment><source>Show ghost-text code suggestions after typing pauses (Tab accept, Esc dismiss, Alt+] next). Disabled by default for cost control.</source><target state="translated">打字停顿时在编辑器中显示灰字补全建议（Tab 接受、Esc 拒绝、Alt+] 切换候选）。默认关闭以控制成本。</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemote"><segment><source>Allow inline completion on remote / SSH files</source><target state="translated">允许在远程 / SSH 文件上触发内联补全</target></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemoteHint"><segment><source>When enabled, code snippets from remote or SSH files may be sent to your configured model provider for inline suggestions.</source><target state="translated">开启后，远程或 SSH 文件中的代码片段在打字停顿时将发送至已配置的模型提供商。</target></segment></unit>
+    <unit id="InlineCompletionHintBadge"><segment><source>Tab accept · Alt+] next</source><target state="translated">Tab 接受 · Alt+] 下一候选</target></segment></unit>
+    <unit id="EditorChatTooltip"><segment><source>Current-file AI chat</source><target state="translated">当前文件 AI 对话</target></segment></unit>
+    <unit id="EditorChatTitle"><segment><source>File AI Chat</source><target state="translated">当前文件对话</target></segment></unit>
+    <unit id="EditorChatClear"><segment><source>Clear chat</source><target state="translated">清空对话</target></segment></unit>
+    <unit id="EditorChatIncludeFile"><segment><source>Include file context</source><target state="translated">携带当前文件上下文</target></segment></unit>
+    <unit id="EditorChatEmptyTitle"><segment><source>Ask about this file</source><target state="translated">针对当前文件提问</target></segment></unit>
+    <unit id="EditorChatEmptyHint"><segment><source>Automatically includes the active file and selection without starting a full agent session.</source><target state="translated">自动携带当前文件与选区上下文，无需新开智能体会话即可快速提问或局部改写。</target></segment></unit>
+    <unit id="EditorChatInputPlaceholder"><segment><source>Ask about this file… ({0} to send)</source><target state="translated">针对当前文件提问…（{0} 发送）</target></segment></unit>
+    <unit id="EditorChatSend"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
+    <unit id="EditorChatStarterExplain"><segment><source>Explain what this file does</source><target state="translated">解释当前文件的主要逻辑</target></segment></unit>
+    <unit id="EditorChatStarterBugs"><segment><source>Find potential bugs or edge cases</source><target state="translated">排查潜在 Bug 或边界问题</target></segment></unit>
+    <unit id="EditorChatStarterRefactor"><segment><source>Suggest cleanups or refactoring</source><target state="translated">给出重构或简化建议</target></segment></unit>
+    <unit id="EditorChatApplyDiff"><segment><source>Review Diff</source><target state="translated">Diff 审阅</target></segment></unit>
+    <unit id="EditorChatInsertCursor"><segment><source>Insert</source><target state="translated">插入</target></segment></unit>
+    <unit id="InlineAiContinueInChat"><segment><source>Continue in Chat</source><target state="translated">在对话中继续</target></segment></unit>
   </file>
 </xliff>

@@ -553,6 +553,13 @@ public static class SettingsSearchCatalog
             "Enable local LSP diagnostics/navigation and detect or install language servers on PATH.",
             "lsp language server pyright typescript rust-analyzer gopls clangd rescan install 语言服务器 检测 安装",
             "Language server", "语言服务器"),
+        Option("experiments.inline-completion", "experiments", "实验性功能", "Experiments",
+            "编辑器内联 AI Tab 补全（灰字建议）", "Inline AI Tab Completion (Ghost Text)",
+            "默认关闭；开启后在编辑器打字停顿时显示灰字补全建议（Tab 接受、Esc 拒绝、Alt+] 切换候选），支持远程文件隐私开关。",
+            "Opt-in ghost-text code completions in the editor (Tab accept, Esc dismiss, Alt+] next candidate) with remote-file privacy toggle.",
+            "inline ai tab completion ghost text autocomplete copilot ssh remote 补全 灰字 内联 自动补全",
+            "Inline AI Tab completion", "编辑器内联 AI Tab 补全"),
+
         // =====================================================================
         // 19. About (about)
         // =====================================================================

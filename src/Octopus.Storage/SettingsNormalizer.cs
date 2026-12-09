@@ -21,6 +21,8 @@ internal static class SettingsNormalizer
             : settings.Workspaces.RootDirectory.Trim();
         settings.WorkspaceCleanup ??= new();
         settings.Experiments ??= new();
+        settings.InlineAi ??= new();
+        settings.InlineAi.AutoCompleteDebounceMs = InlineAiSettings.NormalizeDebounceMs(settings.InlineAi.AutoCompleteDebounceMs);
         settings.StarPrompt ??= new();
         settings.StarPrompt.ActiveDaysCount = Math.Max(0, settings.StarPrompt.ActiveDaysCount);
         settings.StarPrompt.CompletedAgentTurns = Math.Max(0, settings.StarPrompt.CompletedAgentTurns);

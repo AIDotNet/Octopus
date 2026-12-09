@@ -36,6 +36,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private IDisposable? _lspAttachment;
     private CancellationTokenSource? _lspCts;
     private readonly CodeEditorInterop.GutterColumnHandle? _breakpointGutter;
+    private readonly CodeEditorInterop.GhostTextHost? _ghostTextHost;
     private IBreakpointStore? _breakpointStore;
     private IDebugSessionManager? _debugSessions;
     private ScrollBar? _verticalScrollBar;
@@ -49,16 +50,19 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         InitializeComponent();
         DebugOverlay.Attach(Editor);
         _breakpointGutter = CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
+        _ghostTextHost = CodeEditorInterop.CreateGhostTextHost(Editor);
         CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
         _didLayoutSubscribed = true;
         Editor.TextChanged += OnEditorTextChanged;
         Editor.SizeChanged += OnEditorSizeChanged;
         Editor.LinkOpening += OnLinkOpening;
+        Editor.LostFocus += OnEditorLostFocus;
         Editor.AddHandler(PointerPressedEvent, OnEditorPointerPressed, RoutingStrategies.Tunnel);
         Editor.AddHandler(KeyUpEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         Editor.AddHandler(PointerReleasedEvent, (_, _) => RefreshCursorStatus(), RoutingStrategies.Bubble, handledEventsToo: true);
         GoToLineInputBox.AddHandler(KeyDownEvent, OnGoToLineKeyDown, RoutingStrategies.Tunnel);
         InlineAiPromptBox.AddHandler(KeyDownEvent, OnInlineAiPromptKeyDown, RoutingStrategies.Tunnel);
+        EditorChatInputBox.AddHandler(KeyDownEvent, OnEditorChatInputKeyDown, RoutingStrategies.Tunnel);
         InlineAiAnswerMarkdown.Services = MarkdownImageCacheService.TryCurrent?.DefaultServices ?? AgentMarkdownLinks.DefaultServices;
         AddHandler(KeyDownEvent, OnViewerTunnelKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnViewerKeyDown, RoutingStrategies.Bubble);
@@ -153,6 +157,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             _didLayoutSubscribed = false;
         }
         DetachLanguageServer();
+        _ghostTextHost?.Clear();
         InlineAiDiff.OriginalText = "";
         InlineAiDiff.ModifiedText = "";
         DetachDebuggerServices();
@@ -174,7 +179,11 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             _model.InlineAiOpened -= OnInlineAiOpened;
             _model.InlineAiClosed -= OnInlineAiClosed;
             _model.InlineAiDiffUpdated -= OnInlineAiDiffUpdated;
+            _model.InlineCompletionGhostChanged -= OnInlineCompletionGhostChanged;
+            _model.EditorChatOpened -= OnEditorChatOpened;
+            _model.EditorChatMessageAppended -= OnEditorChatMessageAppended;
             _model.PreviewHtmlRequested -= OnPreviewHtmlRequested;
+            _ghostTextHost?.Clear();
             _model.ReadEditor = null;
             _model.ReadSelection = null;
             _model.ApplyEditorEdit = null;
@@ -205,6 +214,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         _model.InlineAiOpened += OnInlineAiOpened;
         _model.InlineAiClosed += OnInlineAiClosed;
         _model.InlineAiDiffUpdated += OnInlineAiDiffUpdated;
+        _model.InlineCompletionGhostChanged += OnInlineCompletionGhostChanged;
+        _model.EditorChatOpened += OnEditorChatOpened;
+        _model.EditorChatMessageAppended += OnEditorChatMessageAppended;
         _model.PreviewHtmlRequested += OnPreviewHtmlRequested;
         LoadEditorIfNeeded();
         if (_model.ShowCodeEditor && _model.LoadId > 0 && _model.TryConsumePendingNavigation(out var navLine, out var navCol))
@@ -247,7 +259,81 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private void OnEditorTextChanged(object? sender, EventArgs e)
     {
         _model?.EditorChanged();
+        _model?.NotifyEditorEditedForCompletion();
         DebugOverlay.InvalidateVisual();
+    }
+
+    private void OnEditorLostFocus(object? sender, RoutedEventArgs e)
+    {
+        _model?.DismissInlineCompletion();
+    }
+
+    private void OnInlineCompletionGhostChanged(int line, int column, string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            _ghostTextHost?.Clear();
+        }
+        else
+        {
+            _ghostTextHost?.Show(line, column, text);
+        }
+    }
+
+    private void OnEditorChatOpened()
+    {
+        Dispatcher.UIThread.Post(() => EditorChatInputBox.Focus(), DispatcherPriority.Input);
+    }
+
+    private void OnEditorChatMessageAppended()
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (EditorChatScroll.FindDescendantOfType<ScrollViewer>() is { } sv)
+            {
+                sv.Offset = new Vector(sv.Offset.X, sv.Extent.Height);
+            }
+        }, DispatcherPriority.Background);
+    }
+
+    private void OnEditorChatInputKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (_model is null) return;
+        if (e.Key == Key.Escape)
+        {
+            if (_model.IsEditorChatStreaming)
+            {
+                _model.CancelEditorChatStreamCommand.Execute(null);
+            }
+            else
+            {
+                Editor.Focus();
+            }
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.Enter)
+        {
+            var mode = _model.EditorChatSendShortcutMode;
+            var action = ComposerSendShortcut.ClassifyEnter(e.Key, e.KeyModifiers, mode, supportsSendNow: false);
+            if (action == ComposerEnterAction.Send)
+            {
+                var liveText = EditorChatInputBox.Text;
+                if (!string.IsNullOrEmpty(liveText))
+                {
+                    _model.EditorChatInput = liveText;
+                }
+                if (_model.CanSubmitEditorChat)
+                {
+                    e.Handled = true;
+                    _model.SendEditorChatCommand.Execute(null);
+                }
+                else if (mode == Octopus.Core.Settings.ComposerSendShortcuts.ModEnter)
+                {
+                    e.Handled = true;
+                }
+            }
+        }
     }
 
     private void OnFindRequested() => OpenFind();
@@ -362,6 +448,60 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             return;
         }
 
+        if (e.Key == Key.L && mods == (primary | KeyModifiers.Shift) && _model.ShowEditorChatButton)
+        {
+            _model.ToggleEditorChatCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        // Inline Tab ghost-text completion bindings (only when editor owns focus and no completion/find widget conflicts).
+        if (_model.HasInlineCompletion
+            && Editor.IsKeyboardFocusWithin
+            && !CodeEditorInterop.HasInlineCompletionWidgetConflict(Editor))
+        {
+            if (e.Key == Key.Tab && mods == KeyModifiers.None)
+            {
+                if (_model.AcceptInlineCompletion())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.Escape && mods == KeyModifiers.None)
+            {
+                if (_model.DismissInlineCompletion())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.OemCloseBrackets && mods == KeyModifiers.Alt)
+            {
+                if (_model.CycleInlineCompletionCandidate(+1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.OemOpenBrackets && mods == KeyModifiers.Alt)
+            {
+                if (_model.CycleInlineCompletionCandidate(-1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.Right && mods == primary)
+            {
+                if (_model.AcceptInlineCompletionWord())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
         if (_model.IsInlineAiOpen)
         {
             if (e.Key == Key.Enter && mods == primary && _model.CanAcceptInlineAi)
@@ -415,6 +555,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView
         }
         var primary = selections[0];
         _model.UpdateCursorStatus(primary.PositionLineNumber, primary.PositionColumn, selections.Count);
+        var collapsed = selections.Count == 1
+            && primary.SelectionStartLineNumber == primary.PositionLineNumber
+            && primary.SelectionStartColumn == primary.PositionColumn;
+        _model.NotifyCursorOrFocusChangedForCompletion(primary.PositionLineNumber, primary.PositionColumn, collapsed);
+        if (_model.IsEditorChatOpen)
+        {
+            _model.RefreshEditorChatContextSummary();
+        }
     }
 
     private void OnViewerKeyDown(object? sender, KeyEventArgs e)
@@ -428,6 +576,60 @@ public partial class CodeViewerView : UserControl, IFileViewerView
             _model.OpenInlineAiCommand.Execute(null);
             e.Handled = true;
             return;
+        }
+
+        if (e.Key == Key.L && mods == (primary | KeyModifiers.Shift) && _model.ShowEditorChatButton)
+        {
+            _model.ToggleEditorChatCommand.Execute(null);
+            e.Handled = true;
+            return;
+        }
+
+        // Inline Tab ghost-text completion bindings (only when editor owns focus and no completion/find widget conflicts).
+        if (_model.HasInlineCompletion
+            && Editor.IsKeyboardFocusWithin
+            && !CodeEditorInterop.HasInlineCompletionWidgetConflict(Editor))
+        {
+            if (e.Key == Key.Tab && mods == KeyModifiers.None)
+            {
+                if (_model.AcceptInlineCompletion())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.Escape && mods == KeyModifiers.None)
+            {
+                if (_model.DismissInlineCompletion())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.OemCloseBrackets && mods == KeyModifiers.Alt)
+            {
+                if (_model.CycleInlineCompletionCandidate(+1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.OemOpenBrackets && mods == KeyModifiers.Alt)
+            {
+                if (_model.CycleInlineCompletionCandidate(-1))
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
+            else if (e.Key == Key.Right && mods == primary)
+            {
+                if (_model.AcceptInlineCompletionWord())
+                {
+                    e.Handled = true;
+                    return;
+                }
+            }
         }
         if (e.Key == Key.F && mods == primary)
         {

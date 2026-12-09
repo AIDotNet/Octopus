@@ -2859,5 +2859,24 @@
     <unit id="AgentGuiComposerPlaceholderModEnter"><segment><source>Message {0}… ({1} to send, Enter for newline)</source></segment></unit>
     <unit id="AgentGuiComposerHintModEnter"><segment><source>{0} send · Enter newline · ↑↓ history</source></segment></unit>
     <unit id="AgentGuiQueuePromptTipWithKey"><segment><source>Add to send queue ({0})</source></segment></unit>
+    <unit id="SettingsExpInlineCompletion"><segment><source>Inline AI Tab completion</source></segment></unit>
+    <unit id="SettingsExpInlineCompletionHint"><segment><source>Show ghost-text code suggestions after typing pauses (Tab accept, Esc dismiss, Alt+] next). Disabled by default for cost control.</source></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemote"><segment><source>Allow inline completion on remote / SSH files</source></segment></unit>
+    <unit id="SettingsExpInlineCompletionRemoteHint"><segment><source>When enabled, code snippets from remote or SSH files may be sent to your configured model provider for inline suggestions.</source></segment></unit>
+    <unit id="InlineCompletionHintBadge"><segment><source>Tab accept · Alt+] next</source></segment></unit>
+    <unit id="EditorChatTooltip"><segment><source>Current-file AI chat</source></segment></unit>
+    <unit id="EditorChatTitle"><segment><source>File AI Chat</source></segment></unit>
+    <unit id="EditorChatClear"><segment><source>Clear chat</source></segment></unit>
+    <unit id="EditorChatIncludeFile"><segment><source>Include file context</source></segment></unit>
+    <unit id="EditorChatEmptyTitle"><segment><source>Ask about this file</source></segment></unit>
+    <unit id="EditorChatEmptyHint"><segment><source>Automatically includes the active file and selection without starting a full agent session.</source></segment></unit>
+    <unit id="EditorChatInputPlaceholder"><segment><source>Ask about this file… ({0} to send)</source></segment></unit>
+    <unit id="EditorChatSend"><segment><source>Send</source></segment></unit>
+    <unit id="EditorChatStarterExplain"><segment><source>Explain what this file does</source></segment></unit>
+    <unit id="EditorChatStarterBugs"><segment><source>Find potential bugs or edge cases</source></segment></unit>
+    <unit id="EditorChatStarterRefactor"><segment><source>Suggest cleanups or refactoring</source></segment></unit>
+    <unit id="EditorChatApplyDiff"><segment><source>Review Diff</source></segment></unit>
+    <unit id="EditorChatInsertCursor"><segment><source>Insert</source></segment></unit>
+    <unit id="InlineAiContinueInChat"><segment><source>Continue in Chat</source></segment></unit>
   </file>
 </xliff>

@@ -292,6 +292,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
         OnPropertyChanged(nameof(ShowInlineAiButton));
+        OnPropertyChanged(nameof(ShowEditorChatButton));
+        OnPropertyChanged(nameof(CanApplyEditorChatCode));
+        OnPropertyChanged(nameof(IsInlineCompletionAllowed));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
         OnPropertyChanged(nameof(ShowSave));
@@ -304,6 +307,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(ShowCodeEditor));
         OnPropertyChanged(nameof(ShowEditorTools));
         OnPropertyChanged(nameof(ShowInlineAiButton));
+        OnPropertyChanged(nameof(ShowEditorChatButton));
+        OnPropertyChanged(nameof(CanApplyEditorChatCode));
+        OnPropertyChanged(nameof(IsInlineCompletionAllowed));
         OnPropertyChanged(nameof(HasCursorStatus));
         OnPropertyChanged(nameof(ShowReadOnlyFallback));
     }
@@ -350,6 +356,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
             }
             UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
             UseDebugger = ComputeUseDebugger(UseCodeEditor);
+            OnSettingsChangedForInlineCompletion();
+            OnSettingsChangedForEditorChat();
         });
     }
 
