@@ -15,7 +15,7 @@ public sealed class AgentCatalog : IAgentCatalog
         "cline", "kilo", "auggie", "codebuddy", "qoder", "qoder-cn", "vibe", "pi", "openhands",
         "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp",
         "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
-        "glm", "comate", "trae", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
+        "glm", "comate", "trae", "doubao", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
         "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
         "agoragentic", "oz", "forge", "openclaw"
     ];

@@ -288,6 +288,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         ["qwen"] = ["qwen", "qwen-code", "通义"],
         ["kimi"] = ["kimi", "kimi-code"],
         ["minimax"] = ["minimax", "mcode", "minimax-code"],
+        ["doubao"] = ["doubao", "doubao-cli", "豆包", "豆包cli"],
     };
 
     internal enum ReplyDeliveryOutcome
