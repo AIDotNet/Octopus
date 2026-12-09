@@ -44,6 +44,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
+        PlanPreviewModal.AddHandler(TextSegmentView.ImageClickedEvent, OnPlanModalImageClicked);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnDragOver);
@@ -57,6 +58,9 @@ public partial class AgentGuiTabView : UserControl, ITabContent
 
     private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
         _model?.OpenPlanPreview(request.Title, request.Markdown);
+
+    private void OnPlanModalImageClicked(object? sender, ImageClickedEventArgs e) =>
+        ConversationImageViewer.EnsureOverlayLayer(this);
 
     private void OnPlanModalMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {

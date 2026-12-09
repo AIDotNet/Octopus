@@ -70,6 +70,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>Owning project root folder, used as the LSP workspace root when local.</summary>
     public string? ProjectRoot => Context.ProjectRoot;
 
+    /// <summary>Remote host metadata when this file was opened from a paired host, Cloud host, or SSH machine.</summary>
+    public IRemoteFileCopy? RemoteCopy => Context.Remote;
+
     /// <summary>The terminal's font; null is the theme's monospace stack.</summary>
     public string? MonoFontFamily { get; }
 

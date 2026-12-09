@@ -1,0 +1,177 @@
+using Octopus.Agents.Providers;
+using Octopus.Core.Agents;
+using Octopus.Remote.Protocol;
+
+namespace Octopus.Runtime.Remote;
+
+internal static class HostProviderSettingsHelper
+{
+    public static HostProviderSummaryMessage ToSummary(ModelProviderRecord provider, bool hasSecret) => new()
+    {
+        Id = provider.Id,
+        Name = provider.Name,
+        Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
+        BaseUrl = provider.BaseUrl,
+        Enabled = provider.Enabled,
+        HasSecret = hasSecret,
+        ModelCount = provider.Models.Count,
+        AllowRemoteTunnel = provider.AllowRemoteTunnel,
+        ModelVendor = provider.ModelVendor,
+        AuthEnvPreference = provider.AuthEnvPreference,
+        IsolateConfigDir = provider.IsolateConfigDir,
+        EnableAutoModeServer = provider.EnableAutoModeServer,
+        Source = provider.Source,
+        ModelIds = [.. provider.Models.Select(static m => m.Id)],
+    };
+
+    public static async Task<bool> ApplyProviderUpdatesAsync(
+        IModelProviderService? providers,
+        UpdateHostSettingsMessage request,
+        CancellationToken cancellationToken = default)
+    {
+        if (providers is null) return false;
+        var changed = false;
+
+        if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
+        {
+            var existing = providers.Find(request.ToggleProviderId);
+            if (existing is not null && !IsTeamProvider(existing))
+            {
+                providers.SetEnabled(existing.Id, providerEnabled);
+                changed = true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ToggleProviderTunnelId) && request.ToggleProviderTunnelEnabled is { } tunnelEnabled)
+        {
+            var existing = providers.Find(request.ToggleProviderTunnelId);
+            if (existing is not null && !IsTeamProvider(existing))
+            {
+                existing.AllowRemoteTunnel = tunnelEnabled;
+                await providers.SaveAsync(existing, newApiKey: null, cancellationToken).ConfigureAwait(false);
+                changed = true;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.RemoveProviderId))
+        {
+            var existing = providers.Find(request.RemoveProviderId);
+            if (existing is not null && !IsTeamProvider(existing))
+            {
+                await providers.RemoveAsync(existing.Id, cancellationToken).ConfigureAwait(false);
+                changed = true;
+            }
+        }
+
+        if (request.UpsertProviders is { Count: > 0 } upsertProviders)
+        {
+            foreach (var incoming in upsertProviders)
+            {
+                if (string.IsNullOrWhiteSpace(incoming.Name)) continue;
+
+                var existing = !string.IsNullOrWhiteSpace(incoming.Id)
+                    ? providers.Find(incoming.Id)
+                    : providers.ListProviders().FirstOrDefault(p =>
+                        string.Equals(p.Name, incoming.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+                if (existing is not null && IsTeamProvider(existing))
+                {
+                    continue;
+                }
+
+                var record = existing ?? new ModelProviderRecord
+                {
+                    Id = string.IsNullOrWhiteSpace(incoming.Id)
+                        ? Guid.NewGuid().ToString("N")[..12]
+                        : incoming.Id.Trim(),
+                };
+
+                record.Name = incoming.Name.Trim();
+                record.Protocol = ParseProviderProtocol(incoming.Protocol);
+                record.BaseUrl = record.Protocol == ProviderProtocol.GeminiOfficialKey
+                    ? ""
+                    : incoming.BaseUrl?.Trim() ?? "";
+                record.Enabled = incoming.Enabled;
+                record.AllowRemoteTunnel = incoming.AllowRemoteTunnel;
+
+                if (incoming.ModelVendor is not null)
+                {
+                    var vendor = incoming.ModelVendor.Trim();
+                    record.ModelVendor = vendor.Length == 0 ? null : vendor;
+                }
+
+                if (incoming.AuthEnvPreference is not null)
+                {
+                    var authEnv = incoming.AuthEnvPreference.Trim();
+                    record.AuthEnvPreference = authEnv.Length == 0 ? null : authEnv;
+                }
+
+                if (incoming.IsolateConfigDir is { } isolateConfigDir)
+                {
+                    record.IsolateConfigDir = isolateConfigDir;
+                }
+
+                if (incoming.EnableAutoModeServer is { } enableAutoModeServer)
+                {
+                    record.EnableAutoModeServer = enableAutoModeServer;
+                }
+
+                if (incoming.ReplaceModels || incoming.ModelIds is { Count: > 0 })
+                {
+                    var existingById = new Dictionary<string, ManagedModelSpec>(StringComparer.Ordinal);
+                    foreach (var spec in record.Models)
+                    {
+                        existingById.TryAdd(spec.Id, spec);
+                    }
+
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var nextModels = new List<ManagedModelSpec>();
+                    if (incoming.ModelIds is not null)
+                    {
+                        foreach (var rawId in incoming.ModelIds)
+                        {
+                            var trimmedId = rawId?.Trim();
+                            if (string.IsNullOrEmpty(trimmedId) || !seen.Add(trimmedId)) continue;
+                            nextModels.Add(existingById.TryGetValue(trimmedId, out var preserved)
+                                ? preserved
+                                : new ManagedModelSpec { Id = trimmedId, DisplayName = trimmedId });
+                        }
+                    }
+
+                    record.Models = nextModels;
+                }
+
+                string? secretToWrite = null;
+                if (incoming.ClearApiKey == true)
+                {
+                    secretToWrite = "";
+                }
+                else if (!string.IsNullOrWhiteSpace(incoming.ApiKey))
+                {
+                    secretToWrite = incoming.ApiKey.Trim();
+                }
+
+                await providers.SaveAsync(record, secretToWrite, cancellationToken).ConfigureAwait(false);
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    public static bool IsTeamProvider(ModelProviderRecord record) =>
+        string.Equals(record.Source, TeamProviderIds.SourceTag, StringComparison.OrdinalIgnoreCase)
+        || TeamProviderIds.IsTeamProvider(record.Id);
+
+    public static ProviderProtocol ParseProviderProtocol(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "openairesponses" or "openai_responses" => ProviderProtocol.OpenAIResponses,
+        "openaichat" or "openai_chat" => ProviderProtocol.OpenAIChat,
+        "gemini" => ProviderProtocol.Gemini,
+        "geminiofficialkey" or "gemini_official_key" => ProviderProtocol.GeminiOfficialKey,
+        _ => ProviderProtocol.Anthropic,
+    };
+
+    public static string NormalizeProtocolConfigName(string? value) =>
+        ProviderProtocolNames.ToConfigName(ParseProviderProtocol(value));
+}

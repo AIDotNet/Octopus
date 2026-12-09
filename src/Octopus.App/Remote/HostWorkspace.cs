@@ -80,6 +80,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     private readonly IConfigBackupService? _configBackup;
     private readonly ITeamConfigService? _teamConfig;
     private readonly HostConversations _conversations;
+    private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
     private readonly Lock _agentsSignatureGate = new();
     private readonly CancellationTokenSource _agentScanLoopStop = new();
     private string _lastExposedAgentsSignature;
@@ -959,9 +960,21 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) => OnUi(() =>
     {
         var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
+        var workingDirectory = item.WorkingDirectory ?? project.Path;
         var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
         ApplyEnforcedAgentLaunchPolicy(project, item);
-        return _conversations.Attach(project, item, updated, reconnect: reconnect, tunnelUpdated: tunnelUpdated);
+        var attachment = _conversations.Attach(
+            project,
+            item,
+            update =>
+            {
+                _readablePaths.RecordFromUpdate(update, workingDirectory, ResolveRealPath);
+                updated(update);
+            },
+            reconnect: reconnect,
+            tunnelUpdated: tunnelUpdated);
+        _readablePaths.RecordFromSnapshot(attachment.Snapshot, workingDirectory, ResolveRealPath);
+        return attachment;
     });
 
     internal static void ApplyTeamSessionProxy(ProjectItem item, TeamSessionProxyContext? teamProxy)
@@ -1188,7 +1201,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request) => OnUi(() =>
     {
         var (project, item) = FindConversation(request.ItemId);
-        return _conversations.ReadHistory(project, item, request);
+        var history = _conversations.ReadHistory(project, item, request);
+        _readablePaths.RecordFromHistory(history, item.WorkingDirectory ?? project.Path, ResolveRealPath);
+        return history;
     });
 
     public Task PromptAsync(AcpPromptMessage prompt) => PromptAsync(prompt, sender: null);
@@ -1309,13 +1324,13 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
 
     public async Task<bool> ExistsAsync(string path)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var full = await InsideProjectAsync(path, allowReadOnly: true).ConfigureAwait(false);
         return File.Exists(full) || Directory.Exists(full);
     }
 
     public async Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length)
     {
-        var full = await InsideProjectAsync(path).ConfigureAwait(false);
+        var full = await InsideProjectAsync(path, allowReadOnly: true).ConfigureAwait(false);
         return await IoAsync(() =>
         {
             if (!File.Exists(full)) throw new RemoteException(RemoteMethods.NotFound, $"The file '{full}' does not exist on the host.");
@@ -1644,8 +1659,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         return roots;
     }
 
-    /// <summary>The full path, when it is a project's folder or lies in one; anything else is refused (design/12 §5.4).</summary>
-    private async Task<string> InsideProjectAsync(string path)
+    /// <summary>The full path, when it is a project's folder or lies in one; read-only calls may also reach agent artifacts and conversation-referenced files (design/12 §5.4).</summary>
+    private async Task<string> InsideProjectAsync(string path, bool allowReadOnly = false)
     {
         string full;
         try { full = Path.GetFullPath(ExpandHome(path.Trim())); }
@@ -1653,6 +1668,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         var realFull = ResolveRealPath(full);
         var roots = await OnUi(LocalRoots).ConfigureAwait(false);
         return roots.Any(root => IsWithin(ResolveRealPath(root), realFull))
+            || (allowReadOnly && _readablePaths.IsReadOnlyAllowed(realFull, ResolveRealPath))
             ? full
             : throw new RemoteException(RemoteMethods.NotAllowed, "Only the folders of the host's projects can be reached.");
     }

@@ -80,6 +80,10 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
     private readonly HashSet<string> _upgradedTerminalBots = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _lifetime = new();
 
+    // Armed while the setup hero sits on the "start & connect" step without a session or an error, so a Cloud host that
+    // never comes online surfaces a retryable error instead of an endless spinner.
+    private CancellationTokenSource? _connectWatchdog;
+
     private CoWorkIntegrationStatus? _walletStatus;
     private bool _autoCloudProvisionAttempted;
     private bool _autoCloudWakeAttempted;
@@ -125,6 +129,12 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         IsInitialSyncing = _account.IsSignedIn && ActiveHomeSession is null;
         UpdateCloudAndSetupState();
     }
+
+    /// <summary>How long the "start &amp; connect" step may run before the setup hero reports that the Cloud host did not come online.</summary>
+    internal TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(75);
+
+    /// <summary>Longer allowance used while the server still reports the Cloud machine as provisioning or starting.</summary>
+    internal TimeSpan CloudStartingTimeout { get; set; } = TimeSpan.FromMinutes(3);
 
     /// <summary>Reused Bots tab view model backing New Bot &amp; Import Link sheets right from Bot Home.</summary>
     public BotsTabViewModel Bots { get; }
@@ -796,6 +806,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         ShowSetupHero = !hasSession && (IsBootstrapping || cloudPending || HasSetupError || (_initialSyncDone && _workspace.IsCloudEnabled));
         ShowInitialLoadingView = !hasSession && !ShowSetupHero && (IsInitialSyncing || IsResuming);
         ShowEmptyNoBotCard = !hasSession && !ShowSetupHero && !ShowInitialLoadingView;
+        UpdateConnectWatchdog(hasSession, cloudPending);
 
         OnPropertyChanged(nameof(ShowCloudStrip));
         OnPropertyChanged(nameof(CloudDisplayName));
@@ -805,6 +816,52 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsHeaderStatusOnline));
         OnPropertyChanged(nameof(IsHeaderStatusBusy));
         OnPropertyChanged(nameof(HostsSummaryText));
+    }
+
+    private void UpdateConnectWatchdog(bool hasSession, bool cloudPending)
+    {
+        var waiting = !_disposed && !hasSession && ShowSetupHero && !HasSetupError && SetupStep == 1;
+        if (!waiting)
+        {
+            CancelConnectWatchdog();
+            return;
+        }
+
+        if (_connectWatchdog is not null) return;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        _connectWatchdog = cts;
+        _ = RunConnectWatchdogAsync(cts, cloudPending ? CloudStartingTimeout : ConnectTimeout);
+    }
+
+    private void CancelConnectWatchdog()
+    {
+        var cts = _connectWatchdog;
+        if (cts is null) return;
+        _connectWatchdog = null;
+        try { cts.Cancel(); }
+        finally { cts.Dispose(); }
+    }
+
+    private async Task RunConnectWatchdogAsync(CancellationTokenSource cts, TimeSpan timeout)
+    {
+        try
+        {
+            await Task.Delay(timeout, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        // Resumes on the UI context. A state change that cancelled or replaced this watchdog wins over the elapsed timer.
+        if (_disposed || !ReferenceEquals(_connectWatchdog, cts)) return;
+        _connectWatchdog = null;
+        cts.Dispose();
+        if (ActiveHomeSession is not null || HasSetupError) return;
+
+        IsSetupCoWorkRequired = false;
+        SetupErrorText = MobileLangResources.Get(MobileLangResourceKind.BotHomeSetupConnectTimeout);
+        UpdateCloudAndSetupState();
     }
 
     private void SetSetupError(Exception ex)
@@ -1179,6 +1236,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        CancelConnectWatchdog();
         try { _lifetime.Cancel(); }
         catch (ObjectDisposedException) { }
         _lifetime.Dispose();

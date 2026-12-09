@@ -318,12 +318,162 @@ public sealed class HeadlessHostSettingsTests
         await serveTask.WaitAsync(TestTimeout, ct);
     }
 
+    [Fact]
+    public async Task Host_settings_supports_editing_clearing_secret_removing_and_protecting_team_providers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await HostFixture.CreateAsync();
+
+        // Seed a provider with rich model metadata and a read-only team provider.
+        await fixture.Providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "prov-1",
+            Name = "Test Provider",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://api.test.local",
+            AllowRemoteTunnel = true,
+            Enabled = true,
+            IsolateConfigDir = true,
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "m1",
+                    DisplayName = "Primary Model",
+                    Tier = ModelSlotTier.Flagship,
+                    ContextWindow = 200_000,
+                },
+            ],
+        }, newApiKey: "sk-initial", cancellationToken: ct);
+
+        var teamProviderId = TeamProviderIds.Anthropic("team-42");
+        await fixture.Providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = teamProviderId,
+            Name = "Team Managed Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://team.gateway.local",
+            Source = TeamProviderIds.SourceTag,
+            Enabled = true,
+            Models = [new ManagedModelSpec { Id = "team-model" }],
+        }, newApiKey: null, cancellationToken: ct);
+
+        var initial = await fixture.Workspace.GetHostSettingsAsync(ct);
+        var provSummary = Assert.Single(initial.Providers, p => p.Id == "prov-1");
+        Assert.Equal(ProviderProtocolNames.Anthropic, provSummary.Protocol);
+        Assert.Equal(["m1"], provSummary.ModelIds);
+        Assert.True(provSummary.IsolateConfigDir);
+        Assert.True(provSummary.HasSecret);
+
+        // Edit existing provider: update name, protocol, baseUrl, key, advanced flags, and models.
+        var edited = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = "prov-1",
+                    Name = "Edited Gateway",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "https://gateway.example.test",
+                    Enabled = true,
+                    AllowRemoteTunnel = false,
+                    ApiKey = "sk-rotated",
+                    ModelVendor = "anthropic",
+                    AuthEnvPreference = "ANTHROPIC_API_KEY",
+                    IsolateConfigDir = false,
+                    EnableAutoModeServer = true,
+                    ReplaceModels = true,
+                    ModelIds = ["m1", "m2"],
+                },
+            ],
+        }, ct);
+
+        var editedSummary = Assert.Single(edited.Providers, p => p.Id == "prov-1");
+        Assert.Equal("Edited Gateway", editedSummary.Name);
+        Assert.Equal("https://gateway.example.test", editedSummary.BaseUrl);
+        Assert.False(editedSummary.AllowRemoteTunnel);
+        Assert.Equal("anthropic", editedSummary.ModelVendor);
+        Assert.Equal("ANTHROPIC_API_KEY", editedSummary.AuthEnvPreference);
+        Assert.False(editedSummary.IsolateConfigDir);
+        Assert.True(editedSummary.EnableAutoModeServer);
+        Assert.Equal(["m1", "m2"], editedSummary.ModelIds);
+        Assert.Equal("sk-rotated", await fixture.Providers.ReadSecretAsync("prov-1", ct));
+
+        // Existing model metadata (DisplayName, Tier, ContextWindow) must be preserved for retained model id "m1".
+        var stored = fixture.Providers.Find("prov-1");
+        Assert.NotNull(stored);
+        var retainedModel = Assert.Single(stored!.Models, m => m.Id == "m1");
+        Assert.Equal("Primary Model", retainedModel.DisplayName);
+        Assert.Equal(ModelSlotTier.Flagship, retainedModel.Tier);
+        Assert.Equal(200_000, retainedModel.ContextWindow);
+
+        // Clear API key explicitly while preserving models when ReplaceModels is false.
+        var cleared = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = "prov-1",
+                    Name = "Edited Gateway",
+                    Protocol = ProviderProtocolNames.OpenAIChat,
+                    BaseUrl = "https://gateway.example.test/v1",
+                    Enabled = true,
+                    AllowRemoteTunnel = true,
+                    ClearApiKey = true,
+                    ReplaceModels = false,
+                    ModelIds = [],
+                },
+            ],
+        }, ct);
+
+        var clearedSummary = Assert.Single(cleared.Providers, p => p.Id == "prov-1");
+        Assert.Equal(ProviderProtocolNames.OpenAIChat, clearedSummary.Protocol);
+        Assert.False(clearedSummary.HasSecret);
+        Assert.Equal(["m1", "m2"], clearedSummary.ModelIds);
+        Assert.Null(await fixture.Providers.ReadSecretAsync("prov-1", ct));
+
+        // Team-managed provider cannot be edited, disabled, or removed remotely.
+        var afterTeamAttempt = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            ToggleProviderId = teamProviderId,
+            ToggleProviderEnabled = false,
+            RemoveProviderId = teamProviderId,
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = teamProviderId,
+                    Name = "Hijacked Team Provider",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "https://evil.example",
+                    Enabled = false,
+                },
+            ],
+        }, ct);
+
+        var teamSummary = Assert.Single(afterTeamAttempt.Providers, p => p.Id == teamProviderId);
+        Assert.Equal("Team Managed Anthropic", teamSummary.Name);
+        Assert.True(teamSummary.Enabled);
+        Assert.Equal(TeamProviderIds.SourceTag, teamSummary.Source);
+
+        // Remove custom provider.
+        var afterRemove = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            RemoveProviderId = "prov-1",
+        }, ct);
+        Assert.DoesNotContain(afterRemove.Providers, p => p.Id == "prov-1");
+        Assert.Null(fixture.Providers.Find("prov-1"));
+    }
+
     private sealed class HostFixture : IAsyncDisposable
     {
         private readonly ServiceProvider _services;
         public string TempDir { get; }
         public IAppPaths Paths { get; }
         public ISettingsStore Settings { get; }
+        public IModelProviderService Providers { get; }
         public Project Project { get; }
         public RecordingTerminalFactory TerminalFactory { get; }
         public HeadlessHostWorkspace Workspace { get; }
@@ -333,6 +483,7 @@ public sealed class HeadlessHostSettingsTests
             string tempDir,
             IAppPaths paths,
             ISettingsStore settings,
+            IModelProviderService providers,
             Project project,
             RecordingTerminalFactory terminalFactory,
             HeadlessHostWorkspace workspace)
@@ -341,6 +492,7 @@ public sealed class HeadlessHostSettingsTests
             TempDir = tempDir;
             Paths = paths;
             Settings = settings;
+            Providers = providers;
             Project = project;
             TerminalFactory = terminalFactory;
             Workspace = workspace;
@@ -424,7 +576,7 @@ public sealed class HeadlessHostSettingsTests
 
             var workspace = provider.GetRequiredService<HeadlessHostWorkspace>();
             await workspace.InitializeAsync();
-            return new HostFixture(provider, tempDir, paths, settings, project, terminalFactory, workspace);
+            return new HostFixture(provider, tempDir, paths, settings, modelProviders, project, terminalFactory, workspace);
         }
 
         public async ValueTask DisposeAsync()

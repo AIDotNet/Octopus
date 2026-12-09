@@ -813,6 +813,22 @@ public partial class CodeViewerView : UserControl, IFileViewerView
     private void OnLinkOpening(object? sender, CodeEditorLinkOpeningEventArgs e)
     {
         if (e.Uri is not { IsFile: true } uri) return;
+        if (_model?.RemoteCopy is { } remoteCopy)
+        {
+            var baseDir = Octopus.Core.Common.RemoteMarkdownImageUri.ParentDirectoryOf(remoteCopy.RemotePath) ?? _model.ProjectRoot;
+            if (AgentMarkdownLinks.ResolveRemoteTarget(uri.AbsoluteUri, baseDir) is not { } remoteTarget) return;
+            if (AppHost.Services.GetService(typeof(IItemOpener)) is IItemOpener remoteOpener)
+            {
+                e.Handled = true;
+                _ = remoteOpener.OpenRemoteFileAsync(
+                    remoteTarget.Path,
+                    remoteTarget.Line,
+                    remoteTarget.Column,
+                    hostId: remoteCopy.MachineId,
+                    preferWebPreviewForHtml: true);
+            }
+            return;
+        }
         var target = AgentMarkdownLinks.ResolveTarget(uri.AbsoluteUri, _model?.ProjectRoot);
         var path = target?.Path ?? uri.LocalPath;
         if (!File.Exists(path)) return;

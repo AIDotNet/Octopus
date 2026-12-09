@@ -118,6 +118,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
         _isCloudHost = isCloudHost || runtime.IsCloudHost(_hostId);
+        if (_hostId.Length > 0)
+        {
+            MarkdownImageCacheService.TryCurrent?.RegisterRemoteHost(_hostId);
+        }
 
         AgentId = item.AgentId ?? "";
         AgentName = string.IsNullOrWhiteSpace(item.Title) ? (item.AgentId ?? "Agent") : item.Title;
@@ -1378,10 +1382,26 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     // ---- File & modal previews ----
 
-    public void OpenRemoteFile(string path)
+    public void OpenRemoteFile(string path) =>
+        OpenRemoteFileCore(path, line: null, column: null, preferWebPreviewForHtml: false);
+
+    public void OpenRemoteMarkdownLink(string path, int? line = null, int? column = null) =>
+        OpenRemoteFileCore(path, line, column, preferWebPreviewForHtml: true);
+
+    private void OpenRemoteFileCore(string path, int? line, int? column, bool preferWebPreviewForHtml)
     {
         if (_opener is null || string.IsNullOrWhiteSpace(path)) return;
-        _ = _opener.OpenRemoteFileAsync(path);
+        var resolved = AgentMarkdownLinks.ResolveRemoteTarget(path, WorkingDirectory);
+        var remotePath = resolved?.Path ?? path.Trim();
+        var targetLine = line ?? resolved?.Line;
+        var targetCol = column ?? resolved?.Column;
+        _ = _opener.OpenRemoteFileAsync(
+            remotePath,
+            targetLine,
+            targetCol,
+            hostId: _hostId.Length > 0 ? _hostId : null,
+            targetProject: _project,
+            preferWebPreviewForHtml: preferWebPreviewForHtml);
     }
 
     public void OpenPlanPreview(string title, string markdown)
@@ -2142,7 +2162,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                     openScript: OpenToolScript,
                     isReplay: !message.IsStreaming,
                     workingDirectory: WorkingDirectory,
-                    openPlanPreview: OpenPlanPreview)
+                    openPlanPreview: OpenPlanPreview,
+                    remoteHostId: _hostId)
                 {
                     ShowAgentBadge = _hasRemoteSwitchedAgents,
                 };
@@ -2248,6 +2269,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private void RewriteRemoteMarkdownImages(AcpEntryMessage message)
     {
         if (_hostId.Length == 0) return;
+        MarkdownImageCacheService.TryCurrent?.RegisterRemoteHost(_hostId);
         if (!string.IsNullOrEmpty(message.Text))
         {
             message.Text = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(message.Text, _hostId, WorkingDirectory);

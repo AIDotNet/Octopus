@@ -31,11 +31,11 @@ internal sealed class CliContext : IAsyncDisposable
 {
     private readonly ServiceProvider _services;
 
-    private CliContext(ServiceProvider services, CliGlobalOptions global)
+    private CliContext(ServiceProvider services, CliGlobalOptions global, TextWriter? stdout = null, TextWriter? stderr = null)
     {
         _services = services;
         Global = global;
-        Output = new CliOutput(global);
+        Output = new CliOutput(global, stdout, stderr);
     }
 
     public CliGlobalOptions Global { get; }
@@ -43,6 +43,7 @@ internal sealed class CliContext : IAsyncDisposable
     public IAppPaths Paths => _services.GetRequiredService<IAppPaths>();
     public ISettingsStore Settings => _services.GetRequiredService<ISettingsStore>();
     public IProjectStore Projects => _services.GetRequiredService<IProjectStore>();
+    public IProjectScheduleStore Schedules => _services.GetRequiredService<IProjectScheduleStore>();
     public ISecretStore Secrets => _services.GetRequiredService<ISecretStore>();
     public IShellResolver Shells => _services.GetRequiredService<IShellResolver>();
     public ILoginEnvironment LoginEnvironment => _services.GetRequiredService<ILoginEnvironment>();
@@ -56,13 +57,14 @@ internal sealed class CliContext : IAsyncDisposable
     public IUpdateFeed UpdateFeed => _services.GetRequiredService<IUpdateFeed>();
     public UpdateDownloader UpdateDownloader => _services.GetRequiredService<UpdateDownloader>();
 
-    public static CliContext Build(CliGlobalOptions global)
+    public static CliContext Build(CliGlobalOptions global, TextWriter? stdout = null, TextWriter? stderr = null)
     {
         var services = new ServiceCollection();
         RegisterPlatform(services, global.DataDirectory);
 
         // Register only JSON-backed stores (deliberately omitting SQLite SessionStatsStore to keep NativeAOT lean).
         services.AddSingleton<IProjectStore, JsonProjectStore>();
+        services.AddSingleton<IProjectScheduleStore>(sp => new JsonProjectScheduleStore(sp.GetRequiredService<IAppPaths>(), enableWatcher: false));
         services.AddSingleton<ISettingsStore, JsonSettingsStore>();
         services.AddSingleton<IAccountStore, JsonAccountStore>();
         services.AddSingleton<IProviderStore, JsonProviderStore>();
@@ -95,7 +97,7 @@ internal sealed class CliContext : IAsyncDisposable
 
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ISettingsStore>().Load();
-        return new CliContext(provider, global);
+        return new CliContext(provider, global, stdout, stderr);
     }
 
     private static void RegisterPlatform(IServiceCollection services, string? dataDirOverride)

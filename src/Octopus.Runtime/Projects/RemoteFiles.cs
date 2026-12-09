@@ -13,8 +13,8 @@ namespace Octopus.App.Services;
 /// <param name="controlDirectory">Where the shared connections' sockets go; null: the folder in the home folder.</param>
 public sealed class RemoteFiles(IProcessRunner runner, IAppPaths paths, string? controlDirectory = null) : ISharedConnection
 {
-    /// <summary>The largest file that is copied to this computer.</summary>
-    public const long MaxCopyBytes = 5 * 1024 * 1024;
+    /// <summary>The largest file that is copied to this computer (matches <c>MarkdownImagePath.MaxBytes</c> so high-res images open cleanly).</summary>
+    public const long MaxCopyBytes = 20 * 1024 * 1024;
 
     private readonly ConcurrentDictionary<string, SshFileTree> _trees = new(StringComparer.Ordinal);
     private readonly Lazy<string> _control = new(() => controlDirectory ?? CreateControlDirectory());

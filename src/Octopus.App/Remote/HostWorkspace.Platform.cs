@@ -8,6 +8,7 @@ using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Plugins.Catalog;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 
 namespace Octopus.App.Remote;
@@ -416,50 +417,10 @@ public sealed partial class HostWorkspace
                 try { _autoStart.SetEnabled(autoStartValue); }
                 catch (Exception) { }
             }
-            if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
-            {
-                _providers?.SetEnabled(request.ToggleProviderId, providerEnabled);
-            }
             return true;
         }).ConfigureAwait(false);
 
-        if (!string.IsNullOrWhiteSpace(request.ToggleProviderTunnelId) && request.ToggleProviderTunnelEnabled is { } tunnelEnabled && _providers is not null)
-        {
-            if (_providers.Find(request.ToggleProviderTunnelId) is { } existing)
-            {
-                existing.AllowRemoteTunnel = tunnelEnabled;
-                await _providers.SaveAsync(existing, newApiKey: null, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        if (request.UpsertProviders is { Count: > 0 } upsertProviders && _providers is not null)
-        {
-            foreach (var incoming in upsertProviders)
-            {
-                if (string.IsNullOrWhiteSpace(incoming.Name)) continue;
-                var existing = !string.IsNullOrWhiteSpace(incoming.Id)
-                    ? _providers.Find(incoming.Id)
-                    : _providers.ListProviders().FirstOrDefault(p => string.Equals(p.Name, incoming.Name.Trim(), StringComparison.OrdinalIgnoreCase));
-                var record = existing ?? new ModelProviderRecord
-                {
-                    Id = string.IsNullOrWhiteSpace(incoming.Id) ? Guid.NewGuid().ToString("N")[..12] : incoming.Id.Trim(),
-                };
-                record.Name = incoming.Name.Trim();
-                record.Protocol = ParseProviderProtocol(incoming.Protocol);
-                record.BaseUrl = incoming.BaseUrl?.Trim() ?? "";
-                record.Enabled = incoming.Enabled;
-                record.AllowRemoteTunnel = incoming.AllowRemoteTunnel;
-                if (!string.IsNullOrWhiteSpace(incoming.AuthEnvPreference))
-                {
-                    record.AuthEnvPreference = incoming.AuthEnvPreference.Trim();
-                }
-                if (incoming.ModelIds is { Count: > 0 })
-                {
-                    record.Models = [.. incoming.ModelIds.Where(m => !string.IsNullOrWhiteSpace(m)).Select(m => new ManagedModelSpec { Id = m.Trim(), DisplayName = m.Trim() })];
-                }
-                await _providers.SaveAsync(record, string.IsNullOrWhiteSpace(incoming.ApiKey) ? null : incoming.ApiKey, cancellationToken).ConfigureAwait(false);
-            }
-        }
+        await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(_providers, request, cancellationToken).ConfigureAwait(false);
 
         if (request.SyncCoWorkProviders == true && _cowork is not null)
         {
@@ -752,17 +713,7 @@ public sealed partial class HostWorkspace
         {
             foreach (var p in _providers.ListProviders())
             {
-                snapshot.Providers.Add(new HostProviderSummaryMessage
-                {
-                    Id = p.Id,
-                    Name = p.Name,
-                    Protocol = ProviderProtocolNames.ToConfigName(p.Protocol),
-                    BaseUrl = p.BaseUrl,
-                    Enabled = p.Enabled,
-                    HasSecret = providerSecrets.GetValueOrDefault(p.Id),
-                    ModelCount = p.Models.Count,
-                    AllowRemoteTunnel = p.AllowRemoteTunnel,
-                });
+                snapshot.Providers.Add(HostProviderSettingsHelper.ToSummary(p, providerSecrets.GetValueOrDefault(p.Id)));
             }
         }
 
@@ -846,15 +797,6 @@ public sealed partial class HostWorkspace
         "worktree" => CollabIsolationMode.Worktree,
         "read_only" or "readonly" => CollabIsolationMode.ReadOnly,
         _ => CollabIsolationMode.Shared,
-    };
-
-    private static ProviderProtocol ParseProviderProtocol(string? value) => value?.Trim().ToLowerInvariant() switch
-    {
-        "openairesponses" or "openai_responses" => ProviderProtocol.OpenAIResponses,
-        "openaichat" or "openai_chat" => ProviderProtocol.OpenAIChat,
-        "gemini" => ProviderProtocol.Gemini,
-        "geminiofficialkey" or "gemini_official_key" => ProviderProtocol.GeminiOfficialKey,
-        _ => ProviderProtocol.Anthropic,
     };
 
     private static string? Str(JsonNode? node) => node is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? s : null;

@@ -2879,5 +2879,65 @@
     <unit id="EditorChatApplyDiff"><segment><source>Review Diff</source><target state="translated">Diff 审阅</target></segment></unit>
     <unit id="EditorChatInsertCursor"><segment><source>Insert</source><target state="translated">插入</target></segment></unit>
     <unit id="InlineAiContinueInChat"><segment><source>Continue in Chat</source><target state="translated">在对话中继续</target></segment></unit>
+    <unit id="ExplorerTabSchedules"><segment><source>Schedules</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="ExplorerTabSchedulesTip"><segment><source>Project scheduled agent tasks</source><target state="translated">项目智能体定时任务</target></segment></unit>
+    <unit id="SchedulesHeader"><segment><source>Scheduled Tasks</source><target state="translated">定时任务</target></segment></unit>
+    <unit id="SchedulesNewButton"><segment><source>New</source><target state="translated">新建</target></segment></unit>
+    <unit id="SchedulesNewTip"><segment><source>Create a scheduled agent task</source><target state="translated">新建项目定时任务</target></segment></unit>
+    <unit id="SchedulesEmptyTitle"><segment><source>No scheduled tasks</source><target state="translated">暂无定时任务</target></segment></unit>
+    <unit id="SchedulesEmptyDesc"><segment><source>Schedule an agent to run once, daily, weekly, or on a cron schedule in this project. You can also manage tasks via `octopus schedule`.</source><target state="translated">为当前项目配置一次性、每天、每周或 Cron 定时智能体任务；也可通过 `octopus schedule` CLI 创建与管理。</target></segment></unit>
+    <unit id="SchedulesFormNewTitle"><segment><source>New Schedule</source><target state="translated">新建定时任务</target></segment></unit>
+    <unit id="SchedulesFormEditTitle"><segment><source>Edit Schedule</source><target state="translated">编辑定时任务</target></segment></unit>
+    <unit id="SchedulesFieldTitle"><segment><source>Title</source><target state="translated">任务名称</target></segment></unit>
+    <unit id="SchedulesFieldTitlePlaceholder"><segment><source>e.g. Daily repo health check</source><target state="translated">例如：每日仓库健康检查</target></segment></unit>
+    <unit id="SchedulesFieldAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="SchedulesFieldModel"><segment><source>Model (optional)</source><target state="translated">模型（可选）</target></segment></unit>
+    <unit id="SchedulesFieldModelPlaceholder"><segment><source>Leave blank to use agent default</source><target state="translated">留空则使用智能体默认模型</target></segment></unit>
+    <unit id="SchedulesFieldEffort"><segment><source>Reasoning effort (optional)</source><target state="translated">推理强度（可选）</target></segment></unit>
+    <unit id="SchedulesFieldEffortDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="SchedulesFieldKind"><segment><source>Frequency</source><target state="translated">执行频率</target></segment></unit>
+    <unit id="SchedulesKindOnce"><segment><source>One-time</source><target state="translated">一次性</target></segment></unit>
+    <unit id="SchedulesKindDaily"><segment><source>Daily</source><target state="translated">每天</target></segment></unit>
+    <unit id="SchedulesKindWeekly"><segment><source>Weekly</source><target state="translated">每周</target></segment></unit>
+    <unit id="SchedulesKindCron"><segment><source>Cron (5-field)</source><target state="translated">Cron（5 段表达式）</target></segment></unit>
+    <unit id="SchedulesFieldRunAt"><segment><source>Run at</source><target state="translated">执行时间</target></segment></unit>
+    <unit id="SchedulesFieldRunAtPlaceholder"><segment><source>YYYY-MM-DD HH:mm</source><target state="translated">YYYY-MM-DD HH:mm</target></segment></unit>
+    <unit id="SchedulesFieldTime"><segment><source>Time (HH:mm)</source><target state="translated">时间（HH:mm）</target></segment></unit>
+    <unit id="SchedulesFieldDays"><segment><source>Days of week</source><target state="translated">星期</target></segment></unit>
+    <unit id="SchedulesFieldDaysPlaceholder"><segment><source>e.g. mon,wed,fri or weekdays</source><target state="translated">例如：mon,wed,fri 或 weekdays</target></segment></unit>
+    <unit id="SchedulesFieldCron"><segment><source>Cron expression</source><target state="translated">Cron 表达式</target></segment></unit>
+    <unit id="SchedulesFieldCronPlaceholder"><segment><source>0 9 * * 1-5</source><target state="translated">0 9 * * 1-5</target></segment></unit>
+    <unit id="SchedulesFieldTimeZone"><segment><source>Time zone</source><target state="translated">时区</target></segment></unit>
+    <unit id="SchedulesFieldTimeZonePlaceholder"><segment><source>e.g. Asia/Shanghai or UTC</source><target state="translated">例如：Asia/Shanghai 或 UTC</target></segment></unit>
+    <unit id="SchedulesFieldMisfire"><segment><source>When missed while offline/asleep</source><target state="translated">离线或休眠错过时</target></segment></unit>
+    <unit id="SchedulesMisfireSkip"><segment><source>Skip missed runs</source><target state="translated">跳过错过的执行</target></segment></unit>
+    <unit id="SchedulesMisfireRunOnce"><segment><source>Run once when back online</source><target state="translated">恢复后补执行一次</target></segment></unit>
+    <unit id="SchedulesFieldPrompt"><segment><source>Prompt</source><target state="translated">提示词</target></segment></unit>
+    <unit id="SchedulesFieldPromptPlaceholder"><segment><source>What should the agent do when triggered?</source><target state="translated">触发时让智能体执行什么任务？</target></segment></unit>
+    <unit id="SchedulesSave"><segment><source>Save</source><target state="translated">保存</target></segment></unit>
+    <unit id="SchedulesCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="SchedulesRunNowTip"><segment><source>Run now</source><target state="translated">立即执行</target></segment></unit>
+    <unit id="SchedulesEditTip"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
+    <unit id="SchedulesDeleteTip"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="SchedulesPauseTip"><segment><source>Pause schedule</source><target state="translated">暂停任务</target></segment></unit>
+    <unit id="SchedulesResumeTip"><segment><source>Resume schedule</source><target state="translated">恢复任务</target></segment></unit>
+    <unit id="SchedulesRunsSection"><segment><source>Run history ({0})</source><target state="translated">执行历史（{0}）</target></segment></unit>
+    <unit id="SchedulesRunsEmpty"><segment><source>No runs yet</source><target state="translated">尚无执行记录</target></segment></unit>
+    <unit id="SchedulesOpenSession"><segment><source>Open session</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="SchedulesNextRun"><segment><source>Next: {0}</source><target state="translated">下次：{0}</target></segment></unit>
+    <unit id="SchedulesPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
+    <unit id="SchedulesCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="SchedulesStatusStarted"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="SchedulesStatusCompleted"><segment><source>Completed</source><target state="translated">已完成</target></segment></unit>
+    <unit id="SchedulesStatusFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="SchedulesStatusMissed"><segment><source>Missed</source><target state="translated">已错过</target></segment></unit>
+    <unit id="SchedulesErrPromptRequired"><segment><source>Prompt is required.</source><target state="translated">请输入提示词。</target></segment></unit>
+    <unit id="SchedulesErrAgentRequired"><segment><source>Select an agent.</source><target state="translated">请选择智能体。</target></segment></unit>
+    <unit id="SchedulesErrTimeZoneInvalid"><segment><source>Unknown time zone: {0}</source><target state="translated">未知时区：{0}</target></segment></unit>
+    <unit id="SchedulesErrRunAtInvalid"><segment><source>Enter a valid date/time (YYYY-MM-DD HH:mm).</source><target state="translated">请输入有效的日期时间（YYYY-MM-DD HH:mm）。</target></segment></unit>
+    <unit id="SchedulesErrTimeInvalid"><segment><source>Enter a valid time in HH:mm format.</source><target state="translated">请输入有效时间（HH:mm）。</target></segment></unit>
+    <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source><target state="translated">请输入有效的星期（如 mon,wed,fri 或 weekdays）。</target></segment></unit>
+    <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source><target state="translated">请输入有效的 5 段 Cron 表达式。</target></segment></unit>
+    <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source><target state="translated">请先打开一个本地项目。</target></segment></unit>
   </file>
 </xliff>

@@ -141,7 +141,7 @@ public sealed class HostFileTree : IRemoteFileTree
     {
         try { return await client.ReadFileAsync(path, maxBytes, cancellationToken).ConfigureAwait(false); }
         catch (InvalidDataException e) { throw new RemoteFileTooLargeException(e.Data["size"] is long size ? size : maxBytes + 1, maxBytes); }
-    });
+    }, reportRemoteErrorStatus: false);
 
     public Task WriteAsync(string path, byte[] bytes, CancellationToken cancellationToken = default) => Run(async client =>
     {
@@ -163,7 +163,8 @@ public sealed class HostFileTree : IRemoteFileTree
         if (!string.IsNullOrEmpty(parent)) _listed.TryRemove(parent, out _);
     }
 
-    public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default) => Run(client => client.ExistsAsync(path, cancellationToken));
+    public Task<bool> ExistsAsync(string path, CancellationToken cancellationToken = default) =>
+        Run(client => client.ExistsAsync(path, cancellationToken), reportRemoteErrorStatus: false);
 
     public Task CreateFileAsync(string path, CancellationToken cancellationToken = default) => Change(client => client.CreateFileAsync(path, cancellationToken));
 
@@ -206,8 +207,9 @@ public sealed class HostFileTree : IRemoteFileTree
         foreach (var directory in _listed.Keys) _ = ReadFolderAsync(directory);
     }
 
-    // One request to the host: counted as busy, its failure kept as the status, and always an IOException for the caller.
-    private async Task<T> Run<T>(Func<RemoteHostClient, Task<T>> action)
+    // One request to the host: counted as busy, its failure kept as the status (unless scoped to a single-file read so
+    // broken Markdown images never hijack the Explorer's folder banner), and always an IOException for the caller.
+    private async Task<T> Run<T>(Func<RemoteHostClient, Task<T>> action, bool reportRemoteErrorStatus = true)
     {
         if (Interlocked.Increment(ref _running) == 1) BusyChanged?.Invoke(this, true);
         try
@@ -215,13 +217,13 @@ public sealed class HostFileTree : IRemoteFileTree
             var client = await ConnectAsync().WaitAsync(CallLimit).ConfigureAwait(false);
             Listen(client);
             var result = await action(client).WaitAsync(CallLimit).ConfigureAwait(false);
-            Status = null;
+            if (reportRemoteErrorStatus) Status = null;
             return result;
         }
         catch (RemoteException e)
         {
-            Status = e.Message;
-            throw new IOException(Status, e);
+            if (reportRemoteErrorStatus) Status = e.Message;
+            throw new IOException(e.Message, e);
         }
         catch (Exception e) when (e is TimeoutException or ObjectDisposedException || (e is IOException && e is not RemoteFileTooLargeException))
         {

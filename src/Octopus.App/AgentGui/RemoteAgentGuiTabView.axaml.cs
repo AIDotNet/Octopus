@@ -32,10 +32,11 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
         ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
         ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
-        TimelineView.LinkOpenRequested += OnTimelineLinkOpenRequested;
+        TimelineView.LinkTargetOpenRequested += OnTimelineLinkTargetOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         PlanPreviewModal.AddHandler(TKCode.Arc.Markdown.LinkClickedEvent, OnPlanModalMarkdownLinkClicked);
+        PlanPreviewModal.AddHandler(TextSegmentView.ImageClickedEvent, OnPlanModalImageClicked);
 
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnDragOver);
@@ -44,17 +45,21 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         AddHandler(DragDrop.DropEvent, OnDropAsync);
     }
 
-    private void OnTimelineLinkOpenRequested(object? sender, string path) => _model?.OpenRemoteFile(path);
+    private void OnTimelineLinkTargetOpenRequested(object? sender, ResolvedFileTarget target) =>
+        _model?.OpenRemoteMarkdownLink(target.Path, target.Line, target.Column);
 
     private void OnTimelinePlanPreviewRequested(object? sender, PlanPreviewRequest request) =>
         _model?.OpenPlanPreview(request.Title, request.Markdown);
 
+    private void OnPlanModalImageClicked(object? sender, ImageClickedEventArgs e) =>
+        ConversationImageViewer.EnsureOverlayLayer(this);
+
     private void OnPlanModalMarkdownLinkClicked(object? sender, LinkClickedEventArgs e)
     {
         if (_model is null) return;
-        if (AgentMarkdownLinks.ResolvePath(e.Url, _model.WorkingDirectory) is not { } path) return;
+        if (AgentMarkdownLinks.ResolveRemoteTarget(e.Url, _model.WorkingDirectory) is not { } target) return;
         e.Handled = true;
-        _model.OpenRemoteFile(path);
+        _model.OpenRemoteMarkdownLink(target.Path, target.Line, target.Column);
     }
 
     private void OnPlanPreviewBackdropPressed(object? sender, PointerPressedEventArgs e)

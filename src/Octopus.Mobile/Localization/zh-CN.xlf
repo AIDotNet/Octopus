@@ -1155,6 +1155,7 @@
     <unit id="BotHomeSetupStepBot"><segment><source>Create default Octopus Bot</source><target state="translated">创建默认 Octopus Bot</target></segment></unit>
     <unit id="BotHomeSetupRetry"><segment><source>Retry setup</source><target state="translated">重试初始化</target></segment></unit>
     <unit id="BotHomeSetupOpenHosts"><segment><source>Manage computers &amp; cloud</source><target state="translated">管理电脑与云主机</target></segment></unit>
+    <unit id="BotHomeSetupConnectTimeout"><segment><source>Your cloud machine has not come online yet. It may still be starting, or may have failed to reconnect after an update. Tap Retry setup; if that does not help, open Manage computers &amp; cloud, hibernate it, then wake it again.</source><target state="translated">云主机一直没有连上。它可能仍在启动，或更新后未能重新上线。请点“重试初始化”；仍然不行，可到“管理电脑与云主机”里先休眠、再重新唤醒。</target></segment></unit>
     <unit id="BotHomeNoBotTitle"><segment><source>No Bot ready yet</source><target state="translated">暂无可用 Bot</target></segment></unit>
     <unit id="BotHomeNoBotSubtitle"><segment><source>Connect a computer or enable Octopus Cloud to start chatting with your default Octopus Bot.</source><target state="translated">配对一台电脑或启用 Octopus Cloud，即可开始与默认 Octopus Bot 对话。</target></segment></unit>
     <unit id="BotHomeDrawerBots"><segment><source>My Bots</source><target state="translated">我的 Bots</target></segment></unit>

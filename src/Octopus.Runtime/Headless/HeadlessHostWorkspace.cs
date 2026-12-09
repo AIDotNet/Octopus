@@ -14,6 +14,7 @@ using Octopus.Platform;
 using Octopus.Platform.SystemMetrics;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -68,6 +69,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly ConcurrentDictionary<string, ActiveFileUpload> _uploads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, SessionUpload> _sessionUploads = new(StringComparer.Ordinal);
     private readonly string _uploadRoot = Path.Combine(Path.GetTempPath(), "octopus-headless-uploads", Guid.NewGuid().ToString("N")[..8]);
+    private readonly HostReadablePaths _readablePaths;
     private List<Project> _projects = [];
     private AgentScanResult _scannedAgents = new();
 
@@ -120,6 +122,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _sshHosts = sshHosts;
         _sshTester = sshTester;
         _cowork = cowork;
+        _readablePaths = new HostReadablePaths([_uploadRoot]);
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
@@ -535,13 +538,13 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
 
     public Task<bool> ExistsAsync(string path)
     {
-        var resolved = EnsureAllowedPath(path);
+        var resolved = EnsureAllowedPath(path, allowReadOnly: true);
         return Task.FromResult(File.Exists(resolved) || Directory.Exists(resolved));
     }
 
     public async Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length)
     {
-        var resolved = EnsureAllowedPath(path);
+        var resolved = EnsureAllowedPath(path, allowReadOnly: true);
         if (!File.Exists(resolved))
         {
             throw new RemoteException(RemoteMethods.NotFound, $"File not found: {path}");
@@ -856,20 +859,38 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         bool reconnect = false)
     {
         _ = reconnect;
+        string? workingDirectory;
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(itemId);
+            workingDirectory = item.WorkingDirectory ?? project.Path;
             ApplyTunnelProvider(item, tunnelProvider);
             ApplyEnforcedAgentLaunchPolicy(project, item);
         }
         var conversation = GetOrCreateConversation(itemId);
-        return Task.FromResult(conversation.Attach(updated));
+        var attachment = conversation.Attach(update =>
+        {
+            _readablePaths.RecordFromUpdate(update, workingDirectory, ResolveRealPath);
+            updated(update);
+        });
+        _readablePaths.RecordFromSnapshot(attachment.Snapshot, workingDirectory, ResolveRealPath);
+        return Task.FromResult(attachment);
     }
 
     public Task<AcpHistoryMessage> ReadConversationHistoryAsync(AcpHistoryRequestMessage request)
     {
+        string? workingDirectory = null;
+        lock (_projectsGate)
+        {
+            if (TryFindItemLocked(request.ItemId, out var project, out var item))
+            {
+                workingDirectory = item.WorkingDirectory ?? project.Path;
+            }
+        }
         var conversation = GetOrCreateConversation(request.ItemId);
-        return Task.FromResult(conversation.ReadHistory(request));
+        var history = conversation.ReadHistory(request);
+        _readablePaths.RecordFromHistory(history, workingDirectory, ResolveRealPath);
+        return Task.FromResult(history);
     }
 
     public Task PromptAsync(AcpPromptMessage prompt) => PromptAsync(prompt, sender: null);
@@ -979,19 +1000,25 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         });
         _settings.Flush();
 
-        if (!string.IsNullOrWhiteSpace(request.ToggleProviderId) && request.ToggleProviderEnabled is { } providerEnabled)
-        {
-            _providers?.SetEnabled(request.ToggleProviderId, providerEnabled);
-        }
+        var providersChanged = await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(
+            _providers,
+            request,
+            cancellationToken).ConfigureAwait(false);
         if (request.SyncCoWorkProviders == true && _cowork is not null)
         {
             try
             {
                 await _cowork.SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
+                providersChanged = true;
             }
             catch (Exception)
             {
             }
+        }
+
+        if (providersChanged)
+        {
+            AgentCatalogChanged?.Invoke();
         }
 
         return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
@@ -1180,17 +1207,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         {
             foreach (var p in _providers.ListProviders())
             {
-                snapshot.Providers.Add(new HostProviderSummaryMessage
-                {
-                    Id = p.Id,
-                    Name = p.Name,
-                    Protocol = p.Protocol.ToString(),
-                    BaseUrl = p.BaseUrl,
-                    Enabled = p.Enabled,
-                    HasSecret = providerSecrets.GetValueOrDefault(p.Id),
-                    ModelCount = p.Models.Count,
-                    AllowRemoteTunnel = p.AllowRemoteTunnel,
-                });
+                snapshot.Providers.Add(HostProviderSettingsHelper.ToSummary(p, providerSecrets.GetValueOrDefault(p.Id)));
             }
         }
 
@@ -1376,7 +1393,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         return false;
     }
 
-    private string EnsureAllowedPath(string path)
+    private string EnsureAllowedPath(string path, bool allowReadOnly = false)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -1384,7 +1401,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         }
 
         string full;
-        try { full = Path.GetFullPath(path); }
+        try { full = Path.GetFullPath(ExpandHome(path.Trim())); }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
             throw new RemoteException(RemoteProtocol.InvalidParams, e.Message);
@@ -1394,9 +1411,15 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         List<string> projectRoots;
         lock (_projectsGate)
         {
-            projectRoots = [.. ActiveProjectsLocked().Select(static p => p.Path)];
+            projectRoots =
+            [
+                .. ActiveProjectsLocked()
+                    .SelectMany(static p => p.Workspaces.Select(static w => w.Path).Prepend(p.Path))
+                    .Where(static p => !string.IsNullOrWhiteSpace(p)),
+            ];
         }
-        var allowed = projectRoots.Any(root => IsUnderDirectory(realFull, ResolveRealPath(root)));
+        var allowed = projectRoots.Any(root => IsUnderDirectory(realFull, ResolveRealPath(root)))
+            || (allowReadOnly && _readablePaths.IsReadOnlyAllowed(realFull, ResolveRealPath));
         if (!allowed)
         {
             throw new RemoteException(RemoteMethods.NotAllowed, $"Path is outside all registered projects: {path}");

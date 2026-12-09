@@ -26,6 +26,7 @@ using Octopus.Remote.Transport;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Octopus.Terminal.Avalonia;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.App.Tests.Settings;
@@ -304,12 +305,126 @@ public class SettingsMultiDeviceTests
             Assert.Equal("sk-ant-test-secret", await remoteProviderService.ReadSecretAsync("custom-anthropic"));
             Assert.Contains(remoteSettingsStore.Current.Agents.McpServers, m => m.Id == "mcp-github" && m.Name == "GitHub MCP");
             Assert.Equal(PermissionModes.Full, remoteSettingsStore.Current.Agents.DefaultPermission);
+
+            // Seed a CoWork provider and a read-only team provider on the remote host and reload.
+            await remoteProviderService.SaveAsync(new ModelProviderRecord
+            {
+                Id = CoWorkProviderIds.Anthropic,
+                Name = "CoWork (Anthropic)",
+                Protocol = ProviderProtocol.Anthropic,
+                BaseUrl = "http://127.0.0.1:43117",
+                Enabled = true,
+                Models = [new ManagedModelSpec { Id = "claude-sonnet-4-6" }],
+            });
+            await remoteProviderService.SaveAsync(new ModelProviderRecord
+            {
+                Id = TeamProviderIds.Anthropic("team-99"),
+                Name = "Team Anthropic",
+                Protocol = ProviderProtocol.Anthropic,
+                BaseUrl = "https://team.internal",
+                Source = TeamProviderIds.SourceTag,
+                Enabled = true,
+                Models = [new ManagedModelSpec { Id = "claude-opus-4-6" }],
+            });
+
+            vm.SetTarget(targetDevice, "providers");
+            await WaitOnUiAsync(vm.LoadAsync());
+
+            var customRow = Assert.Single(vm.Providers, p => p.Id == "custom-anthropic");
+            var coworkRow = Assert.Single(vm.Providers, p => p.Id == CoWorkProviderIds.Anthropic);
+            var teamRow = Assert.Single(vm.Providers, p => p.Id == TeamProviderIds.Anthropic("team-99"));
+
+            Assert.True(customRow.CanEdit);
+            Assert.True(customRow.CanDelete);
+            Assert.True(customRow.HasSecret);
+            Assert.True(coworkRow.CanEdit);
+            Assert.True(coworkRow.IsCoWork);
+            Assert.False(coworkRow.CanToggleTunnel);
+            Assert.False(teamRow.CanEdit);
+            Assert.False(teamRow.CanDelete);
+            Assert.False(teamRow.CanToggleEnabled);
+
+            // Render RemoteDeviceSettingsView with the inline provider edit panel expanded.
+            customRow.ToggleEditCommand.Execute(null);
+            Assert.True(customRow.IsEditing);
+            Assert.Equal("Anthropic Custom", customRow.EditName);
+            Assert.Equal("https://api.anthropic.com", customRow.EditBaseUrl);
+            Assert.Equal("claude-sonnet-4-6", customRow.EditModelsText);
+
+            var remoteView = new RemoteDeviceSettingsView { DataContext = vm };
+            var window = new Window { Width = 1100, Height = 800, Content = remoteView };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                // Modify provider configuration through the inline row editor and save over RPC.
+                customRow.EditName = "Anthropic Relay";
+                customRow.EditProtocol = ProviderProtocolNames.Anthropic;
+                customRow.EditBaseUrl = "https://relay.anthropic.test";
+                customRow.EditApiKey = "sk-ant-updated";
+                customRow.EditModelsText = "claude-sonnet-4-6, claude-opus-4-6";
+                customRow.EditModelVendor = "anthropic";
+                customRow.EditAuthEnvPreference = "ANTHROPIC_API_KEY";
+                customRow.EditIsolateConfigDir = false;
+                customRow.EditAllowRemoteTunnel = false;
+                customRow.EditEnableAutoModeServer = true;
+
+                await WaitOnUiAsync(customRow.SaveEditCommand.ExecuteAsync(null));
+                Dispatcher.UIThread.RunJobs();
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            var updatedRecord = remoteProviderService.Find("custom-anthropic");
+            Assert.NotNull(updatedRecord);
+            Assert.Equal("Anthropic Relay", updatedRecord!.Name);
+            Assert.Equal("https://relay.anthropic.test", updatedRecord.BaseUrl);
+            Assert.Equal("anthropic", updatedRecord.ModelVendor);
+            Assert.Equal("ANTHROPIC_API_KEY", updatedRecord.AuthEnvPreference);
+            Assert.False(updatedRecord.IsolateConfigDir);
+            Assert.False(updatedRecord.AllowRemoteTunnel);
+            Assert.True(updatedRecord.EnableAutoModeServer);
+            Assert.Equal(["claude-sonnet-4-6", "claude-opus-4-6"], updatedRecord.Models.Select(m => m.Id));
+            Assert.Equal("sk-ant-updated", await remoteProviderService.ReadSecretAsync("custom-anthropic"));
+
+            // Clear API key via inline editor.
+            var refreshedRow = Assert.Single(vm.Providers, p => p.Id == "custom-anthropic");
+            refreshedRow.ToggleEditCommand.Execute(null);
+            refreshedRow.ClearApiKey = true;
+            await WaitOnUiAsync(refreshedRow.SaveEditCommand.ExecuteAsync(null));
+
+            Assert.Null(await remoteProviderService.ReadSecretAsync("custom-anthropic"));
+            var clearedRow = Assert.Single(vm.Providers, p => p.Id == "custom-anthropic");
+            Assert.False(clearedRow.HasSecret);
+
+            // Delete provider via two-step inline confirmation.
+            clearedRow.ToggleEditCommand.Execute(null);
+            clearedRow.RequestDeleteCommand.Execute(null);
+            Assert.True(clearedRow.IsConfirmingDelete);
+            await WaitOnUiAsync(clearedRow.ConfirmDeleteCommand.ExecuteAsync(null));
+
+            Assert.Null(remoteProviderService.Find("custom-anthropic"));
+            Assert.DoesNotContain(vm.Providers, p => p.Id == "custom-anthropic");
         }
         finally
         {
             workspace.Dispose();
             try { Directory.Delete(remoteTempDir, recursive: true); } catch { }
         }
+    }
+
+    private static async Task WaitOnUiAsync(Task task, int timeoutMs = 8000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!task.IsCompleted && Environment.TickCount64 < deadline)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Delay(5);
+        }
+        Assert.True(task.IsCompleted, "Timed out waiting for async remote settings task.");
+        await task;
     }
 
     private static async Task<T> WaitOnUiAsync<T>(Task<T> task, int timeoutMs = 8000)
@@ -380,6 +495,51 @@ public class SettingsMultiDeviceTests
         {
             Assert.DoesNotContain(group.Sections, s => s.Key == "plugins");
         }
+    }
+
+    [Fact]
+    public async Task Remote_provider_row_preserves_models_when_older_host_omits_model_ids()
+    {
+        HostProviderUpsertMessage? captured = null;
+        var row = new RemoteProviderRowViewModel(
+            new HostProviderSummaryMessage
+            {
+                Id = "legacy-prov",
+                Name = "Legacy Host Provider",
+                Protocol = "OpenAIResponses",
+                BaseUrl = "https://legacy.example/v1",
+                Enabled = true,
+                HasSecret = true,
+                ModelCount = 12,
+                ModelIds = [],
+                AllowRemoteTunnel = true,
+            },
+            [new SelectOption(ProviderProtocolNames.OpenAIResponses, "OpenAI Responses")],
+            [new SelectOption("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_AUTH_TOKEN")],
+            (_, _) => Task.CompletedTask,
+            (_, _) => Task.CompletedTask,
+            _ => { },
+            upsert =>
+            {
+                captured = upsert;
+                return Task.FromResult(true);
+            },
+            (_, _) => Task.FromResult(true));
+
+        Assert.True(row.HasLegacyMissingModels);
+        Assert.Equal(ProviderProtocolNames.OpenAIResponses, row.Protocol);
+
+        row.ToggleEditCommand.Execute(null);
+        row.EditBaseUrl = "https://updated.example/v1";
+        await row.SaveEditCommand.ExecuteAsync(null);
+
+        Assert.NotNull(captured);
+        Assert.Equal("legacy-prov", captured!.Id);
+        Assert.Equal("https://updated.example/v1", captured.BaseUrl);
+        Assert.False(captured.ReplaceModels);
+        Assert.Empty(captured.ModelIds);
+        Assert.Null(captured.ApiKey);
+        Assert.Null(captured.ClearApiKey);
     }
 
     private sealed class TempAppPaths(string root) : IAppPaths

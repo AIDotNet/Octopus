@@ -808,7 +808,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     /// <summary>On an SSH host the file is copied here first (read-only); otherwise it is opened where it is.</summary>
     public void OpenFileFromPanel(string path, int? line = null, int? column = null, int? length = null)
     {
-        if (CurrentProjectSshHost is not null || CurrentProjectRemoteHost is not null) _ = _opener.OpenRemoteFileAsync(path);
+        if (CurrentProjectSshHost is not null || CurrentProjectRemoteHost is not null) _ = _opener.OpenRemoteFileAsync(path, line, column, length);
         else _opener.OpenFile(path, line, column, length);
     }
 

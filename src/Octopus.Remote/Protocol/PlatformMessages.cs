@@ -260,6 +260,12 @@ public sealed class HostProviderSummaryMessage
     public bool HasSecret { get; set; }
     public int ModelCount { get; set; }
     public bool AllowRemoteTunnel { get; set; }
+    public string? ModelVendor { get; set; }
+    public string? AuthEnvPreference { get; set; }
+    public bool IsolateConfigDir { get; set; } = true;
+    public bool EnableAutoModeServer { get; set; }
+    public string? Source { get; set; }
+    public List<string> ModelIds { get; set; } = [];
 }
 
 public sealed class HostProviderUpsertMessage
@@ -271,7 +277,12 @@ public sealed class HostProviderUpsertMessage
     public bool Enabled { get; set; } = true;
     public bool AllowRemoteTunnel { get; set; }
     public string? ApiKey { get; set; }
+    public bool? ClearApiKey { get; set; }
+    public string? ModelVendor { get; set; }
     public string? AuthEnvPreference { get; set; }
+    public bool? IsolateConfigDir { get; set; }
+    public bool? EnableAutoModeServer { get; set; }
+    public bool ReplaceModels { get; set; }
     public List<string> ModelIds { get; set; } = [];
 }
 
@@ -363,6 +374,7 @@ public sealed class UpdateHostSettingsMessage
     public bool? ToggleProviderTunnelEnabled { get; set; }
     public bool? SyncCoWorkProviders { get; set; }
     public List<HostProviderUpsertMessage>? UpsertProviders { get; set; }
+    public string? RemoveProviderId { get; set; }
     public string? ToggleMcpServerId { get; set; }
     public bool? ToggleMcpServerEnabled { get; set; }
     public List<HostMcpServerMessage>? UpsertMcpServers { get; set; }

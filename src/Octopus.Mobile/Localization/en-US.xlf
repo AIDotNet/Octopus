@@ -1155,6 +1155,7 @@
     <unit id="BotHomeSetupStepBot"><segment><source>Create default Octopus Bot</source></segment></unit>
     <unit id="BotHomeSetupRetry"><segment><source>Retry setup</source></segment></unit>
     <unit id="BotHomeSetupOpenHosts"><segment><source>Manage computers &amp; cloud</source></segment></unit>
+    <unit id="BotHomeSetupConnectTimeout"><segment><source>Your cloud machine has not come online yet. It may still be starting, or may have failed to reconnect after an update. Tap Retry setup; if that does not help, open Manage computers &amp; cloud, hibernate it, then wake it again.</source></segment></unit>
     <unit id="BotHomeNoBotTitle"><segment><source>No Bot ready yet</source></segment></unit>
     <unit id="BotHomeNoBotSubtitle"><segment><source>Connect a computer or enable Octopus Cloud to start chatting with your default Octopus Bot.</source></segment></unit>
     <unit id="BotHomeDrawerBots"><segment><source>My Bots</source></segment></unit>

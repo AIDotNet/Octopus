@@ -1192,6 +1192,7 @@ public enum MobileLangResourceKind
     BotHomeSetupStepBot,
     BotHomeSetupRetry,
     BotHomeSetupOpenHosts,
+    BotHomeSetupConnectTimeout,
     BotHomeNoBotTitle,
     BotHomeNoBotSubtitle,
     BotHomeDrawerBots,
