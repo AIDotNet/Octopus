@@ -580,8 +580,12 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     public bool HasDescription => !string.IsNullOrWhiteSpace(Description);
     public bool HasPort => !string.IsNullOrWhiteSpace(DetectedPort);
     public bool IsRunning => Status == "running";
+    /// <summary>The turn that started this shell ended before any exit was reported: the process may still run (#314).</summary>
+    public bool IsUnknown => Status == "unknown";
     public bool IsFailed => Status == "failed";
-    public bool IsCompleted => Status is "completed" or "stopped";
+    public bool IsCompleted => Status is "completed" or "stopped" or "unknown";
+    /// <summary>Stopping is offered while the process is believed to run, and while its outcome is unknown.</summary>
+    public bool CanStop => IsRunning || IsUnknown;
     public bool HasUnread => UnreadCount > 0;
     public string UnreadBadgeText => UnreadCount > 0 ? $"+{UnreadCount}" : "";
     public string LastLogLine => Logs.Count > 0 ? Logs[^1].Text : "";
@@ -593,6 +597,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     public string StatusText => Status switch
     {
         "running" => AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashRunning),
+        "unknown" => AppLangResources.Get(AppLangResourceKind.AgentGuiBgBashUnknown),
         "failed" => AppLangResources.Format(AppLangResourceKind.AgentGuiBgBashFailed, ExitCode ?? 1),
         _ => AppLangResources.Format(AppLangResourceKind.AgentGuiBgBashExited, ExitCode ?? 0),
     };
@@ -624,7 +629,7 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     [RelayCommand]
     private void Stop()
     {
-        if (IsRunning) _onStop?.Invoke(this);
+        if (CanStop) _onStop?.Invoke(this);
     }
 
     [RelayCommand]
@@ -681,7 +686,34 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
         Status = "stopped";
         ExitCode ??= 143;
         EndedAt ??= now;
-        AppendOutput(null, "Process stopped.", markUnread: false);
+        AppendOutput(null, "Stopped in Octopus; the agent's process may still run.", markUnread: false);
+        Tick(now);
+        NotifyStatus();
+    }
+
+    /// <summary>
+    /// The turn that started this shell finished while it was still running. A background exit reaches Octopus only
+    /// through a follow-up BashOutput/TaskOutput call, and no such call comes after the turn ended, so the row would
+    /// keep saying "running" with a growing clock for hours (#314). Freeze the clock and say the outcome is unknown; the
+    /// row, its logs and its stop action stay available, and a later update can prove the process alive again.
+    /// </summary>
+    public void MarkUnknown(DateTimeOffset now)
+    {
+        if (!IsRunning) return;
+        Status = "unknown";
+        EndedAt ??= now;
+        AppendOutput(null, "Turn ended; exit status unknown.", markUnread: false);
+        Tick(now);
+        NotifyStatus();
+    }
+
+    /// <summary>A follow-up update proved the process is still alive: run the clock again.</summary>
+    public void MarkRunning(DateTimeOffset now)
+    {
+        if (IsRunning) return;
+        Status = "running";
+        ExitCode = null;
+        EndedAt = null;
         Tick(now);
         NotifyStatus();
     }
@@ -748,6 +780,8 @@ public sealed partial class BackgroundBashViewModel : ObservableObject
     private void NotifyStatus()
     {
         OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(IsUnknown));
+        OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(IsFailed));
         OnPropertyChanged(nameof(IsCompleted));
         OnPropertyChanged(nameof(StatusText));

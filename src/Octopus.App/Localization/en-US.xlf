@@ -1334,6 +1334,7 @@
     <unit id="AgentGuiBgBashStop"><segment><source>Stop</source></segment></unit>
     <unit id="AgentGuiBgBashOpenTerminal"><segment><source>Open Terminal</source></segment></unit>
     <unit id="AgentGuiBgBashRunning"><segment><source>Running</source></segment></unit>
+    <unit id="AgentGuiBgBashUnknown"><segment><source>Unknown (turn ended)</source></segment></unit>
     <unit id="AgentGuiBgBashExited"><segment><source>Exit {0}</source></segment></unit>
     <unit id="AgentGuiBgBashFailed"><segment><source>Failed ({0})</source></segment></unit>
     <unit id="AgentGuiBgBashViewLogs"><segment><source>Logs</source></segment></unit>

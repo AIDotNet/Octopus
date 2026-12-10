@@ -1956,7 +1956,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool IsMultiActivityTray => HasActivityTray && !IsSingleBackgroundShell;
     public BackgroundBashViewModel? SingleBackgroundShell => IsSingleBackgroundShell ? BackgroundShells[0] : null;
     public bool ShowCollapsedSingleShellActions => IsSingleBackgroundShell && !IsActivityTrayExpanded;
-    public bool ShowCollapsedSingleShellStop => ShowCollapsedSingleShellActions && (SingleBackgroundShell?.IsRunning ?? false);
+    public bool ShowCollapsedSingleShellStop => ShowCollapsedSingleShellActions && (SingleBackgroundShell?.CanStop ?? false);
     public bool HasSelectedSubagent => SelectedSubagent is not null;
     public bool HasSelectedBackgroundShell => SelectedBackgroundShell is not null;
     public bool HasRunningSubagents => Subagents.Any(s => s.IsRunning);
@@ -4322,6 +4322,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                     }
                     RefreshDiagnostics();
+                    ConvergeBackgroundShellsOnTurnEnd();
                     EnsureLiveTickTimer();
                     if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
                     {
@@ -8000,6 +8001,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             shell.MarkExited(0, failed: false, now);
         }
+        else if (update.ExitCode is null)
+        {
+            // A follow-up output call proves the process is still alive; it may have been marked unknown when a previous
+            // turn ended (#314).
+            shell.MarkRunning(now);
+        }
         NotifyOrchestrationProperties();
         EnsureLiveTickTimer();
     }
@@ -8421,6 +8428,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         shell.MarkStopped(DateTimeOffset.Now);
         NotifyOrchestrationProperties();
         EnsureLiveTickTimer();
+    }
+
+    /// <summary>
+    /// A turn that has ended cannot still be running the background terminals it started: their exit only reaches Octopus
+    /// through a follow-up BashOutput/TaskOutput call, and none comes after the turn ended, so the tray would keep saying
+    /// "running" with a growing clock for hours (#314). Freeze those rows as unknown, keeping their logs and their stop
+    /// action; a later update that proves the process alive puts them back to running.
+    /// </summary>
+    private void ConvergeBackgroundShellsOnTurnEnd()
+    {
+        if (!BackgroundShells.Any(s => s.IsRunning)) return;
+        var now = DateTimeOffset.Now;
+        foreach (var shell in BackgroundShells)
+        {
+            shell.MarkUnknown(now);
+        }
+        NotifyOrchestrationProperties();
     }
 
     private void OpenBackgroundShellInTerminal(BackgroundBashViewModel shell)

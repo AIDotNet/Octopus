@@ -1378,6 +1378,7 @@ public enum AppLangResourceKind
     AgentGuiBgBashStop,
     AgentGuiBgBashOpenTerminal,
     AgentGuiBgBashRunning,
+    AgentGuiBgBashUnknown,
     AgentGuiBgBashExited,
     AgentGuiBgBashFailed,
     AgentGuiBgBashViewLogs,

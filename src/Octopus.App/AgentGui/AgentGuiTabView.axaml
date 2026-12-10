@@ -1794,7 +1794,7 @@
                                                                             <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding LogsToggleLabel}" />
                                                                         </Button>
                                                                         <Button Classes="activityChip danger"
-                                                                                IsVisible="{Binding IsRunning}"
+                                                                                IsVisible="{Binding CanStop}"
                                                                                 Command="{Binding StopCommand}">
                                                                             <TextBlock FontSize="11" FontWeight="SemiBold" Text="{l:AppLangResource AgentGuiBgBashStop}" />
                                                                         </Button>
@@ -1827,7 +1827,7 @@
                                                                                         </StackPanel>
                                                                                     </arc:Button>
                                                                                     <arc:Button Grid.Column="3" Size="Small" Variant="Ghost"
-                                                                                                IsVisible="{Binding IsRunning}"
+                                                                                                IsVisible="{Binding CanStop}"
                                                                                                 Command="{Binding StopCommand}">
                                                                                         <StackPanel Orientation="Horizontal" Spacing="3">
                                                                                             <lucide:LucideIcon Kind="Square" Size="10" Foreground="{DynamicResource OctopusConsoleDanger}" />

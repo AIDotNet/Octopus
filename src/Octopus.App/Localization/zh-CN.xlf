@@ -1335,6 +1335,7 @@
     <unit id="AgentGuiBgBashStop"><segment><source>Stop</source><target state="translated">终止</target></segment></unit>
     <unit id="AgentGuiBgBashOpenTerminal"><segment><source>Open Terminal</source><target state="translated">打开终端</target></segment></unit>
     <unit id="AgentGuiBgBashRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="AgentGuiBgBashUnknown"><segment><source>Unknown (turn ended)</source><target state="translated">状态未知（本轮已结束）</target></segment></unit>
     <unit id="AgentGuiBgBashExited"><segment><source>Exit {0}</source><target state="translated">已退出 ({0})</target></segment></unit>
     <unit id="AgentGuiBgBashFailed"><segment><source>Failed ({0})</source><target state="translated">异常 ({0})</target></segment></unit>
     <unit id="AgentGuiBgBashViewLogs"><segment><source>Logs</source><target state="translated">查看日志</target></segment></unit>
