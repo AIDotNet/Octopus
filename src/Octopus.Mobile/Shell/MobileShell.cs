@@ -36,6 +36,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private readonly Action<Uri> _openBrowser;
     private readonly MobileUpdater _updater;
     private readonly bool _useBotHomeRoot;
+    private readonly bool _useMainTabsRoot;
     // The pages above the first one, bottom to top: the stack control only tells that a page left, not which.
     private readonly List<Control> _pages = [];
     private MobileNavigationStack? _stack;
@@ -52,13 +53,14 @@ public sealed class MobileShell : ContentControl, INavigator
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
-    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, bool useBotHomeRoot = true)
+    public MobileShell(IRemoteWorkspace workspace, IAccountSession account, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, bool useBotHomeRoot = false, bool useMainTabsRoot = true)
     {
         _workspace = workspace;
         _account = account;
         _openBrowser = openBrowser ?? (_ => { });
         _updater = updater ?? MobileUpdater.Unsupported;
         _useBotHomeRoot = useBotHomeRoot;
+        _useMainTabsRoot = useMainTabsRoot;
         // Each Page keeps clear of the status bar, the gesture bar and the keyboard itself (Page.SafeArea). Avalonia
         // would also pad the top level's content by the same safe area, and every page would sit twice as far from the
         // edges: on Android 15+ (edge to edge) about a status bar's height of empty space above every header.
@@ -179,6 +181,12 @@ public sealed class MobileShell : ContentControl, INavigator
             if (_stack?.Root is BotHomePage botHome)
             {
                 botHome.ViewModel.OpenBotImportLink(uri.AbsoluteUri);
+            }
+            else if (_stack?.Root is MainTabsPage mainTabs)
+            {
+                mainTabs.ViewModel.SelectedTab = HostsViewModel.TabBots;
+                mainTabs.ViewModel.Bots.OpenImportBotCommand.Execute(null);
+                mainTabs.ViewModel.Bots.ImportLink = uri.AbsoluteUri;
             }
             else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
             {
@@ -401,18 +409,36 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowDevices()
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabHosts;
+            return;
+        }
         if (Top is HostsPage) return;
         Push(new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater, HostsViewModel.TabHosts, canGoBack: true)));
     }
 
     public void ShowAccount()
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabAccount;
+            return;
+        }
         if (Top is AccountPage) return;
         Push(new AccountPage(new AccountPageViewModel(_workspace, _account, this, _openBrowser, _updater)));
     }
 
     public void ShowDashboard(int initialTab = HostsViewModel.TabHosts)
     {
+        if (_stack?.Root is MainTabsPage mainTabs)
+        {
+            ShowFirst();
+            mainTabs.ViewModel.SelectedTab = initialTab;
+            return;
+        }
         if (initialTab == HostsViewModel.TabAccount)
         {
             ShowAccount();
@@ -669,6 +695,10 @@ public sealed class MobileShell : ContentControl, INavigator
                 break;
             case BotHomePage botHome:
                 botHome.ShowNotice(message);
+                break;
+            case MainTabsPage mainTabs:
+                if (isError && mainTabs.ViewModel.IsHostsTab) mainTabs.ViewModel.ShowCloudError(message);
+                else mainTabs.ShowNotice(message);
                 break;
             case HostsPage { DataContext: HostsViewModel hostsVm } when isError:
                 hostsVm.ShowCloudError(message);
@@ -1092,7 +1122,9 @@ public sealed class MobileShell : ContentControl, INavigator
         Control first = ShowsHosts
             ? (_useBotHomeRoot
                 ? new BotHomePage(new BotHomeViewModel(_workspace, _account, this, _openBrowser), _workspace, this, _openBrowser)
-                : new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater)))
+                : _useMainTabsRoot
+                    ? new MainTabsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater))
+                    : new HostsPage(new HostsViewModel(_workspace, _account, this, _openBrowser, _updater)))
             : new WelcomePage(new WelcomeViewModel(_account, _workspace, this, _openBrowser));
         _stack = new MobileNavigationStack
         {
@@ -1132,6 +1164,7 @@ public sealed class MobileShell : ContentControl, INavigator
     private static void OnPageRevealed(Control page)
     {
         if (page is BotHomePage botHome) botHome.OnRevealed();
+        else if (page is MainTabsPage mainTabs) mainTabs.OnRevealed();
         else if (page is HostsPage hosts) hosts.OnRevealed();
         else if (page is HostPage host) host.OnRevealed();
         else if (page is FilesPage files) files.OnRevealed();

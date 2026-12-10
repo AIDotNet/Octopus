@@ -33,7 +33,7 @@ public sealed class MobileBotHomeTests
     {
         var workspace = new DemoWorkspace();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -62,7 +62,7 @@ public sealed class MobileBotHomeTests
     {
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -106,7 +106,7 @@ public sealed class MobileBotHomeTests
         var account = new DemoAccount();
 
         // Built directly (not through a shown shell) so the short timeout is in place before the first bootstrap pass arms it.
-        using var vm = new BotHomeViewModel(workspace, account, new MobileShell(workspace, account))
+        using var vm = new BotHomeViewModel(workspace, account, new MobileShell(workspace, account, useBotHomeRoot: true))
         {
             ConnectTimeout = TimeSpan.FromMilliseconds(200),
         };
@@ -135,7 +135,7 @@ public sealed class MobileBotHomeTests
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         workspace.SeedHibernatedCloud();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -187,7 +187,7 @@ public sealed class MobileBotHomeTests
         };
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -221,7 +221,7 @@ public sealed class MobileBotHomeTests
         workspace.SeedOnlineCloudWithoutLoadedBots();
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -250,7 +250,7 @@ public sealed class MobileBotHomeTests
             FailNextProvisionMessage = "Please bind your CoWork account first.",
         };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -351,7 +351,7 @@ public sealed class MobileBotHomeTests
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         var cloudHost = workspace.SeedOnlineCloudWithTerminalOctopusBot();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -432,7 +432,7 @@ public sealed class MobileBotHomeTests
         var workspace = new AutoCloudTestWorkspace { IsCloudEnabled = true };
         workspace.SeedOnlineCloudWithTerminalOctopusBot();
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -478,7 +478,7 @@ public sealed class MobileBotHomeTests
             RefreshGate = refreshGate.Task,
         };
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {
@@ -522,7 +522,7 @@ public sealed class MobileBotHomeTests
         workspace.WakeGate = wakeGate.Task;
 
         var account = new DemoAccount();
-        var shell = new MobileShell(workspace, account);
+        var shell = new MobileShell(workspace, account, useBotHomeRoot: true);
         var window = new Window { Width = MobileApp.PreviewWidth, Height = MobileApp.PreviewHeight, Content = shell };
         try
         {

@@ -66,6 +66,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         SelectedTab = initialTab;
         IsSignedIn = account.IsSignedIn;
         Bots = new BotsTabViewModel(workspace, navigator);
+        Account = new AccountPageViewModel(workspace, account, navigator, openBrowser, Updater);
         QuickSearch = new QuickSearchViewModel(workspace, navigator);
         Bots.SummaryChanged += OnBotsSummaryChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
@@ -97,6 +98,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     /// <summary>Cross-host Bots tab state (accordion session cards, 1-tap approvals, New Bot &amp; Link Import sheets).</summary>
     public BotsTabViewModel Bots { get; }
+
+    /// <summary>Account / Me tab state hosted inside the 4-tab shell.</summary>
+    public AccountPageViewModel Account { get; }
 
     /// <summary>Cross-host Global Quick Search sheet state (hosts, groups, projects, sessions, bots).</summary>
     public QuickSearchViewModel QuickSearch { get; }
@@ -269,17 +273,31 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         ? MobileLangResources.Get(MobileLangResourceKind.TabMeUpdate)
         : MobileLangResources.Get(MobileLangResourceKind.TabMe);
 
-    public string ActivityTabLabel => AttentionSessions.Count > 0
-        ? MobileLangResources.Format(MobileLangResourceKind.TabActivityBadge, AttentionSessions.Count)
+    public string CurrentTabSubtitle => SelectedTab switch
+    {
+        TabHosts => DevicesSummarySubtitle,
+        TabAccount => Account.AccountHostSummary,
+        _ => "",
+    };
+
+    public bool HasCurrentTabSubtitle => !string.IsNullOrEmpty(CurrentTabSubtitle);
+
+    /// <summary>Count of Bot work items waiting for user input across all hosts (never duplicated in AttentionSessions).</summary>
+    private int PendingBotWorkItemCount => _workspace.Hosts
+        .SelectMany(h => h.Bots)
+        .Sum(b => b.Items.Count(i => i.IsNeedsYou));
+
+    /// <summary>Deduplicated count for the Activity tab badge: waiting/error sessions + Bot NeedsYou work items.</summary>
+    public int ActivityTabBadgeCount => AttentionSessions.Count + PendingBotWorkItemCount;
+
+    public string ActivityTabLabel => ActivityTabBadgeCount > 0
+        ? MobileLangResources.Format(MobileLangResourceKind.TabActivityBadge, ActivityTabBadgeCount)
         : MobileLangResources.Get(MobileLangResourceKind.TabActivity);
 
     /// <summary>Native badge text for <c>arc:GlassTab</c> on the Activity tab (null hides, "99+" caps).</summary>
-    public string? ActivityTabBadge => AttentionSessions.Count > 0
-        ? (AttentionSessions.Count > 99 ? "99+" : AttentionSessions.Count.ToString())
+    public string? ActivityTabBadge => ActivityTabBadgeCount > 0
+        ? (ActivityTabBadgeCount > 99 ? "99+" : ActivityTabBadgeCount.ToString())
         : null;
-
-    /// <summary>Numeric badge count for <c>arc:LiquidTabBarItem</c> on the Activity tab (0 hides).</summary>
-    public int ActivityTabBadgeCount => AttentionSessions.Count;
 
     /// <summary>Native badge text for <c>arc:GlassTab</c> on the Bots tab.</summary>
     public string? BotsTabBadge => Bots.TotalNeedsCount > 0
@@ -649,12 +667,15 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(IsAccountTab));
         OnPropertyChanged(nameof(ShowSearchAction));
         OnPropertyChanged(nameof(CurrentTabTitle));
+        OnPropertyChanged(nameof(CurrentTabSubtitle));
+        OnPropertyChanged(nameof(HasCurrentTabSubtitle));
         OnPropertyChanged(nameof(ShowUpdateBanner));
         OnPropertyChanged(nameof(HomeFabIcon));
         OnPropertyChanged(nameof(HomeFabAutomationName));
         if (value == TabAccount && IsSignedIn)
         {
             _ = RefreshWalletQuietlyAsync();
+            _ = Account.RefreshWalletQuietlyAsync();
         }
     }
 
@@ -1221,6 +1242,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         Bots.SummaryChanged -= OnBotsSummaryChanged;
         MobileHost.Voice.Changed -= OnVoiceChanged;
         Bots.Dispose();
+        Account.Dispose();
         UnwatchAll();
         ClearRows();
     }
@@ -1263,6 +1285,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(BotsTabLabel));
         OnPropertyChanged(nameof(BotsTabBadge));
         OnPropertyChanged(nameof(BotsTabBadgeCount));
+        OnPropertyChanged(nameof(ActivityTabLabel));
+        OnPropertyChanged(nameof(ActivityTabBadge));
+        OnPropertyChanged(nameof(ActivityTabBadgeCount));
     }
 
     private void OnHostsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildAll();
