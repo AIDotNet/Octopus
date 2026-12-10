@@ -771,6 +771,58 @@ public sealed class MobileShell : ContentControl, INavigator
             var (host, project, session) = await ResolveSessionTargetWithWaitAsync(target, cancellationToken).ConfigureAwait(false);
             if (cancellationToken.IsCancellationRequested) return;
 
+            // Phase 1 4-Tab Activity landing (spec §7): for approval push notifications on MainTabsPage,
+            // revalidate live state against the host first, then land on Activity & highlight the live card
+            // (never auto-approve; expired/handled items surface a clear notice without exposing stale buttons).
+            var isMainTabsApprovalPush = string.Equals(target.Kind, SessionDeepLink.CategoryKey(MobileNotificationCategory.Approval), StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(target.EntryId)
+                && await Dispatcher.UIThread.InvokeAsync(() => _stack?.Root is MainTabsPage);
+
+            if (isMainTabsApprovalPush)
+            {
+                var stillPending = await RevalidatePendingApprovalAsync(host, session, target, cancellationToken).ConfigureAwait(false);
+                if (cancellationToken.IsCancellationRequested) return;
+
+                if (stillPending)
+                {
+                    var mainTabs = await Dispatcher.UIThread.InvokeAsync(() => _stack?.Root as MainTabsPage);
+                    if (mainTabs is not null)
+                    {
+                        await Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                            ShowFirst();
+                            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+                        });
+                        await mainTabs.ViewModel.RefreshPendingApprovalsAsync();
+                        await Dispatcher.UIThread.InvokeAsync(() =>
+                        {
+                            if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                            var highlighted = mainTabs.ViewModel.HighlightApprovalCard(target.HostId, target.ItemId, target.EntryId);
+                            if (!highlighted && session is not null)
+                            {
+                                ShowSession(session);
+                            }
+                        });
+                    }
+                }
+                else
+                {
+                    MobileActivityTelemetry.RecordInboxCardStale("approval_push");
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (_stack is null || cancellationToken.IsCancellationRequested) return;
+                        if (_stack.Root is MainTabsPage mainTabs)
+                        {
+                            ShowFirst();
+                            mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+                        }
+                        NotifyCurrentPage(MobileLangResources.Get(MobileLangResourceKind.NotificationApprovalExpired), isError: false);
+                    });
+                }
+                return;
+            }
+
             await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (_stack is null || cancellationToken.IsCancellationRequested) return;
@@ -800,6 +852,7 @@ public sealed class MobileShell : ContentControl, INavigator
                 var stillPending = await RevalidatePendingApprovalAsync(host, session, target, cancellationToken).ConfigureAwait(false);
                 if (!stillPending && !cancellationToken.IsCancellationRequested)
                 {
+                    MobileActivityTelemetry.RecordInboxCardStale("approval_push");
                     await Dispatcher.UIThread.InvokeAsync(() =>
                     {
                         if (_stack is null || cancellationToken.IsCancellationRequested) return;

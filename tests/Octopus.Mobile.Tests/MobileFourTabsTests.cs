@@ -4,7 +4,10 @@ using Avalonia.VisualTree;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Localization;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc;
@@ -298,6 +301,99 @@ public sealed class MobileFourTabsTests
         Assert.True(vm.ShowActivityNoDevices);
         Assert.True(activityView.FindControl<Control>("ActivityNoDevicesCard")!.IsVisible);
         Assert.False(vm.ShowActivityAllClear);
+    }
+
+    [AvaloniaFact]
+    public async Task Approval_deep_link_on_MainTabsPage_revalidates_lands_on_Activity_highlights_card_and_emits_telemetry()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"octopus-four-tabs-diag-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        var prevEnabled = MobileDiagnostics.IsCollectionEnabled;
+        MobileDiagnostics.Initialize(new TestDiagnosticsPlatform(tempDir), attachProcessHooks: false);
+        MobileDiagnostics.SetCollectionEnabled(true);
+        MobileActivityTelemetry.ClearRecentApprovalsForTests();
+        MobileHost.ResetDeepLinkDeduplicationForTests();
+        try
+        {
+            using var phone = new Phone(useMainTabsRoot: true);
+            var mainTabs = phone.Top<MainTabsPage>();
+            var vm = mainTabs.ViewModel;
+
+            // Start on Tab 2 (Devices) so deep-link must switch back to Tab 0 (Activity).
+            vm.SelectedTab = HostsViewModel.TabHosts;
+            await vm.RefreshPendingApprovalsAsync();
+            Phone.Pump();
+            var liveCard = Assert.Single(vm.PendingApprovals);
+            var approval = liveCard.Approval;
+
+            // 1. Live approval deep-link lands on Activity and highlights the matching card without auto-approving.
+            var liveUri = new Uri(SessionDeepLink.BuildUri(
+                approval.Host.Id,
+                approval.ProjectId,
+                approval.ItemId,
+                approval.EntryId,
+                MobileNotificationCategory.Approval));
+            phone.Shell.HandleDeepLink(liveUri);
+            Assert.True(Phone.Until(() => phone.Shell.PendingSessionDeepLinkTask?.IsCompleted == true));
+            Phone.Pump();
+
+            Assert.Same(mainTabs, phone.Shell.Top);
+            Assert.Equal(HostsViewModel.TabActivity, vm.SelectedTab);
+            Assert.True(vm.PendingApprovals.Single(c => c.Key == liveCard.Key).IsHighlighted);
+            Assert.True(vm.PendingApprovals.Single(c => c.Key == liveCard.Key).FromPushDeepLink);
+            Assert.Null(phone.Shell.LastNoticeMessage);
+
+            // 2. Resolving card + opening session within 10s emits privacy-safe telemetry via MobileDiagnostics.
+            await liveCard.Options[0].ChooseCommand.ExecuteAsync(null);
+            Phone.Pump();
+            Assert.Empty(vm.PendingApprovals);
+            Assert.True(vm.HasResolvedConfirmation);
+            vm.OpenResolvedSessionCommand.Execute(null);
+            Phone.Pump();
+
+            var lines = MobileDiagnostics.ReadRecentRuntimeLines(200);
+            Assert.Contains(lines, l => l.Contains("METRIC", StringComparison.Ordinal) && l.Contains("cold_start_landing_tab tab=activity", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("METRIC", StringComparison.Ordinal) && l.Contains("tab_switch", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("METRIC", StringComparison.Ordinal) && l.Contains("inbox_card_resolved", StringComparison.Ordinal) && l.Contains("from=push", StringComparison.Ordinal));
+            Assert.Contains(lines, l => l.Contains("METRIC", StringComparison.Ordinal) && l.Contains("approve_then_open_session_within_10s", StringComparison.Ordinal));
+            // Privacy check: raw command detail must never leak into METRIC lines.
+            Assert.DoesNotContain(lines, l => l.Contains("METRIC", StringComparison.Ordinal) && l.Contains("dotnet test", StringComparison.Ordinal));
+
+            // 3. Stale approval deep-link after resolution shows expired notice and never exposes stale buttons.
+            MobileHost.ResetDeepLinkDeduplicationForTests();
+            phone.Shell.HandleDeepLink(liveUri);
+            Assert.True(Phone.Until(() => phone.Shell.PendingSessionDeepLinkTask?.IsCompleted == true));
+            Phone.Pump();
+
+            Assert.Equal(MobileLangResources.Get(MobileLangResourceKind.NotificationApprovalExpired), phone.Shell.LastNoticeMessage);
+            Assert.Empty(vm.PendingApprovals);
+        }
+        finally
+        {
+            MobileDiagnostics.SetCollectionEnabled(prevEnabled);
+            MobileActivityTelemetry.ClearRecentApprovalsForTests();
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    private sealed class TestDiagnosticsPlatform(string root) : IMobileDiagnosticsPlatform
+    {
+        public string LogDirectory { get; } = Path.Combine(root, "logs");
+        public string ExportDirectory { get; } = Path.Combine(root, "exports");
+        public bool CanShareFiles => false;
+
+        public DeviceEnvironmentInfo GetEnvironment() => new(
+            Platform: "TestOS",
+            OsVersion: "1.0",
+            DeviceModel: "UnitTestPhone",
+            Architecture: "Arm64",
+            AppVersion: "1.0.9999",
+            RuntimeDescription: ".NET 11.0",
+            IsNativeAot: false,
+            TotalMemoryMb: 4096);
+
+        public Task<bool> ShareFileAsync(string filePath, string title, string mimeType) => Task.FromResult(false);
+        public IReadOnlyList<NativeExitRecord> CollectNativeExitRecords() => [];
     }
 
     [AvaloniaFact]
