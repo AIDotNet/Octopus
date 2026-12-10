@@ -914,8 +914,8 @@
     <unit id="DensityComfortable"><segment><source>Comfortable</source><target state="translated">宽松</target></segment></unit>
     <unit id="AccountSectionLabel"><segment><source>Accounts</source><target state="translated">订阅账户</target></segment></unit>
     <unit id="AccountSectionEnvHint"><segment><source>Each account uses its own isolated configuration directory ({0}), so multiple tabs and projects can run different subscriptions side by side.</source><target state="translated">每个账户使用独立的配置目录（{0}），不同项目和标签页可同时使用不同订阅互不干扰。</target></segment></unit>
-    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared system keychain login</source><target state="translated">共享系统钥匙串凭证</target></segment></unit>
-    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in the system keychain. Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source><target state="translated">{0} 在系统钥匙串中使用单一全局登录槽位；切换账户会替换本机当前生效的凭证快照，影响后续及正在运行的会话。</target></segment></unit>
+    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared machine-wide login</source><target state="translated">共享整机登录凭证</target></segment></unit>
+    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in machine-wide credential storage (the system keychain and, for recent versions, a local fallback token file). Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source><target state="translated">{0} 使用整机共享的凭证存储保存单一活跃登录；切换账户会替换本机当前生效的凭证快照，影响后续及正在运行的会话。</target></segment></unit>
     <unit id="AccountDefaultName"><segment><source>Default</source><target state="translated">默认账户</target></segment></unit>
     <unit id="AccountDefaultBadge"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
     <unit id="AccountActiveBadge"><segment><source>Active</source><target state="translated">当前生效</target></segment></unit>
@@ -929,7 +929,7 @@
     <unit id="AccountLogin"><segment><source>Sign in</source><target state="translated">登录</target></segment></unit>
     <unit id="AccountLoginDialogTitle"><segment><source>Sign in to {0} ({1})</source><target state="translated">登录 {0}（{1}）</target></segment></unit>
     <unit id="AccountLoginDialogDescription"><segment><source>Complete the sign-in flow in the terminal below. This dialog closes automatically when the login command finishes, or click Done once signed in.</source><target state="translated">请在下方终端中完成授权登录。登录命令结束后会自动关闭，或登录完成后点击「完成」。</target></segment></unit>
-    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new keychain snapshot.</source><target state="translated">请在下方终端完成新账户授权登录，看到已登录后点击「完成」（或退出 CLI），Octopus 将自动保存该凭证快照。</target></segment></unit>
+    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new credential snapshot.</source><target state="translated">请在下方终端完成新账户授权登录，看到已登录后点击「完成」（或退出 CLI），Octopus 将自动保存该凭证快照。</target></segment></unit>
     <unit id="AccountLoginDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
     <unit id="AccountLoginStatusRunning"><segment><source>Waiting for sign-in…</source><target state="translated">等待完成授权登录…</target></segment></unit>
     <unit id="AccountLoginStatusSuccess"><segment><source>Sign-in command finished</source><target state="translated">登录命令已完成</target></segment></unit>

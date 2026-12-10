@@ -99,11 +99,36 @@ public class FileSecretStoreTests
 
 public class FallbackSecretStoreTests
 {
+    private sealed class ExternalAwareStore(string? initialExternal) : ISecretStore
+    {
+        private string? _external = initialExternal;
+
+        public bool IsAvailable => true;
+        public Task<string?> GetAsync(string service, string name, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>("normal");
+        public Task SetAsync(string service, string name, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task DeleteAsync(string service, string name, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<string?> GetExternalAsync(ExternalKeyringSlot slot, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(_external);
+        public Task SetExternalAsync(ExternalKeyringSlot slot, string value, CancellationToken cancellationToken = default)
+        {
+            _external = value;
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteExternalAsync(ExternalKeyringSlot slot, CancellationToken cancellationToken = default)
+        {
+            _external = null;
+            return Task.CompletedTask;
+        }
+    }
+
     private sealed class BrokenStore : ISecretStore
     {
         public bool IsAvailable => true;
         public Task<string?> GetAsync(string service, string name, CancellationToken cancellationToken = default) => throw new IOException("boom");
-        public Task SetAsync(string service, string name, string value, CancellationToken cancellationToken = default) => throw new IOException("boom");
+        public Task SetAsync(string service, string name, string value, CancellationToken cancellationToken = default) =>
+            throw new IOException("boom");
         public Task DeleteAsync(string service, string name, CancellationToken cancellationToken = default) => throw new IOException("boom");
     }
 
@@ -123,6 +148,41 @@ public class FallbackSecretStoreTests
             await store.DeleteAsync("s", "n", ct);
             Assert.Null(await store.GetAsync("s", "n", ct));
         }
+    }
+
+    [Fact]
+    public async Task External_keyring_slots_keep_the_primary_store_platform_naming()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var fallback = new MemorySecretStore();
+        var store = new FallbackSecretStore(new ExternalAwareStore("external"), fallback);
+
+        Assert.Equal("external", await store.GetExternalAsync(slot, ct));
+
+        await store.SetExternalAsync(slot, "fallback-value", ct);
+        Assert.Equal("fallback-value", await store.GetExternalAsync(slot, ct));
+        Assert.Null(await fallback.GetAsync(slot.Service, slot.Account, ct));
+    }
+
+    [Fact]
+    public async Task External_keyring_slots_never_use_the_fallback_file_a_cli_cannot_read()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var slot = new ExternalKeyringSlot("gemini", "antigravity", "gemini:antigravity", "username");
+        var fallback = new MemorySecretStore();
+        var missing = new FallbackSecretStore(new NoSecretStore(), fallback);
+
+        Assert.Null(await missing.GetExternalAsync(slot, ct));
+        await Assert.ThrowsAsync<NotSupportedException>(() => missing.SetExternalAsync(slot, "value", ct));
+        await missing.DeleteExternalAsync(slot, ct);
+        Assert.Null(await fallback.GetAsync(slot.Service, slot.Account, ct));
+
+        var broken = new FallbackSecretStore(new BrokenStore(), fallback);
+        await Assert.ThrowsAsync<IOException>(() => broken.GetExternalAsync(slot, ct));
+        await Assert.ThrowsAsync<IOException>(() => broken.SetExternalAsync(slot, "value", ct));
+        await Assert.ThrowsAsync<IOException>(() => broken.DeleteExternalAsync(slot, ct));
+        Assert.Null(await fallback.GetAsync(slot.Service, slot.Account, ct));
     }
 
     [Fact]
