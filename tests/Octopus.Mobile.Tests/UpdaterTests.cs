@@ -343,7 +343,7 @@ public sealed class UpdaterTests : IDisposable
         Assert.StartsWith(project.Name, rowVm.ContextLine);
         Assert.Contains(host.Name, rowVm.ContextLine);
 
-        var attentionGroup = page.FindControl<Control>("AttentionGroup")!;
+        var attentionGroup = page.GetVisualDescendants().OfType<ActivityTabView>().Single().FindControl<Control>("AttentionGroup")!;
         var titleBlock = attentionGroup.GetVisualDescendants()
             .OfType<TextBlock>()
             .First(tb => tb.Text == longTitle);
