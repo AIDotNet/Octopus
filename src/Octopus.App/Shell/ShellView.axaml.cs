@@ -338,6 +338,7 @@ public partial class ShellView : UserControl
         LeftClip.ClipToBounds = true;
         LeftClip.IsVisible = true;
         LeftSplitter.IsVisible = false;
+        ConstrainLeftColumn(open: false);
         LeftEdgePeekZone.IsVisible = false;
         // Keep CollapsedLead in layout while sliding so its measured width drives UpdateLeftInset(),
         // then OnLeftArrived hides it (IsVisible = false) when expanded or reveals it when collapsed.
@@ -345,6 +346,25 @@ public partial class ShellView : UserControl
         CollapsedLead.Opacity = 0;
         CollapsedLead.IsHitTestVisible = false;
         SyncActiveSidebars();
+    }
+
+    /// <summary>
+    /// While the sidebar rests open, its column is the one the splitter drags (the workspace column is star-sized), so it
+    /// is held to the panel's limits plus the rail. During a slide and while collapsed it must be free to take any width.
+    /// </summary>
+    private void ConstrainLeftColumn(bool open)
+    {
+        var column = Main.ColumnDefinitions[0];
+        if (!open || _model is null)
+        {
+            column.MinWidth = 0;
+            column.MaxWidth = double.PositiveInfinity;
+            return;
+        }
+        var rail = _model.EffectiveRailWidth;
+        var resizable = _model.ShowPrimarySidebar;
+        column.MinWidth = resizable ? rail + ShellViewModel.MinPanelWidth : _model.OpenLeftWidth;
+        column.MaxWidth = resizable ? rail + ShellViewModel.MaxPanelWidth : _model.OpenLeftWidth;
     }
 
     private void OnLeftFrame(double width)
@@ -361,6 +381,7 @@ public partial class ShellView : UserControl
         LeftClip.ClipToBounds = false;
         LeftClip.IsVisible = visible;
         LeftSplitter.IsVisible = visible;
+        ConstrainLeftColumn(visible);
         LeftEdgePeekZone.IsVisible = !visible;
         CollapsedLead.IsVisible = !visible;
         CollapsedLead.Opacity = visible ? 0 : 1;
