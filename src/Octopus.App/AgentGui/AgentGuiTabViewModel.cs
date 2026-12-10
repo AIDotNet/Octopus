@@ -15,6 +15,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
+using Octopus.Agents.Engine;
 using Octopus.Agents.Sessions;
 using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
@@ -654,12 +655,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         Octopus.App.Bots.Channels.BotChannelRuntime? channelRuntime = null,
         IAgentCatalog? agentCatalog = null,
         IAgentSessionService? agentSessions = null,
-        ITeamConfigService? teamConfig = null)
+        ITeamConfigService? teamConfig = null,
+        IEngineCatalog? engineCatalog = null)
     {
         _project = project;
         _item = item;
         _definition = definition;
         _agentCatalog = agentCatalog;
+        EngineCatalog = engineCatalog;
         _settings = settings;
         _promptSuggestionsEnabled = settings.Current.Agents.IsPromptSuggestionsEnabled(definition.Id);
         _scanner = scanner;
@@ -732,8 +735,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             onModelChanged: ApplyModelAsync,
             onConfigSelectChanged: ApplyConfigSelectAsync,
             onConfigBoolChanged: ApplyConfigBoolAsync);
-        Composer.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         InitAgentSwitchState();
+        if (engineCatalog is not null && agentCatalog is not null)
+        {
+            EnginePicker = new EnginePickerViewModel(engineCatalog, agentCatalog, this);
+        }
         QueueRefreshLocalSkills();
         _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
@@ -6788,11 +6794,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (oldValue is not null)
         {
+            oldValue.PropertyChanged -= OnComposerCapabilitiesPropertyChanged;
             oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
             IsCommandPopupOpen = false;
             _filteredCommands.Clear();
         }
+        newValue.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
+        OnPropertyChanged(nameof(ShowEngineCapsule));
+        OnPropertyChanged(nameof(IsEngineCapsuleOpen));
     }
 
     private void OnComposerCommandsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -11443,6 +11453,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         CancelPendingSessionEnrichment();
         FinalizeSessionStats();
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+        EnginePicker?.Dispose();
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
         _budgetGuard?.Tripped -= OnBudgetTripped;

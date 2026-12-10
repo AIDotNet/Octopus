@@ -76,6 +76,7 @@ internal static class ShellModule
                 .GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), inherit: false)
                 .OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
                 .FirstOrDefault()?.InformationalVersion);
+        Octopus.App.Remote.RemoteHostRuntime.AdvertiseCapability(Octopus.Remote.Protocol.RemoteMethods.CapabilityAcpSwitchBackend);
         services.AddSingleton<Octopus.App.Remote.RemoteHostRuntime>(sp => new Octopus.App.Remote.RemoteHostRuntime(
             sp.GetRequiredService<ISettingsStore>(),
             sp.GetRequiredService<Octopus.App.Remote.RemoteIdentityProvider>(),

@@ -586,8 +586,9 @@ public class AgentGuiTests
             Assert.False(vm.Composer.ShowThinkingToggle);
 
             // Verify composer model popover opens via its trigger and closes cleanly on selection.
-            var modelPopover = view.FindControl<TKCode.Arc.Popover>("ModelPickerPopover")!;
-            var modelTrigger = view.FindControl<Avalonia.Controls.Button>("ModelSelector")!;
+            var enginePicker = Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view).OfType<EnginePickerView>().Single();
+            var modelPopover = enginePicker.FindControl<TKCode.Arc.Popover>("EnginePopover")!;
+            var modelTrigger = enginePicker.FindControl<Avalonia.Controls.Button>("EngineTrigger")!;
             modelTrigger.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.Button.ClickEvent));
             Avalonia.Threading.Dispatcher.UIThread.RunJobs();
             Assert.True(modelPopover.IsOpen);

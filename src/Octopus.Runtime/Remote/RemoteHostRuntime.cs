@@ -223,6 +223,23 @@ public sealed class RemoteHostRuntime : IDisposable
         });
     }
 
+    /// <summary>Adds a capability only some hosts have (the desktop app lists backends and applies them; headless hosts do not).</summary>
+    public static void AdvertiseCapability(string capability)
+    {
+        var current = Volatile.Read(ref s_hello);
+        if (current.Capabilities.Contains(capability)) return;
+        Volatile.Write(ref s_hello, new HelloMessage
+        {
+            Protocol = current.Protocol,
+            MinProtocol = current.MinProtocol,
+            MaxProtocol = current.MaxProtocol,
+            AppVersion = current.AppVersion,
+            Capabilities = [.. current.Capabilities, capability],
+            TerminalBuild = current.TerminalBuild,
+            Transport = current.Transport,
+        });
+    }
+
     /// <summary>The service, made on first use: the device key is read from the keystore (or made), the paired devices from their file.</summary>
     public async Task<RemoteHostService> GetAsync()
     {

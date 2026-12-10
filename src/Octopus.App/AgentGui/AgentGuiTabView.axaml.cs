@@ -38,9 +38,6 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         ComposerInput.TemplateApplied += OnComposerTemplateApplied;
         EnsureComposerImePreeditPresenter();
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
-        ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
-        ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
-        AgentPickerPopover.PropertyChanged += OnAgentPopoverPropertyChanged;
         SessionHistoryPopover.PropertyChanged += OnSessionHistoryPopoverPropertyChanged;
         TimelineView.LinkTargetOpenRequested += OnTimelineLinkTargetOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
@@ -93,16 +90,24 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         }
         if (e.Key == Key.A && e.KeyModifiers == (primaryMod | KeyModifiers.Shift) && _model.CanSwitchAgent)
         {
-            _model.IsAgentPickerOpen = !_model.IsAgentPickerOpen;
+            // Same popover as the model picker, opened to browse agents.
+            if (_model.Composer.IsModelPickerOpen)
+            {
+                _model.Composer.IsModelPickerOpen = false;
+            }
+            else
+            {
+                _model.IsAgentPickerOpen = true;
+            }
             e.Handled = true;
             return;
         }
         if (e.Key != Key.Escape) return;
-        if (_model.IsAgentPickerOpen)
+        if (_model.EnginePicker is { IsOpen: true, IsProviderListOpen: true } picker)
         {
+            // First Esc folds the inline provider list; the next one closes the picker.
             e.Handled = true;
-            _model.IsAgentPickerOpen = false;
-            ComposerInput.Focus();
+            picker.IsProviderListOpen = false;
             return;
         }
         if (_model.Composer.IsModelPickerOpen)
@@ -150,22 +155,6 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         }
     }
 
-    private void OnModelPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
-        {
-            Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
-        }
-    }
-
-    private void OnAgentPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && AgentSearchBox.IsVisible)
-        {
-            Dispatcher.UIThread.Post(() => AgentSearchBox.Focus(), DispatcherPriority.Input);
-        }
-    }
-
     private void OnSessionHistoryPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
         if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>())
@@ -179,35 +168,6 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                     searchBox.Focus();
                 }
             }, DispatcherPriority.Input);
-        }
-    }
-
-    private void OnModelSearchKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (_model is null) return;
-        if (e.Key == Key.Up && _model.Composer.MoveModelHighlight(-1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Down && _model.Composer.MoveModelHighlight(1))
-        {
-            e.Handled = true;
-        }
-        else if ((e.Key == Key.Left || e.Key == Key.Right)
-            && (string.IsNullOrEmpty(_model.Composer.ModelSearchQuery) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
-            && _model.Composer.StepEffort(e.Key == Key.Right ? 1 : -1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter && _model.Composer.CommitHighlightedOrSearchModel())
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && _model.Composer.IsModelPickerOpen)
-        {
-            _model.Composer.IsModelPickerOpen = false;
-            ComposerInput.Focus();
-            e.Handled = true;
         }
     }
 

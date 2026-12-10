@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.Agents.Engine;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
@@ -285,16 +286,10 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             Interlocked.Increment(ref _discoverGeneration);
             IsDiscovering = false;
             _known.Clear();
-            var enabledModels = provider.Models.Where(m => m.Enabled).ToList();
-            foreach (var spec in enabledModels)
+            var enabledModels = EngineRules.ProviderModels(provider);
+            foreach (var model in enabledModels)
             {
-                var note = spec.Tier != ModelSlotTier.None ? spec.Tier.ToString() : null;
-                _known.Add(new AgentOption
-                {
-                    Id = spec.Id,
-                    Label = string.IsNullOrWhiteSpace(spec.DisplayName) ? spec.Id : spec.DisplayName,
-                    Note = note,
-                });
+                _known.Add(new AgentOption { Id = model.Id, Label = model.Label, Note = model.Note });
             }
             if (SelectedModelId is not null && enabledModels.All(m => !string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase)))
             {
@@ -460,52 +455,30 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             return;
         }
 
-        if (_isRemoteHostProject)
-        {
-            var tunnelGroup = AppLangResources.Get(AppLangResourceKind.BackendRemoteTunnelGroup);
-            BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.BackendFollowGlobal)));
-            foreach (var provider in _providers)
-            {
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Tunnel(provider.Id), $"⚡ {provider.Name}")
-                {
-                    Group = tunnelGroup,
-                    Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
-                });
-            }
-            return;
-        }
-
+        // Which accounts / providers are on offer is decided by the shared engine rules; this only words them for the panel.
+        var tunnelGroup = AppLangResources.Get(AppLangResourceKind.BackendRemoteTunnelGroup);
         var accountsGroup = AppLangResources.Get(AppLangResourceKind.BackendAccountsGroup);
         var providersGroup = AppLangResources.Get(AppLangResourceKind.BackendProvidersGroup);
-
-        if (_accounts.Count > 0)
+        foreach (var backend in EngineRules.BuildBackends(_accounts, _providers, _isRemoteHostProject))
         {
-            foreach (var account in _accounts)
-            {
-                var label = account.IsDefaultOrigin && account.Label == "Default"
+            var isImplicitDefault = backend.BackendRef.Length == 0;
+            var label = isImplicitDefault
+                ? AppLangResources.Get(_isRemoteHostProject ? AppLangResourceKind.BackendFollowGlobal : AppLangResourceKind.AgentDefault)
+                : backend.IsDefaultChoice
                     ? AppLangResources.Get(AppLangResourceKind.AccountDefaultName)
-                    : account.Label;
-                BackendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), label)
-                {
-                    Group = accountsGroup,
-                    Meta = string.IsNullOrWhiteSpace(account.Identity) ? null : account.Identity,
-                });
-            }
-        }
-        else
-        {
-            BackendOptions.Add(new SelectOption("", AppLangResources.Get(AppLangResourceKind.AgentDefault))
+                    : backend.Kind == EngineBackendKind.Tunnel ? $"⚡ {backend.Label}" : backend.Label;
+            BackendOptions.Add(new SelectOption(backend.BackendRef, label)
             {
-                Group = accountsGroup,
-            });
-        }
-
-        foreach (var provider in _providers)
-        {
-            BackendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), provider.Name)
-            {
-                Group = providersGroup,
-                Meta = ProviderProtocolNames.DisplayLabel(provider.Protocol),
+                // "Follow global" on a remote host is not part of any group.
+                Group = isImplicitDefault && _isRemoteHostProject
+                    ? null
+                    : backend.Kind switch
+                    {
+                        EngineBackendKind.Tunnel => tunnelGroup,
+                        EngineBackendKind.Provider => providersGroup,
+                        _ => accountsGroup,
+                    },
+                Meta = backend.Meta,
             });
         }
     }
@@ -744,29 +717,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             return;
         }
         Efforts.Add(new EffortChoiceViewModel("", AppLangResources.Get(AppLangResourceKind.EffortDefault)));
-        var options = _compiler.EffortOptionsFor(_definition, SelectedModelId);
-
-        // For managed/custom providers, narrow effort chips using the model's explicit SupportedEfforts
-        // (or model-aware inferred efforts when a legacy imported model left SupportedEfforts unset).
-        var activeProvider = ActiveProvider();
-        if (activeProvider is not null && !string.IsNullOrWhiteSpace(SelectedModelId))
-        {
-            var modelSpec = activeProvider.Models.FirstOrDefault(m =>
-                string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase));
-            var effectiveEfforts = Octopus.Agents.Providers.ModelEffortInference.ResolveEffectiveEfforts(
-                modelSpec?.Id ?? SelectedModelId,
-                modelSpec?.SupportedEfforts,
-                activeProvider.Protocol);
-            if (effectiveEfforts.Count > 0)
-            {
-                var allowed = new HashSet<string>(effectiveEfforts, StringComparer.OrdinalIgnoreCase);
-                var narrowed = options.Where(o => allowed.Contains(o.Id)).ToList();
-                if (narrowed.Count > 0)
-                {
-                    options = narrowed;
-                }
-            }
-        }
+        // Managed models narrow the chips to the levels they support; the rule is shared with the session picker.
+        var options = EngineRules.NarrowEfforts(_compiler.EffortOptionsFor(_definition, SelectedModelId), ActiveProvider(), SelectedModelId);
 
         foreach (var option in options)
         {

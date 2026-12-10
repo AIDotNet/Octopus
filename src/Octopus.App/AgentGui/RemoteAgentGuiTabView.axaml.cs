@@ -32,8 +32,6 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         ComposerResizeGrip.Attach(ComposerHeightGrip, ComposerInput);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
-        ModelSearchBox.AddHandler(KeyDownEvent, OnModelSearchKeyDown, RoutingStrategies.Tunnel);
-        ModelPickerPopover.PropertyChanged += OnModelPopoverPropertyChanged;
         TimelineView.LinkTargetOpenRequested += OnTimelineLinkTargetOpenRequested;
         TimelineView.PlanPreviewRequested += OnTimelinePlanPreviewRequested;
         MarkdownServices.SetServices(PlanPreviewModal, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
@@ -84,6 +82,13 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
             return;
         }
         if (e.Key != Key.Escape) return;
+        if (_model.EnginePicker is { IsOpen: true, IsProviderListOpen: true } picker)
+        {
+            // First Esc folds the inline provider list; the next one closes the picker.
+            e.Handled = true;
+            picker.IsProviderListOpen = false;
+            return;
+        }
         if (_model.Composer.IsModelPickerOpen)
         {
             e.Handled = true;
@@ -101,43 +106,6 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         {
             e.Handled = true;
             _model.ScriptPreview.Close();
-        }
-    }
-
-    private void OnModelSearchKeyDown(object? sender, KeyEventArgs e)
-    {
-        if (_model is null) return;
-        if (e.Key == Key.Up && _model.Composer.MoveModelHighlight(-1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Down && _model.Composer.MoveModelHighlight(1))
-        {
-            e.Handled = true;
-        }
-        else if ((e.Key == Key.Left || e.Key == Key.Right)
-            && (string.IsNullOrEmpty(_model.Composer.ModelSearchQuery) || e.KeyModifiers.HasFlag(KeyModifiers.Alt))
-            && _model.Composer.StepEffort(e.Key == Key.Right ? 1 : -1))
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Enter && _model.Composer.CommitHighlightedOrSearchModel())
-        {
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape && _model.Composer.IsModelPickerOpen)
-        {
-            _model.Composer.IsModelPickerOpen = false;
-            ComposerInput.Focus();
-            e.Handled = true;
-        }
-    }
-
-    private void OnModelPopoverPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == TKCode.Arc.Popover.IsOpenProperty && e.GetNewValue<bool>() && ModelSearchBox.IsVisible)
-        {
-            Dispatcher.UIThread.Post(() => ModelSearchBox.Focus(), DispatcherPriority.Input);
         }
     }
 

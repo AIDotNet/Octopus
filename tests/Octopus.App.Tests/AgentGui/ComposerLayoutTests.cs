@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Protocol;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
@@ -168,11 +169,13 @@ public sealed class ComposerLayoutTests
             var input = view.FindControl<TextBox>("ComposerInput")!;
             var toolbarControls = view.FindControl<WrapPanel>("ComposerToolbarControls")!;
             var attach = view.FindControl<TKCode.Arc.Button>("ImageAttachButton")!;
-            var agent = view.FindControl<Button>("AgentSwitcherButton")!;
-            var model = view.FindControl<Button>("ModelSelector")!;
+            var picker = view.GetVisualDescendants().OfType<EnginePickerView>().Single();
+            // The unified picker keeps agent, model and provider in one trigger part, next to the effort cycler.
+            var agent = picker.FindControl<Button>("EngineTrigger")!;
+            var model = agent;
             var perm = view.FindControl<Button>("PermissionSelector")!;
-            var capsule = view.FindControl<Border>("SplitModelCapsule")!;
-            var effortCycle = view.FindControl<Button>("EffortCycleButton")!;
+            var capsule = picker.FindControl<Border>("EngineCapsule")!;
+            var effortCycle = picker.FindControl<Button>("EffortCycleButton")!;
             var inlineHint = view.FindControl<TextBlock>("ComposerInlineHint")!;
             var send = view.FindControl<TKCode.Arc.Button>("SendButton")!;
             var footer = view.FindControl<Grid>("ComposerFooterCaption")!;
@@ -193,13 +196,12 @@ public sealed class ComposerLayoutTests
             Assert.InRange(perm.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
 
-            // Agent segment is logo-only inside the unified 3-segment engine capsule (Agent | Model | Effort).
+            // The engine capsule holds the picker trigger (agent + model + provider) and the effort cycler.
             var wideAgentRect = BoundsIn(agent, card);
             var wideModelRect = BoundsIn(model, card);
             var wideEffortRect = BoundsIn(effortCycle, card);
             var wideCapsuleRect = BoundsIn(capsule, card);
-            Assert.InRange(wideAgentRect.Width, expectedInnerHeight - 0.5, 36.0);
-            Assert.True(wideAgentRect.Left >= wideCapsuleRect.Left - 0.5 && wideAgentRect.Right <= wideModelRect.Left + 0.5);
+            Assert.True(wideAgentRect.Left >= wideCapsuleRect.Left - 0.5);
             Assert.True(wideModelRect.Right <= wideEffortRect.Left + 0.5 && wideEffortRect.Right <= wideCapsuleRect.Right + 0.5);
             Assert.True(inlineHint.IsEffectivelyVisible);
             Assert.True(footerShortcut.IsEffectivelyVisible);
@@ -235,11 +237,11 @@ public sealed class ComposerLayoutTests
 
             SaveVisualIfRequested(window, "02-medium-560-empty-compact.png");
 
-            // 3. Narrow 440px + long 6-line CJK content (mirrors screenshot #2):
+            // 3. Narrow 400px + long 6-line CJK content (mirrors screenshot #2):
             //    - wrapped rows have crisp >= 6px vertical gap (never touching)
             //    - SendButton is anchored to the bottom row (not floating mid-air)
             //    - zero horizontal overflow or clipping
-            window.Width = 440;
+            window.Width = 400;
             window.Height = 420;
             vm.InputText = string.Join("\n", Enumerable.Repeat("阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿阿斯顿", 6));
             Flush(window);

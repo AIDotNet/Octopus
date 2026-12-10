@@ -206,6 +206,11 @@ public static class RemoteMethods
     public const string CapabilityAcpMentions = "acp.mentions";
     /// <summary>The host supports mid-session agent switching via <see cref="AcpSwitchAgent"/> and <see cref="AcpEntryKinds.AgentSwitch"/>.</summary>
     public const string CapabilityAcpSwitchAgent = "acp.switchAgent";
+    /// <summary>
+    /// The host also lists the accounts / providers each agent can run on and applies a backend, model and effort chosen
+    /// together with an <see cref="AcpSwitchAgent"/> request (<c>acp.switchBackend</c>).
+    /// </summary>
+    public const string CapabilityAcpSwitchBackend = "acp.switchBackend";
     /// <summary>The host honors optional collaboration identity fields on <see cref="AcpCancel"/> and skips cancellation when another turn runs.</summary>
     public const string CapabilityAcpCollabCancel = "acp.collabCancel";
     /// <summary>

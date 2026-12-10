@@ -4219,6 +4219,12 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public string AgentName { get; }
 
     /// <summary>
+    /// The backend (account / provider) this turn ran on, as the session's launch recorded it; null for the agent's own
+    /// default. Lets a conversation that moved between providers of one agent tell its segments apart.
+    /// </summary>
+    public string? BackendRef { get; init; }
+
+    /// <summary>
     /// Shown above assistant turns once a session spans multiple agents, making per-turn authorship obvious at a glance.
     /// Hidden in ordinary single-agent conversations to preserve minimal visual density.
     /// </summary>

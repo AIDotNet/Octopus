@@ -2415,6 +2415,18 @@
     <unit id="AgentGuiSwitchAgentTip"><segment><source>Switch active agent in this session ({0})</source><target state="translated">在当前会话中切换智能体（{0}）</target></segment></unit>
     <unit id="AgentGuiSwitchAgentSearch"><segment><source>Search agents...</source><target state="translated">搜索智能体…</target></segment></unit>
     <unit id="AgentGuiSwitchCarryContext"><segment><source>Carry conversation context</source><target state="translated">携带会话上下文交接</target></segment></unit>
+    <unit id="EnginePickerSearch"><segment><source>Search models, agents and providers…</source><target state="translated">搜索模型、智能体与提供商…</target></segment></unit>
+    <unit id="EnginePickerProvider"><segment><source>Provider</source><target state="translated">提供商</target></segment></unit>
+    <unit id="EnginePickerProviderDefault"><segment><source>Official default</source><target state="translated">官方默认</target></segment></unit>
+    <unit id="EnginePickerFollowGlobal"><segment><source>Follow global default</source><target state="translated">跟随全局默认</target></segment></unit>
+    <unit id="EnginePickerProviderLocked"><segment><source>Team gateway · locked by team policy</source><target state="translated">团队网关 · 受团队策略管控</target></segment></unit>
+    <unit id="EnginePickerSwitchTo"><segment><source>Switch to {0}</source><target state="translated">切换到 {0}</target></segment></unit>
+    <unit id="EnginePickerWillSwitch"><segment><source>Will switch</source><target state="translated">将切换</target></segment></unit>
+    <unit id="EnginePickerRefresh"><segment><source>Refresh models</source><target state="translated">刷新模型</target></segment></unit>
+    <unit id="EnginePickerOtherEngines"><segment><source>Other agents &amp; providers</source><target state="translated">其他智能体与提供商</target></segment></unit>
+    <unit id="EnginePickerNoModels"><segment><source>This agent has no model list.</source><target state="translated">该智能体没有可选的模型列表。</target></segment></unit>
+    <unit id="EnginePickerRunningBadge"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="EnginePickerCycleEffortTip"><segment><source>Reasoning effort: {0} (click to cycle)</source><target state="translated">推理强度：{0}（点击切换）</target></segment></unit>
     <unit id="AgentGuiSwitchCarryContextHint"><segment><source>Injected automatically with your next message — zero extra turns</source><target state="translated">将随下条消息自动注入交接摘要，零额外回合</target></segment></unit>
     <unit id="AgentGuiSwitchCleanContextHint"><segment><source>Fresh context while keeping the same workspace &amp; timeline</source><target state="translated">开启全新上下文，仅共享当前工作区与时间线</target></segment></unit>
     <unit id="AgentGuiSwitchActiveTurnBlocked"><segment><source>Stop the active turn before switching agents.</source><target state="translated">当前回合运行中，请先停止后再切换智能体。</target></segment></unit>
