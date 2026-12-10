@@ -1139,7 +1139,6 @@
          hover layer is hidden while pressed so the two accents never stack. Both layers use 0.55 so dragging does not
          darken the line. -->
     <Style Selector="GridSplitter">
-        <Setter Property="Focusable" Value="False" />
         <Setter Property="common:SashHover.IsEnabled" Value="True" />
         <Setter Property="Template">
             <ControlTemplate TargetType="GridSplitter">
@@ -1159,6 +1158,12 @@
                             Background="{arc:ArcDesignTokenResource AccentStrong}"
                             Opacity="0.55"
                             IsVisible="False" />
+                    <Border Name="PART_FocusVisual"
+                            BorderBrush="{arc:ArcDesignTokenResource Accent}"
+                            BorderThickness="2"
+                            CornerRadius="1"
+                            IsVisible="False"
+                            IsHitTestVisible="False" />
                 </Panel>
             </ControlTemplate>
         </Setter>
@@ -1170,6 +1175,9 @@
         <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="GridSplitter:pressed /template/ Border#PART_Pressed">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="GridSplitter:focus-visible /template/ Border#PART_FocusVisual">
         <Setter Property="IsVisible" Value="True" />
     </Style>
 </Styles>
