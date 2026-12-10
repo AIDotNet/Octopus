@@ -14,6 +14,12 @@ public sealed class PluginManagerOptions
     public IReadOnlyList<TimeSpan> RestartDelays { get; init; } = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30)];
     /// <summary>This many crashes within <see cref="CrashWindow"/> stop the plugin until the user starts it again.</summary>
     public int MaxCrashes { get; init; } = 3;
+    /// <summary>
+    /// Internal engine faults (the JS engine or the host side of the native bridge failed, not the plugin's own code) are
+    /// counted apart from <see cref="MaxCrashes"/> and tolerated longer, so a host-side race does not switch a healthy
+    /// plugin off after three unlucky moments (#289). They still stop a plugin that keeps faulting the engine.
+    /// </summary>
+    public int MaxEngineFaults { get; init; } = 10;
     public TimeSpan CrashWindow { get; init; } = TimeSpan.FromMinutes(5);
 }
 
@@ -48,6 +54,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     private readonly IPluginConsent _consent;
     private readonly ConcurrentDictionary<string, PluginHost> _hosts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, List<DateTimeOffset>> _crashes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, List<DateTimeOffset>> _engineFaults = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _shutdown = new();
     private string? _currentProjectPath;
     private volatile bool _appVisible = true;
@@ -182,6 +189,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
             record.Enabled = enabled;
         });
         _crashes.TryRemove(id, out _);
+        _engineFaults.TryRemove(id, out _);
         _catalog.Refresh();
         SyncHosts();
         if (enabled && _hosts.TryGetValue(id, out var host) && host.Manifest.Activation.Contains("onStartup"))
@@ -194,6 +202,7 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     public async Task ReloadAsync(string id)
     {
         _crashes.TryRemove(id, out _);
+        _engineFaults.TryRemove(id, out _);
         if (_hosts.TryRemove(id, out var host))
         {
             await RetireAsync(host).ConfigureAwait(false);
@@ -401,7 +410,9 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
     {
         await host.CrashAsync(fault.Message).ConfigureAwait(false);
         var now = DateTimeOffset.Now;
-        var recent = _crashes.GetOrAdd(host.Id, _ => []);
+        // An engine-internal fault is not the plugin's script failing: it has its own, larger budget (#289).
+        var engineFault = fault.Kind == PluginFaultKind.Internal;
+        var recent = (engineFault ? _engineFaults : _crashes).GetOrAdd(host.Id, _ => []);
         int count;
         lock (recent)
         {
@@ -413,9 +424,10 @@ public sealed class PluginManager : IPluginHostOwner, IAsyncDisposable, IDisposa
         {
             if (d.Find(host.Id) is { } record) record.Crashes.Add(now);
         });
-        if (count >= _options.MaxCrashes)
+        if (engineFault ? count >= _options.MaxEngineFaults : count >= _options.MaxCrashes)
         {
-            host.MarkStopped($"Stopped after {count} crashes within {_options.CrashWindow.TotalMinutes:0} minutes. Last: {fault.Message}");
+            var what = engineFault ? "internal engine errors" : "crashes";
+            host.MarkStopped($"Stopped after {count} {what} within {_options.CrashWindow.TotalMinutes:0} minutes. Last: {fault.Message}");
             return;
         }
         var delay = _options.RestartDelays[Math.Min(count - 1, _options.RestartDelays.Count - 1)];

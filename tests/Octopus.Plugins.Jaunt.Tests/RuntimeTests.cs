@@ -155,6 +155,83 @@ public sealed class RuntimeTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Internal_engine_faults_restart_the_plugin_without_using_up_its_crash_budget()
+    {
+        // #289: a host-side race that faults the engine is not the plugin's script crashing; three of them must not
+        // switch a healthy plugin off.
+        _h.Plugin("acme.t", """
+            import { commands } from 'octopus';
+            export function activate() { commands.register('acme.t.other', () => 'alive'); }
+            """, Commands);
+        var manager = await _h.StartAsync();
+        var host = manager.Find("acme.t")!;
+        var owner = (IPluginHostOwner)manager;
+
+        for (var i = 0; i < _h.Options.MaxCrashes + 2; i++)
+        {
+            owner.OnFault(host, new PluginFault(PluginFaultKind.Internal, "Internal engine error: Arg_IndexOutOfRangeException"));
+            await Harness.WaitUntil(() => host.State == PluginHostState.Running && host.Commands.Contains("acme.t.other"));
+        }
+
+        Assert.Equal(PluginHostState.Running, host.State);
+        Assert.Equal("alive", Str(await manager.ExecuteCommandAsync("acme.t.other", cancellationToken: TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
+    public async Task A_plugin_that_keeps_faulting_the_engine_is_still_stopped_by_its_own_larger_budget()
+    {
+        _h.Options = new PluginManagerOptions
+        {
+            RestartDelays = [TimeSpan.FromMilliseconds(20)],
+            MaxCrashes = 3,
+            MaxEngineFaults = 4,
+            Budgets = _h.Options.Budgets,
+        };
+        _h.Plugin("acme.t", """
+            import { commands } from 'octopus';
+            export function activate() { commands.register('acme.t.other', () => 'alive'); }
+            """, Commands);
+        var manager = await _h.StartAsync();
+        var host = manager.Find("acme.t")!;
+        var owner = (IPluginHostOwner)manager;
+
+        for (var i = 0; i < 3; i++)
+        {
+            owner.OnFault(host, new PluginFault(PluginFaultKind.Internal, "Internal engine error: boom"));
+            await Harness.WaitUntil(() => host.State == PluginHostState.Running && host.Commands.Contains("acme.t.other"));
+        }
+        owner.OnFault(host, new PluginFault(PluginFaultKind.Internal, "Internal engine error: boom"));
+
+        await Harness.WaitUntil(() => host.State == PluginHostState.Stopped);
+        Assert.Contains("4 internal engine errors", host.LastError);
+    }
+
+    [Fact]
+    public async Task A_fire_and_forget_promise_rejection_is_logged_and_the_plugin_stays_alive()
+    {
+        // #289: a stray rejected promise (here from a failed host call and from a plain throw) must degrade to a log line.
+        _h.Plugin("acme.t", """
+            import { commands } from 'octopus';
+            export function activate() {
+              commands.register('acme.t.run', () => {
+                Promise.reject(new Error('stray rejection'));
+                (async () => { throw new Error('stray async throw'); })();
+                return 'done';
+              });
+              commands.register('acme.t.other', () => 'alive');
+            }
+            """, Commands);
+        var manager = await _h.StartAsync();
+        var host = manager.Find("acme.t")!;
+
+        Assert.Equal("done", Str(await manager.ExecuteCommandAsync("acme.t.run", cancellationToken: TestContext.Current.CancellationToken)));
+        await Harness.WaitUntil(() => host.Log.Count(e => e.Text.Contains("Unhandled promise rejection")) >= 2);
+
+        Assert.Equal(PluginHostState.Running, host.State);
+        Assert.Equal("alive", Str(await manager.ExecuteCommandAsync("acme.t.other", cancellationToken: TestContext.Current.CancellationToken)));
+    }
+
+    [Fact]
     public async Task Load_errors_leave_the_plugin_failed_with_a_readable_reason()
     {
         _h.Plugin("acme.tla", "await Promise.resolve(); export function activate() {}");
