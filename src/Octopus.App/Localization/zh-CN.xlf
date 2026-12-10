@@ -951,13 +951,14 @@
     <unit id="AccountRemoveExternalTitle"><segment><source>Remove imported account "{0}"?</source><target state="translated">移除外部账户「{0}」？</target></segment></unit>
     <unit id="AccountRemoveExternalBody"><segment><source>The account will be removed from Octopus. Its folder on disk will not be deleted.</source><target state="translated">仅从 Octopus 列表中移除引用，不会删除磁盘上的原目录。</target></segment></unit>
     <unit id="AccountSaveCurrentLogin"><segment><source>Save current login…</source><target state="translated">保存当前登录…</target></segment></unit>
+    <unit id="AccountCurrentLoginLabel"><segment><source>Current login</source><target state="translated">当前登录</target></segment></unit>
     <unit id="AccountLoginNew"><segment><source>Sign in new account…</source><target state="translated">登录新账户…</target></segment></unit>
     <unit id="AccountSwitchTo"><segment><source>Switch</source><target state="translated">切换</target></segment></unit>
     <unit id="AccountUpdateSnapshot"><segment><source>Update snapshot</source><target state="translated">更新快照</target></segment></unit>
     <unit id="AccountNoKeyringCredentialTitle"><segment><source>No active login found</source><target state="translated">未检测到已登录凭证</target></segment></unit>
     <unit id="AccountNoKeyringCredentialBody"><segment><source>Sign in to {0} first, or use "Sign in new account…" to authenticate and save a snapshot.</source><target state="translated">系统中尚未检测到 {0} 的登录凭证，请先点击「登录新账户…」完成授权。</target></segment></unit>
     <unit id="AccountGlobalSwitchConfirmTitle"><segment><source>Switch {0} to "{1}"?</source><target state="translated">将 {0} 切换为「{1}」？</target></segment></unit>
-    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one system keychain credential, switching now may affect active sessions.</source><target state="translated">当前有正在运行的 {0} 会话。由于 {0} 共享系统钥匙串凭证，立即切换可能影响已打开的会话。</target></segment></unit>
+    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one system keychain credential, switching now may affect active sessions.</source><target state="translated">当前有正在运行的 {0} 会话。由于 {0} 共享整机登录凭证，立即切换可能影响已打开的会话。</target></segment></unit>
     <unit id="AccountGlobalSwitchConfirmAction"><segment><source>Switch now</source><target state="translated">立即切换</target></segment></unit>
     <unit id="AccountLauncherLabel"><segment><source>Account</source><target state="translated">订阅账户</target></segment></unit>
     <unit id="ProjectAgentAccountsMenu"><segment><source>Agent accounts</source><target state="translated">智能体账户</target></segment></unit>

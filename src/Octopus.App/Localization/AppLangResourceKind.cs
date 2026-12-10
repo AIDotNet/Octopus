@@ -990,6 +990,7 @@ public enum AppLangResourceKind
     AccountRemoveExternalTitle,
     AccountRemoveExternalBody,
     AccountSaveCurrentLogin,
+    AccountCurrentLoginLabel,
     AccountLoginNew,
     AccountSwitchTo,
     AccountUpdateSnapshot,

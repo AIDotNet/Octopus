@@ -951,13 +951,14 @@
     <unit id="AccountRemoveExternalTitle"><segment><source>Remove imported account "{0}"?</source></segment></unit>
     <unit id="AccountRemoveExternalBody"><segment><source>The account will be removed from Octopus. Its folder on disk will not be deleted.</source></segment></unit>
     <unit id="AccountSaveCurrentLogin"><segment><source>Save current login…</source></segment></unit>
+    <unit id="AccountCurrentLoginLabel"><segment><source>Current login</source></segment></unit>
     <unit id="AccountLoginNew"><segment><source>Sign in new account…</source></segment></unit>
     <unit id="AccountSwitchTo"><segment><source>Switch</source></segment></unit>
     <unit id="AccountUpdateSnapshot"><segment><source>Update snapshot</source></segment></unit>
     <unit id="AccountNoKeyringCredentialTitle"><segment><source>No active login found</source></segment></unit>
     <unit id="AccountNoKeyringCredentialBody"><segment><source>Sign in to {0} first, or use "Sign in new account…" to authenticate and save a snapshot.</source></segment></unit>
     <unit id="AccountGlobalSwitchConfirmTitle"><segment><source>Switch {0} to "{1}"?</source></segment></unit>
-    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one system keychain credential, switching now may affect active sessions.</source></segment></unit>
+    <unit id="AccountGlobalSwitchConfirmBody"><segment><source>There are running {0} tabs. Because {0} shares one machine-wide login credential, switching now may affect active sessions.</source></segment></unit>
     <unit id="AccountGlobalSwitchConfirmAction"><segment><source>Switch now</source></segment></unit>
     <unit id="AccountLauncherLabel"><segment><source>Account</source></segment></unit>
     <unit id="ProjectAgentAccountsMenu"><segment><source>Agent accounts</source></segment></unit>
