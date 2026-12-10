@@ -366,6 +366,7 @@
     <unit id="MoveItemToTop"><segment><source>Move to top</source><target state="translated">移到最上</target></segment></unit>
     <unit id="MoveItemToBottom"><segment><source>Move to bottom</source><target state="translated">移到最下</target></segment></unit>
     <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source><target state="translated">恢复自动排序</target></segment></unit>
+    <unit id="SortSubmenu"><segment><source>Sort</source><target state="translated">排序</target></segment></unit>
     <unit id="DragToReorder"><segment><source>Drag to reorder</source><target state="translated">拖拽排序</target></segment></unit>
     <unit id="ItemPinnedTip"><segment><source>Pinned</source><target state="translated">已置顶</target></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>

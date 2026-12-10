@@ -408,6 +408,7 @@ public enum AppLangResourceKind
     MoveItemToTop,
     MoveItemToBottom,
     ResetAutoOrder,
+    SortSubmenu,
     DragToReorder,
     ItemPinnedTip,
     CloseItem,
