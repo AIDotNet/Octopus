@@ -1462,5 +1462,19 @@
     <unit id="QuickDispatchChipSummary"><segment><source>Summarize today's commits</source><target state="translated">总结今日提交</target></segment></unit>
     <unit id="QuickDispatchChipTests"><segment><source>Run tests and report status</source><target state="translated">运行测试并汇报结果</target></segment></unit>
     <unit id="QuickDispatchVoiceHint"><segment><source>Voice input</source><target state="translated">语音输入</target></segment></unit>
+    <unit id="ChangesIntentTitle"><segment><source>Change overview</source><target state="translated">变更概览</target></segment></unit>
+    <unit id="ChangesCategoryAll"><segment><source>All {0}</source><target state="translated">全部 {0}</target></segment></unit>
+    <unit id="ChangesCategoryCore"><segment><source>Core {0}</source><target state="translated">核心源码 {0}</target></segment></unit>
+    <unit id="ChangesCategoryTests"><segment><source>Tests {0}</source><target state="translated">测试 {0}</target></segment></unit>
+    <unit id="ChangesCategorySensitive"><segment><source>Config {0}</source><target state="translated">配置/敏感 {0}</target></segment></unit>
+    <unit id="ChangesCategoryDocs"><segment><source>Docs {0}</source><target state="translated">文档 {0}</target></segment></unit>
+    <unit id="ChangesSensitiveWarning"><segment><source>Touches {0} sensitive or config files: {1}</source><target state="translated">涉及 {0} 个配置或敏感文件：{1}</target></segment></unit>
+    <unit id="ChangesFeedbackAction"><segment><source>Request changes</source><target state="translated">提修改意见</target></segment></unit>
+    <unit id="ChangesFeedbackSheetTitle"><segment><source>Send review feedback</source><target state="translated">发送修改意见</target></segment></unit>
+    <unit id="ChangesFeedbackPlaceholder"><segment><source>Describe what the agent should adjust…</source><target state="translated">说明希望智能体调整的地方…</target></segment></unit>
+    <unit id="ChangesFeedbackSend"><segment><source>Send to agent</source><target state="translated">发给智能体</target></segment></unit>
+    <unit id="ChangesFetchBackSuccess"><segment><source>Fetched branch commits back to host</source><target state="translated">已将分支提交取回主控机</target></segment></unit>
+    <unit id="DiffCommentOnLineAction"><segment><source>Comment on line {0}</source><target state="translated">针对第 {0} 行提意见</target></segment></unit>
+    <unit id="DiffCommentOnSelectedLineAction"><segment><source>Comment on selected line</source><target state="translated">针对选中行提意见</target></segment></unit>
   </file>
 </xliff>

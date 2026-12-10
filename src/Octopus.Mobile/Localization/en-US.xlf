@@ -1462,5 +1462,19 @@
     <unit id="QuickDispatchChipSummary"><segment><source>Summarize today's commits</source></segment></unit>
     <unit id="QuickDispatchChipTests"><segment><source>Run tests and report status</source></segment></unit>
     <unit id="QuickDispatchVoiceHint"><segment><source>Voice input</source></segment></unit>
+    <unit id="ChangesIntentTitle"><segment><source>Change overview</source></segment></unit>
+    <unit id="ChangesCategoryAll"><segment><source>All {0}</source></segment></unit>
+    <unit id="ChangesCategoryCore"><segment><source>Core {0}</source></segment></unit>
+    <unit id="ChangesCategoryTests"><segment><source>Tests {0}</source></segment></unit>
+    <unit id="ChangesCategorySensitive"><segment><source>Config {0}</source></segment></unit>
+    <unit id="ChangesCategoryDocs"><segment><source>Docs {0}</source></segment></unit>
+    <unit id="ChangesSensitiveWarning"><segment><source>Touches {0} sensitive or config files: {1}</source></segment></unit>
+    <unit id="ChangesFeedbackAction"><segment><source>Request changes</source></segment></unit>
+    <unit id="ChangesFeedbackSheetTitle"><segment><source>Send review feedback</source></segment></unit>
+    <unit id="ChangesFeedbackPlaceholder"><segment><source>Describe what the agent should adjust…</source></segment></unit>
+    <unit id="ChangesFeedbackSend"><segment><source>Send to agent</source></segment></unit>
+    <unit id="ChangesFetchBackSuccess"><segment><source>Fetched branch commits back to host</source></segment></unit>
+    <unit id="DiffCommentOnLineAction"><segment><source>Comment on line {0}</source></segment></unit>
+    <unit id="DiffCommentOnSelectedLineAction"><segment><source>Comment on selected line</source></segment></unit>
   </file>
 </xliff>
