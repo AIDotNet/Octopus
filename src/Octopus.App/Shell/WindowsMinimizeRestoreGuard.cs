@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Avalonia.Controls;
+using Avalonia.Threading;
 
 namespace Octopus.App.Shell;
 
@@ -14,6 +15,7 @@ internal static class MinimizedTaskbarRestorePolicy
     internal const uint WmInitMenuPopup = 0x0117;
 
     internal const int SizeMinimized = 1;
+    internal const int SizeRestored = 0;
 
     internal const uint ScSize = 0xF000;
     internal const uint ScMove = 0xF010;
@@ -30,6 +32,8 @@ internal static class MinimizedTaskbarRestorePolicy
         RepairSystemMenuAndHandle,
         /// <summary>Ensure SC_RESTORE is enabled and restore the iconic window directly via ShowWindow(SW_RESTORE).</summary>
         RestoreIconicWindowAndHandle,
+        /// <summary>Let Avalonia handle a completed restore, but correct its WindowState if it is still <c>Minimized</c>.</summary>
+        SyncMinimizedStatePassThrough,
     }
 
     internal static Action Decide(uint msg, nint wParam, bool isIconic)
@@ -44,6 +48,11 @@ internal static class MinimizedTaskbarRestorePolicy
 
             case WmSize when (int)wParam == SizeMinimized:
                 return Action.RepairSystemMenuPassThrough;
+
+            // A restore the shell performed natively (taskbar click on some Windows builds) still reaches Avalonia as
+            // WM_SIZE(SIZE_RESTORED); make sure the managed state follows it (#291).
+            case WmSize when (int)wParam == SizeRestored && !isIconic:
+                return Action.SyncMinimizedStatePassThrough;
 
             case WmSysCommand when isIconic && ((uint)(wParam & 0xFFF0)) == ScRestore:
                 return Action.RestoreIconicWindowAndHandle;
@@ -105,7 +114,14 @@ internal static partial class WindowsMinimizeRestoreGuard
             {
                 _ = ShowWindow(hWnd, SwRestore);
                 _ = SetForegroundWindow(hWnd);
+                SyncManagedRestore(window);
                 handled = true;
+                return IntPtr.Zero;
+            }
+
+            if (action == MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough)
+            {
+                SyncManagedRestore(window);
                 return IntPtr.Zero;
             }
 
@@ -137,7 +153,26 @@ internal static partial class WindowsMinimizeRestoreGuard
             _ = ShowWindow(hWnd, SwRestore);
         }
         _ = SetForegroundWindow(hWnd);
+        SyncManagedRestore(window);
     }
+
+    /// <summary>
+    /// The Win32 restores above bypass Avalonia's own bookkeeping (the shell drives them, not the managed window), so
+    /// <c>WindowState</c> can stay <c>Minimized</c> after the native window is back: the render/spin pipeline keeps
+    /// running in its minimized path and the first click shows nothing until a second activation fixes the state (#291).
+    /// </summary>
+    private static void SyncManagedRestore(Window window) =>
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (window.WindowState != WindowState.Minimized)
+                {
+                    return;
+                }
+                window.WindowState = WindowState.Normal;
+                window.Activate();
+            },
+            DispatcherPriority.Send);
 
     private static void ApplyMinimizedSystemMenu(IntPtr hWnd, bool canMaximize)
     {

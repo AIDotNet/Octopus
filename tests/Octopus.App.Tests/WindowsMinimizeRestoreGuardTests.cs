@@ -52,6 +52,28 @@ public sealed class WindowsMinimizeRestoreGuardTests
         Assert.Equal(MinimizedTaskbarRestorePolicy.Action.RestoreIconicWindowAndHandle, action);
     }
 
+    [Fact]
+    public void Issue291_SizeRestored_after_a_native_restore_syncs_the_managed_state()
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(
+            MinimizedTaskbarRestorePolicy.WmSize,
+            wParam: MinimizedTaskbarRestorePolicy.SizeRestored,
+            isIconic: false);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
+    }
+
+    [Fact]
+    public void Issue291_SizeRestored_while_still_iconic_is_left_to_win32()
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(
+            MinimizedTaskbarRestorePolicy.WmSize,
+            wParam: MinimizedTaskbarRestorePolicy.SizeRestored,
+            isIconic: true);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.None, action);
+    }
+
     [AvaloniaFact]
     public void Issue265_Guard_attaches_cleanly_to_window()
     {
