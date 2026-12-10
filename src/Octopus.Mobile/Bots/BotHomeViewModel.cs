@@ -99,12 +99,15 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
         IRemoteWorkspace workspace,
         IAccountSession account,
         INavigator navigator,
-        Action<Uri>? openBrowser = null)
+        Action<Uri>? openBrowser = null,
+        RemoteBot? initialBot = null,
+        bool isSecondaryWorkspace = false)
     {
         _workspace = workspace;
         _account = account;
         _navigator = navigator;
         _openBrowser = openBrowser ?? MobileHost.OpenBrowser;
+        IsSecondaryWorkspace = isSecondaryWorkspace;
 
         Bots = new BotsTabViewModel(workspace, navigator);
         SettingsTabLabels =
@@ -125,10 +128,27 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
 
         EnsureTaskTemplatesInitialized();
         RebuildDirectory();
-        SyncActiveBot(autoSelectIfMissing: true);
+        if (initialBot is not null)
+        {
+            _userSelectedBot = true;
+            SelectBot(initialBot);
+        }
+        else
+        {
+            SyncActiveBot(autoSelectIfMissing: true);
+        }
         IsInitialSyncing = _account.IsSignedIn && ActiveHomeSession is null;
         UpdateCloudAndSetupState();
     }
+
+    /// <summary>True when pushed as a single-Bot secondary workspace from the 4-tab Bots tab (3-tab labeled dock + Back button, no drawer).</summary>
+    public bool IsSecondaryWorkspace { get; }
+
+    /// <summary>True when hosted as the standalone Bot-first root page (legacy rollback/A-B mode).</summary>
+    public bool IsRootWorkspace => !IsSecondaryWorkspace;
+
+    [RelayCommand]
+    private void GoBack() => _navigator.Back();
 
     /// <summary>How long the "start &amp; connect" step may run before the setup hero reports that the Cloud host did not come online.</summary>
     internal TimeSpan ConnectTimeout { get; set; } = TimeSpan.FromSeconds(75);
@@ -878,6 +898,7 @@ public sealed partial class BotHomeViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void ToggleLeftDrawer()
     {
+        if (IsSecondaryWorkspace) return;
         if (!IsLeftDrawerOpen) IsBotSettingsOpen = false;
         IsLeftDrawerOpen = !IsLeftDrawerOpen;
     }

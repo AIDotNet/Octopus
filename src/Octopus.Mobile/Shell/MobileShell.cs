@@ -449,6 +449,19 @@ public sealed class MobileShell : ContentControl, INavigator
 
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions)
     {
+        if (_stack?.Root is MainTabsPage && initialTab == BotDetailTab.Home)
+        {
+            if (Top is BotHomePage existingHome && ReferenceEquals(existingHome.ViewModel.ActiveBot, bot))
+            {
+                return;
+            }
+            Push(new BotHomePage(
+                new BotHomeViewModel(_workspace, _account, this, _openBrowser, initialBot: bot, isSecondaryWorkspace: true),
+                _workspace,
+                this,
+                _openBrowser));
+            return;
+        }
         if (Top is BotDetailPage { DataContext: BotDetailViewModel existing }
             && ReferenceEquals(existing.Bot, bot)
             && existing.SelectedTab == (int)initialTab)

@@ -114,6 +114,46 @@ public sealed class MobileFourTabsTests
     }
 
     [AvaloniaFact]
+    public void Opening_bot_home_from_MainTabsPage_pushes_slim_three_tab_secondary_workspace()
+    {
+        using var phone = new Phone(useMainTabsRoot: true);
+        var mainTabs = phone.Top<MainTabsPage>();
+        var vm = mainTabs.ViewModel;
+        vm.SelectedTab = HostsViewModel.TabBots;
+        Phone.Pump();
+
+        var xigua = vm.Bots.VisibleBots.Single(b => b.Name == "西瓜");
+        xigua.OpenHomeCommand.Execute(null);
+        Phone.Settle();
+
+        var botHome = phone.Top<BotHomePage>();
+        var homeVm = botHome.ViewModel;
+        Assert.True(homeVm.IsSecondaryWorkspace);
+        Assert.False(homeVm.IsRootWorkspace);
+        Assert.Equal("西瓜", homeVm.ActiveBotName);
+
+        // Back button replaces left drawer trigger; drawer cannot open in secondary mode.
+        Assert.True(botHome.FindControl<Control>("WorkspaceBackButton")!.IsEffectivelyVisible);
+        Assert.False(botHome.FindControl<Control>("LeftDrawerButton")!.IsEffectivelyVisible);
+        homeVm.ToggleLeftDrawerCommand.Execute(null);
+        Assert.False(homeVm.IsLeftDrawerOpen);
+
+        // Dock slims 5 -> 3 (Chat / Sessions / Tasks) with always-visible text labels.
+        var dock = Assert.IsType<GlassTabBar>(botHome.FindControl<Control>("WorkspaceBottomDock"));
+        Assert.True(dock.ShowLabels);
+        Assert.True(botHome.FindControl<Control>("DockTabChat")!.IsVisible);
+        Assert.True(botHome.FindControl<Control>("DockTabSessions")!.IsVisible);
+        Assert.False(botHome.FindControl<Control>("DockTabCapabilities")!.IsVisible);
+        Assert.True(botHome.FindControl<Control>("DockTabTasks")!.IsVisible);
+        Assert.False(botHome.FindControl<Control>("DockTabSpace")!.IsVisible);
+
+        // Back returns cleanly to MainTabsPage without double bottom bar.
+        homeVm.GoBackCommand.Execute(null);
+        Phone.Settle();
+        Assert.Same(mainTabs, phone.Shell.Top);
+    }
+
+    [AvaloniaFact]
     public void BotsTabView_renders_cross_host_bots_and_keeps_pending_items_read_only()
     {
         using var phone = new Phone();

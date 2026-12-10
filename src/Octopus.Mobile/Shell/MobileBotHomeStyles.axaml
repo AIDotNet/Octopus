@@ -888,6 +888,17 @@
         <Setter Property="StrokeThickness" Value="2.0" />
     </Style>
 
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled">
+        <Setter Property="ShowLabels" Value="True" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled arc|GlassTab">
+        <Setter Property="Height" Value="54" />
+        <Setter Property="Padding" Value="0,4" />
+    </Style>
+    <Style Selector="arc|GlassTabBar.appleBotDock.labeled arc|GlassTab /template/ arc|ArcGlyph#PART_Icon">
+        <Setter Property="Size" Value="20" />
+    </Style>
+
     <!-- Primary 4-Tab Liquid Glass Bottom Navigation (Activity / Bots / Devices / Me) with always-visible text labels -->
     <Style Selector="arc|GlassTabBar.appleMainTabs">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
