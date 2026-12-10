@@ -226,9 +226,23 @@ public partial class ItemRowView : UserControl
         {
             new(AppLangResources.Get(AppLangResourceKind.Rename), model.BeginRenameCommand, Glyph: ArcIcons.Pencil),
         };
+        // The folder actions sit right under Rename: they name where the session works, and a row whose session ended up
+        // in the wrong folder is fixed from here.
+        if (model.CanRevealDirectory)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), model.RevealDirectoryCommand, Glyph: ArcIcons.FolderOpen));
+        }
+        if (model.CanCopyDirectory)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.SidebarCopyDirectory), model.CopyDirectoryCommand, Glyph: ArcIcons.Copy));
+        }
+        // Close stays at the top of the list: the session list can sit at the bottom of a short window, where the menu is
+        // clamped and scrolls, and a destructive action must never be the one hidden below the fold.
+        entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.X));
+
         if (model.CanRestart)
         {
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, Glyph: ArcIcons.RotateCw));
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.Restart), model.RestartCommand, SeparatorBefore: true, Glyph: ArcIcons.RotateCw));
         }
         entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveToRightGroup), model.MoveToNewGroupCommand, Glyph: ArcIcons.PanelRight));
         if (model.CanOpenInNewWindow)
@@ -243,10 +257,22 @@ public partial class ItemRowView : UserControl
         {
             var pinLabel = AppLangResources.Get(model.IsPinned ? AppLangResourceKind.UnpinItem : AppLangResourceKind.PinItem);
             var pinGlyph = Lucide.Geometry(model.IsPinned ? LucideIconKind.PinOff : LucideIconKind.Pin);
-            entries.Add(new(pinLabel, model.TogglePinCommand, SeparatorBefore: true, Glyph: pinGlyph));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), model.MoveToTopCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowUpToLine)));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), model.MoveToBottomCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowDownToLine)));
-            entries.Add(new(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), model.ResetAutoOrderCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)));
+            // One submenu instead of four rows keeps the whole menu inside a short window (issue #292).
+            MenuFactory.Entry[] sortRows =
+            [
+                new(pinLabel, model.TogglePinCommand, Glyph: pinGlyph),
+                new(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), model.MoveToTopCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowUpToLine)),
+                new(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), model.MoveToBottomCommand, Glyph: Lucide.Geometry(LucideIconKind.ArrowDownToLine)),
+                new(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), model.ResetAutoOrderCommand, Glyph: Lucide.Geometry(LucideIconKind.RotateCcw)),
+            ];
+            entries.Add(new(
+                AppLangResources.Get(AppLangResourceKind.ItemSortMenu),
+                null,
+                SeparatorBefore: true,
+                Glyph: Lucide.Geometry(LucideIconKind.ArrowUpToLine))
+            {
+                Children = sortRows,
+            });
         }
 
         if (model.CanFetchBackWorkspace)
@@ -258,7 +284,6 @@ public partial class ItemRowView : UserControl
             entries.Add(new(model.RemoveWorkspaceLabel, model.RemoveWorkspaceCommand, SeparatorBefore: !model.CanFetchBackWorkspace, Glyph: ArcIcons.Trash2));
         }
 
-        entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), model.CloseCommand, IsDestructive: true, SeparatorBefore: true, Glyph: ArcIcons.X));
         return entries;
     }
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
+using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -87,6 +88,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly ICollabFanOutLauncher? _fanOut;
     private readonly Activity.ISessionTelemetryService? _telemetry;
     private readonly ISessionStatsStore? _sessionStats;
+    private readonly IWindowAccessor? _windows;
     /// <summary>Per item, outliving the rows: a rebuild (a filter, a new tab) keeps what the user opened.</summary>
     private readonly Dictionary<string, SubagentListViewModel> _subagentLists = [];
     private readonly Dictionary<string, bool> _childrenCollapsed = [];
@@ -163,7 +165,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         WorkbenchLayoutService? layout = null,
         ICollabFanOutLauncher? fanOut = null,
         Activity.ISessionTelemetryService? telemetry = null,
-        ISessionStatsStore? sessionStats = null)
+        ISessionStatsStore? sessionStats = null,
+        IWindowAccessor? windows = null)
     {
         _subagents = subagents;
         _accounts = accounts;
@@ -187,6 +190,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _fanOut = fanOut;
         _telemetry = telemetry;
         _sessionStats = sessionStats;
+        _windows = windows;
         _detachedWindows?.Changed += OnDetachedWindowChanged;
         _sandboxes?.BindingChanged += OnSandboxBindingChanged;
         _collab?.Changed += OnCollabChanged;
@@ -1041,7 +1045,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     removeWorkspace: itemWs is not null && IsDelegatedWorkspace(itemWs) && _workspaces is not null
                         ? () => _workspaces.RemoveWithConfirmAsync(project, itemWs)
                         : null,
-                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null);
+                    openInNewWindow: _detachedWindows is not null ? r => _detachedWindows.OpenProjectItem(r.Id) : null,
+                    workingDirectory: ResolveItemDirectory(project, item),
+                    revealDirectory: _fileOpener is null ? null : r =>
+                    {
+                        if (r.WorkingDirectory is { Length: > 0 } directory) _fileOpener.Reveal(directory);
+                    },
+                    copyDirectory: CopyDirectoryAsync);
                 row.IsDetachedWindow = _detachedWindows?.IsDetached(Windows.DetachedWindowKeys.ForItem(item.Id)) == true;
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
@@ -2077,6 +2087,32 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         if (string.IsNullOrEmpty(account)) return model;
         if (string.IsNullOrEmpty(model)) return account;
         return $"{account} · {model}";
+    }
+
+    /// <summary>
+    /// The folder a sidebar row works in, for "show in file manager" and "copy folder path": the item's own working
+    /// directory, else its branch workspace, else the project root. Null for a project whose files are not on this computer.
+    /// </summary>
+    private string? ResolveItemDirectory(Project project, ProjectItem item)
+    {
+        if (!ProjectLocation.IsOnThisComputer(project)) return null;
+        if (item.Kind == ProjectItemKind.File)
+        {
+            return string.IsNullOrWhiteSpace(item.FilePath) ? null : Path.GetDirectoryName(item.FilePath);
+        }
+        if (!string.IsNullOrWhiteSpace(item.WorkingDirectory)) return item.WorkingDirectory;
+        if (item.WorkspaceId is { } workspaceId
+            && _projects.FindWorkspace(project, workspaceId) is { Path.Length: > 0 } workspace)
+        {
+            return workspace.Path;
+        }
+        return string.IsNullOrWhiteSpace(project.Path) ? null : project.Path;
+    }
+
+    private async Task CopyDirectoryAsync(ItemRowViewModel row)
+    {
+        if (row.WorkingDirectory is not { Length: > 0 } directory) return;
+        if (_windows?.Window?.Clipboard is { } clipboard) await clipboard.SetTextAsync(directory);
     }
 
     private string? AccountBadgeOf(Project project, ProjectItem item)

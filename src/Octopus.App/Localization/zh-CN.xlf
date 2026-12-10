@@ -366,8 +366,10 @@
     <unit id="MoveItemToTop"><segment><source>Move to top</source><target state="translated">移到最上</target></segment></unit>
     <unit id="MoveItemToBottom"><segment><source>Move to bottom</source><target state="translated">移到最下</target></segment></unit>
     <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source><target state="translated">恢复自动排序</target></segment></unit>
+    <unit id="ItemSortMenu"><segment><source>Sort</source><target state="translated">排序</target></segment></unit>
     <unit id="DragToReorder"><segment><source>Drag to reorder</source><target state="translated">拖拽排序</target></segment></unit>
     <unit id="ItemPinnedTip"><segment><source>Pinned</source><target state="translated">已置顶</target></segment></unit>
+    <unit id="SidebarCopyDirectory"><segment><source>Copy folder path</source><target state="translated">复制目录路径</target></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
     <unit id="CloseRunningTitle"><segment><source>Close this tab?</source><target state="translated">关闭这个标签？</target></segment></unit>
     <unit id="CloseRunningBody"><segment><source>A program is still running in it. Closing the tab ends it.</source><target state="translated">里面还有程序在运行，关闭标签会结束它。</target></segment></unit>

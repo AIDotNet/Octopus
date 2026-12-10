@@ -202,17 +202,24 @@ public class ItemOrderTests
         ItemRowViewModel Top(string id) => panel.Items.Single(r => r.Id == id);
 
         // Child row context menu has no top-level reorder actions.
-        var childMenuHeaders = ItemRowView.MenuOf(Top(a.Id).SpawnedChildren.Single()).Select(e => e.Header).ToList();
+        var childMenu = ItemRowView.MenuOf(Top(a.Id).SpawnedChildren.Single());
+        var childMenuHeaders = childMenu.Select(e => e.Header).ToList();
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.ItemSortMenu), childMenuHeaders);
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.PinItem), childMenuHeaders);
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), childMenuHeaders);
         Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), childMenuHeaders);
 
-        // Top-level row context menu exposes Pin, Move to top, Move to bottom, and Reset to auto sort.
-        var gammaMenu = ItemRowView.MenuOf(Top(c.Id)).Select(e => e.Header).ToList();
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.PinItem), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), gammaMenu);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), gammaMenu);
+        // Top-level row context menu folds Pin, Move to top, Move to bottom and Reset to auto sort into one Sort submenu.
+        var gammaMenu = ItemRowView.MenuOf(Top(c.Id));
+        var gammaHeaders = gammaMenu.Select(e => e.Header).ToList();
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.PinItem), gammaHeaders);
+        var gammaSort = Assert.Single(gammaMenu, e => e.Header == AppLangResources.Get(AppLangResourceKind.ItemSortMenu));
+        Assert.NotNull(gammaSort.Children);
+        var gammaSortHeaders = gammaSort.Children!.Select(e => e.Header).ToList();
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.PinItem), gammaSortHeaders);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToTop), gammaSortHeaders);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.MoveItemToBottom), gammaSortHeaders);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.ResetAutoOrder), gammaSortHeaders);
         Assert.False(Top(c.Id).ResetAutoOrderCommand.CanExecute(null));
 
         // Move Gamma to top via context menu command -> switches to Manual mode.
@@ -233,7 +240,8 @@ public class ItemOrderTests
         Dispatcher.UIThread.RunJobs();
         Assert.Equal([b.Id, a.Id, c.Id], panel.Items.Select(r => r.Id).ToArray());
         Assert.True(Top(b.Id).IsPinned);
-        Assert.Contains(AppLangResources.Get(AppLangResourceKind.UnpinItem), ItemRowView.MenuOf(Top(b.Id)).Select(e => e.Header));
+        var pinnedSort = Assert.Single(ItemRowView.MenuOf(Top(b.Id)), e => e.Header == AppLangResources.Get(AppLangResourceKind.ItemSortMenu));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.UnpinItem), pinnedSort.Children!.Select(e => e.Header));
 
         // Move Gamma to top -> goes to top of unpinned section (right below pinned Beta).
         Top(c.Id).MoveToTopCommand.Execute(null);
@@ -752,9 +760,10 @@ public class ItemOrderTests
             var rowModel = Assert.IsType<ItemRowViewModel>(rowView.DataContext);
 
             var menuEntries = ItemRowView.MenuOf(rowModel);
-            var closeSpec = menuEntries.Last();
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), closeSpec.Header);
+            var closeSpec = Assert.Single(menuEntries, e => e.Header == AppLangResources.Get(AppLangResourceKind.CloseItem));
             Assert.True(closeSpec.IsDestructive);
+            // Close sits near the top: a session row at the bottom of a short window must never hide it below the fold.
+            Assert.True(menuEntries.IndexOf(closeSpec) <= 3, $"Close was entry {menuEntries.IndexOf(closeSpec)}: {string.Join(", ", menuEntries.Select(e => e.Header))}");
 
             var rowButton = rowView.FindControl<Avalonia.Controls.Button>("RowButton")!;
             var menu = Assert.IsType<MenuSurface>(TKCode.Arc.ContextMenu.GetMenu(rowButton));
@@ -763,7 +772,8 @@ public class ItemOrderTests
             menu.OpenAt(rowButton, new Point(12, 12), MenuOpenFocus.Surface);
             Frames.Pump();
 
-            var closeEntry = menu.Items.OfType<MenuEntry>().Last();
+            var closeHeader = AppLangResources.Get(AppLangResourceKind.CloseItem);
+            var closeEntry = Assert.Single(menu.Items.OfType<MenuEntry>(), e => Equals(e.Header, closeHeader));
             Assert.True(closeEntry.IsDestructive);
             Assert.Contains(":destructive", closeEntry.Classes);
 
@@ -773,6 +783,48 @@ public class ItemOrderTests
                 scrollViewer.Extent.Height <= scrollViewer.Viewport.Height + 0.5,
                 $"Context menu required scrolling: Extent={scrollViewer.Extent.Height}, Viewport={scrollViewer.Viewport.Height}");
             Assert.True(closeEntry.Bounds.Height > 0);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Item_row_menu_offers_reveal_and_copy_of_its_working_directory()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-row-directory-").FullName;
+        var window = new MainWindow { Width = 1100, Height = 900 };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "codex",
+                Title = "Alpha",
+                WorkingDirectory = dir,
+            };
+            projects.AddItem(project, item);
+            Frames.Pump();
+
+            var rowView = window.GetVisualDescendants().OfType<ItemRowView>()
+                .First(v => v.DataContext is ItemRowViewModel { IsTopLevel: true } vm && vm.Id == item.Id);
+            var rowModel = Assert.IsType<ItemRowViewModel>(rowView.DataContext);
+            Assert.Equal(dir, rowModel.WorkingDirectory);
+
+            var menuHeaders = ItemRowView.MenuOf(rowModel).Select(e => e.Header).ToList();
+            Assert.Contains(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), menuHeaders);
+            Assert.Contains(AppLangResources.Get(AppLangResourceKind.SidebarCopyDirectory), menuHeaders);
+
+            var title = rowView.GetVisualDescendants().OfType<TextBlock>()
+                .First(t => t.Classes.Contains("body"));
+            Assert.Equal(rowModel.Title, TKCode.Arc.Tooltip.GetTip(title));
         }
         finally
         {

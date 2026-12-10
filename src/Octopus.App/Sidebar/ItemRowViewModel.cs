@@ -24,6 +24,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Func<Task>? _fetchBackWorkspace;
     private readonly Func<Task>? _removeWorkspace;
     private readonly Action<ItemRowViewModel>? _openInNewWindow;
+    private readonly Action<ItemRowViewModel>? _revealDirectory;
+    private readonly Func<ItemRowViewModel, Task>? _copyDirectory;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -41,11 +43,15 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Action? resetAutoOrder = null,
         Func<Task>? fetchBackWorkspace = null,
         Func<Task>? removeWorkspace = null,
-        Action<ItemRowViewModel>? openInNewWindow = null)
+        Action<ItemRowViewModel>? openInNewWindow = null,
+        string? workingDirectory = null,
+        Action<ItemRowViewModel>? revealDirectory = null,
+        Func<ItemRowViewModel, Task>? copyDirectory = null)
     {
         Item = item;
         ModelName = modelName;
         IsActive = isActive;
+        WorkingDirectory = workingDirectory;
         _activate = activate;
         _rename = rename;
         _restart = restart;
@@ -59,9 +65,17 @@ public sealed partial class ItemRowViewModel : ObservableObject
         _fetchBackWorkspace = fetchBackWorkspace;
         _removeWorkspace = removeWorkspace;
         _openInNewWindow = openInNewWindow;
+        _revealDirectory = revealDirectory;
+        _copyDirectory = copyDirectory;
     }
 
     public ProjectItem Item { get; }
+
+    /// <summary>
+    /// The folder this row's session works in (the item's own working directory, its branch workspace, or the project
+    /// root); null when the row belongs to a project on another computer, where the folder is not reachable here.
+    /// </summary>
+    public string? WorkingDirectory { get; }
     public string Id => Item.Id;
     public string Title => Item.DisplayTitle;
     public string? AgentId => Item.AgentId;
@@ -185,6 +199,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
 
     public bool CanFetchBackWorkspace => _fetchBackWorkspace is not null;
     public bool CanRemoveWorkspace => _removeWorkspace is not null;
+    public bool CanRevealDirectory => _revealDirectory is not null && !string.IsNullOrWhiteSpace(WorkingDirectory);
+    public bool CanCopyDirectory => _copyDirectory is not null && !string.IsNullOrWhiteSpace(WorkingDirectory);
     public string FetchBackWorkspaceLabel => AppLangResources.Get(AppLangResourceKind.SidebarFetchBackWorkspace);
     public string RemoveWorkspaceLabel => AppLangResources.Get(AppLangResourceKind.SidebarRemoveDelegatedWorkspace);
     public bool HasWaitingChild => SpawnedChildren.Any(c => c.IsWaiting || c.HasWaitingChild);
@@ -296,6 +312,8 @@ public sealed partial class ItemRowViewModel : ObservableObject
     [RelayCommand] private Task CloseAsync() => _close(this);
     [RelayCommand] private Task FetchBackWorkspaceAsync() => _fetchBackWorkspace is null ? Task.CompletedTask : _fetchBackWorkspace();
     [RelayCommand] private Task RemoveWorkspaceAsync() => _removeWorkspace is null ? Task.CompletedTask : _removeWorkspace();
+    [RelayCommand(CanExecute = nameof(CanRevealDirectory))] private void RevealDirectory() => _revealDirectory?.Invoke(this);
+    [RelayCommand(CanExecute = nameof(CanCopyDirectory))] private Task CopyDirectoryAsync() => _copyDirectory is null ? Task.CompletedTask : _copyDirectory(this);
     [RelayCommand]
     private void ToggleChildrenExpanded()
     {
