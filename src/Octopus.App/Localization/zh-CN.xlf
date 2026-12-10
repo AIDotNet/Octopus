@@ -1598,6 +1598,7 @@
     <unit id="BotNewChatButton"><segment><source>New chat</source><target state="translated">新建聊天</target></segment></unit>
     <unit id="BotHomeChatSubtitle"><segment><source>Say hello to {0}</source><target state="translated">向 {0} 打个招呼</target></segment></unit>
     <unit id="BotClosedAtPrefix"><segment><source>Closed on {0}</source><target state="translated">已于 {0} 关闭</target></segment></unit>
+    <unit id="BotChatRunsIn"><segment><source>Runs in {0}</source><target state="translated">在 {0} 中运行</target></segment></unit>
     <unit id="BotPausedTag"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
     <unit id="BotStatusIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
     <unit id="BotStatusWorking"><segment><source>Working</source><target state="translated">正在工作</target></segment></unit>

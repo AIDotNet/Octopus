@@ -75,6 +75,12 @@ public interface IBotService
     /// <summary>Creates a bot chat seeded with explicit launch options (e.g. forked session or terminal handoff).</summary>
     BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) =>
         CreateChat(botId, agentId, title, activate);
+    /// <summary>
+    /// Creates the background chat that runs a task delegated by another chat: it nests under <paramref name="parentChatId"/>,
+    /// runs in <paramref name="workingDirectory"/> when a local project is bound, and never becomes the active chat.
+    /// </summary>
+    BotChat? CreateDelegatedChat(string botId, string title, string parentChatId, string? projectId, string? workingDirectory) =>
+        CreateChat(botId, title: title, activate: false);
     /// <summary>Creates an isolated background chat owned by a bot inside a Bot Group room or thread.</summary>
     BotChat? CreateGroupMemberChat(string botId, string groupId, string? threadId, string title);
     /// <summary>Creates a conversation chat bound to an external messaging channel.</summary>

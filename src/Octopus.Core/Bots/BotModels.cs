@@ -133,6 +133,12 @@ public sealed class BotChat
     public string? ChannelBindingId { get; set; }
     /// <summary>When <see cref="Kind"/> is <see cref="BotChatKind.Channel"/>, the platform conversation key.</summary>
     public string? ChannelConversationKey { get; set; }
+    /// <summary>Id of the chat that delegated this task (kept on <see cref="BotChatKind.Chat"/> rows so the Bot panel can nest them).</summary>
+    public string? ParentChatId { get; set; }
+    /// <summary>Optional local project this chat runs in; null follows the bot's working directory or home folder.</summary>
+    public string? ProjectId { get; set; }
+    /// <summary>Directory captured when this chat was bound to a project (or set explicitly); null follows the bot's own directory.</summary>
+    public string? WorkingDirectory { get; set; }
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(CustomTitle) ? Title : CustomTitle!;
 }

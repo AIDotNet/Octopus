@@ -1597,6 +1597,7 @@
     <unit id="BotNewChatButton"><segment><source>New chat</source></segment></unit>
     <unit id="BotHomeChatSubtitle"><segment><source>Say hello to {0}</source></segment></unit>
     <unit id="BotClosedAtPrefix"><segment><source>Closed on {0}</source></segment></unit>
+    <unit id="BotChatRunsIn"><segment><source>Runs in {0}</source></segment></unit>
     <unit id="BotPausedTag"><segment><source>Paused</source></segment></unit>
     <unit id="BotStatusIdle"><segment><source>Idle</source></segment></unit>
     <unit id="BotStatusWorking"><segment><source>Working</source></segment></unit>

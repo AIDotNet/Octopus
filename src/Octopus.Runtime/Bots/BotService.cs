@@ -591,7 +591,21 @@ public sealed class BotService : IBotService
     public BotChat? CreateChat(string botId, string? agentId = null, string? title = null, bool activate = true) =>
         CreateChat(botId, agentId, title, activate, launch: null);
 
-    public BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch)
+    public BotChat? CreateChat(string botId, string? agentId, string? title, bool activate, AgentLaunchOptions? launch) =>
+        CreateChatCore(botId, agentId, title, activate, launch, parentChatId: null, projectId: null, workingDirectory: null);
+
+    public BotChat? CreateDelegatedChat(string botId, string title, string parentChatId, string? projectId, string? workingDirectory) =>
+        CreateChatCore(botId, agentId: null, title, activate: false, launch: null, parentChatId, projectId, workingDirectory);
+
+    private BotChat? CreateChatCore(
+        string botId,
+        string? agentId,
+        string? title,
+        bool activate,
+        AgentLaunchOptions? launch,
+        string? parentChatId,
+        string? projectId,
+        string? workingDirectory)
     {
         EnsureLoaded();
         var bot = FindBot(botId);
@@ -608,6 +622,9 @@ public sealed class BotService : IBotService
             Kind = BotChatKind.Chat,
             Title = chatTitle,
             AgentId = resolvedAgentId,
+            ParentChatId = string.IsNullOrWhiteSpace(parentChatId) ? null : parentChatId.Trim(),
+            ProjectId = string.IsNullOrWhiteSpace(projectId) ? null : projectId.Trim(),
+            WorkingDirectory = NormalizeWorkingDirectory(workingDirectory),
             Model = string.IsNullOrWhiteSpace(launch?.Model) ? null : launch!.Model.Trim(),
             Effort = string.IsNullOrWhiteSpace(launch?.Effort) ? null : launch!.Effort.Trim(),
             Fast = launch?.Fast,
@@ -2418,7 +2435,7 @@ public sealed class BotService : IBotService
             AgentId = agentId,
             Title = chat.Title,
             CustomTitle = chat.CustomTitle,
-            WorkingDirectory = EffectiveWorkingDirectory(bot),
+            WorkingDirectory = EffectiveWorkingDirectory(bot, chat),
             Surface = chat.Surface ?? ResolveSurface(agentId),
             AcpSessionId = chat.AcpSessionId,
             CreatedAt = chat.CreatedAt,
@@ -2482,8 +2499,9 @@ public sealed class BotService : IBotService
         }
     }
 
-    private string EffectiveWorkingDirectory(BotDefinition bot) =>
-        string.IsNullOrWhiteSpace(bot.WorkingDirectory) ? Home.GetHomePath(bot) : bot.WorkingDirectory.Trim();
+    private string EffectiveWorkingDirectory(BotDefinition bot, BotChat? chat = null) =>
+        !string.IsNullOrWhiteSpace(chat?.WorkingDirectory) ? chat.WorkingDirectory.Trim()
+        : string.IsNullOrWhiteSpace(bot.WorkingDirectory) ? Home.GetHomePath(bot) : bot.WorkingDirectory.Trim();
 
     private static string? NormalizeWorkingDirectory(string? path) =>
         string.IsNullOrWhiteSpace(path) ? null : path.Trim();
@@ -2493,19 +2511,18 @@ public sealed class BotService : IBotService
 
     private void SyncBackingItemWorkingDirectories(BotDefinition bot)
     {
-        var workingDirectory = EffectiveWorkingDirectory(bot);
         if (_backingProjects.TryGetValue(bot.Id, out var backing))
         {
             foreach (var item in backing.Items.Where(i => i.Kind == ProjectItemKind.Agent))
             {
-                item.WorkingDirectory = workingDirectory;
+                item.WorkingDirectory = EffectiveWorkingDirectory(bot, bot.Chats.FirstOrDefault(c => c.Id == item.Id));
             }
         }
         foreach (var chat in bot.Chats)
         {
             if (_groupMemberItems.TryGetValue(chat.Id, out var groupItem))
             {
-                groupItem.WorkingDirectory = workingDirectory;
+                groupItem.WorkingDirectory = EffectiveWorkingDirectory(bot, chat);
             }
         }
     }

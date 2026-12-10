@@ -1629,6 +1629,7 @@ public enum AppLangResourceKind
     BotNewChatButton,
     BotHomeChatSubtitle,
     BotClosedAtPrefix,
+    BotChatRunsIn,
     BotPausedTag,
     BotStatusIdle,
     BotStatusWorking,

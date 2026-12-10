@@ -51,7 +51,13 @@ public sealed class DelegateTaskTool : ICollabTool
                 ["description"] = "Optional device_id from list_peers.devices: runs the agent on that other computer, in a new git worktree "
                     + "of your project there made from your current HEAD (always worktree isolation; nothing is merged back automatically).",
             },
-            ["project_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional remote project id from list_peers.remote_projects: starts the agent on that other computer (isolation 'shared' only)." },
+            ["project_id"] = new JsonObject
+            {
+                ["type"] = "string",
+                ["description"] = "Optional project id: a remote project from list_peers.remote_projects starts the agent on that other computer "
+                    + "(isolation 'shared' only); a local project from list_peers.projects (only offered when the target is a Bot) runs the "
+                    + "delegated chat in that folder on this computer. Omit to use your own project, or the target Bot's own directory.",
+            },
             ["account"] = new JsonObject
             {
                 ["type"] = "string",
