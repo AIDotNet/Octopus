@@ -913,8 +913,8 @@
     <unit id="DensityComfortable"><segment><source>Comfortable</source></segment></unit>
     <unit id="AccountSectionLabel"><segment><source>Accounts</source></segment></unit>
     <unit id="AccountSectionEnvHint"><segment><source>Each account uses its own isolated configuration directory ({0}), so multiple tabs and projects can run different subscriptions side by side.</source></segment></unit>
-    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared system keychain login</source></segment></unit>
-    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in the system keychain. Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source></segment></unit>
+    <unit id="AccountSectionGlobalWarningTitle"><segment><source>Shared machine-wide login</source></segment></unit>
+    <unit id="AccountSectionGlobalWarningBody"><segment><source>{0} stores one active OAuth login in machine-wide credential storage. Switching accounts swaps the saved snapshot for new and existing sessions on this computer.</source></segment></unit>
     <unit id="AccountDefaultName"><segment><source>Default</source></segment></unit>
     <unit id="AccountDefaultBadge"><segment><source>Default</source></segment></unit>
     <unit id="AccountActiveBadge"><segment><source>Active</source></segment></unit>
@@ -928,7 +928,7 @@
     <unit id="AccountLogin"><segment><source>Sign in</source></segment></unit>
     <unit id="AccountLoginDialogTitle"><segment><source>Sign in to {0} ({1})</source></segment></unit>
     <unit id="AccountLoginDialogDescription"><segment><source>Complete the sign-in flow in the terminal below. This dialog closes automatically when the login command finishes, or click Done once signed in.</source></segment></unit>
-    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new keychain snapshot.</source></segment></unit>
+    <unit id="AccountLoginAgyDescription"><segment><source>Complete the sign-in flow in the terminal below, then click Done (or exit the CLI) so Octopus can save the new credential snapshot.</source></segment></unit>
     <unit id="AccountLoginDone"><segment><source>Done</source></segment></unit>
     <unit id="AccountLoginStatusRunning"><segment><source>Waiting for sign-in…</source></segment></unit>
     <unit id="AccountLoginStatusSuccess"><segment><source>Sign-in command finished</source></segment></unit>
