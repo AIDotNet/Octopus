@@ -82,6 +82,9 @@ public sealed class BotWorkItemMessage
     public List<string> Options { get; set; } = [];
     public string? ChatId { get; set; }
     public string? Meta { get; set; }
+    public DateTimeOffset? StartAt { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+    public int? Progress { get; set; }
 }
 
 public sealed class CreateBotMessage
@@ -176,6 +179,9 @@ public sealed class CreateBotItemMessage
     public List<string> Options { get; set; } = [];
     public string? ChatId { get; set; }
     public string? Meta { get; set; }
+    public DateTimeOffset? StartAt { get; set; }
+    public DateTimeOffset? DueAt { get; set; }
+    public int? Progress { get; set; }
 }
 
 public sealed class UpdateBotItemMessage

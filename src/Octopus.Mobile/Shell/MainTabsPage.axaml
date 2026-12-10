@@ -49,7 +49,16 @@
                                   Foreground="{arc:ArcDesignTokenResource Foreground}" />
                 </Button>
 
-                <!-- Bots tab actions: Import & Create Bot -->
+                <!-- Bots tab actions: Calendar, Import & Create Bot -->
+                <Button Name="MainTabsBotCalendarButton"
+                        Classes="glassCircleBtn sm"
+                        Command="{Binding OpenBotCalendarCommand}"
+                        IsVisible="{Binding IsBotsTab}"
+                        AutomationProperties.Name="{l:MobileLangResource BotCalendarTitle}">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Clock}"
+                                  Size="15"
+                                  Foreground="{arc:ArcDesignTokenResource Foreground}" />
+                </Button>
                 <Button Name="MainTabsImportBotButton"
                         Classes="glassCircleBtn sm"
                         Command="{Binding Bots.OpenImportBotCommand}"

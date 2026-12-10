@@ -1,6 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Octopus.Mobile.Bots;
 using Octopus.Mobile.Files;
+using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Shell;
 using Xunit;
 
 namespace Octopus.Mobile.Tests;
@@ -108,5 +111,41 @@ public sealed class MobilePhase2Tests
 
         Assert.False(vm.IsLineFeedbackOpen);
         Assert.NotSame(page, phone.Shell.Top);
+    }
+
+    [AvaloniaFact]
+    public async Task BotCalendarPage_projects_scheduled_items_shows_today_digest_in_Activity_and_marks_done()
+    {
+        using var phone = new Phone(useMainTabsRoot: true);
+        var mainTabs = phone.Top<MainTabsPage>();
+        var hostsVm = mainTabs.ViewModel;
+        Phone.Pump();
+
+        // Today's Bot follow-up digest surfaces in Tab 1 Activity.
+        Assert.True(hostsVm.HasTodayFollowUps);
+        var activityView = mainTabs.FindControl<ActivityTabView>("MainActivityView")!;
+        Assert.True(activityView.FindControl<Control>("ActivityTodayAgendaCard")!.IsVisible);
+
+        // Open BotCalendarPage via OpenBotCalendarCommand.
+        hostsVm.OpenBotCalendarCommand.Execute(null);
+        Phone.Settle();
+
+        var calPage = phone.Top<BotCalendarPage>();
+        var calVm = Assert.IsType<BotCalendarViewModel>(calPage.DataContext);
+        Assert.Equal(7, calVm.WeekDays.Count);
+        Assert.True(calVm.HasSelectedDayTasks);
+        var firstTask = calVm.SelectedDayTasks[0];
+        Assert.True(firstTask.HasProgress);
+        Assert.True(firstTask.CanMarkDone);
+
+        // Next week -> empty day; JumpToday -> returns to today's tasks.
+        calVm.NextWeekCommand.Execute(null);
+        Assert.False(calVm.HasSelectedDayTasks);
+        calVm.JumpTodayCommand.Execute(null);
+        Assert.True(calVm.HasSelectedDayTasks);
+
+        // Mark item done resolves it and removes it from today's active items.
+        await calVm.SelectedDayTasks[0].MarkDoneCommand.ExecuteAsync(null);
+        Assert.Equal("done", firstTask.Item.Status);
     }
 }

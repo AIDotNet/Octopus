@@ -482,6 +482,12 @@ public sealed class MobileShell : ContentControl, INavigator
         Push(new BotGroupDetailPage(new BotGroupDetailViewModel(group, _workspace, this, threadId)));
     }
 
+    public void ShowBotCalendar(RemoteBot? scopeBot = null)
+    {
+        if (Top is BotCalendarPage) return;
+        Push(new BotCalendarPage(new BotCalendarViewModel(_workspace, this, scopeBot)));
+    }
+
     public void ShowSession(RemoteSession session)
     {
         if (TryWakeMirroredCloudSession(session, replace: false, forceConversation: false)) return;
@@ -788,15 +794,12 @@ public sealed class MobileShell : ContentControl, INavigator
                     var mainTabs = await Dispatcher.UIThread.InvokeAsync(() => _stack?.Root as MainTabsPage);
                     if (mainTabs is not null)
                     {
-                        await Dispatcher.UIThread.InvokeAsync(() =>
+                        await Dispatcher.UIThread.InvokeAsync(async () =>
                         {
                             if (_stack is null || cancellationToken.IsCancellationRequested) return;
                             ShowFirst();
                             mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
-                        });
-                        await mainTabs.ViewModel.RefreshPendingApprovalsAsync();
-                        await Dispatcher.UIThread.InvokeAsync(() =>
-                        {
+                            await mainTabs.ViewModel.RefreshPendingApprovalsAsync();
                             if (_stack is null || cancellationToken.IsCancellationRequested) return;
                             var highlighted = mainTabs.ViewModel.HighlightApprovalCard(target.HostId, target.ItemId, target.EntryId);
                             if (!highlighted && session is not null)

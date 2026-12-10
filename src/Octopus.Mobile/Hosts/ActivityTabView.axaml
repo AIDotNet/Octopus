@@ -576,9 +576,61 @@
             </StackPanel>
         </Border>
 
-        <!-- State Matrix Empty States (rendered only when hosted in MainTabsPage, ShowEmptyStates=True, §5) -->
+        <!-- State Matrix Empty States + Today's Bot Follow-up Digest (MainTabsPage, ShowEmptyStates=True) -->
         <StackPanel Spacing="14"
                     IsVisible="{Binding ShowEmptyStates, RelativeSource={RelativeSource AncestorType=vm:ActivityTabView}}">
+            <!-- Today's Bot follow-ups digest (Phase 3 §4.5) -->
+            <Border Name="ActivityTodayAgendaCard"
+                    Classes="surfaceCard"
+                    Margin="16,0"
+                    IsVisible="{Binding HasTodayFollowUps}">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                        <arc:ArcGlyph Grid.Column="0"
+                                      Data="{x:Static arc:ArcIcons.Clock}"
+                                      Size="15"
+                                      Foreground="{arc:ArcDesignTokenResource Accent}"
+                                      VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{l:MobileLangResource BotCalendarTodayAgendaTitle}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <Button Name="ActivityOpenBotCalendarButton"
+                                Grid.Column="2"
+                                Classes="inlineLinkBtn"
+                                Content="{l:MobileLangResource BotCalendarViewAll}"
+                                Command="{Binding OpenBotCalendarCommand}" />
+                    </Grid>
+                    <ItemsControl ItemsSource="{Binding TodayFollowUps}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="bots:BotCalendarTaskCardViewModel">
+                                <Button Classes="deviceCardHeaderBtn" Command="{Binding OpenBotCommand}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <Border Grid.Column="0" Width="24" Height="24" CornerRadius="7" Background="{Binding AvatarBrush}" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding BotInitial}" Foreground="White" FontSize="11" FontWeight="Bold"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1">
+                                            <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Classes="secondary" FontSize="11" Text="{Binding HeaderLine}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <Border Grid.Column="2" Classes="pill compact error" IsVisible="{Binding IsOverdue}" VerticalAlignment="Center">
+                                            <TextBlock Text="{l:MobileLangResource BotCalendarOverdue}" />
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <!-- No Devices Connected (§5) -->
             <Border Name="ActivityNoDevicesCard"
                     Classes="surfaceCard"

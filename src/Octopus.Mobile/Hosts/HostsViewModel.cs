@@ -133,6 +133,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>D-class disconnect alerts synthesized when an offline host still has running sessions (§6).</summary>
     public ObservableCollection<DisconnectedHostAlertViewModel> DisconnectedHostAlerts { get; } = [];
 
+    /// <summary>Today's 1–3 Bot follow-up summary items shown in Tab 1 Activity (Phase 3 §4.5).</summary>
+    public ObservableCollection<BotCalendarTaskCardViewModel> TodayFollowUps { get; } = [];
+
     /// <summary>1-tap project quick chips displayed directly inside the Octopus Cloud Hero Card.</summary>
     public ObservableCollection<WorkspaceQuickChipViewModel> CloudProjectChips { get; } = [];
 
@@ -146,6 +149,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public bool HasAttentionOnlySessions => AttentionOnlySessions.Count > 0;
     public bool HasPendingBotWorkItems => PendingBotWorkItems.Count > 0;
     public bool HasDisconnectedHostAlerts => DisconnectedHostAlerts.Count > 0;
+    public bool HasTodayFollowUps => TodayFollowUps.Count > 0;
     public int HiddenPendingApprovalsCount => Math.Max(0, PendingApprovals.Count - CollapsedPendingApprovalsCount);
     public bool HasHiddenPendingApprovals => HiddenPendingApprovalsCount > 0;
     public int TotalAttentionBannerCount => PendingApprovals.Count + AttentionOnlySessions.Count + PendingBotWorkItems.Count + DisconnectedHostAlerts.Count;
@@ -187,6 +191,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void SelectHostsTab() => SelectedTab = TabHosts;
+
+    [RelayCommand]
+    private void OpenBotCalendar() => _navigator.ShowBotCalendar();
 
     [RelayCommand]
     private void DispatchTask()
@@ -2068,12 +2075,18 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         MobileCollectionSync.SyncByReference(DisconnectedHostAlerts, nextDisconnects);
 
+        var nextFollowUps = BotCalendarViewModel.BuildTodayDigest(
+            _workspace,
+            b => _navigator.ShowBot(b, BotDetailTab.Home));
+        MobileCollectionSync.SyncByReference(TodayFollowUps, nextFollowUps);
+
         SyncVisiblePendingApprovals();
 
         OnPropertyChanged(nameof(HasPendingApprovals));
         OnPropertyChanged(nameof(HasAttentionOnlySessions));
         OnPropertyChanged(nameof(HasPendingBotWorkItems));
         OnPropertyChanged(nameof(HasDisconnectedHostAlerts));
+        OnPropertyChanged(nameof(HasTodayFollowUps));
         OnPropertyChanged(nameof(HiddenPendingApprovalsCount));
         OnPropertyChanged(nameof(HasHiddenPendingApprovals));
         OnPropertyChanged(nameof(ApprovalsExpandToggleText));

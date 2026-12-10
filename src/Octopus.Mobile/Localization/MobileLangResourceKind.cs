@@ -1522,4 +1522,18 @@ public enum MobileLangResourceKind
     ChangesFetchBackSuccess,
     DiffCommentOnLineAction,
     DiffCommentOnSelectedLineAction,
+    // Phase 3: Bot mobile calendar & notification tiers / quiet hours.
+    BotCalendarTitle,
+    BotCalendarToday,
+    BotCalendarAllBots,
+    BotCalendarOverdue,
+    BotCalendarEmptyDay,
+    BotCalendarUnscheduledHeader,
+    BotCalendarMarkDone,
+    BotCalendarOpenBot,
+    BotCalendarTodayAgendaTitle,
+    BotCalendarViewAll,
+    BotCalendarProgressFormat,
+    BotCalendarPrevWeek,
+    BotCalendarNextWeek,
 }

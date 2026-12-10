@@ -1476,5 +1476,18 @@
     <unit id="ChangesFetchBackSuccess"><segment><source>Fetched branch commits back to host</source><target state="translated">已将分支提交取回主控机</target></segment></unit>
     <unit id="DiffCommentOnLineAction"><segment><source>Comment on line {0}</source><target state="translated">针对第 {0} 行提意见</target></segment></unit>
     <unit id="DiffCommentOnSelectedLineAction"><segment><source>Comment on selected line</source><target state="translated">针对选中行提意见</target></segment></unit>
+    <unit id="BotCalendarTitle"><segment><source>Bot Schedule</source><target state="translated">Bot 日程</target></segment></unit>
+    <unit id="BotCalendarToday"><segment><source>Today</source><target state="translated">今天</target></segment></unit>
+    <unit id="BotCalendarAllBots"><segment><source>All Bots</source><target state="translated">全部 Bot</target></segment></unit>
+    <unit id="BotCalendarOverdue"><segment><source>Overdue</source><target state="translated">已逾期</target></segment></unit>
+    <unit id="BotCalendarEmptyDay"><segment><source>No Bot follow-ups scheduled for this day.</source><target state="translated">当天没有安排 Bot 跟进任务。</target></segment></unit>
+    <unit id="BotCalendarUnscheduledHeader"><segment><source>Unscheduled active items</source><target state="translated">未排期进行中任务</target></segment></unit>
+    <unit id="BotCalendarMarkDone"><segment><source>Mark done</source><target state="translated">标已完成</target></segment></unit>
+    <unit id="BotCalendarOpenBot"><segment><source>Open chat</source><target state="translated">进对话</target></segment></unit>
+    <unit id="BotCalendarTodayAgendaTitle"><segment><source>Today's Bot follow-ups</source><target state="translated">今日 Bot 跟进</target></segment></unit>
+    <unit id="BotCalendarViewAll"><segment><source>Full schedule</source><target state="translated">全部日程</target></segment></unit>
+    <unit id="BotCalendarProgressFormat"><segment><source>Progress {0}%</source><target state="translated">进度 {0}%</target></segment></unit>
+    <unit id="BotCalendarPrevWeek"><segment><source>Previous week</source><target state="translated">上一周</target></segment></unit>
+    <unit id="BotCalendarNextWeek"><segment><source>Next week</source><target state="translated">下一周</target></segment></unit>
   </file>
 </xliff>

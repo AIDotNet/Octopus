@@ -1476,5 +1476,18 @@
     <unit id="ChangesFetchBackSuccess"><segment><source>Fetched branch commits back to host</source></segment></unit>
     <unit id="DiffCommentOnLineAction"><segment><source>Comment on line {0}</source></segment></unit>
     <unit id="DiffCommentOnSelectedLineAction"><segment><source>Comment on selected line</source></segment></unit>
+    <unit id="BotCalendarTitle"><segment><source>Bot Schedule</source></segment></unit>
+    <unit id="BotCalendarToday"><segment><source>Today</source></segment></unit>
+    <unit id="BotCalendarAllBots"><segment><source>All Bots</source></segment></unit>
+    <unit id="BotCalendarOverdue"><segment><source>Overdue</source></segment></unit>
+    <unit id="BotCalendarEmptyDay"><segment><source>No Bot follow-ups scheduled for this day.</source></segment></unit>
+    <unit id="BotCalendarUnscheduledHeader"><segment><source>Unscheduled active items</source></segment></unit>
+    <unit id="BotCalendarMarkDone"><segment><source>Mark done</source></segment></unit>
+    <unit id="BotCalendarOpenBot"><segment><source>Open chat</source></segment></unit>
+    <unit id="BotCalendarTodayAgendaTitle"><segment><source>Today's Bot follow-ups</source></segment></unit>
+    <unit id="BotCalendarViewAll"><segment><source>Full schedule</source></segment></unit>
+    <unit id="BotCalendarProgressFormat"><segment><source>Progress {0}%</source></segment></unit>
+    <unit id="BotCalendarPrevWeek"><segment><source>Previous week</source></segment></unit>
+    <unit id="BotCalendarNextWeek"><segment><source>Next week</source></segment></unit>
   </file>
 </xliff>
