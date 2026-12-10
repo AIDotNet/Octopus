@@ -404,6 +404,10 @@
     <unit id="ExplorerOpen"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source><target state="translated">复制路径</target></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source><target state="translated">复制相对路径</target></segment></unit>
+    <unit id="TextMenuCut"><segment><source>Cut</source><target state="translated">剪切</target></segment></unit>
+    <unit id="TextMenuCopy"><segment><source>Copy</source><target state="translated">复制</target></segment></unit>
+    <unit id="TextMenuPaste"><segment><source>Paste</source><target state="translated">粘贴</target></segment></unit>
+    <unit id="TextMenuSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
     <unit id="ExplorerSearchMode"><segment><source>Search mode</source><target state="translated">搜索方式</target></segment></unit>
     <unit id="ExplorerSearchByName"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
     <unit id="ExplorerSearchByContent"><segment><source>Content</source><target state="translated">内容</target></segment></unit>

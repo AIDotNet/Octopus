@@ -27,6 +27,7 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
         InitializeComponent();
         DataTemplates.AddRange(TimelineView.DataTemplates);
         _richPaste = new ComposerRichPaste(ComposerInput);
+        TextInputContextMenu.Attach(ComposerInput);
         ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyDownEvent, OnTabKeyDown, RoutingStrategies.Tunnel);
