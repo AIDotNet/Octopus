@@ -1334,8 +1334,13 @@
     <unit id="AgentGuiBgBashBadge"><segment><source>Bg Bash</source></segment></unit>
     <unit id="AgentGuiBgBashEmpty"><segment><source>No background shell processes.</source></segment></unit>
     <unit id="AgentGuiBgBashStop"><segment><source>Stop</source></segment></unit>
+    <unit id="AgentGuiBgBashDismiss"><segment><source>Remove</source></segment></unit>
+    <unit id="AgentGuiBgBashDismissTooltip"><segment><source>Remove from list only; the agent manages the background process until the session closes.</source></segment></unit>
     <unit id="AgentGuiBgBashOpenTerminal"><segment><source>Open Terminal</source></segment></unit>
     <unit id="AgentGuiBgBashRunning"><segment><source>Running</source></segment></unit>
+    <unit id="AgentGuiBgBashStopped"><segment><source>Stopped</source></segment></unit>
+    <unit id="AgentGuiBgBashTurnEnded"><segment><source>Status unknown (turn ended)</source></segment></unit>
+    <unit id="AgentGuiBgBashSessionEnded"><segment><source>Session ended</source></segment></unit>
     <unit id="AgentGuiBgBashExited"><segment><source>Exit {0}</source></segment></unit>
     <unit id="AgentGuiBgBashFailed"><segment><source>Failed ({0})</source></segment></unit>
     <unit id="AgentGuiBgBashViewLogs"><segment><source>Logs</source></segment></unit>

@@ -1448,6 +1448,9 @@
                                                     <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Success}"
                                                              IsVisible="{Binding SingleBackgroundShell.IsRunning, FallbackValue=False}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}"
+                                                             IsVisible="{Binding SingleBackgroundShell.IsStatusUnknown, FallbackValue=False}"
+                                                             HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Danger}"
                                                              IsVisible="{Binding SingleBackgroundShell.IsFailed, FallbackValue=False}"
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
@@ -1499,11 +1502,12 @@
                                                 <TextBlock FontSize="11" FontWeight="SemiBold"
                                                            Text="{l:AppLangResource AgentGuiBgBashViewLogs}" />
                                             </Button>
-                                            <Button Classes="activityChip danger"
-                                                    IsVisible="{Binding ShowCollapsedSingleShellStop}"
-                                                    Command="{Binding SingleBackgroundShell.StopCommand, FallbackValue={x:Null}}">
+                                            <Button Classes="activityChip"
+                                                    IsVisible="{Binding ShowCollapsedSingleShellActions}"
+                                                    Command="{Binding SingleBackgroundShell.DismissCommand, FallbackValue={x:Null}}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiBgBashDismissTooltip}">
                                                 <TextBlock FontSize="11" FontWeight="SemiBold"
-                                                           Text="{l:AppLangResource AgentGuiBgBashStop}" />
+                                                           Text="{l:AppLangResource AgentGuiBgBashDismiss}" />
                                             </Button>
                                             <Button Classes="composerChip" Width="22" Height="22" Padding="0"
                                                     Command="{Binding ToggleActivityTrayCommand}"
@@ -1737,6 +1741,8 @@
                                                                             <Panel Grid.Column="0" Width="10" Height="10" VerticalAlignment="Center">
                                                                                 <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding IsRunning}"
                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                                <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Warning}" IsVisible="{Binding IsStatusUnknown}"
+                                                                                         HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                                 <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding IsFailed}"
                                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                                                 <Ellipse Width="7" Height="7" Fill="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding IsCompleted}"
@@ -1793,10 +1799,10 @@
                                                                                 Command="{Binding ToggleLogsCommand}">
                                                                             <TextBlock FontSize="11" FontWeight="SemiBold" Text="{Binding LogsToggleLabel}" />
                                                                         </Button>
-                                                                        <Button Classes="activityChip danger"
-                                                                                IsVisible="{Binding IsRunning}"
-                                                                                Command="{Binding StopCommand}">
-                                                                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="{l:AppLangResource AgentGuiBgBashStop}" />
+                                                                        <Button Classes="activityChip"
+                                                                                Command="{Binding DismissCommand}"
+                                                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiBgBashDismissTooltip}">
+                                                                            <TextBlock FontSize="11" FontWeight="SemiBold" Text="{l:AppLangResource AgentGuiBgBashDismiss}" />
                                                                         </Button>
                                                                     </StackPanel>
                                                                 </Grid>
@@ -1827,11 +1833,11 @@
                                                                                         </StackPanel>
                                                                                     </arc:Button>
                                                                                     <arc:Button Grid.Column="3" Size="Small" Variant="Ghost"
-                                                                                                IsVisible="{Binding IsRunning}"
-                                                                                                Command="{Binding StopCommand}">
+                                                                                                Command="{Binding DismissCommand}"
+                                                                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiBgBashDismissTooltip}">
                                                                                         <StackPanel Orientation="Horizontal" Spacing="3">
-                                                                                            <lucide:LucideIcon Kind="Square" Size="10" Foreground="{DynamicResource OctopusConsoleDanger}" />
-                                                                                            <TextBlock FontSize="10.5" Foreground="{DynamicResource OctopusConsoleDangerSoft}" Text="{l:AppLangResource AgentGuiBgBashStop}" />
+                                                                                            <lucide:LucideIcon Kind="X" Size="10" Foreground="{DynamicResource OctopusConsoleMuted}" />
+                                                                                            <TextBlock FontSize="10.5" Foreground="{DynamicResource OctopusConsoleMuted}" Text="{l:AppLangResource AgentGuiBgBashDismiss}" />
                                                                                         </StackPanel>
                                                                                     </arc:Button>
                                                                                 </Grid>

@@ -292,7 +292,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool IsMultiActivityTray,
         BackgroundBashViewModel? SingleBackgroundShell,
         bool ShowCollapsedSingleShellActions,
-        bool ShowCollapsedSingleShellStop,
         bool HasRunningSubagents,
         bool HasRunningBackgroundShells,
         bool HasRunningWorkflowTasks,
@@ -1956,7 +1955,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool IsMultiActivityTray => HasActivityTray && !IsSingleBackgroundShell;
     public BackgroundBashViewModel? SingleBackgroundShell => IsSingleBackgroundShell ? BackgroundShells[0] : null;
     public bool ShowCollapsedSingleShellActions => IsSingleBackgroundShell && !IsActivityTrayExpanded;
-    public bool ShowCollapsedSingleShellStop => ShowCollapsedSingleShellActions && (SingleBackgroundShell?.IsRunning ?? false);
     public bool HasSelectedSubagent => SelectedSubagent is not null;
     public bool HasSelectedBackgroundShell => SelectedBackgroundShell is not null;
     public bool HasRunningSubagents => Subagents.Any(s => s.IsRunning);
@@ -2091,7 +2089,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     partial void OnIsActivityTrayExpandedChanged(bool value)
     {
         OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-        OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
         OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
     }
 
@@ -4322,6 +4319,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                     if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
                     {
@@ -4398,6 +4396,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             _activity?.ReportCancelled(_item.Id);
                         }
                     }
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                 });
                 if (_activeCollabTransferred)
@@ -4447,6 +4446,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                             _activity?.ReportCancelled(_item.Id);
                         }
                     }
+                    SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
                 });
                 if (_activeCollabTransferred)
@@ -4497,6 +4497,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         _activity?.ReportStatus(_item.Id, ItemActivity.Error);
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: true);
                     EnsureLiveTickTimer();
                 });
                 _collab?.NotifyTurnAborted(_item.Id, authMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
@@ -4535,6 +4536,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                     }
                     RefreshDiagnostics();
+                    SettleRunningBackgroundShells(sessionEnded: State == AgentGuiState.Disconnected);
                     EnsureLiveTickTimer();
                 });
                 _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
@@ -7464,6 +7466,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _uiActiveTurnEpoch = 0;
                 ResetInteractiveWaitOnUi();
                 State = AgentGuiState.Disconnected;
+                SettleRunningBackgroundShells(sessionEnded: true);
+                EnsureLiveTickTimer();
                 FinalizeSessionStats(string.IsNullOrWhiteSpace(closed.Reason.Message)
                     ? null
                     : Octopus.Core.Usage.SessionExitReasons.Error);
@@ -7936,11 +7940,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 var outText = update.Stdout ?? (update.TextOutputs.Count > 0 ? string.Join("\n", update.TextOutputs) : null);
                 shell.AppendOutput(outText, update.Stderr, markUnread: true);
-                if (update.ExitCode.HasValue)
+                if (update.ExitCode.HasValue || update.Status == "failed")
                 {
                     shell.MarkExited(update.ExitCode, update.Status == "failed", now);
                 }
+                else if (shell.IsStatusUnknown && State == AgentGuiState.Working)
+                {
+                    shell.MarkRunning(now);
+                }
                 NotifyOrchestrationProperties();
+                EnsureLiveTickTimer();
             }
             return;
         }
@@ -7951,6 +7960,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 shell.MarkStopped(now);
                 NotifyOrchestrationProperties();
+                EnsureLiveTickTimer();
             }
             return;
         }
@@ -7978,7 +7988,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 update.Description,
                 now,
                 onSelect: SelectBackgroundShell,
-                onStop: StopBackgroundShell,
+                onDismiss: DismissBackgroundShell,
                 onOpenTerminal: OpenBackgroundShellInTerminal);
             _shellsById[id] = shell;
             BackgroundShells.Add(shell);
@@ -7995,8 +8005,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             shell.MarkExited(update.ExitCode, failed: true, now);
         }
-        else if (update.ExitCode == 0 && !string.IsNullOrEmpty(update.Stdout)
-            && !update.Stdout.Contains("running in background", StringComparison.OrdinalIgnoreCase))
+        else if (update.ExitCode == 0
+            && (string.IsNullOrEmpty(update.Stdout)
+                || !update.Stdout.Contains("running in background", StringComparison.OrdinalIgnoreCase)))
         {
             shell.MarkExited(0, failed: false, now);
         }
@@ -8416,11 +8427,54 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         NotifyOrchestrationProperties();
     }
 
-    private void StopBackgroundShell(BackgroundBashViewModel shell)
+    /// <summary>
+    /// Removes a background shell row from the tray. ACP tool-call events do not expose a kill RPC for agent-managed
+    /// background shells, so the UI removes the entry honestly instead of pretending the process was terminated.
+    /// </summary>
+    private void DismissBackgroundShell(BackgroundBashViewModel shell)
     {
-        shell.MarkStopped(DateTimeOffset.Now);
+        if (!BackgroundShells.Remove(shell)) return;
+        _shellsById.Remove(shell.Id);
+        if (!string.IsNullOrWhiteSpace(shell.TaskId)
+            && _shellsByTaskId.TryGetValue(shell.TaskId, out var byTask)
+            && ReferenceEquals(byTask, shell))
+        {
+            _shellsByTaskId.Remove(shell.TaskId);
+        }
+        if (ReferenceEquals(SelectedBackgroundShell, shell))
+        {
+            SelectedBackgroundShell = BackgroundShells.FirstOrDefault();
+        }
         NotifyOrchestrationProperties();
         EnsureLiveTickTimer();
+    }
+
+    private void SettleRunningBackgroundShells(bool sessionEnded)
+    {
+        if (BackgroundShells.Count == 0) return;
+        var now = DateTimeOffset.Now;
+        var changed = false;
+        foreach (var shell in BackgroundShells)
+        {
+            var before = shell.Status;
+            if (sessionEnded)
+            {
+                shell.MarkSessionEnded(now);
+            }
+            else
+            {
+                shell.MarkTurnEnded(now);
+            }
+            if (!string.Equals(shell.Status, before, StringComparison.Ordinal))
+            {
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            NotifyOrchestrationProperties();
+            EnsureLiveTickTimer();
+        }
     }
 
     private void OpenBackgroundShellInTerminal(BackgroundBashViewModel shell)
@@ -8494,7 +8548,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IsMultiActivityTray,
             SingleBackgroundShell,
             ShowCollapsedSingleShellActions,
-            ShowCollapsedSingleShellStop,
             HasRunningSubagents,
             HasRunningBackgroundShells,
             HasRunningWorkflowTasks,
@@ -8537,7 +8590,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(IsMultiActivityTray));
             OnPropertyChanged(nameof(SingleBackgroundShell));
             OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-            OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
             OnPropertyChanged(nameof(HasRunningSubagents));
             OnPropertyChanged(nameof(HasRunningBackgroundShells));
             OnPropertyChanged(nameof(HasRunningWorkflowTasks));
@@ -8577,7 +8629,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (prev.IsMultiActivityTray != next.IsMultiActivityTray) OnPropertyChanged(nameof(IsMultiActivityTray));
         if (!ReferenceEquals(prev.SingleBackgroundShell, next.SingleBackgroundShell)) OnPropertyChanged(nameof(SingleBackgroundShell));
         if (prev.ShowCollapsedSingleShellActions != next.ShowCollapsedSingleShellActions) OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
-        if (prev.ShowCollapsedSingleShellStop != next.ShowCollapsedSingleShellStop) OnPropertyChanged(nameof(ShowCollapsedSingleShellStop));
         if (prev.HasRunningSubagents != next.HasRunningSubagents) OnPropertyChanged(nameof(HasRunningSubagents));
         if (prev.HasRunningBackgroundShells != next.HasRunningBackgroundShells) OnPropertyChanged(nameof(HasRunningBackgroundShells));
         if (prev.HasRunningWorkflowTasks != next.HasRunningWorkflowTasks) OnPropertyChanged(nameof(HasRunningWorkflowTasks));
@@ -9255,6 +9306,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             StopLiveTickTimer();
         }
     }
+
+    internal bool IsLiveTickTimerRunning => _liveTickTimer is not null;
 
     private void EnsureLiveTickTimer()
     {
@@ -11091,6 +11144,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await DisconnectInternalAsync();
         await RunOnUiAsync(() =>
         {
+            SettleRunningBackgroundShells(sessionEnded: true);
             var (closedOwned, _, closedOps) = DiscardQueuedCollabPromptsAndTakeOwnedOnUi();
             _collab?.UnregisterGuiSession(this, closedOwned.Count > 0 ? closedOwned : null);
             NotifyDiscardedTurnsFailed(closedOps, $"{AgentName} session was closed.", cancelled: true);
