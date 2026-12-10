@@ -160,8 +160,14 @@ public static class RichClipboardWriter
     }
 
     /// <summary>Writes a <see cref="RichTextPayload"/> to <paramref name="clipboard"/>.</summary>
+    /// <remarks>
+    /// The plain-text half carries no Markdown markers (see <see cref="ClipboardPlainText"/>): a rich copy is the text the
+    /// person selected, so pasting it into an editor must not bring <c>**bold**</c> or code fences along (#303). Callers
+    /// that want the Markdown source use <see cref="WritePlainTextAsync"/> with <see cref="RichTextPayload.PlainText"/>.
+    /// </remarks>
     public static Task WriteAsync(IClipboard clipboard, RichTextPayload payload, ClipboardHtmlPlatform? platform = null) =>
-        WriteAsync(clipboard, payload.PlainText, payload.HtmlFragment, platform);
+        WriteAsync(clipboard, ClipboardPlainText.FromHtml(payload.HtmlFragment, payload.PlainText), payload.HtmlFragment, platform);
+
 
     /// <summary>Writes plain text only (used by "Copy as Markdown" when rich HTML must be omitted).</summary>
     public static Task WritePlainTextAsync(IClipboard clipboard, string plainText) =>

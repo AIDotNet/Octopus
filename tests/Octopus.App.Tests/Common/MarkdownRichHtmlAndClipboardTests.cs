@@ -312,4 +312,54 @@ public sealed class MarkdownRichHtmlAndClipboardTests
         var num = cfHtml.Substring(idx + label.Length, 10);
         return int.Parse(num, System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    [Fact]
+    public void Rich_copy_writes_plain_text_without_markdown_markers()
+    {
+        // Issue #303: the plain-text half of a rich copy is what the person reads, not the Markdown source.
+        const string markdown = """
+            **Bold** answer with `inline code` and a [link](https://example.com).
+
+            ```csharp
+            var total = 1 + 1;
+            ```
+            """;
+
+        var payload = MarkdownRichHtml.FromMarkdown(markdown);
+        var plain = ClipboardPlainText.FromHtml(payload.HtmlFragment, payload.PlainText);
+
+        Assert.DoesNotContain("**", plain);
+        Assert.DoesNotContain("`", plain);
+        Assert.DoesNotContain("](", plain);
+        Assert.Contains("Bold answer with inline code and a link.", plain);
+        Assert.Contains("var total = 1 + 1;", plain);
+    }
+
+    [Fact]
+    public void Clipboard_plain_text_keeps_lists_tables_and_blank_lines_readable()
+    {
+        const string markdown = """
+            - first
+            - second
+
+            | Name | Score |
+            | --- | --- |
+            | Alpha | 42 |
+            """;
+
+        var plain = ClipboardPlainText.FromHtml(MarkdownRichHtml.MarkdownToHtml(markdown), "");
+
+        Assert.Contains("- first", plain);
+        Assert.Contains("- second", plain);
+        Assert.Contains("Name\tScore", plain);
+        Assert.Contains("Alpha\t42", plain);
+        Assert.DoesNotContain("\n\n\n", plain);
+    }
+
+    [Fact]
+    public void Clipboard_plain_text_falls_back_to_the_payload_text_without_html()
+    {
+        Assert.Equal("plain text", ClipboardPlainText.FromHtml(null, "plain text"));
+        Assert.Equal("plain text", ClipboardPlainText.FromHtml("", "plain text"));
+    }
 }
