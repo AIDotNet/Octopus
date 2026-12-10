@@ -2198,7 +2198,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
     public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
     public string? PromptSuggestion => _promptSuggestion.Suggestion;
-    public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+    public bool SupportsNativePromptSuggestions => _dialects.Resolve(_definition.Acp?.Dialect).SupportsPromptSuggestions;
     public bool IsPromptSuggestionsEnabled => _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
     public bool GlobalPromptSuggestionsEnabled
     {
@@ -2796,7 +2796,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var enablePromptSuggestions = agentSettings.IsPromptSuggestionsEnabled(_definition.Id);
             _promptSuggestionsEnabled = enablePromptSuggestions;
             var sessionPromptSuggestionsActive = enablePromptSuggestions
-                && _dialects.Resolve(_definition.Acp?.Dialect).AdvertisePromptSuggestions;
+                && _dialects.Resolve(_definition.Acp?.Dialect).SupportsPromptSuggestions;
 
             var callbacks = new AcpSessionCallbacks
             {

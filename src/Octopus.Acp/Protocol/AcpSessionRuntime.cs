@@ -138,6 +138,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private long _v1PromptSeq;
     private long _v1SettledSeq;
     private string? _v1SettledSessionId;
+    private readonly object _pullPromptSuggestionGate = new();
+    private long _pullPromptSuggestionGeneration;
+    private CancellationTokenSource? _pullPromptSuggestionCts;
+    private bool _disposed;
     private readonly CancelDeliveryTracker _cancelDeliveryTracker;
     private int _activeTurnOutputCount;
     private volatile bool _suppressingPriorTurnEvents;
@@ -202,6 +206,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 Volatile.Read(ref _v2PromptTurn)?.Idle.TrySetResult(null);
                 Volatile.Write(ref _v1SettledSessionId, null);
                 Volatile.Write(ref _v1SettledSeq, 0);
+                CancelPendingPullPromptSuggestion();
                 _cancelDeliveryTracker.CancelPending();
                 Emit(new AcpClosedEvent(err));
             },
@@ -678,8 +683,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         using var turnCancelSignal = new CancellationTokenSource();
         using var combinedCancel = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, turnCancelSignal.Token);
         var (turnEpoch, priorServerSettled, hadRecentCancel) = BeginTurnTracking(turnCancelSignal);
+        CancelPendingPullPromptSuggestion();
         var v2 = _initialized?.UsesV2WireFormat == true;
         var v2PromptSeq = v2 ? Interlocked.Increment(ref _v2PromptSeq) : 0;
+        var v1PromptSeq = 0L;
         try
         {
             // If a previous locally-aborted prompt has not yet received its server reply, wait briefly
@@ -742,7 +749,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     }
                     else
                     {
-                        Interlocked.Increment(ref _v1PromptSeq);
+                        v1PromptSeq = Interlocked.Increment(ref _v1PromptSeq);
                         var (responseTask, serverSettled) = _peer.SendRequestWithSettlement(
                             "session/prompt", req, timeout: null, cancellationToken, onWritten: written);
                         SetCurrentPromptServerSettled(serverSettled);
@@ -827,6 +834,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 else
                 {
                     ClearCancelTimestamp();
+                    if (string.Equals(parsed.StopReason, "end_turn", StringComparison.OrdinalIgnoreCase))
+                    {
+                        TriggerPullPromptSuggestionsIfSupported(sessionId, v2, v2PromptSeq, v1PromptSeq);
+                    }
                 }
                 return parsed;
             }
@@ -897,6 +908,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (_started is null) return Task.CompletedTask;
         Volatile.Write(ref _v1SettledSessionId, null);
         Volatile.Write(ref _v1SettledSeq, 0);
+        CancelPendingPullPromptSuggestion();
         List<string> cancellableNow;
         bool hasActiveTurn;
         bool hasUnsettledPriorPrompt;
@@ -1555,6 +1567,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        CancelPendingPullPromptSuggestion(markDisposed: true);
         _cancelDeliveryTracker.Dispose();
         await _peer.DisposeAsync().ConfigureAwait(false);
     }
@@ -1564,6 +1577,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         _started = started;
         Volatile.Write(ref _v1SettledSessionId, null);
         Volatile.Write(ref _v1SettledSeq, 0);
+        CancelPendingPullPromptSuggestion();
         if (started.Modes is not null)
         {
             long emitSeq;
@@ -1903,7 +1917,24 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             if (_options.Dialect.TryTranslateNotification(method, parameters) is { } translated)
             {
-                Emit(translated);
+                if (translated is AcpPromptSuggestionsUpdatedEvent promptSuggestions)
+                {
+                    var targetSessionId = promptSuggestions.SessionId;
+                    if (!string.IsNullOrEmpty(targetSessionId)
+                        && !string.IsNullOrEmpty(_started?.SessionId)
+                        && !string.Equals(targetSessionId, _started.SessionId, StringComparison.Ordinal))
+                    {
+                        return;
+                    }
+                    EmitPromptSuggestions(
+                        promptSuggestions.Suggestions,
+                        targetSessionId ?? _started?.SessionId,
+                        promptSuggestions.IsReplay || _isLoadingHistory);
+                }
+                else
+                {
+                    Emit(translated);
+                }
             }
             return;
         }
@@ -2222,6 +2253,119 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             AfterV2Idle = afterV2Idle,
             AfterV1PromptResponse = afterV1PromptResponse,
         });
+    }
+
+    private void TriggerPullPromptSuggestionsIfSupported(string sessionId, bool isV2, long v2PromptSeq, long v1PromptSeq)
+    {
+        if (!_options.EnablePromptSuggestions || _peer.IsClosed)
+        {
+            return;
+        }
+
+        long generation;
+        AcpPromptSuggestionPullRequest? pullRequest;
+        CancellationTokenSource cts;
+        lock (_pullPromptSuggestionGate)
+        {
+            if (_disposed || _peer.IsClosed)
+            {
+                return;
+            }
+            generation = Interlocked.Increment(ref _pullPromptSuggestionGeneration);
+            pullRequest = _options.Dialect.BuildPromptSuggestionPullRequest(sessionId, generation);
+            if (pullRequest is null)
+            {
+                return;
+            }
+            if (_pullPromptSuggestionCts is { } previous)
+            {
+                _pullPromptSuggestionCts = null;
+                try { previous.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            cts = new CancellationTokenSource();
+            _pullPromptSuggestionCts = cts;
+        }
+
+        _ = PullPromptSuggestionsAsync(pullRequest, sessionId, generation, isV2, v2PromptSeq, v1PromptSeq, cts);
+    }
+
+    private async Task PullPromptSuggestionsAsync(
+        AcpPromptSuggestionPullRequest pullRequest,
+        string sessionId,
+        long generation,
+        bool isV2,
+        long v2PromptSeq,
+        long v1PromptSeq,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            var timeout = pullRequest.Timeout ?? TimeSpan.FromSeconds(15);
+            var response = await _peer.RequestAsync(pullRequest.Method, pullRequest.Params, timeout, cts.Token).ConfigureAwait(false);
+            if (cts.IsCancellationRequested || _peer.IsClosed)
+            {
+                return;
+            }
+            if (Volatile.Read(ref _pullPromptSuggestionGeneration) != generation
+                || !string.Equals(_started?.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return;
+            }
+            if (isV2)
+            {
+                if (Volatile.Read(ref _v2PromptSeq) != v2PromptSeq || Volatile.Read(ref _v2IdleSeq) != v2PromptSeq)
+                {
+                    return;
+                }
+            }
+            else if (Volatile.Read(ref _v1PromptSeq) != v1PromptSeq || Volatile.Read(ref _v1SettledSeq) != v1PromptSeq)
+            {
+                return;
+            }
+
+            if (_options.Dialect.TryParsePromptSuggestionPullResponse(response, generation, out var suggestions))
+            {
+                EmitPromptSuggestions(suggestions, sessionId, isReplay: false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (AcpConnectionClosedException)
+        {
+        }
+        catch (Exception ex) when (ex is AcpException or JsonException)
+        {
+            Emit(new AcpDiagnosticEvent($"Follow-up prompt suggestion request '{pullRequest.Method}' failed: {ex.Message}"));
+        }
+        finally
+        {
+            lock (_pullPromptSuggestionGate)
+            {
+                if (ReferenceEquals(_pullPromptSuggestionCts, cts))
+                {
+                    _pullPromptSuggestionCts = null;
+                }
+            }
+            cts.Dispose();
+        }
+    }
+
+    private void CancelPendingPullPromptSuggestion(bool markDisposed = false)
+    {
+        lock (_pullPromptSuggestionGate)
+        {
+            if (markDisposed)
+            {
+                _disposed = true;
+            }
+            Interlocked.Increment(ref _pullPromptSuggestionGeneration);
+            if (_pullPromptSuggestionCts is { } cts)
+            {
+                _pullPromptSuggestionCts = null;
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+        }
     }
 
     private static bool IsTurnScopedSessionUpdate(string kind) => kind is
