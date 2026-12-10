@@ -394,7 +394,26 @@ declare module 'octopus' {
   export const process: Readonly<Record<string, unknown>>;
   export const secrets: Readonly<Record<string, unknown>>;
   export const clipboard: Readonly<{ readText(): Promise<string>; writeText(text: string): Promise<void> }>;
-  export const notifications: Readonly<{ show(title: string, body?: string, options?: { onClick?: () => void }): Promise<void> }>;
+  export type NotificationKind = 'info' | 'success' | 'warning' | 'danger' | 'error';
+
+  export interface NotificationAction {
+    label: string;
+    onClick?: () => void;
+  }
+
+  export interface NotificationOptions {
+    kind?: NotificationKind;
+    id?: string;
+    /** Milliseconds; 0 keeps it visible until dismissed, positive values clamp to 500 ms–24 h. */
+    duration?: number;
+    actions?: NotificationAction[];
+    onClick?: () => void;
+  }
+
+  export const notifications: Readonly<{
+    show(title: string, body?: string, options?: NotificationOptions): Promise<void>;
+    dismiss(id: string): Promise<void>;
+  }>;
   export const shell: Readonly<{ open(target: string): Promise<void>; revealInFileManager(path: string): Promise<void> }>;
   export const system: Readonly<Record<string, unknown>>;
   export const terminals: Readonly<Record<string, unknown>>;
