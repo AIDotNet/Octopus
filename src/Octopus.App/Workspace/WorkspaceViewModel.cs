@@ -791,6 +791,20 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     private Windows.IDetachedWindowService? ResolveDetachedWindows() =>
         _detachedWindows ?? Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) as Windows.IDetachedWindowService;
 
+    /// <summary>The project item backing a dock tab, including the hidden backing items of Bot tabs; null when the pane is not an item.</summary>
+    internal ProjectItem? FindPaneItem(string paneId)
+    {
+        if (string.IsNullOrWhiteSpace(paneId))
+        {
+            return null;
+        }
+        if (IsBotMode && !IsSharedBotMode)
+        {
+            return _bots?.FindItem(paneId);
+        }
+        return !IsBotMode ? _projects.FindItem(paneId) : null;
+    }
+
     /// <summary>True when the dock tab with <paramref name="paneId"/> represents a renameable session or bot chat.</summary>
     public bool CanRenamePane(string paneId)
     {

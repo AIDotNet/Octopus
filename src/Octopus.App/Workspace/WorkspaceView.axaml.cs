@@ -3,6 +3,7 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
@@ -14,6 +15,8 @@ using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Preview;
+using Octopus.Core.Projects;
+using Octopus.Platform;
 using TKCode.Arc;
 using TKCode.Arc.Motion;
 
@@ -166,7 +169,7 @@ public partial class WorkspaceView : UserControl
             || e.Source is not Visual source
             || FindDockTab(source) is not { } tab
             || PaneOf(tab) is not { } pane
-            || _model?.CanRenamePane(pane.Id) != true
+            || _model is null
             || CurrentLayoutOrNull() is not { } layout)
         {
             return;
@@ -197,18 +200,51 @@ public partial class WorkspaceView : UserControl
         var locked = layout.IsLocked;
         var group = pane.Group;
 
-        _tabContextMenu.Items.Add(TabMenuRow(
-            AppLangResources.Get(AppLangResourceKind.Rename),
-            enabled: true,
-            () => BeginTabRename(tab, pane),
-            ArcIcons.Pencil));
+        var canRename = _model?.CanRenamePane(pane.Id) == true;
+        if (canRename)
+        {
+            _tabContextMenu.Items.Add(TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.Rename),
+                enabled: true,
+                () => BeginTabRename(tab, pane),
+                ArcIcons.Pencil));
+        }
+
+        var hasFileRows = false;
+        if (_model?.FindPaneItem(pane.Id) is { Kind: ProjectItemKind.File } item)
+        {
+            var copyPath = item.RemotePath is { Length: > 0 } remotePath ? remotePath : item.FilePath;
+            var revealPath = item.RemotePath is { Length: > 0 } ? null : item.FilePath;
+            if (copyPath is { Length: > 0 })
+            {
+                var revealRow = TabMenuRow(
+                    AppLangResources.Get(AppLangResourceKind.ExplorerReveal),
+                    enabled: revealPath is { Length: > 0 },
+                    () =>
+                    {
+                        if (revealPath is { Length: > 0 }) AppHost.Get<IFileOpener>().Reveal(revealPath);
+                    },
+                    ArcIcons.FolderOpen);
+                revealRow.HasSeparatorBefore = canRename;
+                _tabContextMenu.Items.Add(revealRow);
+                _tabContextMenu.Items.Add(TabMenuRow(
+                    AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                    enabled: true,
+                    () =>
+                    {
+                        if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) _ = clipboard.SetTextAsync(copyPath);
+                    },
+                    ArcIcons.Copy));
+                hasFileRows = true;
+            }
+        }
 
         var closeRow = TabMenuRow(
             AppLangResources.Get(AppLangResourceKind.CloseItem),
             enabled: !locked && pane.CanClose,
             () => layout.Close(pane),
             ArcIcons.X);
-        closeRow.HasSeparatorBefore = true;
+        closeRow.HasSeparatorBefore = canRename && !hasFileRows;
         _tabContextMenu.Items.Add(closeRow);
 
         if (group is { IsDocumentGroup: true })
