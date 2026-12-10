@@ -405,6 +405,10 @@
     <unit id="ExplorerOpen"><segment><source>Open</source></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source></segment></unit>
+    <unit id="TextMenuCut"><segment><source>Cut</source></segment></unit>
+    <unit id="TextMenuCopy"><segment><source>Copy</source></segment></unit>
+    <unit id="TextMenuPaste"><segment><source>Paste</source></segment></unit>
+    <unit id="TextMenuSelectAll"><segment><source>Select all</source></segment></unit>
     <unit id="ExplorerSearchMode"><segment><source>Search mode</source></segment></unit>
     <unit id="ExplorerSearchByName"><segment><source>Name</source></segment></unit>
     <unit id="ExplorerSearchByContent"><segment><source>Content</source></segment></unit>
