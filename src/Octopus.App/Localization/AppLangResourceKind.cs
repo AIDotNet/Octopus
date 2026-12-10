@@ -1958,6 +1958,7 @@ public enum AppLangResourceKind
     ProvidersAutoFillEfforts,
     ProvidersAutoFillEffortsTip,
     ProvidersAddModel,
+    ProvidersModelDisplayNamePlaceholder,
     ProvidersCompatibleAgents,
     ProvidersEmptyHint,
     ProvidersPinPreset,

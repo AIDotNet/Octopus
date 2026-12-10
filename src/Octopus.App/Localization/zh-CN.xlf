@@ -1924,6 +1924,7 @@
     <unit id="ProvidersAutoFillEfforts"><segment><source>Auto-fill Efforts</source><target state="translated">智能填充强度</target></segment></unit>
     <unit id="ProvidersAutoFillEffortsTip"><segment><source>Automatically infer recommended thinking intensity levels for all models in this list</source><target state="translated">根据模型名称自动推断并填充列表中所有模型的推荐思考强度</target></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source><target state="translated">添加模型</target></segment></unit>
+    <unit id="ProvidersModelDisplayNamePlaceholder"><segment><source>Display name (optional)</source><target state="translated">显示名称（可选）</target></segment></unit>
     <unit id="ProvidersCompatibleAgents"><segment><source>Compatible:</source><target state="translated">适用于：</target></segment></unit>
     <unit id="ProvidersEmptyHint"><segment><source>No model providers yet. Pick a preset above or click Add Provider to get started.</source><target state="translated">暂无托管的模型提供商。点击上方快速预设或右上角「新增提供商」即可开始。</target></segment></unit>
     <unit id="ProvidersPinPreset"><segment><source>Pin</source><target state="translated">置顶</target></segment></unit>
