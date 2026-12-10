@@ -112,6 +112,9 @@ public interface IAcpDialect
     /// <summary>Classifies agent-specific non-JSON stdout lines for redaction or fatal startup errors.</summary>
     AcpNonJsonLineHandling? ClassifyNonJsonStdoutLine(string line) => null;
 
+    /// <summary>Retry session creation without MCP servers the agent reports as failed instead of failing the whole session.</summary>
+    bool DropFailedMcpServersOnStartup => false;
+
     /// <summary>Detects whether an RPC error means authentication is required.</summary>
     bool IsAuthenticationRequired(AcpRpcException error) => error.Code == -32000;
 

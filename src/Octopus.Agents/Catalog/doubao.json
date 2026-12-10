@@ -56,7 +56,7 @@
     "fullAccessArgs": [
       "--yolo"
     ],
-    "dialect": "generic",
+    "dialect": "doubao",
     "permissionStrategy": "agentMode",
     "permissionModes": {
       "default": "default",

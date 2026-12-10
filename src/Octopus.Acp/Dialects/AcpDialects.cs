@@ -13,6 +13,13 @@ public sealed class GenericAcpDialect : IAcpDialect
     public string Id => "generic";
 }
 
+/// <summary>Doubao reports per-server stdio MCP startup failures and benefits from a degraded-session retry.</summary>
+public sealed class DoubaoAcpDialect : IAcpDialect
+{
+    public string Id => "doubao";
+    public bool DropFailedMcpServersOnStartup => true;
+}
+
 /// <summary>Registry mapping <c>AgentAcpDefinition.Dialect</c> names to their Orca-referenced compatibility adapters.</summary>
 public sealed class AcpDialectRegistry
 {
@@ -42,6 +49,7 @@ public sealed class AcpDialectRegistry
             new DevinAcpDialect(),
             new HermesAcpDialect(),
             new MiniMaxAcpDialect(),
+            new DoubaoAcpDialect(),
             new ClaudeAdapterDialect(),
             new CodexAdapterDialect(),
         ];

@@ -655,7 +655,7 @@ public class CatalogTests
         Assert.Equal("native", def.Acp!.Mode);
         Assert.Equal(["acp", "serve"], def.Acp.Args);
         Assert.Equal(["--yolo"], def.Acp.FullAccessArgs);
-        Assert.Equal("generic", def.Acp.Dialect);
+        Assert.Equal("doubao", def.Acp.Dialect);
         Assert.Equal(AcpPermissionStrategy.AgentMode, def.Acp.PermissionStrategy);
         Assert.Equal("default", def.Acp.PermissionModes![PermissionModes.Default]);
         Assert.Equal("auto", def.Acp.PermissionModes[PermissionModes.Auto]);
