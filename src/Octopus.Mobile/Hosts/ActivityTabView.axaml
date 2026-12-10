@@ -2,13 +2,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:arcm="https://github.com/AIDotNet/TKCode.Arc.Mobile"
+             xmlns:bots="using:Octopus.Mobile.Bots"
              xmlns:l="using:Octopus.Mobile.Localization"
              xmlns:vm="using:Octopus.Mobile.Hosts"
              x:Class="Octopus.Mobile.Hosts.ActivityTabView"
              x:DataType="vm:HostsViewModel">
-    <!-- "动态" (Activity) section of the Devices feed: cross-host attention + recent activity.
-         Extracted verbatim from HostsPage so it can later be hosted by a tab shell (design: octopus-mobile-inbox-tab-spec.md §12).
-         No behaviour change: same bindings, same names, same DataContext (HostsViewModel). -->
+    <!-- "动态" (Activity) tab content: unified A/B/C/D pending items with risk heuristic + recent activity + state matrix. -->
     <UserControl.Resources>
         <!-- Cross-host attention session row inside the collapsible attention card. -->
         <DataTemplate x:Key="ActivitySessionRow" x:DataType="vm:ActivitySessionRowViewModel">
@@ -152,7 +151,31 @@
     </UserControl.Resources>
 
     <StackPanel Spacing="14">
-        <!-- 1. Cross-Device Collapsible Attention & Approvals Bar (only visible when needed; replaces legacy Activity tab) -->
+        <!-- Brief 3s resolved confirmation strip (§3.5) -->
+        <Border Name="ResolvedConfirmationBanner"
+                Classes="surfaceCard"
+                Margin="16,0"
+                IsVisible="{Binding HasResolvedConfirmation}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <arc:ArcGlyph Grid.Column="0"
+                              Data="{x:Static arc:ArcIcons.CircleCheck}"
+                              Size="16"
+                              Foreground="{arc:ArcDesignTokenResource Success}"
+                              VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1"
+                           Text="{Binding ResolvedConfirmationText}"
+                           FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" />
+                <Button Grid.Column="2"
+                        Classes="inlineLinkBtn"
+                        Content="{l:MobileLangResource InboxApprovalOpenSession}"
+                        Command="{Binding OpenResolvedSessionCommand}" />
+            </Grid>
+        </Border>
+
+        <!-- 1. Unified "Needs You" Card (A: Approvals + B: Sessions + C: Bot Decisions + D: Disconnect Alerts) -->
         <Border Name="DevicesAttentionCard"
                 Classes="attentionShellCard"
                 Margin="16,0"
@@ -161,7 +184,7 @@
                 <Button Name="AttentionHeaderButton"
                         Classes="attentionHeaderBtn"
                         Command="{Binding ToggleAttentionExpandedCommand}">
-                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                         <arc:ArcGlyph Grid.Column="0"
                                       Data="{x:Static arc:ArcIcons.Zap}"
                                       Size="15"
@@ -174,7 +197,14 @@
                                    Foreground="{arc:ArcDesignTokenResource Warning}"
                                    TextTrimming="CharacterEllipsis"
                                    VerticalAlignment="Center" />
-                        <arc:ArcGlyph Grid.Column="2"
+                        <Border Grid.Column="2"
+                                Name="OfflineHostsSummaryPill"
+                                Classes="pill compact"
+                                IsVisible="{Binding HasOfflineHostsSummary}"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="{Binding OfflineHostsSummaryText}" />
+                        </Border>
+                        <arc:ArcGlyph Grid.Column="3"
                                       Classes="disclosure-chevron"
                                       Classes.expanded="{Binding IsAttentionExpanded}"
                                       Data="{x:Static arc:ArcIcons.ChevronDown}"
@@ -185,8 +215,43 @@
                 </Button>
 
                 <StackPanel Spacing="10" Margin="10,10,10,10" IsVisible="{Binding IsAttentionExpanded}">
+                    <!-- D-class: Disconnected Host Alerts (§6) -->
+                    <ItemsControl Name="InboxDisconnectAlertsList"
+                                  ItemsSource="{Binding DisconnectedHostAlerts}"
+                                  IsVisible="{Binding HasDisconnectedHostAlerts}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:DisconnectedHostAlertViewModel">
+                                <Border Classes="inboxApprovalCard highRisk">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <arc:ArcGlyph Grid.Column="0"
+                                                      Data="{x:Static arc:ArcIcons.CircleAlert}"
+                                                      Size="16"
+                                                      Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                      VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding Title}"
+                                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                   FontWeight="SemiBold"
+                                                   TextWrapping="Wrap"
+                                                   VerticalAlignment="Center" />
+                                        <arcm:Button Grid.Column="2"
+                                                     Variant="Tinted"
+                                                     Content="{l:MobileLangResource InboxReconnectAction}"
+                                                     Command="{Binding ReconnectCommand}" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- A-class: Risk-gated Pending Approvals (top 3 collapsed by default, §3.2 & §4) -->
                     <ItemsControl Name="InboxApprovalsList"
-                                  ItemsSource="{Binding PendingApprovals}"
+                                  ItemsSource="{Binding VisiblePendingApprovals}"
                                   IsVisible="{Binding HasPendingApprovals}">
                         <ItemsControl.ItemsPanel>
                             <ItemsPanelTemplate>
@@ -195,22 +260,61 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:InboxApprovalCardViewModel">
-                                <Border Classes="inboxApprovalCard">
-                                    <StackPanel Spacing="7">
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
-                                            <Border Grid.Column="0" Classes="pill waiting">
+                                <Border Classes="inboxApprovalCard"
+                                        Classes.highRisk="{Binding IsHighRisk}"
+                                        Classes.highlighted="{Binding IsHighlighted}"
+                                        Classes.dimmed="{Binding IsHostOffline}">
+                                    <StackPanel Spacing="8">
+                                        <!-- Row 1: Kind badge + tappable Risk badge + Wait duration -->
+                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                                            <Border Grid.Column="0" Classes="pill waiting" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding KindBadge}" />
                                             </Border>
-                                            <TextBlock Grid.Column="1"
+                                            <Button Grid.Column="1"
+                                                    Classes="riskPillBtn"
+                                                    Classes.high="{Binding IsHighRisk}"
+                                                    Classes.medium="{Binding IsMediumRisk}"
+                                                    Classes.low="{Binding IsLowRisk}"
+                                                    Command="{Binding ToggleRiskReasonCommand}"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding RiskBadgeText}" />
+                                            </Button>
+                                            <TextBlock Grid.Column="3"
+                                                       Classes="secondary"
+                                                       FontSize="11"
+                                                       Text="{Binding WaitingDurationText}"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+
+                                        <!-- Inline Risk Reason explanation (tap badge to expand, read-only, §4) -->
+                                        <Border Classes="approvalCodeBox" IsVisible="{Binding IsRiskReasonOpen}">
+                                            <StackPanel Spacing="3">
+                                                <TextBlock Classes="secondary"
+                                                           FontSize="11.5"
+                                                           Text="{Binding RiskReasonText}"
+                                                           TextWrapping="Wrap" />
+                                                <TextBlock Text="{l:MobileLangResource InboxRiskHighNoAlwaysHint}"
+                                                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                           FontSize="11"
+                                                           TextWrapping="Wrap"
+                                                           IsVisible="{Binding ShowHighRiskNoAlwaysHint}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Row 2: Title + Open Session -->
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock Grid.Column="0"
                                                        Classes="sessionTitle"
                                                        Text="{Binding Title}"
                                                        TextTrimming="CharacterEllipsis"
                                                        VerticalAlignment="Center" />
-                                            <Button Grid.Column="2"
+                                            <Button Grid.Column="1"
                                                     Classes="inlineLinkBtn"
                                                     Content="{l:MobileLangResource InboxApprovalOpenSession}"
                                                     Command="{Binding OpenSessionCommand}" />
                                         </Grid>
+
+                                        <!-- Row 3: Execution location eyebrow (Host + Branch + Project/Session) -->
                                         <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
                                             <Border CornerRadius="6" Padding="6,2" Background="{arc:ArcDesignTokenResource AccentSubtle}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
@@ -237,23 +341,45 @@
                                                    FontSize="11.5"
                                                    Text="{Binding ProjectSessionLine}"
                                                    TextTrimming="CharacterEllipsis" />
+
+                                        <!-- Row 4: Collapsible 1-line Detail box (§4) -->
                                         <Border Classes="approvalCodeBox" IsVisible="{Binding HasDetail}">
-                                            <TextBlock Text="{Binding Detail}"
-                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                       FontSize="11.5"
-                                                       MaxLines="3"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       TextWrapping="Wrap" />
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBlock Grid.Column="0"
+                                                           Text="{Binding Detail}"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           FontSize="11.5"
+                                                           MaxLines="{Binding DetailMaxLines}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           TextWrapping="Wrap"
+                                                           VerticalAlignment="Center" />
+                                                <Button Grid.Column="1"
+                                                        Classes="inlineLinkBtn"
+                                                        VerticalAlignment="Top"
+                                                        Content="{Binding DetailToggleText}"
+                                                        Command="{Binding ToggleDetailExpandedCommand}" />
+                                            </Grid>
                                         </Border>
+
+                                        <!-- Offline guardrail notice (§5) -->
+                                        <TextBlock Text="{l:MobileLangResource InboxHostOfflineCannotAct}"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                   FontSize="11.5"
+                                                   TextWrapping="Wrap"
+                                                   IsVisible="{Binding IsHostOffline}" />
+
+                                        <!-- Warning / inline error / stale notice -->
                                         <TextBlock Text="{Binding Warning}"
                                                    Foreground="{arc:ArcDesignTokenResource Danger}"
                                                    FontSize="11.5"
                                                    TextWrapping="Wrap"
                                                    IsVisible="{Binding HasWarning}" />
-                                        <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding !IsBusy}">
+
+                                        <!-- Row 5: Action buttons (>=44pt height, 10pt spacing, disabled when offline/busy/stale) -->
+                                        <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding CanAct}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate>
-                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
+                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="8" />
                                                 </ItemsPanelTemplate>
                                             </ItemsControl.ItemsPanel>
                                             <ItemsControl.ItemTemplate>
@@ -272,6 +398,68 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <!-- Top-3 fold toggle (§3.2) -->
+                    <Button Name="ToggleShowAllApprovalsButton"
+                            Classes="inlineLinkBtn"
+                            HorizontalAlignment="Center"
+                            Content="{Binding ApprovalsExpandToggleText}"
+                            Command="{Binding ToggleShowAllApprovalsCommand}"
+                            IsVisible="{Binding HasHiddenPendingApprovals}" />
+
+                    <!-- C-class: Bot NeedsYou Decisions unified into Activity (§2 & §9) -->
+                    <ItemsControl Name="InboxBotDecisionsList"
+                                  ItemsSource="{Binding PendingBotWorkItems}"
+                                  IsVisible="{Binding HasPendingBotWorkItems}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="10" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:InboxBotDecisionCardViewModel">
+                                <Border Classes="inboxApprovalCard" Classes.dimmed="{Binding IsHostOffline}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <Border Grid.Column="0" Classes="pill waiting" VerticalAlignment="Center">
+                                                <TextBlock Text="{l:MobileLangResource InboxBotDecisionBadge}" />
+                                            </Border>
+                                            <TextBlock Grid.Column="1"
+                                                       Classes="secondary"
+                                                       FontSize="11.5"
+                                                       Text="{Binding Subtitle}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                            <Button Grid.Column="2"
+                                                    Classes="inlineLinkBtn"
+                                                    Content="{Binding BotName}"
+                                                    Command="{Binding OpenBotCommand}" />
+                                        </Grid>
+                                        <TextBlock Classes="sessionTitle" Text="{Binding Title}" TextWrapping="Wrap" />
+                                        <TextBlock Text="{l:MobileLangResource InboxHostOfflineCannotAct}"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                   FontSize="11.5"
+                                                   IsVisible="{Binding IsHostOffline}" />
+                                        <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding IsHostOnline}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" ItemSpacing="10" LineSpacing="8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="bots:BotWorkItemOptionViewModel">
+                                                    <Button Classes="approvalActionBtn allow"
+                                                            Content="{Binding Label}"
+                                                            Command="{Binding ChooseCommand}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- B-class: Attention-only sessions -->
                     <arcm:ListGroup Name="AttentionGroup"
                                     Margin="-10,0"
                                     ItemsSource="{Binding AttentionOnlySessions}"
@@ -375,5 +563,83 @@
                 </StackPanel>
             </StackPanel>
         </Border>
+
+        <!-- State Matrix Empty States (rendered only when hosted in MainTabsPage, ShowEmptyStates=True, §5) -->
+        <StackPanel Spacing="14"
+                    IsVisible="{Binding ShowEmptyStates, RelativeSource={RelativeSource AncestorType=vm:ActivityTabView}}">
+            <!-- No Devices Connected (§5) -->
+            <Border Name="ActivityNoDevicesCard"
+                    Classes="surfaceCard"
+                    Margin="16,12"
+                    IsVisible="{Binding ShowActivityNoDevices}">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Monitor}"
+                                  Size="28"
+                                  Foreground="{arc:ArcDesignTokenResource Accent}"
+                                  HorizontalAlignment="Center" />
+                    <TextBlock Classes="detailTitle"
+                               Text="{l:MobileLangResource InboxNoDevicesTitle}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center" />
+                    <TextBlock Classes="secondary"
+                               Text="{l:MobileLangResource InboxNoDevicesHint}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center" />
+                    <StackPanel Spacing="8">
+                        <arcm:Button Name="ActivityProvisionCloudButton"
+                                     Variant="Filled"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     IsEnabled="{Binding !IsCloudBusy}"
+                                     IsVisible="{Binding ShowCloudProvisionCard}"
+                                     Content="{Binding CloudProvisionButtonText}"
+                                     Command="{Binding ProvisionCloudCommand}" />
+                        <arcm:Button Name="ActivityAddHostButton"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource AddHost}"
+                                     Command="{Binding AddHostCommand}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- All Clear (§5) -->
+            <Border Name="ActivityAllClearCard"
+                    Classes="surfaceCard"
+                    Margin="16,12"
+                    IsVisible="{Binding ShowActivityAllClear}">
+                <StackPanel Spacing="12" HorizontalAlignment="Stretch">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.CircleCheck}"
+                                  Size="28"
+                                  Foreground="{arc:ArcDesignTokenResource Success}"
+                                  HorizontalAlignment="Center" />
+                    <TextBlock Classes="detailTitle"
+                               Text="{l:MobileLangResource InboxAllClearTitle}"
+                               HorizontalAlignment="Center"
+                               TextAlignment="Center" />
+                    <TextBlock Classes="secondary"
+                               Text="{l:MobileLangResource InboxAllClearHint}"
+                               TextWrapping="Wrap"
+                               TextAlignment="Center" />
+                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                        <arcm:Button Name="ActivityDispatchTaskButton"
+                                     Grid.Column="0"
+                                     Variant="Filled"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource InboxDispatchTaskAction}"
+                                     Command="{Binding DispatchTaskCommand}" />
+                        <arcm:Button Name="ActivityViewDevicesButton"
+                                     Grid.Column="1"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource InboxViewDevicesAction}"
+                                     Command="{Binding SelectHostsTabCommand}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
     </StackPanel>
 </UserControl>

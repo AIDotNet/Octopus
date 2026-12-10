@@ -1412,5 +1412,41 @@
     <unit id="NotificationApprovalExpired"><segment><source>Approval already handled or expired</source><target state="translated">该审批已处理或已过期</target></segment></unit>
     <unit id="NotificationSessionClosed"><segment><source>Session is no longer open</source><target state="translated">该会话已关闭</target></segment></unit>
     <unit id="NotificationHostOffline"><segment><source>{0} is currently offline</source><target state="translated">{0} 当前不在线</target></segment></unit>
+    <unit id="InboxRiskHigh"><segment><source>High risk</source><target state="translated">高风险</target></segment></unit>
+    <unit id="InboxRiskMedium"><segment><source>Medium risk</source><target state="translated">中风险</target></segment></unit>
+    <unit id="InboxRiskLow"><segment><source>Low risk</source><target state="translated">低风险</target></segment></unit>
+    <unit id="InboxRiskReasonHostWarning"><segment><source>The host attached a warning to this request.</source><target state="translated">主机对该操作附带了风险警告。</target></segment></unit>
+    <unit id="InboxRiskReasonDestructiveRm"><segment><source>Matches destructive delete pattern (rm -rf).</source><target state="translated">命中高危删除命令（rm -rf）。</target></segment></unit>
+    <unit id="InboxRiskReasonGitForcePush"><segment><source>Matches force push pattern (git push --force).</source><target state="translated">命中强制推送命令（git push --force）。</target></segment></unit>
+    <unit id="InboxRiskReasonDestructiveSql"><segment><source>Matches destructive SQL pattern (DROP / TRUNCATE).</source><target state="translated">命中破坏性数据库语句（DROP / TRUNCATE）。</target></segment></unit>
+    <unit id="InboxRiskReasonPrivilegedSudo"><segment><source>Matches privileged execution (sudo).</source><target state="translated">命中提权执行命令（sudo）。</target></segment></unit>
+    <unit id="InboxRiskReasonRecursiveChmod"><segment><source>Matches recursive permission change (chmod/chown -R).</source><target state="translated">命中递归权限修改命令（chmod/chown -R）。</target></segment></unit>
+    <unit id="InboxRiskReasonRemotePipeShell"><segment><source>Matches remote script execution piped to shell.</source><target state="translated">命中远端脚本管道执行（curl/wget | sh）。</target></segment></unit>
+    <unit id="InboxRiskReasonSecretPath"><segment><source>Targets sensitive .env or credential/key paths.</source><target state="translated">可能访问或修改 .env、密钥或凭据路径。</target></segment></unit>
+    <unit id="InboxRiskReasonLocalDefaultBranchWrite"><segment><source>Modifies state on a local computer's default branch.</source><target state="translated">在本机默认分支上执行写或变更操作。</target></segment></unit>
+    <unit id="InboxRiskReasonStandardWrite"><segment><source>Standard write, install, network, or migration operation.</source><target state="translated">常规写文件、安装依赖或网络/迁移操作。</target></segment></unit>
+    <unit id="InboxRiskReasonReadonly"><segment><source>Read-only command that does not modify files or state.</source><target state="translated">只读查询命令，不会修改文件或状态。</target></segment></unit>
+    <unit id="InboxRiskReasonCloudIsolated"><segment><source>Runs inside an isolated Cloud branch with bounded blast radius.</source><target state="translated">在 Cloud 隔离分支中执行，影响范围受控。</target></segment></unit>
+    <unit id="InboxRiskHighNoAlwaysHint"><segment><source>Always-allow is hidden for high-risk actions.</source><target state="translated">高风险操作已隐藏「始终允许」，仅支持单次确认或拒绝。</target></segment></unit>
+    <unit id="InboxDetailExpand"><segment><source>Expand</source><target state="translated">展开</target></segment></unit>
+    <unit id="InboxDetailCollapse"><segment><source>Collapse</source><target state="translated">收起</target></segment></unit>
+    <unit id="InboxWaitingJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
+    <unit id="InboxWaitingAtLeastMinutes"><segment><source>Waiting ≥{0}m</source><target state="translated">等待 ≥{0} 分钟</target></segment></unit>
+    <unit id="InboxShowMoreCount"><segment><source>{0} more items</source><target state="translated">还有 {0} 项</target></segment></unit>
+    <unit id="InboxShowLess"><segment><source>Show fewer</source><target state="translated">收起更多</target></segment></unit>
+    <unit id="InboxHostOfflineCannotAct"><segment><source>This computer is offline and cannot process approvals.</source><target state="translated">该电脑离线，无法处理</target></segment></unit>
+    <unit id="InboxApprovalAlreadyHandled"><segment><source>Already handled elsewhere</source><target state="translated">已在别处处理</target></segment></unit>
+    <unit id="InboxApprovalResolvedAllowed"><segment><source>Allowed · {0}</source><target state="translated">已允许 · {0}</target></segment></unit>
+    <unit id="InboxApprovalResolvedRejected"><segment><source>Rejected · {0}</source><target state="translated">已拒绝 · {0}</target></segment></unit>
+    <unit id="InboxDisconnectAlertTitle"><segment><source>{0} is offline, {1} running tasks unknown</source><target state="translated">{0} 已离线，{1} 个任务状态未知</target></segment></unit>
+    <unit id="InboxReconnectAction"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="InboxOfflineHostsSummary"><segment><source>{0} offline</source><target state="translated">{0} 台离线</target></segment></unit>
+    <unit id="InboxAllClearTitle"><segment><source>All clear</source><target state="translated">一切平稳</target></segment></unit>
+    <unit id="InboxAllClearHint"><segment><source>No approvals or alerts need your attention right now.</source><target state="translated">没有等待你处理的审批或异常，随时可以派发新任务。</target></segment></unit>
+    <unit id="InboxDispatchTaskAction"><segment><source>Dispatch task</source><target state="translated">派发任务</target></segment></unit>
+    <unit id="InboxViewDevicesAction"><segment><source>View devices</source><target state="translated">看看设备</target></segment></unit>
+    <unit id="InboxNoDevicesTitle"><segment><source>No computers connected yet</source><target state="translated">还没有连接任何电脑</target></segment></unit>
+    <unit id="InboxNoDevicesHint"><segment><source>Enable Octopus Cloud or pair a local computer to monitor tasks and approvals here.</source><target state="translated">启用云主机或连接局域网电脑后，所有异步任务与审批都会汇集到这里。</target></segment></unit>
+    <unit id="InboxBotDecisionBadge"><segment><source>Bot decision</source><target state="translated">Bot 决策</target></segment></unit>
   </file>
 </xliff>

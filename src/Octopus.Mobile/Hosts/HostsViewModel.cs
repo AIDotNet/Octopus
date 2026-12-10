@@ -31,9 +31,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     public const int RecentTabWorking = 0;
     public const int RecentTabCompleted = 1;
+    public const int CollapsedPendingApprovalsCount = 3;
     public const int CollapsedRecentlyCompletedCount = 5;
     public const int MaxRecentlyCompletedCount = 20;
     private static readonly TimeSpan RecentlyCompletedWindow = TimeSpan.FromDays(7);
+    private static readonly TimeSpan ResolvedConfirmationDuration = TimeSpan.FromSeconds(3);
 
     private readonly IRemoteWorkspace _workspace;
     private readonly IAccountSession _account;
@@ -47,7 +49,12 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private readonly Dictionary<RemoteSession, RecentCompletedSessionRowViewModel> _recentCompletedRows = [];
     private readonly Dictionary<RemoteHost, DeviceSwitcherRowViewModel> _deviceSwitcherRows = [];
     private readonly Dictionary<string, WorkspaceQuickChipViewModel> _quickChips = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DateTimeOffset> _approvalObservedAt = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _telemetryShownApprovals = new(StringComparer.Ordinal);
     private string? _activeWorkspaceHostId;
+    private int _lastTelemetryTab;
+    private RemotePendingApproval? _lastResolvedApproval;
+    private int _resolvedBannerToken;
     private bool _userPickedRecentTab;
     private CoWorkIntegrationStatus? _walletStatus;
     private bool _walletLoadedOnce;
@@ -64,6 +71,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _openBrowser = openBrowser ?? (_ => { });
         ShowBack = canGoBack;
         SelectedTab = initialTab;
+        _lastTelemetryTab = initialTab;
+        MobileActivityTelemetry.RecordColdStartLandingTab(initialTab);
         IsSignedIn = account.IsSignedIn;
         Bots = new BotsTabViewModel(workspace, navigator);
         Account = new AccountPageViewModel(workspace, account, navigator, openBrowser, Updater);
@@ -105,11 +114,20 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>Cross-host Global Quick Search sheet state (hosts, groups, projects, sessions, bots).</summary>
     public QuickSearchViewModel QuickSearch { get; }
 
-    /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Scheme A Devices attention card.</summary>
+    /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Activity attention card (sorted by risk &amp; wait time).</summary>
     public ObservableCollection<InboxApprovalCardViewModel> PendingApprovals { get; } = [];
+
+    /// <summary>Top-3 collapsed (or full when expanded) slice of <see cref="PendingApprovals"/> shown in the Activity inbox (§3.2).</summary>
+    public ObservableCollection<InboxApprovalCardViewModel> VisiblePendingApprovals { get; } = [];
 
     /// <summary>Waiting/error sessions that do not already have an inline approval card, avoiding duplicate entries.</summary>
     public ObservableCollection<ActivitySessionRowViewModel> AttentionOnlySessions { get; } = [];
+
+    /// <summary>C-class Bot NeedsYou decision cards unified into Activity as the single actionable surface (§2 &amp; §9).</summary>
+    public ObservableCollection<InboxBotDecisionCardViewModel> PendingBotWorkItems { get; } = [];
+
+    /// <summary>D-class disconnect alerts synthesized when an offline host still has running sessions (§6).</summary>
+    public ObservableCollection<DisconnectedHostAlertViewModel> DisconnectedHostAlerts { get; } = [];
 
     /// <summary>1-tap project quick chips displayed directly inside the Octopus Cloud Hero Card.</summary>
     public ObservableCollection<WorkspaceQuickChipViewModel> CloudProjectChips { get; } = [];
@@ -122,17 +140,99 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     public bool HasPendingApprovals => PendingApprovals.Count > 0;
     public bool HasAttentionOnlySessions => AttentionOnlySessions.Count > 0;
-    public int TotalAttentionBannerCount => PendingApprovals.Count + AttentionOnlySessions.Count;
+    public bool HasPendingBotWorkItems => PendingBotWorkItems.Count > 0;
+    public bool HasDisconnectedHostAlerts => DisconnectedHostAlerts.Count > 0;
+    public int HiddenPendingApprovalsCount => Math.Max(0, PendingApprovals.Count - CollapsedPendingApprovalsCount);
+    public bool HasHiddenPendingApprovals => HiddenPendingApprovalsCount > 0;
+    public int TotalAttentionBannerCount => PendingApprovals.Count + AttentionOnlySessions.Count + PendingBotWorkItems.Count + DisconnectedHostAlerts.Count;
     public bool HasAnyAttention => TotalAttentionBannerCount > 0;
     public string AttentionBannerTitle => MobileLangResources.Format(MobileLangResourceKind.DevicesAttentionBanner, TotalAttentionBannerCount);
+    public bool HasOfflineHostsSummary => OfflineLocal.Count > 0;
+    public string OfflineHostsSummaryText => MobileLangResources.Format(MobileLangResourceKind.InboxOfflineHostsSummary, OfflineLocal.Count);
+    public bool ShowActivityNoDevices => IsEmpty;
+    public bool ShowActivityAllClear => !IsEmpty && !HasAnyAttention && !HasRecentActivityModule;
     public bool HasCloudProjectChips => CloudProjectChips.Count > 0;
     public bool HasWorkspaceQuickChips => WorkspaceQuickChips.Count > 0;
     public string DevicesSummarySubtitle => MobileLangResources.Format(MobileLangResourceKind.DevicesSubtitle, Online.Count, _workspace.Hosts.Count);
 
     [ObservableProperty] public partial bool IsAttentionExpanded { get; set; } = true;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ApprovalsExpandToggleText))]
+    public partial bool IsApprovalsShowAll { get; set; }
+
+    public string ApprovalsExpandToggleText => IsApprovalsShowAll
+        ? MobileLangResources.Get(MobileLangResourceKind.InboxShowLess)
+        : MobileLangResources.Format(MobileLangResourceKind.InboxShowMoreCount, HiddenPendingApprovalsCount);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResolvedConfirmation))]
+    public partial string? ResolvedConfirmationText { get; private set; }
+
+    public bool HasResolvedConfirmation => !string.IsNullOrWhiteSpace(ResolvedConfirmationText);
+
     [RelayCommand]
     private void ToggleAttentionExpanded() => IsAttentionExpanded = !IsAttentionExpanded;
+
+    [RelayCommand]
+    private void ToggleShowAllApprovals()
+    {
+        IsApprovalsShowAll = !IsApprovalsShowAll;
+        SyncVisiblePendingApprovals();
+    }
+
+    [RelayCommand]
+    private void SelectHostsTab() => SelectedTab = TabHosts;
+
+    [RelayCommand]
+    private void DispatchTask()
+    {
+        var bot = _workspace.Hosts
+            .Where(h => h.IsOnline && h.IsPaired)
+            .SelectMany(h => h.Bots)
+            .FirstOrDefault();
+        if (bot is not null)
+        {
+            _navigator.ShowBot(bot, BotDetailTab.Home);
+            return;
+        }
+        SelectedTab = TabHosts;
+    }
+
+    [RelayCommand]
+    private void OpenResolvedSession()
+    {
+        var target = _lastResolvedApproval;
+        ResolvedConfirmationText = null;
+        _lastResolvedApproval = null;
+        if (target is not null) OpenApprovalSession(target);
+    }
+
+    /// <summary>Switches to Activity, expands the attention card, and highlights the matching approval card (for notification deep-links).</summary>
+    public bool HighlightApprovalCard(string hostId, string? itemId, string? entryId)
+    {
+        SelectedTab = TabActivity;
+        IsAttentionExpanded = true;
+        var matched = false;
+        foreach (var card in PendingApprovals)
+        {
+            var isMatch = string.Equals(card.Approval.Host.Id, hostId, StringComparison.Ordinal)
+                && (string.IsNullOrWhiteSpace(itemId) || string.Equals(card.Approval.ItemId, itemId, StringComparison.Ordinal))
+                && (string.IsNullOrWhiteSpace(entryId) || string.Equals(card.Approval.EntryId, entryId, StringComparison.Ordinal));
+            card.IsHighlighted = isMatch;
+            if (isMatch)
+            {
+                card.FromPushDeepLink = true;
+                matched = true;
+            }
+        }
+        if (matched && !IsApprovalsShowAll && !VisiblePendingApprovals.Any(c => c.IsHighlighted))
+        {
+            IsApprovalsShowAll = true;
+            SyncVisiblePendingApprovals();
+        }
+        return matched;
+    }
 
     // ---- Cross-host "In Progress / Recently Completed" compact module (#197) ----
 
@@ -207,6 +307,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         foreach (var row in RecentlyCompletedSessions)
         {
             row.RefreshRelativeTime(current);
+        }
+        foreach (var card in PendingApprovals)
+        {
+            card.RefreshRuntimeState(current);
         }
     }
 
@@ -661,6 +765,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedTabChanged(int value)
     {
+        MobileActivityTelemetry.RecordTabSwitch(_lastTelemetryTab, value);
+        _lastTelemetryTab = value;
         OnPropertyChanged(nameof(IsActivityTab));
         OnPropertyChanged(nameof(IsBotsTab));
         OnPropertyChanged(nameof(IsHostsTab));
@@ -691,6 +797,8 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HasHosts));
         OnPropertyChanged(nameof(IsActivityAllClear));
+        OnPropertyChanged(nameof(ShowActivityNoDevices));
+        OnPropertyChanged(nameof(ShowActivityAllClear));
     }
 
     /// <summary>The header row of the folded section: its name and how many devices are in it.</summary>
@@ -1147,33 +1255,77 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public async Task RefreshPendingApprovalsAsync()
     {
         if (_disposed || MobileHost.IsBackgrounded) return;
-        var hosts = _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired && _workspace.SupportsAcpInbox(h)).ToList();
-        if (hosts.Count == 0)
+        var now = DateTimeOffset.UtcNow;
+        var onlineHosts = _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired && _workspace.SupportsAcpInbox(h)).ToList();
+        var onlineHostIds = onlineHosts.Select(h => h.Id).ToHashSet(StringComparer.Ordinal);
+
+        // Preserve cards belonging to hosts that temporarily went offline so they render dimmed with disabled buttons (§5).
+        var existingOfflineCards = PendingApprovals
+            .Where(c => !c.Approval.Host.IsOnline && _workspace.Hosts.Any(h => string.Equals(h.Id, c.Approval.Host.Id, StringComparison.Ordinal)))
+            .ToList();
+        foreach (var offlineCard in existingOfflineCards)
         {
-            if (PendingApprovals.Count > 0)
-            {
-                PendingApprovals.Clear();
-                OnPropertyChanged(nameof(HasPendingApprovals));
-            }
-            return;
+            offlineCard.RefreshRuntimeState(now);
         }
-        var results = await Task.WhenAll(hosts.Select(h => _workspace.ListPendingApprovalsAsync(h)));
-        if (_disposed) return;
-        var incoming = results.SelectMany(list => list).ToList();
+
+        List<RemotePendingApproval> incoming = [];
+        if (onlineHosts.Count > 0)
+        {
+            var results = await Task.WhenAll(onlineHosts.Select(h => _workspace.ListPendingApprovalsAsync(h)));
+            if (_disposed) return;
+            incoming = results.SelectMany(list => list).ToList();
+        }
+
         var existingByKey = PendingApprovals.ToDictionary(c => c.Key, StringComparer.Ordinal);
-        List<InboxApprovalCardViewModel> next = [with(capacity: incoming.Count)];
+        List<InboxApprovalCardViewModel> next = [with(capacity: incoming.Count + existingOfflineCards.Count)];
         foreach (var approval in incoming)
         {
             var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
+            if (!_approvalObservedAt.TryGetValue(key, out var observedAt))
+            {
+                observedAt = now;
+                _approvalObservedAt[key] = observedAt;
+            }
             if (existingByKey.TryGetValue(key, out var existing))
             {
+                existing.RefreshRuntimeState(now);
                 next.Add(existing);
             }
             else
             {
-                next.Add(new InboxApprovalCardViewModel(approval, RespondPendingApprovalAsync, OpenApprovalSession));
+                var card = new InboxApprovalCardViewModel(approval, RespondPendingApprovalAsync, OpenApprovalSession, observedAt);
+                if (_telemetryShownApprovals.Add(key))
+                {
+                    MobileActivityTelemetry.RecordInboxCardShown(approval.Kind, card.RiskLevel, card.ExecutionIsCloud);
+                }
+                next.Add(card);
             }
         }
+        foreach (var offlineCard in existingOfflineCards)
+        {
+            if (!onlineHostIds.Contains(offlineCard.Approval.Host.Id))
+            {
+                next.Add(offlineCard);
+            }
+        }
+
+        // Spec §3.1: Risk High -> Med -> Low, then oldest waiting first, then non-Cloud before Cloud isolated branch.
+        next.Sort(static (a, b) =>
+        {
+            var riskCmp = b.RiskLevel.CompareTo(a.RiskLevel);
+            if (riskCmp != 0) return riskCmp;
+            var waitCmp = a.FirstObservedAt.CompareTo(b.FirstObservedAt);
+            if (waitCmp != 0) return waitCmp;
+            return a.IsCloudIsolatedBranch.CompareTo(b.IsCloudIsolatedBranch);
+        });
+
+        var activeKeys = next.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var staleKey in _approvalObservedAt.Keys.Where(k => !activeKeys.Contains(k)).ToList())
+        {
+            _approvalObservedAt.Remove(staleKey);
+            _telemetryShownApprovals.Remove(staleKey);
+        }
+
         MobileCollectionSync.SyncByReference(PendingApprovals, next);
         SyncAttentionBanner();
     }
@@ -1181,10 +1333,23 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private async Task RespondPendingApprovalAsync(RemotePendingApproval approval, string optionId)
     {
         var key = $"{approval.Host.Id}\0{approval.ItemId}\0{approval.EntryId}";
+        var matchingCard = PendingApprovals.FirstOrDefault(c => string.Equals(c.Key, key, StringComparison.Ordinal));
+        var chosenOption = approval.Options.FirstOrDefault(o => string.Equals(o.Id, optionId, StringComparison.Ordinal));
+        var optionKind = chosenOption?.Kind ?? matchingCard?.LastChosenOptionKind ?? optionId;
+        var waitMs = matchingCard is not null
+            ? (long)Math.Max(0, (DateTimeOffset.UtcNow - matchingCard.FirstObservedAt).TotalMilliseconds)
+            : 0L;
+        var fromPush = matchingCard?.FromPushDeepLink == true;
         ApprovalErrorText = null;
         try
         {
             await _workspace.RespondPendingApprovalAsync(approval, optionId);
+            MobileActivityTelemetry.RecordInboxCardResolved(
+                approval.Kind,
+                optionKind,
+                waitMs,
+                fromPush,
+                $"{approval.Host.Id}\0{approval.ItemId}");
             for (var i = PendingApprovals.Count - 1; i >= 0; i--)
             {
                 if (string.Equals(PendingApprovals[i].Key, key, StringComparison.Ordinal))
@@ -1192,14 +1357,29 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                     PendingApprovals.RemoveAt(i);
                 }
             }
+            _approvalObservedAt.Remove(key);
+            _telemetryShownApprovals.Remove(key);
+            ShowResolvedConfirmation(approval, chosenOption?.IsReject == true);
             RebuildActivity();
             SyncAttentionBanner();
         }
         catch (IOException e)
         {
-            var message = string.IsNullOrWhiteSpace(e.Message)
+            var raw = e.Message ?? "";
+            if (IsStaleApprovalError(raw))
+            {
+                MobileActivityTelemetry.RecordInboxCardStale(approval.Kind);
+                if (matchingCard is not null)
+                {
+                    matchingCard.IsStale = true;
+                    matchingCard.ErrorText = MobileLangResources.Get(MobileLangResourceKind.InboxApprovalAlreadyHandled);
+                }
+                _ = RemoveStaleApprovalLaterAsync(key);
+                return;
+            }
+            var message = string.IsNullOrWhiteSpace(raw)
                 ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
-                : e.Message;
+                : raw;
             ApprovalErrorText = message;
             foreach (var card in PendingApprovals)
             {
@@ -1211,8 +1391,94 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
     }
 
+    private static bool IsStaleApprovalError(string message) =>
+        message.Contains("not found", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("expired", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("already", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("stale", StringComparison.OrdinalIgnoreCase)
+        || message.Contains("404", StringComparison.OrdinalIgnoreCase);
+
+    private async Task RemoveStaleApprovalLaterAsync(string key)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (_disposed) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed) return;
+            var removed = false;
+            for (var i = PendingApprovals.Count - 1; i >= 0; i--)
+            {
+                if (string.Equals(PendingApprovals[i].Key, key, StringComparison.Ordinal))
+                {
+                    PendingApprovals.RemoveAt(i);
+                    removed = true;
+                }
+            }
+            if (removed)
+            {
+                _approvalObservedAt.Remove(key);
+                _telemetryShownApprovals.Remove(key);
+                SyncAttentionBanner();
+            }
+        });
+    }
+
+    private void ShowResolvedConfirmation(RemotePendingApproval approval, bool isReject)
+    {
+        _lastResolvedApproval = approval;
+        ResolvedConfirmationText = MobileLangResources.Format(
+            isReject ? MobileLangResourceKind.InboxApprovalResolvedRejected : MobileLangResourceKind.InboxApprovalResolvedAllowed,
+            approval.Title);
+        var token = ++_resolvedBannerToken;
+        _ = ClearResolvedConfirmationLaterAsync(token);
+    }
+
+    private async Task ClearResolvedConfirmationLaterAsync(int token)
+    {
+        try
+        {
+            await Task.Delay(ResolvedConfirmationDuration);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        if (_disposed || token != _resolvedBannerToken) return;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_disposed || token != _resolvedBannerToken) return;
+            ResolvedConfirmationText = null;
+            _lastResolvedApproval = null;
+        });
+    }
+
+    private async Task ResolveInboxBotWorkItemAsync(RemoteBot bot, RemoteBotWorkItem item, string? chosenOption)
+    {
+        try
+        {
+            await _workspace.ResolveBotWorkItemAsync(bot, item, chosenOption);
+            MobileActivityTelemetry.RecordInboxCardResolved("bot_decision", chosenOption ?? "choose", 0, fromPush: false);
+            Bots.Rebuild();
+            SyncAttentionBanner();
+        }
+        catch (IOException ex)
+        {
+            ApprovalErrorText = string.IsNullOrWhiteSpace(ex.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : ex.Message;
+        }
+    }
+
     private void OpenApprovalSession(RemotePendingApproval approval)
     {
+        MobileActivityTelemetry.NoteSessionOpened($"{approval.Host.Id}\0{approval.ItemId}");
         var session = approval.Host.Projects
             .FirstOrDefault(p => p.Id == approval.ProjectId)?
             .Sessions.FirstOrDefault(s => s.Id == approval.ItemId);
@@ -1282,6 +1548,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnBotsSummaryChanged()
     {
+        SyncAttentionBanner();
         OnPropertyChanged(nameof(BotsTabLabel));
         OnPropertyChanged(nameof(BotsTabBadge));
         OnPropertyChanged(nameof(BotsTabBadgeCount));
@@ -1766,11 +2033,66 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             .Where(row => !approvedSessionKeys.Contains($"{row.Session.Project.Host.Id}\0{row.Session.Id}"))
             .ToList();
         MobileCollectionSync.SyncByReference(AttentionOnlySessions, nextOnly);
+
+        // C-class: Bot NeedsYou decisions unified into Activity.
+        List<InboxBotDecisionCardViewModel> nextBotItems = [];
+        foreach (var host in _workspace.Hosts)
+        {
+            foreach (var bot in host.Bots)
+            {
+                foreach (var item in bot.Items.Where(i => i.IsNeedsYou))
+                {
+                    var capturedBot = bot;
+                    nextBotItems.Add(new InboxBotDecisionCardViewModel(
+                        capturedBot,
+                        item,
+                        ResolveInboxBotWorkItemAsync,
+                        b => _navigator.ShowBot(b, BotDetailTab.Home)));
+                }
+            }
+        }
+        MobileCollectionSync.SyncByReference(PendingBotWorkItems, nextBotItems);
+
+        // D-class: Disconnect alerts for offline hosts that still have Working sessions (§6).
+        List<DisconnectedHostAlertViewModel> nextDisconnects = [];
+        foreach (var host in _workspace.Hosts)
+        {
+            if (host.IsOnline) continue;
+            var workingCount = host.Projects.SelectMany(p => p.Sessions).Count(s => s.Activity == SessionActivity.Working);
+            if (workingCount > 0)
+            {
+                nextDisconnects.Add(new DisconnectedHostAlertViewModel(host, workingCount, RefreshAsync));
+            }
+        }
+        MobileCollectionSync.SyncByReference(DisconnectedHostAlerts, nextDisconnects);
+
+        SyncVisiblePendingApprovals();
+
         OnPropertyChanged(nameof(HasPendingApprovals));
         OnPropertyChanged(nameof(HasAttentionOnlySessions));
+        OnPropertyChanged(nameof(HasPendingBotWorkItems));
+        OnPropertyChanged(nameof(HasDisconnectedHostAlerts));
+        OnPropertyChanged(nameof(HiddenPendingApprovalsCount));
+        OnPropertyChanged(nameof(HasHiddenPendingApprovals));
+        OnPropertyChanged(nameof(ApprovalsExpandToggleText));
         OnPropertyChanged(nameof(TotalAttentionBannerCount));
         OnPropertyChanged(nameof(HasAnyAttention));
         OnPropertyChanged(nameof(AttentionBannerTitle));
+        OnPropertyChanged(nameof(HasOfflineHostsSummary));
+        OnPropertyChanged(nameof(OfflineHostsSummaryText));
+        OnPropertyChanged(nameof(ShowActivityNoDevices));
+        OnPropertyChanged(nameof(ShowActivityAllClear));
+        OnPropertyChanged(nameof(ActivityTabLabel));
+        OnPropertyChanged(nameof(ActivityTabBadge));
+        OnPropertyChanged(nameof(ActivityTabBadgeCount));
+    }
+
+    private void SyncVisiblePendingApprovals()
+    {
+        var slice = IsApprovalsShowAll || PendingApprovals.Count <= CollapsedPendingApprovalsCount
+            ? PendingApprovals.ToList()
+            : PendingApprovals.Take(CollapsedPendingApprovalsCount).ToList();
+        MobileCollectionSync.SyncByReference(VisiblePendingApprovals, slice);
     }
 
     private ActivitySessionRowViewModel GetOrCreateActivityRow(RemoteSession session)

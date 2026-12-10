@@ -148,7 +148,7 @@
                     </StackPanel>
                 </arc:Alert>
 
-                <hosts:ActivityTabView Name="MainActivityView" />
+                <hosts:ActivityTabView Name="MainActivityView" ShowEmptyStates="True" />
             </StackPanel>
         </ScrollViewer>
 
