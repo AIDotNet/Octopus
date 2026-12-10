@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Mobile.Conversations;
+using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
 using Xunit;
@@ -29,22 +30,45 @@ public sealed class AcpReconnectTests
         var conversation = phone.Model<ConversationViewModel>();
         Assert.True(Phone.Until(() => conversation.IsLoaded));
 
+        var remoteConversation = studio.Workspace.ConversationOf(gui.Id);
+        remoteConversation.RecoverOnReconnect = true;
+        var reconnectsBefore = studio.Workspace.AttachCalls.Count(call => call.Reconnect);
+
         // The agent's ACP transport dies while the conversation is open.
-        studio.Workspace.ConversationOf(gui.Id).Push(new AcpUpdateMessage
+        remoteConversation.Push(new AcpUpdateMessage
         {
             ItemId = gui.Id,
             State = AcpStates.Error,
             ErrorText = "ACP transport closed.",
         });
 
-        // The state reaches the composer, where a long thread cannot scroll it away.
+        // The state reaches the composer, where a long thread cannot scroll it away, and the reconnect action replaces
+        // Send instead of sitting underneath it.
         Assert.True(Phone.Until(() => conversation.ShowComposerReconnect), "the composer should offer reconnect");
-        var page = Assert.IsType<ConversationPage>(phone.Shell.Top);
-        Assert.True(page.FindControl<Control>("ComposerReconnectButton")!.IsEffectivelyVisible);
+        conversation.PromptText = "retry message";
+        Phone.Pump();
+        Assert.False(conversation.ShowComposerSend);
+        Assert.False(conversation.ShowComposerStop);
+        Assert.False(conversation.CanSend);
 
-        // And the workspace brings the agent back by itself instead of waiting for a manual reload.
+        var page = Assert.IsType<ConversationPage>(phone.Shell.Top);
+        var reconnectButton = page.FindControl<Control>("ComposerReconnectButton")!;
+        var sendButton = page.FindControl<Control>("SendButton")!;
+        var stopButton = page.FindControl<Control>("StopButton")!;
+        var errorBanner = page.FindControl<Control>("ErrorBanner")!;
+        Assert.True(reconnectButton.IsEffectivelyVisible);
+        Assert.False(sendButton.IsVisible);
+        Assert.False(stopButton.IsVisible);
+        Assert.True(errorBanner.IsVisible);
+
+        // And the workspace brings the agent back by itself (strictly after the transport error, not counting the initial open).
         Assert.True(
-            Phone.Until(() => studio.Workspace.AttachCalls.Any(call => call.Reconnect), 10_000),
+            Phone.Until(() => studio.Workspace.AttachCalls.Count(call => call.Reconnect) > reconnectsBefore, 10_000),
             "the conversation should reattach with reconnect after the transport error");
+        Assert.True(Phone.Until(() => conversation.State == ConversationState.Ready), "the recovered conversation should return to Ready");
+        Assert.False(conversation.ShowComposerReconnect);
+        Assert.True(conversation.ShowComposerSend);
+        Assert.False(reconnectButton.IsVisible);
+        Assert.True(sendButton.IsVisible);
     }
 }

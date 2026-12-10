@@ -4517,8 +4517,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
                     // stronger fact instead of rewriting it as a generic error.
                     var transportLost = closingTurn.StopKind is AcpStopKinds.TransportLost
-                        || ex is AcpConnectionClosedException;
-                    closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
+                        || ex is AcpConnectionClosedException
+                        || !session.IsConnected;
+                    closingTurn.Complete(
+                        ex.Message,
+                        stopKind: transportLost ? AcpStopKinds.TransportLost : (closingTurn.StopKind ?? AcpStopKinds.Error));
                     if (_uiActiveTurnEpoch == myEpoch)
                     {
                         _activeTurn = null;
@@ -4526,29 +4529,38 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                     }
                     ResetInteractiveWaitOnUi();
-                    if (transportLost)
+                    if (ReferenceEquals(_session, session))
                     {
-                        // The agent's transport is gone: stay disconnected so the reconnect entry (header and composer strip)
-                        // remains visible. Reporting Ready here left the only trace at the end of the timeline, where a long
-                        // conversation hides it (#316).
-                        _pendingStateActivityOverride = ItemActivity.Error;
-                        State = AgentGuiState.Disconnected;
-                        _pendingStateActivityOverride = null;
-                        if (string.IsNullOrWhiteSpace(ErrorBanner))
+                        if (transportLost)
                         {
-                            ErrorBanner = ex.Message;
-                            OnPropertyChanged(nameof(HasErrorBanner));
+                            // The agent's transport is gone: stay disconnected so the reconnect entry (header and composer strip)
+                            // remains visible. Reporting Ready here left the only trace at the end of the timeline, where a long
+                            // conversation hides it (#316).
+                            Volatile.Write(ref _readySessionGeneration, 0);
+                            var wasDisconnected = State == AgentGuiState.Disconnected;
+                            _pendingStateActivityOverride = ItemActivity.Error;
+                            State = AgentGuiState.Disconnected;
+                            _pendingStateActivityOverride = null;
+                            if (wasDisconnected)
+                            {
+                                _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            }
+                            if (string.IsNullOrWhiteSpace(ErrorBanner))
+                            {
+                                ErrorBanner = ex.Message;
+                                OnPropertyChanged(nameof(HasErrorBanner));
+                            }
                         }
-                    }
-                    else if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
-                    {
-                        var wasReady = State == AgentGuiState.Ready;
-                        _pendingStateActivityOverride = ItemActivity.Error;
-                        State = AgentGuiState.Ready;
-                        _pendingStateActivityOverride = null;
-                        if (wasReady)
+                        else if (IsCurrentSessionReady())
                         {
-                            _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            var wasReady = State == AgentGuiState.Ready;
+                            _pendingStateActivityOverride = ItemActivity.Error;
+                            State = AgentGuiState.Ready;
+                            _pendingStateActivityOverride = null;
+                            if (wasReady)
+                            {
+                                _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+                            }
                         }
                     }
                     RefreshDiagnostics();

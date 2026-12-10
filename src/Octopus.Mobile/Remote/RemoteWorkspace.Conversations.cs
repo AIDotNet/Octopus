@@ -72,7 +72,10 @@ internal sealed partial class RemoteWorkspace
             {
                 // The page left, or the connection was replaced while the answer was on its way: that one counts.
                 if (conversation.IsDisposed || !ReferenceEquals(conversation.Client, client)) return ConversationUpdateResult.Ignored;
-                return conversation.Timeline.ApplySnapshot(snapshot);
+                var applied = conversation.Timeline.ApplySnapshot(snapshot);
+                if (conversation.State == ConversationState.Error) ScheduleAutoReconnect(conversation);
+                else conversation.AutoReconnectAttempts = 0;
+                return applied;
             }).ConfigureAwait(false);
             if (result == ConversationUpdateResult.Gap) ReattachSoon(conversation);
         }
@@ -122,6 +125,7 @@ internal sealed partial class RemoteWorkspace
                 || conversation.State is ConversationState.Error or ConversationState.Connecting
                 || (forceBackgroundPaused && wasPaused))
             {
+                conversation.AutoReconnectAttempts = 0;
                 ReattachSoon(conversation, reconnect: conversation.State == ConversationState.Error);
             }
         }
@@ -163,6 +167,7 @@ internal sealed partial class RemoteWorkspace
                 if (conversation.IsDisposed) return;
                 conversation.State = ConversationState.Error;
                 conversation.ErrorText = e.Message;
+                ScheduleAutoReconnect(conversation);
             });
         }
         finally
@@ -256,6 +261,7 @@ internal sealed partial class RemoteWorkspace
     /// </summary>
     private void ScheduleAutoReconnect(HostConversation conversation) => Ui(() =>
     {
+        if (_disposed || _isBackgrounded || conversation.PausedInBackground) return;
         if (conversation.IsDisposed || conversation.AutoReconnectScheduled) return;
         if (conversation.AutoReconnectAttempts >= MaxAutoReconnectAttempts) return;
         conversation.AutoReconnectScheduled = true;
@@ -273,6 +279,7 @@ internal sealed partial class RemoteWorkspace
             Ui(() =>
             {
                 conversation.AutoReconnectScheduled = false;
+                if (_disposed || _isBackgrounded || conversation.PausedInBackground) return;
                 if (conversation.IsDisposed || conversation.State != ConversationState.Error) return;
                 if (++conversation.AutoReconnectAttempts > MaxAutoReconnectAttempts) return;
                 ReattachSoon(conversation, reconnect: true);
@@ -413,6 +420,7 @@ internal sealed partial class RemoteWorkspace
 
         public override Task ReloadAsync(CancellationToken cancellationToken = default)
         {
+            Ui(() => AutoReconnectAttempts = 0);
             workspace.ReattachSoon(this, reconnect: true);
             return Task.CompletedTask;
         }

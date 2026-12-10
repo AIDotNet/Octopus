@@ -7,6 +7,7 @@ using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using Xunit;
 
@@ -18,6 +19,7 @@ public sealed class AcpReconnectTests
     [AvaloniaFact]
     public async Task Transport_close_mid_turn_keeps_the_session_disconnected_and_reconnect_visible()
     {
+        var ct = TestContext.Current.CancellationToken;
         var tempDir = Directory.CreateTempSubdirectory("octopus-acp-reconnect-").FullName;
         var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
         var settings = AppHost.Get<ISettingsStore>();
@@ -42,11 +44,11 @@ public sealed class AcpReconnectTests
         try
         {
             vm.EnsureStarted();
-            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, ct);
 
             vm.InputText = "run the build";
             await vm.SendPromptAsync();
-            await WaitUntilAsync(() => !vm.IsTurnActive && vm.State != AgentGuiState.Working);
+            await WaitUntilAsync(() => !vm.IsTurnActive && vm.State != AgentGuiState.Working, ct);
 
             // The transport is gone: the session stays disconnected instead of pretending to be ready, so both the header
             // and the composer strip keep offering Reconnect.
@@ -54,6 +56,17 @@ public sealed class AcpReconnectTests
             Assert.True(vm.ShowReconnect);
             Assert.False(string.IsNullOrWhiteSpace(vm.ErrorBanner));
             Assert.True(vm.HasErrorBanner);
+            var composerStrip = view.FindControl<Control>("ComposerReconnectStrip");
+            Assert.NotNull(composerStrip);
+            Assert.True(composerStrip.IsEffectivelyVisible);
+            var lastTurn = vm.Timeline.OfType<AssistantTurnItem>().Last();
+            Assert.Equal(AcpStopKinds.TransportLost, lastTurn.StopKind);
+
+            // Triggering Reconnect replaces the dead session and clears the composer disconnect strip.
+            vm.ReconnectCommand.Execute(null);
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready, ct);
+            Assert.False(vm.ShowReconnect);
+            Assert.False(composerStrip.IsVisible);
         }
         finally
         {
@@ -63,7 +76,7 @@ public sealed class AcpReconnectTests
         }
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 10000)
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
         while (!condition())
@@ -73,7 +86,7 @@ public sealed class AcpReconnectTests
                 throw new TimeoutException("Timed out waiting for headless UI condition.");
             }
             Dispatcher.UIThread.RunJobs();
-            await Task.Delay(15);
+            await Task.Delay(15, ct);
         }
     }
 }

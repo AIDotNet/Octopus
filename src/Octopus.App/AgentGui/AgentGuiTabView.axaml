@@ -2007,7 +2007,8 @@
                     <StackPanel Spacing="{DynamicResource OctopusAgentGuiComposerSectionSpacing}">
                         <!-- Connection state at the composer: a long thread must not require scrolling up to notice the
                              agent disconnected, or to reach reconnect (#316). -->
-                        <Border IsVisible="{Binding ShowReconnect}"
+                        <Border x:Name="ComposerReconnectStrip"
+                                IsVisible="{Binding ShowReconnect}"
                                 Padding="8,6" CornerRadius="6"
                                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                                 BorderBrush="{arc:ArcDesignTokenResource Danger}"
