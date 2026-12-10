@@ -47,11 +47,13 @@ public static class UploadImages
         }
 
         Bitmap decoded;
+        var decodedDownscaled = false;
         try
         {
             using var stream = new MemoryStream(picked.Data, writable: false);
             if (probed is { Width: > 0, Height: > 0 } header && Math.Max(header.Width, header.Height) > MaxEdge)
             {
+                decodedDownscaled = true;
                 decoded = header.Width >= header.Height
                     ? Bitmap.DecodeToWidth(stream, MaxEdge, BitmapInterpolationMode.HighQuality)
                     : Bitmap.DecodeToHeight(stream, MaxEdge, BitmapInterpolationMode.HighQuality);
@@ -72,7 +74,8 @@ public static class UploadImages
         {
             var size = decoded.PixelSize;
             var edge = Math.Max(size.Width, size.Height);
-            var keep = extension is not null
+            var keep = !decodedDownscaled
+                && extension is not null
                 && orientation == 1
                 && (picked.Data.Length <= KeepBytes || extension == ".gif")
                 && picked.Data.Length <= RemoteMethods.UploadMaxBytes

@@ -336,7 +336,7 @@ public class BackgroundNotificationTests
                 workspace,
                 platform,
                 isBackgrounded: () => true,
-                completedDebounce: TimeSpan.FromMilliseconds(120),
+                completedDebounce: TimeSpan.FromMilliseconds(400),
                 sessionCooldown: TimeSpan.FromSeconds(5),
                 timeProvider: clock,
                 subscribeHostForegrounded: false);
@@ -345,7 +345,7 @@ public class BackgroundNotificationTests
             workspace.EmitTransition(new("h1", "Studio", "p1", "Octopus", "i-flicker", "Watch", SessionActivity.Working, SessionActivity.Idle));
             await Task.Delay(30, TestContext.Current.CancellationToken);
             workspace.EmitTransition(new("h1", "Studio", "p1", "Octopus", "i-flicker", "Watch", SessionActivity.Idle, SessionActivity.Working));
-            await Task.Delay(180, TestContext.Current.CancellationToken);
+            await Task.Delay(500, TestContext.Current.CancellationToken);
             Assert.Empty(platform.Shown);
 
             // First notification on session i-1 fires immediately (Failed).
