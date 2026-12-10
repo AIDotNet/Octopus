@@ -37,7 +37,7 @@
         <PackageVersion Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
-        <PackageVersion Include="Jaunt" Version="1.0.4" />
+        <PackageVersion Include="Jaunt" Version="1.0.5" />
         <!-- SVG files in the image viewer. 5.1.x is the last line built on SkiaSharp 3.119, the version Avalonia's Skia backend uses. -->
         <PackageVersion Include="Svg.Skia" Version="5.1.1" />
         <PackageVersion Include="SkiaSharp.Skottie" Version="3.119.4" />
