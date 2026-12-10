@@ -24,9 +24,10 @@ public static class PluginApi
     /// <item><c>2.1.0</c>: Project groups and built-in project icon metadata.</item>
     /// <item><c>2.2.0</c>: Host-managed external binaries (<c>contributes.binaries</c>, <c>process.binaries</c>), supervised long-lived child processes (<c>process.spawn</c>), and <c>ui.qrCode</c>/<c>ui.image</c> components.</item>
     /// <item><c>2.3.0</c>: Notification replacement/persistence options and <c>notifications.dismiss</c>.</item>
+    /// <item><c>2.4.0</c>: Dialog sizing options (<c>width</c>, <c>height</c>, <c>maxHeight</c>) on <c>ui.showDialog</c>.</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 3, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 4, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

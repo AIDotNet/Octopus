@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -23,6 +24,7 @@ using Octopus.Plugins.Runtime.Modules;
 using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc;
+using TKCode.Arc.DesignTokens;
 
 namespace Octopus.App.Plugins;
 
@@ -934,14 +936,98 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         });
     }
 
+    internal const double DialogMinWidth = 320d;
+    internal const double DialogMaxWidth = 1600d;
+    internal const double DialogMinHeight = 240d;
+    internal const double DialogMaxHeight = 1600d;
+    internal const double DialogDefaultMaxHeight = 640d;
+
+    internal readonly record struct DialogSizing(
+        ControlSize Size,
+        DialogSurfaceTokenKind WidthToken,
+        double? PanelWidth,
+        double? Height,
+        double MaxHeight);
+
+    internal static DialogSizing ResolveDialogSizing(
+        string? sizeName,
+        double? requestedWidth,
+        double? requestedHeight,
+        double? requestedMaxHeight)
+    {
+        var size = sizeName switch
+        {
+            "sm" => ControlSize.Small,
+            "lg" => ControlSize.Large,
+            _ => ControlSize.Medium,
+        };
+        var widthToken = size switch
+        {
+            ControlSize.Small => DialogSurfaceTokenKind.PanelWidthSM,
+            ControlSize.Large => DialogSurfaceTokenKind.PanelWidthLG,
+            _ => DialogSurfaceTokenKind.PanelWidthMD,
+        };
+
+        double? panelWidth = requestedWidth is { } w && double.IsFinite(w) && w > 0
+            ? Math.Clamp(w, DialogMinWidth, DialogMaxWidth)
+            : null;
+        double? height = requestedHeight is { } h && double.IsFinite(h) && h > 0
+            ? Math.Clamp(h, DialogMinHeight, DialogMaxHeight)
+            : null;
+        var hasMaxHeight = requestedMaxHeight is { } mh && double.IsFinite(mh) && mh > 0;
+        var maxHeight = hasMaxHeight
+            ? Math.Clamp(requestedMaxHeight!.Value, DialogMinHeight, DialogMaxHeight)
+            : height is { } explicitHeight
+                ? Math.Max(DialogDefaultMaxHeight, explicitHeight)
+                : DialogDefaultMaxHeight;
+
+        if (height is { } resolvedHeight && resolvedHeight > maxHeight)
+        {
+            height = maxHeight;
+        }
+
+        return new DialogSizing(size, widthToken, panelWidth, height, maxHeight);
+    }
+
+    internal static double? TryReadPositiveDouble(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<JsonElement>(out var el))
+        {
+            return el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var parsed) && double.IsFinite(parsed) && parsed > 0
+                ? parsed
+                : null;
+        }
+        if (value.TryGetValue<double>(out var d)) return double.IsFinite(d) && d > 0 ? d : null;
+        if (value.TryGetValue<long>(out var l)) return l > 0 ? l : null;
+        if (value.TryGetValue<int>(out var i)) return i > 0 ? i : null;
+        if (value.TryGetValue<float>(out var f)) return float.IsFinite(f) && f > 0 ? f : null;
+        if (value.TryGetValue<decimal>(out var m)) return m > 0 ? (double)m : null;
+        return null;
+    }
+
     private async Task<PluginReply> ShowDialogAsync(PluginCall call)
     {
         var plugin = call.Plugin;
         var instanceId = call.RequiredString("instanceId");
         var renderer = new UiRenderer(Workbench.SinkFor(plugin, instanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
-        // The dialog's own panel sets the width (its size token); a minimum of the host's own would stick out of a panel
-        // that is narrower (the medium one is) and cut the content off on both sides.
-        var host = new Border { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, MaxHeight = 640 };
+        var sizing = ResolveDialogSizing(
+            call.String("size"),
+            TryReadPositiveDouble(call["width"]),
+            TryReadPositiveDouble(call["height"]),
+            TryReadPositiveDouble(call["maxHeight"]));
+
+        // The dialog's own panel sets the width (its size token); a plugin requesting width overrides that token,
+        // while height sets an explicit content height and maxHeight caps flexible content growth.
+        var host = new Border
+        {
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            MaxHeight = sizing.MaxHeight,
+        };
+        if (sizing.Height is { } explicitHeight)
+        {
+            host.Height = explicitHeight;
+        }
         var surface = new DialogSurface(renderer, host);
         surface.Update(Take(call, "tree"));
         var dialog = new Dialog
@@ -949,8 +1035,12 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Title = call.String("title") ?? "",
             Description = Signed("", plugin),
             Content = host,
-            Size = call.String("size") switch { "sm" => ControlSize.Small, "lg" => ControlSize.Large, _ => ControlSize.Medium },
+            Size = sizing.Size,
         };
+        if (sizing.PanelWidth is { } panelWidth)
+        {
+            dialog.Resources[DialogSurfaceTokens.Key(sizing.WidthToken)] = panelWidth;
+        }
         _dialogs[(plugin.Id, instanceId)] = dialog;
         Workbench.Attach(plugin.Id, instanceId, surface);
         try

@@ -206,7 +206,13 @@ declare module 'octopus' {
     confirm(options: { title: string; message?: string; confirmLabel?: string; cancelLabel?: string; danger?: boolean }): Promise<boolean>;
     prompt(options: { title: string; message?: string; placeholder?: string; defaultValue?: string; validate?: (value: string) => string | undefined }): Promise<string | undefined>;
     pick<T extends { id: string; label: string; description?: string }>(items: T[], options?: { title?: string; placeholder?: string }): Promise<T | undefined>;
-    showDialog<T = unknown>(options: { title: string; size?: 'sm' | 'md' | 'lg'; render: (dialog: { close(result?: T): void; invalidate(): void }) => UiNode }): Promise<T | undefined>;
+    /**
+     * Opens a modal dialog backed by a plugin UI tree.
+     * - `width`: optional panel width in px (clamped to 320–1600), overriding the `size` preset width.
+     * - `height`: optional explicit content height in px (clamped to 240–1600), sizing the content host even when content is short.
+     * - `maxHeight`: optional maximum content height in px (clamped to 240–1600, default 640); when both `height` and `maxHeight` are given, `height` is capped by `maxHeight`.
+     */
+    showDialog<T = unknown>(options: { title: string; size?: 'sm' | 'md' | 'lg'; width?: number; height?: number; maxHeight?: number; render: (dialog: { close(result?: T): void; invalidate(): void }) => UiNode }): Promise<T | undefined>;
     withProgress<T>(options: { title: string; cancellable?: boolean }, task: (progress: { report(value?: number, message?: string): void; signal: AbortSignal }) => Promise<T>): Promise<T>;
   }>;
 
