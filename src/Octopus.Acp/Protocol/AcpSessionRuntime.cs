@@ -361,6 +361,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
 
             string? resumeFallbackReason = null;
+            var currentMcpServers = mcpServers;
             if (!string.IsNullOrWhiteSpace(resumeSessionId))
             {
                 var tryResumeAfterLoad = true;
@@ -381,6 +382,18 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
+                            if (_options.Dialect.DropFailedMcpServersOnStartup
+                                && currentMcpServers.Count > 0
+                                && IsMcpServerStartupError(ex)
+                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            {
+                                Emit(new AcpDiagnosticEvent(
+                                    $"session/load failed to start MCP server(s) ({failureSummary}); retrying session/load without the failed MCP server(s) " +
+                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                                currentMcpServers = fallbackServers;
+                                baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                                continue;
+                            }
                             if (IsSessionBusyError(ex))
                             {
                                 if (attempt < retryDelays.Count && !_peer.IsClosed)
@@ -435,37 +448,71 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
                         _isLoadingHistory = true;
                     }
-                    try
+                    while (true)
                     {
-                        var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                        return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
-                    }
-                    catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
-                    {
-                        if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
+                        try
                         {
-                            var enrichedResume = EnrichRpcError(ex);
-                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
-                            throw enrichedResume;
+                            var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                            return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
                         }
-                        var detail = ExtractDetailedErrorMessage(ex);
-                        resumeFallbackReason = detail;
-                        Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
+                        catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+                        {
+                            if (_options.Dialect.DropFailedMcpServersOnStartup
+                                && currentMcpServers.Count > 0
+                                && IsMcpServerStartupError(ex)
+                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            {
+                                Emit(new AcpDiagnosticEvent(
+                                    $"session/resume failed to start MCP server(s) ({failureSummary}); retrying session/resume without the failed MCP server(s) " +
+                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                                currentMcpServers = fallbackServers;
+                                baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                                resumeParams["mcpServers"] = currentMcpServers.DeepClone();
+                                continue;
+                            }
+                            if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
+                            {
+                                var enrichedResume = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
+                                throw enrichedResume;
+                            }
+                            var detail = ExtractDetailedErrorMessage(ex);
+                            resumeFallbackReason = detail;
+                            Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
+                            break;
+                        }
+                        finally { _isLoadingHistory = false; }
                     }
-                    finally { _isLoadingHistory = false; }
                 }
             }
 
             JsonElement created;
-            try
+            while (true)
             {
-                created = await _peer.RequestAsync("session/new", baseParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-            }
-            catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
-            {
-                var enriched = EnrichRpcError(ex);
-                Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={mcpServers.Count}): {enriched.Message}"));
-                throw enriched;
+                try
+                {
+                    created = await _peer.RequestAsync("session/new", baseParams.DeepClone(), TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+                catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
+                {
+                    if (_options.Dialect.DropFailedMcpServersOnStartup
+                        && currentMcpServers.Count > 0
+                        && IsMcpServerStartupError(ex)
+                        && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                    {
+                        Emit(new AcpDiagnosticEvent(
+                            $"session/new failed to start MCP server(s) ({failureSummary}); retrying session/new without the failed MCP server(s) " +
+                            $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+                        currentMcpServers = fallbackServers;
+                        baseParams["mcpServers"] = currentMcpServers.DeepClone();
+                        continue;
+                    }
+
+                    var enriched = EnrichRpcError(ex);
+                    Emit(new AcpDiagnosticEvent($"session/new failed (code {enriched.Code}, mcpServers={currentMcpServers.Count}): {enriched.Message}"));
+                    throw enriched;
+                }
             }
             var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created, _options.Dialect);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
@@ -2249,6 +2296,102 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             || ex.Message.Contains("in use by another Codex client", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("already open in another process", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("session is locked", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsMcpServerStartupError(AcpRpcException ex)
+    {
+        if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data
+            && string.Equals(AcpProtocolParser.TryStr(data, "reason"), "mcp_server_start_failed", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var combined = ExtractDetailedErrorMessage(ex);
+        return combined.Contains("mcp_server_start_failed", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("MCP server startup failed", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryCreateMcpStartupFallbackServers(
+        JsonArray servers,
+        AcpRpcException ex,
+        out JsonArray fallbackServers,
+        out string failureSummary)
+    {
+        var failures = ExtractMcpStartupFailures(ex);
+        fallbackServers = new JsonArray();
+        failureSummary = failures.Count == 0
+            ? "no per-server details"
+            : string.Join(", ", failures.Select(f =>
+                string.IsNullOrWhiteSpace(f.ErrorCode)
+                    ? $"{f.Name} [{f.State ?? "failed"}]"
+                    : $"{f.Name} [{f.State ?? "failed"}, errorCode={f.ErrorCode}]"));
+
+        if (failures.Count == 0)
+        {
+            // Some agents report the startup class without naming the server. Keeping the session usable is safer
+            // than failing the whole session; the diagnostic above records that MCP was disabled for this attempt.
+            return true;
+        }
+
+        var failedNames = new HashSet<string>(failures.Select(f => f.Name), StringComparer.Ordinal);
+        var removedAny = false;
+        foreach (var server in servers)
+        {
+            var name = TryGetMcpServerName(server);
+            if (!string.IsNullOrEmpty(name) && failedNames.Contains(name))
+            {
+                removedAny = true;
+                continue;
+            }
+            fallbackServers.Add(server?.DeepClone());
+        }
+        return removedAny;
+    }
+
+    private static string? TryGetMcpServerName(JsonNode? server)
+    {
+        if (server is not JsonObject obj
+            || !obj.TryGetPropertyValue("name", out var nameNode)
+            || nameNode is not JsonValue value
+            || !value.TryGetValue<string>(out var name))
+        {
+            return null;
+        }
+        return name;
+    }
+
+    private static IReadOnlyList<(string Name, string? State, string? ErrorCode)> ExtractMcpStartupFailures(AcpRpcException ex)
+    {
+        if (ex.ErrorData is not { ValueKind: JsonValueKind.Object } data
+            || !data.TryGetProperty("servers", out var serversElement)
+            || serversElement.ValueKind != JsonValueKind.Array)
+        {
+            return [];
+        }
+
+        var failures = new List<(string Name, string? State, string? ErrorCode)>();
+        foreach (var entry in serversElement.EnumerateArray())
+        {
+            if (entry.ValueKind != JsonValueKind.Object
+                || !entry.TryGetProperty("name", out var nameElement)
+                || nameElement.ValueKind != JsonValueKind.String)
+            {
+                continue;
+            }
+            var name = nameElement.GetString();
+            if (string.IsNullOrWhiteSpace(name))
+            {
+                continue;
+            }
+            var state = entry.TryGetProperty("state", out var stateElement) && stateElement.ValueKind == JsonValueKind.String
+                ? stateElement.GetString()
+                : null;
+            var errorCode = entry.TryGetProperty("errorCode", out var errorCodeElement) && errorCodeElement.ValueKind == JsonValueKind.String
+                ? errorCodeElement.GetString()
+                : null;
+            failures.Add((name, state, errorCode));
+        }
+        return failures;
     }
 
     private static bool IsNonFallbackLoadError(AcpRpcException ex)
