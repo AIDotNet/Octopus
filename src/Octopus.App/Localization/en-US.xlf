@@ -366,6 +366,7 @@
     <unit id="MoveItemToTop"><segment><source>Move to top</source></segment></unit>
     <unit id="MoveItemToBottom"><segment><source>Move to bottom</source></segment></unit>
     <unit id="ResetAutoOrder"><segment><source>Reset to auto sort</source></segment></unit>
+    <unit id="SortSubmenu"><segment><source>Sort</source></segment></unit>
     <unit id="DragToReorder"><segment><source>Drag to reorder</source></segment></unit>
     <unit id="ItemPinnedTip"><segment><source>Pinned</source></segment></unit>
     <unit id="CloseItem"><segment><source>Close</source></segment></unit>
