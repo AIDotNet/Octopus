@@ -1341,7 +1341,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         catch (Exception ex)
         {
             errorText = ex.Message;
-            transportLost = !session.IsConnected;
+            transportLost = !session.IsConnected || ex is AcpConnectionClosedException;
             stopKind = transportLost ? AcpStopKinds.TransportLost : AcpStopKinds.Error;
         }
 

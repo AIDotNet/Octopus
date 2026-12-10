@@ -1066,6 +1066,7 @@
     <unit id="AgentGuiStatusError"><segment><source>Error</source></segment></unit>
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source></segment></unit>
+    <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source></segment></unit>
