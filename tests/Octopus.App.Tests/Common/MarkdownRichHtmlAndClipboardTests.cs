@@ -362,4 +362,25 @@ public sealed class MarkdownRichHtmlAndClipboardTests
         Assert.Equal("plain text", ClipboardPlainText.FromHtml(null, "plain text"));
         Assert.Equal("plain text", ClipboardPlainText.FromHtml("", "plain text"));
     }
+
+    [Fact]
+    public void Clipboard_plain_text_keeps_code_block_blank_lines_verbatim()
+    {
+        // Review follow-up on #303: consecutive and leading blank lines inside a fence are part of the code.
+        var payload = MarkdownRichHtml.FromMarkdown("```csharp\nvar a = 1;\n\n\nvar b = 2;\n```");
+        Assert.Equal("var a = 1;\n\n\nvar b = 2;", RichClipboardWriter.PlainTextOf(payload));
+
+        var leading = MarkdownRichHtml.FromMarkdown("```\n\nfirst\n\nsecond\n```");
+        Assert.Equal("\nfirst\n\nsecond", RichClipboardWriter.PlainTextOf(leading));
+    }
+
+    [Fact]
+    public void Plain_text_payload_keeps_the_blank_lines_the_person_typed()
+    {
+        // A user message is plain text: its own blank lines and literal markers must survive a rich copy unchanged.
+        var payload = MarkdownRichHtml.FromPlainText("first\n\n\n\nsecond **literal**");
+
+        Assert.False(payload.IsMarkdown);
+        Assert.Equal("first\n\n\n\nsecond **literal**", RichClipboardWriter.PlainTextOf(payload));
+    }
 }

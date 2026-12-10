@@ -12,7 +12,7 @@ namespace Octopus.App.Common;
 /// Dual-format clipboard payload for rich copy (#206): plain text (Markdown or plain text) for terminals and editors,
 /// alongside a clean semantic HTML fragment (without Octopus theme colors) for Notes, Word, Docs, and Mail.
 /// </summary>
-public sealed record RichTextPayload(string PlainText, string HtmlFragment, bool IsBlockHtml = true);
+public sealed record RichTextPayload(string PlainText, string HtmlFragment, bool IsBlockHtml = true, bool IsMarkdown = false);
 
 /// <summary>
 /// Converts Markdown documents, partial StreamMark selections, and plain user messages into clean semantic HTML
@@ -37,7 +37,7 @@ public static class MarkdownRichHtml
     public static RichTextPayload FromMarkdown(string? markdown)
     {
         if (string.IsNullOrEmpty(markdown)) return new RichTextPayload("", "");
-        return new RichTextPayload(markdown, MarkdownToHtml(markdown), IsBlockHtml: true);
+        return new RichTextPayload(markdown, MarkdownToHtml(markdown), IsBlockHtml: true, IsMarkdown: true);
     }
 
     /// <summary>
@@ -124,7 +124,8 @@ public static class MarkdownRichHtml
             return new RichTextPayload(
                 mdParts.Count > 0 ? mdParts[0] : "",
                 htmlParts[0].Html,
-                IsBlockHtml: htmlParts[0].IsBlock);
+                IsBlockHtml: htmlParts[0].IsBlock,
+                IsMarkdown: true);
         }
 
         var html = new StringBuilder();
@@ -139,7 +140,7 @@ public static class MarkdownRichHtml
                 html.Append("<p>").Append(partHtml).Append("</p>");
             }
         }
-        return new RichTextPayload(string.Join("\n\n", mdParts), html.ToString(), IsBlockHtml: true);
+        return new RichTextPayload(string.Join("\n\n", mdParts), html.ToString(), IsBlockHtml: true, IsMarkdown: true);
     }
 
     /// <summary>
@@ -183,7 +184,7 @@ public static class MarkdownRichHtml
                 }
             }
         }
-        return new RichTextPayload(plain.ToString(), html.ToString(), IsBlockHtml: true);
+        return new RichTextPayload(plain.ToString(), html.ToString(), IsBlockHtml: true, IsMarkdown: nonEmpty.Any(p => p.IsMarkdown));
     }
 
     internal static string BlocksToHtml(ImmutableArray<MarkdownBlock> blocks)
