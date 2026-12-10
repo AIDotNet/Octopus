@@ -299,6 +299,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool IsWorking => State == ConversationState.Working;
     public bool IsWaiting => State == ConversationState.Waiting;
     public bool IsError => State == ConversationState.Error;
+    /// <summary>The composer offers a refresh/reconnect entry while the conversation is broken, so a long thread never
+    /// hides the way to reconnect (#316).</summary>
+    public bool ShowComposerReconnect => IsError || HasError;
     public bool ShowSpinner => IsConnecting || IsWorking;
     public string? StatusDetail => _conversation?.StatusDetail;
     public bool HasStatusPill => State != ConversationState.Ready || !string.IsNullOrEmpty(StatusDetail);
@@ -1679,6 +1682,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(IsWorking));
         OnPropertyChanged(nameof(IsWaiting));
         OnPropertyChanged(nameof(IsError));
+        OnPropertyChanged(nameof(ShowComposerReconnect));
         OnPropertyChanged(nameof(ShowSpinner));
         OnPropertyChanged(nameof(StatusDetail));
         OnPropertyChanged(nameof(HasStatusPill));

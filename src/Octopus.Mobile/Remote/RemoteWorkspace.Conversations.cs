@@ -238,6 +238,45 @@ internal sealed partial class RemoteWorkspace
         {
             if (!ReferenceEquals(conversation.Client, client) || conversation.Session.Id != update.ItemId) continue;
             if (conversation.Timeline.Apply(update) == ConversationUpdateResult.Gap) ReattachSoon(conversation);
+            if (conversation.State == ConversationState.Error) ScheduleAutoReconnect(conversation);
+            else conversation.AutoReconnectAttempts = 0;
+        }
+    }
+
+    /// <summary>How long the conversation waits before trying to bring its agent back; each further failure waits the same.</summary>
+    private static readonly TimeSpan AutoReconnectDelay = TimeSpan.FromSeconds(3);
+
+    /// <summary>How many automatic attempts a broken conversation gets before only the manual refresh remains.</summary>
+    private const int MaxAutoReconnectAttempts = 3;
+
+    /// <summary>
+    /// The agent's ACP transport died (state error from the host): bring it back by itself instead of waiting for the
+    /// person to scroll up and find the reconnect entry (#316). Runs off the UI thread and re-checks the state before
+    /// retrying, so a conversation that recovered, closed, or turned Ready meanwhile is left alone.
+    /// </summary>
+    private void ScheduleAutoReconnect(HostConversation conversation) => Ui(() =>
+    {
+        if (conversation.IsDisposed || conversation.AutoReconnectScheduled) return;
+        if (conversation.AutoReconnectAttempts >= MaxAutoReconnectAttempts) return;
+        conversation.AutoReconnectScheduled = true;
+        _ = DelayThenReattachAsync(conversation);
+    });
+
+    private async Task DelayThenReattachAsync(HostConversation conversation)
+    {
+        try
+        {
+            await Task.Delay(AutoReconnectDelay).ConfigureAwait(false);
+        }
+        finally
+        {
+            Ui(() =>
+            {
+                conversation.AutoReconnectScheduled = false;
+                if (conversation.IsDisposed || conversation.State != ConversationState.Error) return;
+                if (++conversation.AutoReconnectAttempts > MaxAutoReconnectAttempts) return;
+                ReattachSoon(conversation, reconnect: true);
+            });
         }
     }
 
@@ -320,6 +359,8 @@ internal sealed partial class RemoteWorkspace
         public bool AttachAgain;
         public bool ReconnectAgain;
         public bool PausedInBackground;
+        public bool AutoReconnectScheduled;
+        public int AutoReconnectAttempts;
         public bool IsDisposed { get; private set; }
 
         private RemoteHost Host => Session.Project.Host;

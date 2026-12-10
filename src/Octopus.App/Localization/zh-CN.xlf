@@ -1061,6 +1061,7 @@
     <unit id="AgentGuiStatusError"><segment><source>Error</source><target state="translated">出错</target></segment></unit>
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source><target state="translated">在终端继续</target></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source><target state="translated">连接已断开</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>

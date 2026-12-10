@@ -4515,6 +4515,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var closingTurn = _activeTurn ?? assistantTurn;
                     // AcpClosedEvent may have marked this turn TransportLost just before the prompt task failed; keep that
                     // stronger fact instead of rewriting it as a generic error.
+                    var transportLost = closingTurn.StopKind is AcpStopKinds.TransportLost
+                        || ex is AcpConnectionClosedException;
                     closingTurn.Complete(ex.Message, stopKind: closingTurn.StopKind ?? AcpStopKinds.Error);
                     if (_uiActiveTurnEpoch == myEpoch)
                     {
@@ -4523,7 +4525,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         Interlocked.CompareExchange(ref _currentTurnEpoch, 0, myEpoch);
                     }
                     ResetInteractiveWaitOnUi();
-                    if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
+                    if (transportLost)
+                    {
+                        // The agent's transport is gone: stay disconnected so the reconnect entry (header and composer strip)
+                        // remains visible. Reporting Ready here left the only trace at the end of the timeline, where a long
+                        // conversation hides it (#316).
+                        _pendingStateActivityOverride = ItemActivity.Error;
+                        State = AgentGuiState.Disconnected;
+                        _pendingStateActivityOverride = null;
+                        if (string.IsNullOrWhiteSpace(ErrorBanner))
+                        {
+                            ErrorBanner = ex.Message;
+                            OnPropertyChanged(nameof(HasErrorBanner));
+                        }
+                    }
+                    else if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
                     {
                         var wasReady = State == AgentGuiState.Ready;
                         _pendingStateActivityOverride = ItemActivity.Error;

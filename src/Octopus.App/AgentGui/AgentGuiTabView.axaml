@@ -1999,6 +1999,31 @@
                         Classes="composerCard"
                         Padding="{DynamicResource OctopusAgentGuiComposerPadding}">
                     <StackPanel Spacing="{DynamicResource OctopusAgentGuiComposerSectionSpacing}">
+                        <!-- Connection state at the composer: a long thread must not require scrolling up to notice the
+                             agent disconnected, or to reach reconnect (#316). -->
+                        <Border IsVisible="{Binding ShowReconnect}"
+                                Padding="8,6" CornerRadius="6"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                BorderBrush="{arc:ArcDesignTokenResource Danger}"
+                                BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <lucide:LucideIcon Grid.Column="0" Kind="TriangleAlert" Size="13"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource Danger}" />
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{l:AppLangResource AgentGuiConnectionLost}"
+                                               FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Danger}" />
+                                    <TextBlock Text="{Binding ErrorBanner}"
+                                               Classes="hint"
+                                               IsVisible="{Binding HasErrorBanner}"
+                                               TextTrimming="CharacterEllipsis" MaxLines="2" />
+                                </StackPanel>
+                                <arc:Button Grid.Column="2" Variant="Secondary" Size="Small"
+                                            Command="{Binding ReconnectCommand}"
+                                            Content="{l:AppLangResource AgentGuiReconnect}" />
+                            </Grid>
+                        </Border>
                         <!-- Active edit-and-resend indicator: sending replaces the original message and everything after it (#215) -->
                         <Border IsVisible="{Binding IsEditingTurn}"
                                 Padding="8,5,4,5" CornerRadius="6"

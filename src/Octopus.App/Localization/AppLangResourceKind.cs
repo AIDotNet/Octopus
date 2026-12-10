@@ -1098,6 +1098,7 @@ public enum AppLangResourceKind
     AgentGuiStatusError,
     AgentGuiContinueInTerminal,
     AgentGuiReconnect,
+    AgentGuiConnectionLost,
     AgentGuiEmptyTitle,
     AgentGuiEmptyHint,
     AgentGuiThinkingLabel,

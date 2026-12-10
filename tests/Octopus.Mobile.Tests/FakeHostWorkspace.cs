@@ -1043,6 +1043,18 @@ internal sealed class FakeConversation(string itemId)
         lock (_gate) _commands = [.. commands];
     }
 
+    /// <summary>Pushes an arbitrary update to every attached listener (state changes, errors, removals).</summary>
+    public void Push(AcpUpdateMessage update)
+    {
+        Action<AcpUpdateMessage>[] listeners;
+        lock (_gate)
+        {
+            if (update.State == AcpStates.Error) _state = AcpStates.Error;
+            listeners = [.. _listeners];
+        }
+        foreach (var listener in listeners) listener(update);
+    }
+
     public void PushCommands(params AcpSlashCommandMessage[] commands)
     {
         AcpComposerMessage composer;
