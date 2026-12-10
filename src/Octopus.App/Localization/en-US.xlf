@@ -1923,6 +1923,7 @@
     <unit id="ProvidersAutoFillEfforts"><segment><source>Auto-fill Efforts</source></segment></unit>
     <unit id="ProvidersAutoFillEffortsTip"><segment><source>Automatically infer recommended thinking intensity levels for all models in this list</source></segment></unit>
     <unit id="ProvidersAddModel"><segment><source>Add Model</source></segment></unit>
+    <unit id="ProvidersModelDisplayNamePlaceholder"><segment><source>Display name (optional)</source></segment></unit>
     <unit id="ProvidersCompatibleAgents"><segment><source>Compatible:</source></segment></unit>
     <unit id="ProvidersEmptyHint"><segment><source>No model providers yet. Pick a preset above or click Add Provider to get started.</source></segment></unit>
     <unit id="ProvidersPinPreset"><segment><source>Pin</source></segment></unit>
