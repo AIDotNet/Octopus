@@ -303,9 +303,9 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
 
     public bool SupportsAcp => Definition.SupportsAcp;
 
-    /// <summary>Whether this agent's ACP dialect supports native follow-up prompt suggestions (e.g. Claude Code, Codex).</summary>
+    /// <summary>Whether this agent's ACP dialect supports native follow-up prompt suggestions (e.g. Claude Code, Codex, Qwen Code, Grok).</summary>
     public bool SupportsPromptSuggestions =>
-        SupportsAcp && Octopus.Acp.Dialects.AcpDialectRegistry.Shared.Resolve(Definition.Acp?.Dialect).AdvertisePromptSuggestions;
+        SupportsAcp && Octopus.Acp.Dialects.AcpDialectRegistry.Shared.Resolve(Definition.Acp?.Dialect).SupportsPromptSuggestions;
 
     /// <summary><c>follow</c>, <c>on</c>, or <c>off</c>; per-agent prompt suggestions override for supported ACP agents.</summary>
     public string PromptSuggestionsKey

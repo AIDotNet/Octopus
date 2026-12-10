@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
@@ -23,6 +24,7 @@ using Octopus.Plugins.Runtime.Modules;
 using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc;
+using TKCode.Arc.DesignTokens;
 
 namespace Octopus.App.Plugins;
 
@@ -127,7 +129,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             return OnUi(() =>
             {
                 // No system notification service yet: shown as a toast with the plugin's name (design 08 §2).
-                ShowToast(call.Plugin, call.String("title") ?? PluginWorkbench.NameOf(call.Plugin), call.String("body"), ToastKind.Info, null);
+                ShowNotification(call);
+                return Task.FromResult(PluginReply.Empty);
+            });
+        });
+        router.Request("notifications.dismiss", (call, _) =>
+        {
+            call.Plugin.Grants.Require("notifications");
+            return OnUi(() =>
+            {
+                DismissNotification(call);
                 return Task.FromResult(PluginReply.Empty);
             });
         });
@@ -562,51 +573,94 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private void Toast(PluginCall call)
     {
         var message = call.String("message") ?? "";
-        var kind = call.String("kind") switch
-        {
-            "success" => ToastKind.Success,
-            "warning" => ToastKind.Warning,
-            "error" => ToastKind.Error,
-            _ => ToastKind.Info,
-        };
-        ToastAction? action = null;
-        if (call["actions"] is JsonArray { Count: > 0 } actions && actions[0] is JsonObject first)
-        {
-            var label = first["label"]?.GetValue<string>() ?? "OK";
-            var command = first["command"]?.GetValue<string>();
-            var handler = first["handler"]?.GetValue<string>();
-            var actionPlugin = call.Plugin;
-            action = new ToastAction(label, () =>
-            {
-                if (handler is not null) _ = PluginWorkbench.InvokeQuietlyAsync(actionPlugin, handler, []);
-                else if (command is not null) Workbench.ExecuteCommand(actionPlugin, command, []);
-            });
-        }
+        var kind = ToastKindOf(call.String("kind"));
+        var action = ToastActionOf(call);
         // persistent toasts stay until the user activates/closes them (or the plugin resets);
         // durationMs is an explicit positive timeout clamped to safe bounds.
         var persistent = call.Bool("persistent");
-        double? rawDurationMs = call["durationMs"] is JsonValue durationVal && durationVal.TryGetValue<double>(out var parsedDuration)
-            ? parsedDuration
-            : null;
+        var rawDurationMs = CallDurationMs(call, "durationMs");
         var duration = ResolveToastDuration(persistent, rawDurationMs);
         var id = ResolveToastId(call.Plugin.Id, call.String("id"));
         var plugin = call.Plugin;
-        Dispatcher.UIThread.Post(() =>
+        Dispatcher.UIThread.Post(() => TrackShownToast(plugin, ShowToast(plugin, message, null, kind, action, duration, id), persistent, id));
+    }
+
+    private void ShowNotification(PluginCall call)
+    {
+        var plugin = call.Plugin;
+        var action = ToastActionOf(call);
+        if (action is null && call.String("handler") is { } handler)
         {
-            var shownId = ShowToast(plugin, message, null, kind, action, duration, id);
-            if (shownId is null || (!persistent && id is null)) return;
-            var evicted = TrackPluginToast(plugin.Id, shownId, persistent);
-            if (evicted is not null)
-            {
-                foreach (var oldId in evicted) DismissToast(oldId);
-            }
+            action = new ToastAction(PluginText.Get("打开", "Open"), () => _ = PluginWorkbench.InvokeQuietlyAsync(plugin, handler, []));
+        }
+        var rawDurationMs = CallDurationMs(call, "duration");
+        var duration = ResolveNotificationDuration(rawDurationMs);
+        var persistent = duration == Timeout.InfiniteTimeSpan;
+        var id = ResolveToastId(plugin.Id, call.String("id"));
+        var shownId = ShowToast(
+            plugin,
+            call.String("title") ?? PluginWorkbench.NameOf(plugin),
+            call.String("body"),
+            ToastKindOf(call.String("kind")),
+            action,
+            duration,
+            id);
+        TrackShownToast(plugin, shownId, persistent, id);
+    }
+
+    private void DismissNotification(PluginCall call)
+    {
+        var id = ResolveToastId(call.Plugin.Id, call.String("id")) ?? throw PluginApiException.Invalid("\"id\" is required.");
+        UntrackPluginToast(call.Plugin.Id, id);
+        DismissToast(id);
+    }
+
+    private static double? CallDurationMs(PluginCall call, string name) =>
+        call[name] is JsonValue value && value.TryGetValue<double>(out var parsed) ? parsed : null;
+
+    private static ToastKind ToastKindOf(string? kind) => kind switch
+    {
+        "success" => ToastKind.Success,
+        "warning" => ToastKind.Warning,
+        "error" or "danger" => ToastKind.Error,
+        _ => ToastKind.Info,
+    };
+
+    private ToastAction? ToastActionOf(PluginCall call)
+    {
+        if (call["actions"] is not JsonArray { Count: > 0 } actions || actions[0] is not JsonObject first) return null;
+        var label = first["label"]?.GetValue<string>() ?? "OK";
+        var command = first["command"]?.GetValue<string>();
+        var handler = first["handler"]?.GetValue<string>();
+        var actionPlugin = call.Plugin;
+        return new ToastAction(label, () =>
+        {
+            if (handler is not null) _ = PluginWorkbench.InvokeQuietlyAsync(actionPlugin, handler, []);
+            else if (command is not null) Workbench.ExecuteCommand(actionPlugin, command, []);
         });
+    }
+
+    private void TrackShownToast(PluginHost plugin, string? shownId, bool persistent, string? requestedId)
+    {
+        if (shownId is null || (!persistent && requestedId is null)) return;
+        var evicted = TrackPluginToast(plugin.Id, shownId, persistent);
+        if (evicted is not null)
+        {
+            foreach (var oldId in evicted) DismissToast(oldId);
+        }
     }
 
     internal static TimeSpan? ResolveToastDuration(bool persistent, double? rawDurationMs)
     {
         if (persistent) return Timeout.InfiniteTimeSpan;
         if (rawDurationMs is not { } ms || !double.IsFinite(ms) || ms <= 0) return null;
+        return TimeSpan.FromMilliseconds(Math.Clamp(ms, MinToastDurationMs, MaxToastDurationMs));
+    }
+
+    internal static TimeSpan? ResolveNotificationDuration(double? rawDurationMs)
+    {
+        if (rawDurationMs is not { } ms || !double.IsFinite(ms) || ms < 0) return null;
+        if (ms == 0) return Timeout.InfiniteTimeSpan;
         return TimeSpan.FromMilliseconds(Math.Clamp(ms, MinToastDurationMs, MaxToastDurationMs));
     }
 
@@ -646,6 +700,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             }
         }
         return evicted;
+    }
+
+    private void UntrackPluginToast(string pluginId, string toastId)
+    {
+        lock (_pluginToastsGate)
+        {
+            if (!_pluginToasts.TryGetValue(pluginId, out var entries)) return;
+            entries.RemoveAll(e => string.Equals(e.ToastId, toastId, StringComparison.Ordinal));
+            if (entries.Count == 0) _pluginToasts.Remove(pluginId);
+        }
     }
 
     private string? ShowToast(PluginHost plugin, string title, string? description, ToastKind kind, ToastAction? action, TimeSpan? duration = null, string? id = null)
@@ -872,14 +936,98 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         });
     }
 
+    internal const double DialogMinWidth = 320d;
+    internal const double DialogMaxWidth = 1600d;
+    internal const double DialogMinHeight = 240d;
+    internal const double DialogMaxHeight = 1600d;
+    internal const double DialogDefaultMaxHeight = 640d;
+
+    internal readonly record struct DialogSizing(
+        ControlSize Size,
+        DialogSurfaceTokenKind WidthToken,
+        double? PanelWidth,
+        double? Height,
+        double MaxHeight);
+
+    internal static DialogSizing ResolveDialogSizing(
+        string? sizeName,
+        double? requestedWidth,
+        double? requestedHeight,
+        double? requestedMaxHeight)
+    {
+        var size = sizeName switch
+        {
+            "sm" => ControlSize.Small,
+            "lg" => ControlSize.Large,
+            _ => ControlSize.Medium,
+        };
+        var widthToken = size switch
+        {
+            ControlSize.Small => DialogSurfaceTokenKind.PanelWidthSM,
+            ControlSize.Large => DialogSurfaceTokenKind.PanelWidthLG,
+            _ => DialogSurfaceTokenKind.PanelWidthMD,
+        };
+
+        double? panelWidth = requestedWidth is { } w && double.IsFinite(w) && w > 0
+            ? Math.Clamp(w, DialogMinWidth, DialogMaxWidth)
+            : null;
+        double? height = requestedHeight is { } h && double.IsFinite(h) && h > 0
+            ? Math.Clamp(h, DialogMinHeight, DialogMaxHeight)
+            : null;
+        var hasMaxHeight = requestedMaxHeight is { } mh && double.IsFinite(mh) && mh > 0;
+        var maxHeight = hasMaxHeight
+            ? Math.Clamp(requestedMaxHeight!.Value, DialogMinHeight, DialogMaxHeight)
+            : height is { } explicitHeight
+                ? Math.Max(DialogDefaultMaxHeight, explicitHeight)
+                : DialogDefaultMaxHeight;
+
+        if (height is { } resolvedHeight && resolvedHeight > maxHeight)
+        {
+            height = maxHeight;
+        }
+
+        return new DialogSizing(size, widthToken, panelWidth, height, maxHeight);
+    }
+
+    internal static double? TryReadPositiveDouble(JsonNode? node)
+    {
+        if (node is not JsonValue value) return null;
+        if (value.TryGetValue<JsonElement>(out var el))
+        {
+            return el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var parsed) && double.IsFinite(parsed) && parsed > 0
+                ? parsed
+                : null;
+        }
+        if (value.TryGetValue<double>(out var d)) return double.IsFinite(d) && d > 0 ? d : null;
+        if (value.TryGetValue<long>(out var l)) return l > 0 ? l : null;
+        if (value.TryGetValue<int>(out var i)) return i > 0 ? i : null;
+        if (value.TryGetValue<float>(out var f)) return float.IsFinite(f) && f > 0 ? f : null;
+        if (value.TryGetValue<decimal>(out var m)) return m > 0 ? (double)m : null;
+        return null;
+    }
+
     private async Task<PluginReply> ShowDialogAsync(PluginCall call)
     {
         var plugin = call.Plugin;
         var instanceId = call.RequiredString("instanceId");
         var renderer = new UiRenderer(Workbench.SinkFor(plugin, instanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
-        // The dialog's own panel sets the width (its size token); a minimum of the host's own would stick out of a panel
-        // that is narrower (the medium one is) and cut the content off on both sides.
-        var host = new Border { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, MaxHeight = 640 };
+        var sizing = ResolveDialogSizing(
+            call.String("size"),
+            TryReadPositiveDouble(call["width"]),
+            TryReadPositiveDouble(call["height"]),
+            TryReadPositiveDouble(call["maxHeight"]));
+
+        // The dialog's own panel sets the width (its size token); a plugin requesting width overrides that token,
+        // while height sets an explicit content height and maxHeight caps flexible content growth.
+        var host = new Border
+        {
+            HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch,
+            MaxHeight = sizing.MaxHeight,
+        };
+        if (sizing.Height is { } explicitHeight)
+        {
+            host.Height = explicitHeight;
+        }
         var surface = new DialogSurface(renderer, host);
         surface.Update(Take(call, "tree"));
         var dialog = new Dialog
@@ -887,8 +1035,12 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Title = call.String("title") ?? "",
             Description = Signed("", plugin),
             Content = host,
-            Size = call.String("size") switch { "sm" => ControlSize.Small, "lg" => ControlSize.Large, _ => ControlSize.Medium },
+            Size = sizing.Size,
         };
+        if (sizing.PanelWidth is { } panelWidth)
+        {
+            dialog.Resources[DialogSurfaceTokens.Key(sizing.WidthToken)] = panelWidth;
+        }
         _dialogs[(plugin.Id, instanceId)] = dialog;
         Workbench.Attach(plugin.Id, instanceId, surface);
         try

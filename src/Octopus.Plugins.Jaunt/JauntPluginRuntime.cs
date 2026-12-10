@@ -285,10 +285,23 @@ public sealed class JauntPluginRuntime : IPluginCoalescingRuntime, IPluginRuntim
                 "error" => OutboundKind.Error,
                 var other => throw c.TypeError($"unknown message kind {other}"),
             };
-            sink.OnOutbound(new PluginOutbound(kind, (long)c.GetNumber(1), c.GetString(2) ?? "", c.GetString(3) ?? "", c.GetString(4) ?? ""));
+            var outbound = new PluginOutbound(kind, (long)c.GetNumber(1), c.GetString(2) ?? "", c.GetString(3) ?? "", c.GetString(4) ?? "");
+            SafeSink(sink, "post", () => sink.OnOutbound(outbound));
             return JsValue.Undefined;
         }, 5);
-        engine.SetFunction("__oct_sync", (ref JsCallContext c) => JsValue.From(sink.OnSync(c.GetString(0) ?? "", c.GetString(1) ?? "")), 2);
+        engine.SetFunction("__oct_sync", (ref JsCallContext c) =>
+        {
+            try
+            {
+                return JsValue.From(sink.OnSync(c.GetString(0) ?? "", c.GetString(1) ?? ""));
+            }
+            catch (Exception e)
+            {
+                // A host handler failing must not fault the JS engine: answer an empty value and keep the plugin alive.
+                SafeLog(sink, $"sync \"{c.GetString(0) ?? ""}\" failed in the host: {e.GetType().Name}: {e.Message}");
+                return JsValue.From("");
+            }
+        }, 2);
         engine.SetFunction("__oct_log", (ref JsCallContext c) =>
         {
             if (AllowLog())
@@ -301,7 +314,7 @@ public sealed class JauntPluginRuntime : IPluginCoalescingRuntime, IPluginRuntim
                     _ => PluginLogLevel.Info,
                 };
                 var text = c.GetString(1) ?? "";
-                sink.OnLog(level, text.Length > 16_384 ? text[..16_384] + "…" : text);
+                SafeLog(sink, text.Length > 16_384 ? text[..16_384] + "…" : text, level);
             }
             return JsValue.Undefined;
         }, 2);
@@ -320,6 +333,25 @@ public sealed class JauntPluginRuntime : IPluginCoalescingRuntime, IPluginRuntim
             _dispatch = JsFunction.FromValue(engine, c[0]);
             return JsValue.Undefined;
         }, 1);
+    }
+
+    /// <summary>Logs without ever letting a failing sink fault the engine.</summary>
+    private static void SafeLog(IPluginRuntimeSink sink, string text, PluginLogLevel level = PluginLogLevel.Warn)
+    {
+        try { sink.OnLog(level, text); } catch (Exception) { /* the log sink must not fault the engine either */ }
+    }
+
+    /// <summary>Runs a host sink callback; an exception there is logged and ignored instead of faulting the engine.</summary>
+    private static void SafeSink(IPluginRuntimeSink sink, string what, Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception e)
+        {
+            SafeLog(sink, $"{what} failed in the host: {e.GetType().Name}: {e.Message}");
+        }
     }
 
     /// <summary>At most 200 log lines per second per plugin; the rest is dropped (a log loop must not flood the host).</summary>

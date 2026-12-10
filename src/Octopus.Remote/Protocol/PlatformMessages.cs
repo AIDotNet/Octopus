@@ -250,6 +250,14 @@ public sealed class HostAgentSettingMessage
     public bool SupportsAcp { get; set; }
 }
 
+public sealed class HostProviderModelMessage
+{
+    public string Id { get; set; } = "";
+    public string? DisplayName { get; set; }
+    public bool Enabled { get; set; } = true;
+    public string? Tier { get; set; }
+}
+
 public sealed class HostProviderSummaryMessage
 {
     public string Id { get; set; } = "";
@@ -266,6 +274,7 @@ public sealed class HostProviderSummaryMessage
     public bool EnableAutoModeServer { get; set; }
     public string? Source { get; set; }
     public List<string> ModelIds { get; set; } = [];
+    public List<HostProviderModelMessage> Models { get; set; } = [];
 }
 
 public sealed class HostProviderUpsertMessage
@@ -284,6 +293,7 @@ public sealed class HostProviderUpsertMessage
     public bool? EnableAutoModeServer { get; set; }
     public bool ReplaceModels { get; set; }
     public List<string> ModelIds { get; set; } = [];
+    public List<HostProviderModelMessage>? Models { get; set; }
 }
 
 public sealed class HostMcpServerMessage

@@ -540,7 +540,15 @@ export const ui = Object.freeze({
     let close;
     const closed = new Promise(resolve => { close = resolve; });
     view.instance = { render: () => options.render({ close: r => { close(r); notify('ui.dialog.close', { instanceId: view.instanceId }); }, invalidate: () => view.invalidate() }) };
-    const result = request('ui.dialog.open', { instanceId: view.instanceId, title: options.title, size: options.size ?? 'md', tree: view.renderTree() });
+    const result = request('ui.dialog.open', {
+      instanceId: view.instanceId,
+      title: options.title,
+      size: options.size ?? 'md',
+      width: options.width,
+      height: options.height,
+      maxHeight: options.maxHeight,
+      tree: view.renderTree(),
+    });
     const value = await Promise.race([closed, result]);
     viewInstances.delete(view.instanceId);
     return value;
@@ -1131,7 +1139,21 @@ export const clipboard = Object.freeze({
 });
 
 export const notifications = Object.freeze({
-  show: (title, body, options = {}) => request('notifications.show', { title, body, handler: options.onClick ? oneShot(options.onClick) : undefined }),
+  show: (title, body, options = {}) => {
+    const actions = (options.actions ?? []).map(a => ({ label: a.label, handler: a.onClick ? oneShot(a.onClick) : undefined }));
+    const rawId = options.id !== undefined && options.id !== null ? String(options.id).trim() : '';
+    const duration = typeof options.duration === 'number' && Number.isFinite(options.duration) ? options.duration : undefined;
+    return request('notifications.show', {
+      title,
+      body,
+      kind: options.kind,
+      id: rawId !== '' ? rawId : undefined,
+      duration,
+      actions: actions.length > 0 ? actions : undefined,
+      handler: options.onClick ? oneShot(options.onClick) : undefined,
+    });
+  },
+  dismiss: id => request('notifications.dismiss', { id }),
 });
 
 export const shell = Object.freeze({

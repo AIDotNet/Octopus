@@ -14,14 +14,24 @@ internal static class HostProviderSettingsHelper
         BaseUrl = provider.BaseUrl,
         Enabled = provider.Enabled,
         HasSecret = hasSecret,
-        ModelCount = provider.Models.Count,
+        ModelCount = provider.Models.Count(static m => m.Enabled),
         AllowRemoteTunnel = provider.AllowRemoteTunnel,
         ModelVendor = provider.ModelVendor,
         AuthEnvPreference = provider.AuthEnvPreference,
         IsolateConfigDir = provider.IsolateConfigDir,
         EnableAutoModeServer = provider.EnableAutoModeServer,
         Source = provider.Source,
-        ModelIds = [.. provider.Models.Select(static m => m.Id)],
+        ModelIds = [.. provider.Models.Where(static m => m.Enabled).Select(static m => m.Id)],
+        Models =
+        [
+            .. provider.Models.Select(static m => new HostProviderModelMessage
+            {
+                Id = m.Id,
+                DisplayName = m.DisplayName,
+                Enabled = m.Enabled,
+                Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+            }),
+        ],
     };
 
     public static async Task<bool> ApplyProviderUpdatesAsync(
@@ -116,9 +126,51 @@ internal static class HostProviderSettingsHelper
                     record.EnableAutoModeServer = enableAutoModeServer;
                 }
 
-                if (incoming.ReplaceModels || incoming.ModelIds is { Count: > 0 })
+                if (incoming.Models is not null && (incoming.ReplaceModels || incoming.Models.Count > 0))
                 {
-                    var existingById = new Dictionary<string, ManagedModelSpec>(StringComparer.Ordinal);
+                    var existingById = new Dictionary<string, ManagedModelSpec>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var spec in record.Models)
+                    {
+                        existingById.TryAdd(spec.Id, spec);
+                    }
+
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var nextModels = new List<ManagedModelSpec>();
+                    foreach (var rawModel in incoming.Models)
+                    {
+                        var trimmedId = rawModel?.Id?.Trim();
+                        if (string.IsNullOrEmpty(trimmedId) || !seen.Add(trimmedId)) continue;
+                        if (existingById.TryGetValue(trimmedId, out var preserved))
+                        {
+                            nextModels.Add(new ManagedModelSpec
+                            {
+                                Id = preserved.Id,
+                                DisplayName = !string.IsNullOrWhiteSpace(rawModel!.DisplayName)
+                                    ? rawModel.DisplayName.Trim()
+                                    : preserved.DisplayName,
+                                Enabled = rawModel!.Enabled,
+                                Tier = TryParseModelTier(rawModel.Tier) ?? preserved.Tier,
+                                SupportedEfforts = preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null,
+                                ContextWindow = preserved.ContextWindow,
+                            });
+                        }
+                        else
+                        {
+                            nextModels.Add(new ManagedModelSpec
+                            {
+                                Id = trimmedId,
+                                DisplayName = string.IsNullOrWhiteSpace(rawModel!.DisplayName) ? trimmedId : rawModel.DisplayName.Trim(),
+                                Enabled = rawModel.Enabled,
+                                Tier = TryParseModelTier(rawModel.Tier) ?? ModelSlotTier.None,
+                            });
+                        }
+                    }
+
+                    record.Models = nextModels;
+                }
+                else if (incoming.ReplaceModels || incoming.ModelIds is { Count: > 0 })
+                {
+                    var existingById = new Dictionary<string, ManagedModelSpec>(StringComparer.OrdinalIgnoreCase);
                     foreach (var spec in record.Models)
                     {
                         existingById.TryAdd(spec.Id, spec);
@@ -133,8 +185,16 @@ internal static class HostProviderSettingsHelper
                             var trimmedId = rawId?.Trim();
                             if (string.IsNullOrEmpty(trimmedId) || !seen.Add(trimmedId)) continue;
                             nextModels.Add(existingById.TryGetValue(trimmedId, out var preserved)
-                                ? preserved
-                                : new ManagedModelSpec { Id = trimmedId, DisplayName = trimmedId });
+                                ? new ManagedModelSpec
+                                {
+                                    Id = preserved.Id,
+                                    DisplayName = preserved.DisplayName,
+                                    Enabled = true,
+                                    Tier = preserved.Tier,
+                                    SupportedEfforts = preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null,
+                                    ContextWindow = preserved.ContextWindow,
+                                }
+                                : new ManagedModelSpec { Id = trimmedId, DisplayName = trimmedId, Enabled = true });
                         }
                     }
 
@@ -174,4 +234,9 @@ internal static class HostProviderSettingsHelper
 
     public static string NormalizeProtocolConfigName(string? value) =>
         ProviderProtocolNames.ToConfigName(ParseProviderProtocol(value));
+
+    private static ModelSlotTier? TryParseModelTier(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && Enum.TryParse<ModelSlotTier>(value.Trim(), ignoreCase: true, out var tier)
+            ? tier
+            : null;
 }

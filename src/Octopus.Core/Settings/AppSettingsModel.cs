@@ -463,6 +463,8 @@ public sealed class WorkbenchLayoutSettings
     public List<string> HiddenProjectMenuItems { get; set; } = [];
     /// <summary>Status bar item ids hidden by the user (built-in or plugin status bar ids).</summary>
     public List<string> HiddenStatusBarItems { get; set; } = [];
+    /// <summary>Height in px of the agent composer's prompt input, set by dragging its top edge; 0 lets it grow with the text.</summary>
+    public double ComposerInputHeight { get; set; }
 }
 
 /// <summary>The panel on the right: files of the project folder and, in a git repository, source control.</summary>

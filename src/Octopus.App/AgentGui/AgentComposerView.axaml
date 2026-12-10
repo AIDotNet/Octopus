@@ -508,5 +508,9 @@
                 <appearance:PluginOverlayLayer x:Name="ComposerPluginOverlay"
                                                CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                IsAgentWorking="{Binding IsTurnActive}" />
+                <!-- Drag to set the input's height; double-click returns to auto height (ComposerResizeGrip). -->
+                <Border x:Name="ComposerHeightGrip" Classes="composerResizeGrip">
+                    <Border Classes="composerResizeGripPill" />
+                </Border>
                 </Panel>
 </UserControl>
