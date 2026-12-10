@@ -10,6 +10,7 @@ namespace Octopus.App.Shell;
 internal static class MinimizedTaskbarRestorePolicy
 {
     internal const uint WmSize = 0x0005;
+    internal const uint WmShowWindow = 0x0018;
     internal const uint WmSysCommand = 0x0112;
     internal const uint WmInitMenu = 0x0116;
     internal const uint WmInitMenuPopup = 0x0117;
@@ -49,9 +50,15 @@ internal static class MinimizedTaskbarRestorePolicy
             case WmSize when (int)wParam == SizeMinimized:
                 return Action.RepairSystemMenuPassThrough;
 
-            // A restore the shell performed natively (taskbar click on some Windows builds) still reaches Avalonia as
-            // WM_SIZE(SIZE_RESTORED); make sure the managed state follows it (#291).
+            // A restore the shell performed natively (taskbar click on some Windows builds) reaches Avalonia as
+            // WM_SIZE(SIZE_RESTORED); make sure the managed state follows it (#291). Ordinary resizes land here too, but
+            // the sync only acts when the managed state is still Minimized, so it is a no-op for them.
             case WmSize when (int)wParam == SizeRestored && !isIconic:
+                return Action.SyncMinimizedStatePassThrough;
+
+            // Not every shell sends WM_SIZE(SIZE_RESTORED) on the way back from the taskbar; showing the window is the
+            // one message every path shares, so it is the backstop for the managed state.
+            case WmShowWindow when wParam != 0 && !isIconic:
                 return Action.SyncMinimizedStatePassThrough;
 
             case WmSysCommand when isIconic && ((uint)(wParam & 0xFFF0)) == ScRestore:
@@ -61,6 +68,13 @@ internal static class MinimizedTaskbarRestorePolicy
                 return Action.None;
         }
     }
+
+    /// <summary>
+    /// True for the decisions taken while the window is iconic. Only those may rewrite the system menu: the rewrite
+    /// disables Move/Size/Minimize and makes Restore the default, which is wrong for a normal window.
+    /// </summary>
+    internal static bool RepairsSystemMenu(Action action) =>
+        action is Action.RepairSystemMenuPassThrough or Action.RepairSystemMenuAndHandle or Action.RestoreIconicWindowAndHandle;
 }
 
 /// <summary>
@@ -101,8 +115,13 @@ internal static partial class WindowsMinimizeRestoreGuard
                 }
             }
 
-            var canMaximize = window.CanResize && window.CanMaximize;
-            ApplyMinimizedSystemMenu(hWnd, canMaximize);
+            // Only the paths that found the window iconic may touch the system menu: it is repaired *for* a minimized
+            // window, so applying it after an ordinary resize (WM_SIZE(SIZE_RESTORED) arrives for those too) would
+            // leave Move/Size/Minimize disabled on a normal window.
+            if (MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action))
+            {
+                ApplyMinimizedSystemMenu(hWnd, window.CanResize && window.CanMaximize);
+            }
 
             if (action == MinimizedTaskbarRestorePolicy.Action.RepairSystemMenuAndHandle)
             {

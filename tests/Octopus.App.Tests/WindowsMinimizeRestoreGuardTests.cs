@@ -61,6 +61,29 @@ public sealed class WindowsMinimizeRestoreGuardTests
             isIconic: false);
 
         Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
+        // A restored window is a normal window: its system menu must not be rewritten into the minimized variant.
+        Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action));
+    }
+
+    [Fact]
+    public void Issue291_ShowWindow_after_a_native_restore_syncs_the_managed_state()
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(
+            MinimizedTaskbarRestorePolicy.WmShowWindow,
+            wParam: 1,
+            isIconic: false);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
+        Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action));
+    }
+
+    [Fact]
+    public void Issue291_Only_the_iconic_paths_repair_the_system_menu()
+    {
+        Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(MinimizedTaskbarRestorePolicy.Action.None));
+        Assert.True(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(MinimizedTaskbarRestorePolicy.Action.RepairSystemMenuPassThrough));
+        Assert.True(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(MinimizedTaskbarRestorePolicy.Action.RepairSystemMenuAndHandle));
+        Assert.True(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(MinimizedTaskbarRestorePolicy.Action.RestoreIconicWindowAndHandle));
     }
 
     [Fact]
