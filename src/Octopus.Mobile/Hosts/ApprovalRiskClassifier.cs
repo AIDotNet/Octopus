@@ -112,6 +112,46 @@ public static partial class ApprovalRiskClassifier
         return new(ApprovalRiskLevel.Medium, "standard_write", MobileLangResourceKind.InboxRiskReasonStandardWrite);
     }
 
+    /// <summary>
+    /// Combines an optional server-supplied risk tier (Phase 2 D3) with the client heuristic:
+    /// upgrades if the server reports a higher risk; never downgrades a client High-risk match.
+    /// </summary>
+    public static ApprovalRiskAssessment CombineWithProtocolRisk(ApprovalRiskAssessment heuristic, string? protocolRisk)
+    {
+        if (!TryParseProtocolRisk(protocolRisk, out var serverLevel)) return heuristic;
+        if (serverLevel > heuristic.Level)
+        {
+            return new(serverLevel, "protocol_risk", MobileLangResourceKind.InboxRiskReasonProtocol);
+        }
+        if (serverLevel == ApprovalRiskLevel.Low && heuristic.RuleId == "standard_write")
+        {
+            return new(ApprovalRiskLevel.Low, "protocol_risk", MobileLangResourceKind.InboxRiskReasonProtocol);
+        }
+        return heuristic;
+    }
+
+    public static bool TryParseProtocolRisk(string? raw, out ApprovalRiskLevel level)
+    {
+        level = ApprovalRiskLevel.Medium;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        switch (raw.Trim().ToLowerInvariant())
+        {
+            case "high":
+            case "critical":
+                level = ApprovalRiskLevel.High;
+                return true;
+            case "medium":
+            case "moderate":
+                level = ApprovalRiskLevel.Medium;
+                return true;
+            case "low":
+                level = ApprovalRiskLevel.Low;
+                return true;
+            default:
+                return false;
+        }
+    }
+
     public static bool IsOnDefaultBranch(string? branchName, string? defaultBranchName = null)
     {
         var branch = NormalizeBranch(branchName);

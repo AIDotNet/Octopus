@@ -23,6 +23,12 @@ public sealed class PendingApprovalMessage
     public string Title { get; set; } = "";
     public string? Detail { get; set; }
     public string? Warning { get; set; }
+    /// <summary>Optional server-assessed risk tier (<c>"low"</c> / <c>"medium"</c> / <c>"high"</c>); older clients ignore, newer clients fall back to heuristics when null.</summary>
+    public string? Risk { get; set; }
+    /// <summary>Optional plain-language consequence summary (UI must label it as an AI summary).</summary>
+    public string? Summary { get; set; }
+    /// <summary>Optional Unix epoch milliseconds when this approval was created on the host.</summary>
+    public long? CreatedAtMs { get; set; }
     public List<AcpOptionMessage> Options { get; set; } = [];
 }
 

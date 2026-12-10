@@ -342,6 +342,18 @@
                                                    Text="{Binding ProjectSessionLine}"
                                                    TextTrimming="CharacterEllipsis" />
 
+                                        <!-- Optional Phase 2 host-provided consequence summary (explicitly labeled as AI Summary, D3) -->
+                                        <Border Classes="approvalCodeBox" IsVisible="{Binding HasSummary}">
+                                            <StackPanel Spacing="4">
+                                                <Border Classes="pill compact" HorizontalAlignment="Left">
+                                                    <TextBlock Text="{l:MobileLangResource InboxAiSummaryBadge}" />
+                                                </Border>
+                                                <TextBlock Text="{Binding Summary}"
+                                                           FontSize="12"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
+                                        </Border>
+
                                         <!-- Row 4: Collapsible 1-line Detail box (§4) -->
                                         <Border Classes="approvalCodeBox" IsVisible="{Binding HasDetail}">
                                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">

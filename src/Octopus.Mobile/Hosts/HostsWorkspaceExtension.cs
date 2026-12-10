@@ -48,7 +48,10 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
         Approval = approval;
         _respond = respond;
         _openSession = openSession;
-        FirstObservedAt = firstObservedAt ?? DateTimeOffset.UtcNow;
+        HasExactCreatedAt = approval.CreatedAtMs is > 0;
+        FirstObservedAt = HasExactCreatedAt
+            ? DateTimeOffset.FromUnixTimeMilliseconds(approval.CreatedAtMs!.Value)
+            : (firstObservedAt ?? DateTimeOffset.UtcNow);
 
         string? rawBranch = null;
         string? defaultBranch = null;
@@ -67,7 +70,7 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
         }
 
         IsCloudIsolatedBranch = approval.Host.IsCloud && !ApprovalRiskClassifier.IsOnDefaultBranch(rawBranch, defaultBranch);
-        Risk = ApprovalRiskClassifier.Classify(
+        var heuristic = ApprovalRiskClassifier.Classify(
             approval.Title,
             approval.Detail,
             approval.Warning,
@@ -75,6 +78,7 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
             rawBranch,
             defaultBranch,
             approval.Kind);
+        Risk = ApprovalRiskClassifier.CombineWithProtocolRisk(heuristic, approval.Risk);
 
         var filteredOptions = Risk.ShouldHideAllowAlways
             ? approval.Options.Where(o => !string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase)).ToList()
@@ -83,7 +87,7 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
         Options = [.. filteredOptions.Select(o => new InboxApprovalOptionViewModel(o, ChooseOptionAsync))];
 
         IsHostOnline = approval.Host.IsOnline;
-        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, DateTimeOffset.UtcNow);
+        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, DateTimeOffset.UtcNow, HasExactCreatedAt);
     }
 
     public RemotePendingApproval Approval { get; }
@@ -104,6 +108,9 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
             : MobileLangResourceKind.InboxApprovalPermBadge);
     public string? Detail => Approval.Detail;
     public bool HasDetail => !string.IsNullOrWhiteSpace(Approval.Detail);
+    public string? Summary => Approval.Summary;
+    public bool HasSummary => !string.IsNullOrWhiteSpace(Approval.Summary);
+    public bool HasExactCreatedAt { get; }
 
     // Phase 1 Risk Heuristic (§4)
     public ApprovalRiskAssessment Risk { get; }
@@ -162,14 +169,16 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     public void RefreshRuntimeState(DateTimeOffset now)
     {
         IsHostOnline = Approval.Host.IsOnline;
-        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, now);
+        WaitingDurationText = FormatWaitingDuration(FirstObservedAt, now, HasExactCreatedAt);
     }
 
-    public static string FormatWaitingDuration(DateTimeOffset firstObservedAt, DateTimeOffset now)
+    public static string FormatWaitingDuration(DateTimeOffset firstObservedAt, DateTimeOffset now, bool isExact = false)
     {
         var minutes = (int)Math.Floor((now - firstObservedAt).TotalMinutes);
         if (minutes < 1) return MobileLangResources.Get(MobileLangResourceKind.InboxWaitingJustNow);
-        return MobileLangResources.Format(MobileLangResourceKind.InboxWaitingAtLeastMinutes, minutes);
+        return MobileLangResources.Format(
+            isExact ? MobileLangResourceKind.InboxWaitingExactMinutes : MobileLangResourceKind.InboxWaitingAtLeastMinutes,
+            minutes);
     }
 
     [RelayCommand]

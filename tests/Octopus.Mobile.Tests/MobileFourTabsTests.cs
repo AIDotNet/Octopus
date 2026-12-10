@@ -193,6 +193,52 @@ public sealed class MobileFourTabsTests
         Assert.Equal(expectedLevel == ApprovalRiskLevel.High, result.ShouldHideAllowAlways);
     }
 
+    [Fact]
+    public void Protocol_approval_fields_upgrade_risk_preserve_client_high_guard_and_format_exact_wait_time()
+    {
+        var host = new RemoteHost("h-proto", "Mac Studio", HostLink.Lan, isPaired: true);
+        var createdAt = DateTimeOffset.UtcNow.AddMinutes(-7);
+        RemoteApprovalOption[] opts =
+        [
+            new("allow_once", "Allow once", "allow_once"),
+            new("allow_always", "Always allow", "allow_always"),
+            new("reject_once", "Reject", "reject_once"),
+        ];
+
+        // 1. Server upgrades generic command to High risk + supplies AI Summary + exact created_at.
+        var serverHigh = new RemotePendingApproval(
+            host, "s1", "p1", "Octopus", "Release", "claude", "e1", "permission",
+            "Run release script", "./scripts/release.sh", null, opts,
+            Risk: "high", Summary: "Publishes release artifacts to staging.", CreatedAtMs: createdAt.ToUnixTimeMilliseconds());
+        var highCard = new InboxApprovalCardViewModel(serverHigh, (_, _) => Task.CompletedTask, _ => { });
+        Assert.True(highCard.IsHighRisk);
+        Assert.True(highCard.HasSummary);
+        Assert.Equal("Publishes release artifacts to staging.", highCard.Summary);
+        Assert.True(highCard.HasExactCreatedAt);
+        Assert.DoesNotContain("≥", highCard.WaitingDurationText);
+        Assert.DoesNotContain(highCard.Options, o => o.Kind == "allow_always");
+
+        // 2. Server claiming "low" cannot downgrade a client-detected destructive rm -rf!
+        var clientGuard = new RemotePendingApproval(
+            host, "s1", "p1", "Octopus", "Clean", "claude", "e2", "permission",
+            "Clean", "rm -rf /tmp/build", null, opts,
+            Risk: "low");
+        var guardedCard = new InboxApprovalCardViewModel(clientGuard, (_, _) => Task.CompletedTask, _ => { });
+        Assert.True(guardedCard.IsHighRisk);
+        Assert.Equal("destructive_rm", guardedCard.Risk.RuleId);
+        Assert.DoesNotContain(guardedCard.Options, o => o.Kind == "allow_always");
+
+        // 3. Missing optional fields gracefully fall back to client heuristic & approximate wait time.
+        var legacy = new RemotePendingApproval(
+            host, "s1", "p1", "Octopus", "Check", "claude", "e3", "permission",
+            "Check", "git status", null, opts);
+        var legacyCard = new InboxApprovalCardViewModel(legacy, (_, _) => Task.CompletedTask, _ => { }, createdAt);
+        Assert.True(legacyCard.IsLowRisk);
+        Assert.False(legacyCard.HasSummary);
+        Assert.False(legacyCard.HasExactCreatedAt);
+        Assert.Contains("≥", legacyCard.WaitingDurationText);
+    }
+
     [AvaloniaFact]
     public async Task Activity_inbox_sorts_by_risk_hides_allow_always_on_high_risk_folds_top_three_and_handles_offline_and_disconnects()
     {

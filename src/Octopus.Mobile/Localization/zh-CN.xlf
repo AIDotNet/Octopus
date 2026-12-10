@@ -1448,5 +1448,8 @@
     <unit id="InboxNoDevicesTitle"><segment><source>No computers connected yet</source><target state="translated">还没有连接任何电脑</target></segment></unit>
     <unit id="InboxNoDevicesHint"><segment><source>Enable Octopus Cloud or pair a local computer to monitor tasks and approvals here.</source><target state="translated">启用云主机或连接局域网电脑后，所有异步任务与审批都会汇集到这里。</target></segment></unit>
     <unit id="InboxBotDecisionBadge"><segment><source>Bot decision</source><target state="translated">Bot 决策</target></segment></unit>
+    <unit id="InboxAiSummaryBadge"><segment><source>AI Summary</source><target state="translated">AI 摘要</target></segment></unit>
+    <unit id="InboxWaitingExactMinutes"><segment><source>Waiting {0}m</source><target state="translated">等待 {0} 分钟</target></segment></unit>
+    <unit id="InboxRiskReasonProtocol"><segment><source>Risk tier reported by the executing host.</source><target state="translated">由执行主机上报的风险等级。</target></segment></unit>
   </file>
 </xliff>

@@ -1448,5 +1448,8 @@
     <unit id="InboxNoDevicesTitle"><segment><source>No computers connected yet</source></segment></unit>
     <unit id="InboxNoDevicesHint"><segment><source>Enable Octopus Cloud or pair a local computer to monitor tasks and approvals here.</source></segment></unit>
     <unit id="InboxBotDecisionBadge"><segment><source>Bot decision</source></segment></unit>
+    <unit id="InboxAiSummaryBadge"><segment><source>AI Summary</source></segment></unit>
+    <unit id="InboxWaitingExactMinutes"><segment><source>Waiting {0}m</source></segment></unit>
+    <unit id="InboxRiskReasonProtocol"><segment><source>Risk tier reported by the executing host.</source></segment></unit>
   </file>
 </xliff>

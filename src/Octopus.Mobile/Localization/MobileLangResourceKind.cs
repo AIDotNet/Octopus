@@ -1493,4 +1493,8 @@ public enum MobileLangResourceKind
     InboxNoDevicesTitle,
     InboxNoDevicesHint,
     InboxBotDecisionBadge,
+    // Phase 2: Protocol risk/summary/exact wait time, Quick Dispatch, Intent-first Diff/Changes.
+    InboxAiSummaryBadge,
+    InboxWaitingExactMinutes,
+    InboxRiskReasonProtocol,
 }
