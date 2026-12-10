@@ -1536,4 +1536,10 @@ public enum MobileLangResourceKind
     BotCalendarProgressFormat,
     BotCalendarPrevWeek,
     BotCalendarNextWeek,
+    SettingsNotificationTier,
+    SettingsNotificationTierAll,
+    SettingsNotificationTierActionOnly,
+    SettingsNotificationTierSilent,
+    SettingsQuietHours,
+    SettingsQuietHoursHint,
 }

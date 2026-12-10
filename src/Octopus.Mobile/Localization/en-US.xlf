@@ -1489,5 +1489,11 @@
     <unit id="BotCalendarProgressFormat"><segment><source>Progress {0}%</source></segment></unit>
     <unit id="BotCalendarPrevWeek"><segment><source>Previous week</source></segment></unit>
     <unit id="BotCalendarNextWeek"><segment><source>Next week</source></segment></unit>
+    <unit id="SettingsNotificationTier"><segment><source>Notification mode</source></segment></unit>
+    <unit id="SettingsNotificationTierAll"><segment><source>All</source></segment></unit>
+    <unit id="SettingsNotificationTierActionOnly"><segment><source>Action only</source></segment></unit>
+    <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source></segment></unit>
+    <unit id="SettingsQuietHours"><segment><source>Quiet hours</source></segment></unit>
+    <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source></segment></unit>
   </file>
 </xliff>

@@ -1,8 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Mobile.Bots;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Settings;
 using Octopus.Mobile.Shell;
 using Xunit;
 
@@ -147,5 +149,95 @@ public sealed class MobilePhase2Tests
         // Mark item done resolves it and removes it from today's active items.
         await calVm.SelectedDayTasks[0].MarkDoneCommand.ExecuteAsync(null);
         Assert.Equal("done", firstTask.Item.Status);
+    }
+
+    [Fact]
+    public void MobilePreferences_quiet_hours_and_notification_tier_evaluate_windows_and_persist()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"octopus-prefs-p3-{Guid.NewGuid():N}");
+        MobilePreferences.Current.ResetToDefaults();
+        try
+        {
+            MobilePreferences.Current.Load(tempDir);
+            Assert.Equal(MobileNotificationTier.All, MobilePreferences.Current.NotificationTier);
+            Assert.False(MobilePreferences.Current.QuietHoursEnabled);
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 1, 23, 30, 0, TimeSpan.Zero)));
+
+            // Overnight window 23:00–08:00.
+            MobilePreferences.Current.QuietHoursEnabled = true;
+            Assert.True(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 1, 23, 0, 0, TimeSpan.Zero)));
+            Assert.True(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 2, 30, 0, TimeSpan.Zero)));
+            Assert.True(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 7, 59, 0, TimeSpan.Zero)));
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 8, 0, 0, TimeSpan.Zero)));
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 14, 0, 0, TimeSpan.Zero)));
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 22, 59, 0, TimeSpan.Zero)));
+
+            // Daytime window 13:00–15:00.
+            MobilePreferences.Current.QuietHoursStartHour = 13;
+            MobilePreferences.Current.QuietHoursEndHour = 15;
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 12, 59, 0, TimeSpan.Zero)));
+            Assert.True(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 13, 0, 0, TimeSpan.Zero)));
+            Assert.True(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 14, 59, 0, TimeSpan.Zero)));
+            Assert.False(MobilePreferences.Current.IsInQuietHours(new DateTimeOffset(2026, 6, 2, 15, 0, 0, TimeSpan.Zero)));
+
+            // Persist and reload.
+            MobilePreferences.Current.NotificationTier = MobileNotificationTier.ActionRequiredOnly;
+            MobilePreferences.Current.ResetToDefaults();
+            MobilePreferences.Current.Load(tempDir);
+            Assert.Equal(MobileNotificationTier.ActionRequiredOnly, MobilePreferences.Current.NotificationTier);
+            Assert.True(MobilePreferences.Current.QuietHoursEnabled);
+            Assert.Equal(13, MobilePreferences.Current.QuietHoursStartHour);
+            Assert.Equal(15, MobilePreferences.Current.QuietHoursEndHour);
+        }
+        finally
+        {
+            MobilePreferences.Current.ResetToDefaults();
+            if (Directory.Exists(tempDir))
+            {
+                try { Directory.Delete(tempDir, recursive: true); } catch { }
+            }
+        }
+    }
+
+    [AvaloniaFact]
+    public void SettingsPage_binds_notification_tier_segmented_and_quiet_hours_switch()
+    {
+        MobilePreferences.Current.ResetToDefaults();
+        try
+        {
+            using var phone = new Phone(useMainTabsRoot: true);
+            phone.Shell.ShowSettings();
+            Phone.Settle();
+
+            var page = phone.Top<SettingsPage>();
+            var vm = Assert.IsType<SettingsViewModel>(page.DataContext);
+
+            Assert.NotNull(page.FindControl<Control>("NotificationTierSegmented"));
+            Assert.NotNull(page.FindControl<Control>("QuietHoursSwitch"));
+            Assert.Equal(3, vm.NotificationTierLabels.Count);
+            Assert.True(vm.ShowCompletedToggle);
+            Assert.True(vm.ShowApprovalFailedToggles);
+
+            // Switch to ActionRequiredOnly: hides Completed row, keeps Approvals/Failed visible.
+            vm.SelectedNotificationTierIndex = (int)MobileNotificationTier.ActionRequiredOnly;
+            Phone.Pump();
+            Assert.Equal(MobileNotificationTier.ActionRequiredOnly, MobilePreferences.Current.NotificationTier);
+            Assert.False(vm.ShowCompletedToggle);
+            Assert.True(vm.ShowApprovalFailedToggles);
+
+            // Switch to Silent: hides all per-category rows.
+            vm.SelectedNotificationTierIndex = (int)MobileNotificationTier.Silent;
+            Phone.Pump();
+            Assert.Equal(MobileNotificationTier.Silent, MobilePreferences.Current.NotificationTier);
+            Assert.False(vm.ShowApprovalFailedToggles);
+
+            // Toggle QuietHours.
+            vm.QuietHoursEnabled = true;
+            Assert.True(MobilePreferences.Current.QuietHoursEnabled);
+        }
+        finally
+        {
+            MobilePreferences.Current.ResetToDefaults();
+        }
     }
 }

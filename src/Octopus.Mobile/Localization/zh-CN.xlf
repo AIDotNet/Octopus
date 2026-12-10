@@ -1489,5 +1489,11 @@
     <unit id="BotCalendarProgressFormat"><segment><source>Progress {0}%</source><target state="translated">进度 {0}%</target></segment></unit>
     <unit id="BotCalendarPrevWeek"><segment><source>Previous week</source><target state="translated">上一周</target></segment></unit>
     <unit id="BotCalendarNextWeek"><segment><source>Next week</source><target state="translated">下一周</target></segment></unit>
+    <unit id="SettingsNotificationTier"><segment><source>Notification mode</source><target state="translated">通知强度</target></segment></unit>
+    <unit id="SettingsNotificationTierAll"><segment><source>All</source><target state="translated">全部提醒</target></segment></unit>
+    <unit id="SettingsNotificationTierActionOnly"><segment><source>Action only</source><target state="translated">仅待处理</target></segment></unit>
+    <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source><target state="translated">仅静默角标</target></segment></unit>
+    <unit id="SettingsQuietHours"><segment><source>Quiet hours</source><target state="translated">夜间免打扰</target></segment></unit>
+    <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source><target state="translated">每日 {0:00}:00–{1:00}:00 暂停系统弹窗，动态角标照常更新</target></segment></unit>
   </file>
 </xliff>
