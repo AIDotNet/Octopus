@@ -300,6 +300,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     private List<(string Id, string Label, string? Description, string? Meta)> _discoveredModelItems = [];
     private readonly List<(string Id, string Label, string? Description, string? Meta)> _customModelItems = [];
     private Dictionary<string, IReadOnlyList<string>>? _managedModelEfforts;
+    private HashSet<string>? _disabledProviderModelIds;
     private ProviderProtocol? _managedProviderProtocol;
     private string? _managedModelPrefix;
 
@@ -926,29 +927,59 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         if (provider is null)
         {
             _managedModelEfforts = null;
+            _disabledProviderModelIds = null;
             _managedProviderProtocol = null;
             _managedModelPrefix = null;
         }
         else
         {
             Dictionary<string, IReadOnlyList<string>> map = [with(StringComparer.OrdinalIgnoreCase)];
+            HashSet<string>? disabled = null;
             foreach (var model in provider.Models)
             {
-                if (!model.Enabled || string.IsNullOrWhiteSpace(model.Id)) continue;
+                if (string.IsNullOrWhiteSpace(model.Id)) continue;
+                var rawId = model.Id.Trim();
+                if (!model.Enabled)
+                {
+                    disabled ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    disabled.Add(rawId);
+                    if (!string.IsNullOrWhiteSpace(modelPrefix)
+                        && !rawId.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        disabled.Add(modelPrefix + rawId);
+                    }
+                    continue;
+                }
                 var effective = Octopus.Agents.Providers.ModelEffortInference.ResolveEffectiveEfforts(
-                    model.Id,
+                    rawId,
                     model.SupportedEfforts,
                     provider.Protocol);
-                map[model.Id] = effective;
+                map[rawId] = effective;
                 if (!string.IsNullOrWhiteSpace(modelPrefix)
-                    && !model.Id.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
+                    && !rawId.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase))
                 {
-                    map[modelPrefix + model.Id] = effective;
+                    map[modelPrefix + rawId] = effective;
                 }
             }
             _managedModelEfforts = map;
+            _disabledProviderModelIds = disabled;
             _managedProviderProtocol = provider.Protocol;
             _managedModelPrefix = string.IsNullOrWhiteSpace(modelPrefix) ? null : modelPrefix;
+        }
+
+        if (_sessionInitialized && _disabledProviderModelIds is { Count: > 0 })
+        {
+            _syncing = true;
+            try
+            {
+                RebuildEffectiveSessionModels();
+                SyncAllSelectionStates();
+                RebuildCapabilityBadges();
+            }
+            finally
+            {
+                _syncing = false;
+            }
         }
 
         if (!_hasLiveEffort)
@@ -1653,6 +1684,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         foreach (var item in _sessionModelItems)
         {
+            if (_disabledProviderModelIds is { Count: > 0 } && _disabledProviderModelIds.Contains(item.Id))
+            {
+                continue;
+            }
             if (seen.Add(item.Id))
             {
                 combined.Add(item);

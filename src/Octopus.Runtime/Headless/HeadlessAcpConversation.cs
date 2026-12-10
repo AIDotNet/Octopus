@@ -256,6 +256,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private AcpSessionModelState? _modelsState;
     private AcpSessionModeState? _modesState;
+    private ModelProviderRecord? _resolvedProvider;
+    private string? _resolvedModelPrefix;
     private IReadOnlyList<AcpSessionConfigOption> _configOptions = [];
     private IReadOnlyList<AcpAvailableCommand> _availableCommands = [];
     private List<AcpWorkflowTaskMessage>? _tasks;
@@ -1017,6 +1019,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     RuntimeSessionId: _resumeSessionId);
                 _modelsState = started.Models ?? createdSession.Models;
                 _modesState = started.Modes ?? createdSession.Modes;
+                _resolvedProvider = backend.Provider;
+                _resolvedModelPrefix = backend.ModelPrefix;
                 _configOptions = started.ConfigOptions.Count > 0 ? started.ConfigOptions : createdSession.ConfigOptions;
                 _availableCommands = createdSession.AvailableCommands;
                 _composer = BuildComposerLocked();
@@ -2214,28 +2218,38 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         if (modelOpt is { Options.Count: > 0 })
         {
             _modelConfigId = modelOpt.Id;
-            composer.Models = [.. modelOpt.Options.Select(static o => new AcpOptionMessage
-            {
-                Id = o.Value,
-                Label = string.IsNullOrWhiteSpace(o.Name) ? o.Value : o.Name,
-                Detail = Blank(o.Description),
-                Meta = Blank(o.GroupName),
-            })];
+            composer.Models = MergeProviderModels(
+                [.. modelOpt.Options.Select(static o => new AcpOptionMessage
+                {
+                    Id = o.Value,
+                    Label = string.IsNullOrWhiteSpace(o.Name) ? o.Value : o.Name,
+                    Detail = Blank(o.Description),
+                    Meta = Blank(o.GroupName),
+                })],
+                _resolvedProvider,
+                _resolvedModelPrefix);
             composer.Model = Blank(modelOpt.CurrentValue) ?? _selectedModelId;
         }
         else if (_modelsState is { AvailableModels.Count: > 0 })
         {
-            composer.Models = [.. _modelsState.AvailableModels.Select(static m => new AcpOptionMessage
-            {
-                Id = m.ModelId,
-                Label = string.IsNullOrWhiteSpace(m.Name) ? m.ModelId : m.Name,
-                Detail = Blank(m.Description),
-            })];
+            composer.Models = MergeProviderModels(
+                [.. _modelsState.AvailableModels.Select(static m => new AcpOptionMessage
+                {
+                    Id = m.ModelId,
+                    Label = string.IsNullOrWhiteSpace(m.Name) ? m.ModelId : m.Name,
+                    Detail = Blank(m.Description),
+                })],
+                _resolvedProvider,
+                _resolvedModelPrefix);
             composer.Model = Blank(_modelsState.CurrentModelId) ?? _selectedModelId;
         }
-        else if (!string.IsNullOrWhiteSpace(_selectedModelId))
+        else
         {
-            composer.Model = _selectedModelId;
+            composer.Models = MergeProviderModels([], _resolvedProvider, _resolvedModelPrefix);
+            if (!string.IsNullOrWhiteSpace(_selectedModelId))
+            {
+                composer.Model = _selectedModelId;
+            }
         }
 
         // Permissions
@@ -2353,6 +2367,65 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
 
         return composer;
+    }
+
+    internal static List<AcpOptionMessage> MergeProviderModels(
+        IReadOnlyList<AcpOptionMessage> sessionModels,
+        ModelProviderRecord? provider,
+        string? modelPrefix)
+    {
+        if (provider is null)
+        {
+            return [.. sessionModels];
+        }
+
+        var disabledIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var enabledProviderModels = new List<AcpOptionMessage>();
+        foreach (var spec in provider.Models)
+        {
+            var rawId = spec.Id?.Trim();
+            if (string.IsNullOrEmpty(rawId)) continue;
+            var prefixedId = !string.IsNullOrWhiteSpace(modelPrefix) && !rawId.StartsWith(modelPrefix, StringComparison.OrdinalIgnoreCase)
+                ? modelPrefix + rawId
+                : rawId;
+
+            if (!spec.Enabled)
+            {
+                disabledIds.Add(rawId);
+                disabledIds.Add(prefixedId);
+                continue;
+            }
+
+            enabledProviderModels.Add(new AcpOptionMessage
+            {
+                Id = prefixedId,
+                Label = spec.EffectiveLabel,
+                Meta = Blank(provider.Name),
+            });
+        }
+
+        var result = new List<AcpOptionMessage>(sessionModels.Count + enabledProviderModels.Count);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in sessionModels)
+        {
+            if (string.IsNullOrWhiteSpace(item.Id)) continue;
+            if (disabledIds.Contains(item.Id)) continue;
+            if (seen.Add(item.Id))
+            {
+                result.Add(item);
+            }
+        }
+
+        foreach (var item in enabledProviderModels)
+        {
+            if (seen.Add(item.Id))
+            {
+                result.Add(item);
+            }
+        }
+
+        return result;
     }
 
     private AcpSnapshotMessage BuildSnapshotLocked()

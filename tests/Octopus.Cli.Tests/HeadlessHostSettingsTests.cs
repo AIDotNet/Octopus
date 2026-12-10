@@ -467,6 +467,241 @@ public sealed class HeadlessHostSettingsTests
         Assert.Null(fixture.Providers.Find("prov-1"));
     }
 
+    [Fact]
+    public async Task Host_settings_toggles_individual_cowork_models_and_preserves_metadata()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await HostFixture.CreateAsync();
+
+        await fixture.Providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork (Anthropic)",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:43117",
+            Enabled = true,
+            AllowRemoteTunnel = true,
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "claude-opus-4-6",
+                    DisplayName = "Claude Opus 4.6",
+                    Enabled = true,
+                    Tier = ModelSlotTier.Flagship,
+                    SupportedEfforts = ["low", "medium", "high"],
+                    ContextWindow = 200_000,
+                },
+                new ManagedModelSpec
+                {
+                    Id = "claude-sonnet-4-6",
+                    DisplayName = "Claude Sonnet 4.6",
+                    Enabled = true,
+                    Tier = ModelSlotTier.Balanced,
+                },
+                new ManagedModelSpec
+                {
+                    Id = "deepseek-chat",
+                    DisplayName = "DeepSeek Chat",
+                    Enabled = true,
+                    Tier = ModelSlotTier.None,
+                    SupportedEfforts = ["medium"],
+                    ContextWindow = 128_000,
+                },
+            ],
+        }, newApiKey: null, cancellationToken: ct);
+
+        var initial = await fixture.Workspace.GetHostSettingsAsync(ct);
+        var cowork = Assert.Single(initial.Providers, p => p.Id == CoWorkProviderIds.Anthropic);
+        Assert.Equal(3, cowork.ModelCount);
+        Assert.Equal(["claude-opus-4-6", "claude-sonnet-4-6", "deepseek-chat"], cowork.ModelIds);
+        Assert.Equal(3, cowork.Models.Count);
+        Assert.All(cowork.Models, m => Assert.True(m.Enabled));
+
+        // Disable deepseek-chat via per-model Models payload.
+        var afterDisable = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = CoWorkProviderIds.Anthropic,
+                    Name = "CoWork (Anthropic)",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "http://127.0.0.1:43117",
+                    Enabled = true,
+                    AllowRemoteTunnel = true,
+                    ReplaceModels = true,
+                    ModelIds = ["claude-opus-4-6", "claude-sonnet-4-6"],
+                    Models =
+                    [
+                        new HostProviderModelMessage { Id = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", Enabled = true, Tier = "Flagship" },
+                        new HostProviderModelMessage { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = "Balanced" },
+                        new HostProviderModelMessage { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = false },
+                    ],
+                },
+            ],
+        }, ct);
+
+        var updatedSummary = Assert.Single(afterDisable.Providers, p => p.Id == CoWorkProviderIds.Anthropic);
+        Assert.Equal(2, updatedSummary.ModelCount);
+        Assert.Equal(["claude-opus-4-6", "claude-sonnet-4-6"], updatedSummary.ModelIds);
+        Assert.Equal(3, updatedSummary.Models.Count);
+        Assert.False(Assert.Single(updatedSummary.Models, m => m.Id == "deepseek-chat").Enabled);
+
+        // Verify host record keeps disabled model with metadata intact.
+        var stored = fixture.Providers.Find(CoWorkProviderIds.Anthropic);
+        Assert.NotNull(stored);
+        var disabledSpec = Assert.Single(stored!.Models, m => m.Id == "deepseek-chat");
+        Assert.False(disabledSpec.Enabled);
+        Assert.Equal(["medium"], disabledSpec.SupportedEfforts);
+        Assert.Equal(128_000, disabledSpec.ContextWindow);
+        var opusSpec = Assert.Single(stored.Models, m => m.Id == "claude-opus-4-6");
+        Assert.True(opusSpec.Enabled);
+        Assert.Equal(["low", "medium", "high"], opusSpec.SupportedEfforts);
+        Assert.Equal(200_000, opusSpec.ContextWindow);
+
+        // Re-enable deepseek-chat.
+        var afterReenable = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    Id = CoWorkProviderIds.Anthropic,
+                    Name = "CoWork (Anthropic)",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "http://127.0.0.1:43117",
+                    Enabled = true,
+                    AllowRemoteTunnel = true,
+                    ReplaceModels = true,
+                    ModelIds = ["claude-opus-4-6", "claude-sonnet-4-6", "deepseek-chat"],
+                    Models =
+                    [
+                        new HostProviderModelMessage { Id = "claude-opus-4-6", Enabled = true },
+                        new HostProviderModelMessage { Id = "claude-sonnet-4-6", Enabled = true },
+                        new HostProviderModelMessage { Id = "deepseek-chat", Enabled = true },
+                    ],
+                },
+            ],
+        }, ct);
+
+        var reenabledSummary = Assert.Single(afterReenable.Providers, p => p.Id == CoWorkProviderIds.Anthropic);
+        Assert.Equal(3, reenabledSummary.ModelCount);
+        Assert.True(Assert.Single(reenabledSummary.Models, m => m.Id == "deepseek-chat").Enabled);
+    }
+
+    [Fact]
+    public void CoWork_merge_synced_provider_preserves_disabled_models_and_provider_state()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var existing = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.Anthropic,
+            Name = "CoWork Custom",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "http://127.0.0.1:40001",
+            Enabled = false,
+            IsolateConfigDir = false,
+            AllowRemoteTunnel = false,
+            EnableAutoModeServer = true,
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "claude-sonnet-4-6",
+                    DisplayName = "My Sonnet",
+                    Enabled = true,
+                    Tier = ModelSlotTier.Balanced,
+                },
+                new ManagedModelSpec
+                {
+                    Id = "deepseek-chat",
+                    DisplayName = "DeepSeek Custom",
+                    Enabled = false,
+                    Tier = ModelSlotTier.None,
+                },
+            ],
+        };
+
+        var discovered = new List<ManagedModelSpec>
+        {
+            new() { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, ContextWindow = 200_000 },
+            new() { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.None, ContextWindow = 128_000 },
+            new() { Id = "claude-opus-5", DisplayName = "Claude Opus 5", Enabled = true, Tier = ModelSlotTier.Flagship },
+        };
+
+        var merged = Octopus.App.Remote.CoWorkIntegrationService.MergeSyncedProvider(
+            existing,
+            CoWorkProviderIds.Anthropic,
+            "CoWork (Anthropic)",
+            ProviderProtocol.Anthropic,
+            "http://127.0.0.1:49999",
+            "ANTHROPIC_AUTH_TOKEN",
+            discovered,
+            fallbackModels: [],
+            now);
+
+        Assert.Equal("http://127.0.0.1:49999", merged.BaseUrl);
+        Assert.Equal("CoWork Custom", merged.Name);
+        Assert.False(merged.Enabled);
+        Assert.False(merged.IsolateConfigDir);
+        Assert.False(merged.AllowRemoteTunnel);
+        Assert.True(merged.EnableAutoModeServer);
+
+        var sonnet = Assert.Single(merged.Models, m => m.Id == "claude-sonnet-4-6");
+        Assert.True(sonnet.Enabled);
+        Assert.Equal("My Sonnet", sonnet.DisplayName);
+        Assert.Equal(200_000, sonnet.ContextWindow);
+
+        var deepseek = Assert.Single(merged.Models, m => m.Id == "deepseek-chat");
+        Assert.False(deepseek.Enabled);
+        Assert.Equal("DeepSeek Custom", deepseek.DisplayName);
+
+        var opus = Assert.Single(merged.Models, m => m.Id == "claude-opus-5");
+        Assert.True(opus.Enabled);
+
+        // Transient empty discovery preserves existing models rather than overwriting with fallback defaults.
+        var fallbackMerged = Octopus.App.Remote.CoWorkIntegrationService.MergeSyncedProvider(
+            existing,
+            CoWorkProviderIds.Anthropic,
+            "CoWork (Anthropic)",
+            ProviderProtocol.Anthropic,
+            "http://127.0.0.1:49999",
+            "ANTHROPIC_AUTH_TOKEN",
+            discoveredModels: [],
+            fallbackModels: [new ManagedModelSpec { Id = "fallback-model", Enabled = true }],
+            now);
+
+        Assert.Equal(["claude-sonnet-4-6", "deepseek-chat"], fallbackMerged.Models.Select(m => m.Id));
+        Assert.False(Assert.Single(fallbackMerged.Models, m => m.Id == "deepseek-chat").Enabled);
+    }
+
+    [Fact]
+    public void HeadlessAcpConversation_merge_provider_models_excludes_disabled_and_appends_enabled()
+    {
+        var sessionModels = new List<AcpOptionMessage>
+        {
+            new() { Id = "gpt-5.4", Label = "GPT-5.4" },
+            new() { Id = "gpt-5.4-mini", Label = "GPT-5.4 Mini" },
+        };
+        var provider = new ModelProviderRecord
+        {
+            Id = CoWorkProviderIds.OpenAIResponses,
+            Name = "CoWork (OpenAI Responses)",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.4-mini", DisplayName = "GPT-5.4 Mini", Enabled = false },
+                new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true },
+            ],
+        };
+
+        var merged = HeadlessAcpConversation.MergeProviderModels(sessionModels, provider, modelPrefix: null);
+        Assert.Equal(["gpt-5.4", "deepseek-chat"], merged.Select(m => m.Id));
+    }
+
     private sealed class HostFixture : IAsyncDisposable
     {
         private readonly ServiceProvider _services;

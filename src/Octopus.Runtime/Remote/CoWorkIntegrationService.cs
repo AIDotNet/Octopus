@@ -224,51 +224,43 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
             _proxy.EnsureStarted();
 
             var discovered = await FetchCoWorkModelsAsync(upstream, cancellationToken).ConfigureAwait(false);
-            var anthropicModels = FilterModels(discovered, isAnthropic: true);
-            var openAiResponsesModels = FilterModels(discovered, isOpenAi: true);
-            var openAiChatModels = discovered.Count > 0 ? discovered : DefaultChatFallbackModels();
+            var anthropicModels = discovered.Count > 0 ? FilterModels(discovered, isAnthropic: true) : [];
+            var openAiResponsesModels = discovered.Count > 0 ? FilterModels(discovered, isOpenAi: true) : [];
+            var openAiChatModels = discovered;
 
             var now = DateTimeOffset.UtcNow;
-            await _providers.SaveAsync(new ModelProviderRecord
-            {
-                Id = CoWorkProviderIds.Anthropic,
-                Name = "CoWork (Anthropic)",
-                Protocol = ProviderProtocol.Anthropic,
-                BaseUrl = _proxy.AnthropicBaseUrl,
-                AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN",
-                Enabled = true,
-                IsolateConfigDir = true,
-                AllowRemoteTunnel = true,
-                EnableAutoModeServer = _providers.Find(CoWorkProviderIds.Anthropic)?.EnableAutoModeServer ?? false,
-                Models = anthropicModels,
-                ModelsSyncedAt = now,
-            }, newApiKey: null, cancellationToken).ConfigureAwait(false);
+            await _providers.SaveAsync(MergeSyncedProvider(
+                _providers.Find(CoWorkProviderIds.Anthropic),
+                CoWorkProviderIds.Anthropic,
+                "CoWork (Anthropic)",
+                ProviderProtocol.Anthropic,
+                _proxy.AnthropicBaseUrl,
+                "ANTHROPIC_AUTH_TOKEN",
+                anthropicModels,
+                DefaultAnthropicFallbackModels(),
+                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
 
-            await _providers.SaveAsync(new ModelProviderRecord
-            {
-                Id = CoWorkProviderIds.OpenAIResponses,
-                Name = "CoWork (OpenAI Responses)",
-                Protocol = ProviderProtocol.OpenAIResponses,
-                BaseUrl = _proxy.OpenAiBaseUrl,
-                Enabled = true,
-                IsolateConfigDir = true,
-                AllowRemoteTunnel = true,
-                Models = openAiResponsesModels,
-                ModelsSyncedAt = now,
-            }, newApiKey: null, cancellationToken).ConfigureAwait(false);
+            await _providers.SaveAsync(MergeSyncedProvider(
+                _providers.Find(CoWorkProviderIds.OpenAIResponses),
+                CoWorkProviderIds.OpenAIResponses,
+                "CoWork (OpenAI Responses)",
+                ProviderProtocol.OpenAIResponses,
+                _proxy.OpenAiBaseUrl,
+                defaultAuthEnv: null,
+                openAiResponsesModels,
+                DefaultOpenAiFallbackModels(),
+                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
 
-            await _providers.SaveAsync(new ModelProviderRecord
-            {
-                Id = CoWorkProviderIds.OpenAIChat,
-                Name = "CoWork (OpenAI Chat)",
-                Protocol = ProviderProtocol.OpenAIChat,
-                BaseUrl = _proxy.OpenAiBaseUrl,
-                Enabled = true,
-                IsolateConfigDir = true,
-                AllowRemoteTunnel = true,
-                Models = openAiChatModels,
-                ModelsSyncedAt = now,
-            }, newApiKey: null, cancellationToken).ConfigureAwait(false);
+            await _providers.SaveAsync(MergeSyncedProvider(
+                _providers.Find(CoWorkProviderIds.OpenAIChat),
+                CoWorkProviderIds.OpenAIChat,
+                "CoWork (OpenAI Chat)",
+                ProviderProtocol.OpenAIChat,
+                _proxy.OpenAiBaseUrl,
+                defaultAuthEnv: null,
+                openAiChatModels,
+                DefaultChatFallbackModels(),
+                now), newApiKey: null, cancellationToken).ConfigureAwait(false);
 
             Changed?.Invoke(this, EventArgs.Empty);
             return new ProviderSyncOk(discovered.Count);
@@ -525,6 +517,103 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
 
     private static List<ManagedModelSpec> DefaultChatFallbackModels() =>
         [.. DefaultAnthropicFallbackModels(), .. DefaultOpenAiFallbackModels()];
+
+    /// <summary>
+    /// Merges freshly discovered CoWork models into an existing managed provider record while preserving the user's
+    /// provider enable state, per-model enable toggles, and custom display/tier/effort metadata across syncs.
+    /// </summary>
+    internal static ModelProviderRecord MergeSyncedProvider(
+        ModelProviderRecord? existing,
+        string id,
+        string defaultName,
+        ProviderProtocol protocol,
+        string baseUrl,
+        string? defaultAuthEnv,
+        IReadOnlyList<ManagedModelSpec> discoveredModels,
+        IReadOnlyList<ManagedModelSpec> fallbackModels,
+        DateTimeOffset now)
+    {
+        List<ManagedModelSpec> mergedModels;
+        if (discoveredModels.Count == 0 && existing is { Models.Count: > 0 })
+        {
+            mergedModels = [.. existing.Models.Select(CloneModelSpec)];
+        }
+        else
+        {
+            var source = discoveredModels.Count > 0 ? discoveredModels : fallbackModels;
+            var existingById = new Dictionary<string, ManagedModelSpec>(StringComparer.OrdinalIgnoreCase);
+            if (existing is not null)
+            {
+                foreach (var spec in existing.Models)
+                {
+                    if (!string.IsNullOrWhiteSpace(spec.Id))
+                    {
+                        existingById.TryAdd(spec.Id.Trim(), spec);
+                    }
+                }
+            }
+
+            mergedModels = new List<ManagedModelSpec>(source.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var fresh in source)
+            {
+                var trimmedId = fresh.Id?.Trim();
+                if (string.IsNullOrEmpty(trimmedId) || !seen.Add(trimmedId)) continue;
+                if (existingById.TryGetValue(trimmedId, out var prev))
+                {
+                    mergedModels.Add(new ManagedModelSpec
+                    {
+                        Id = trimmedId,
+                        DisplayName = !string.IsNullOrWhiteSpace(prev.DisplayName) ? prev.DisplayName : fresh.DisplayName,
+                        Enabled = prev.Enabled,
+                        Tier = prev.Tier != ModelSlotTier.None ? prev.Tier : fresh.Tier,
+                        SupportedEfforts = prev.SupportedEfforts is { Count: > 0 }
+                            ? [.. prev.SupportedEfforts]
+                            : fresh.SupportedEfforts is { Count: > 0 } ? [.. fresh.SupportedEfforts] : null,
+                        ContextWindow = fresh.ContextWindow ?? prev.ContextWindow,
+                    });
+                }
+                else
+                {
+                    mergedModels.Add(CloneModelSpec(fresh));
+                }
+            }
+        }
+
+        return new ModelProviderRecord
+        {
+            Id = id,
+            Name = !string.IsNullOrWhiteSpace(existing?.Name) ? existing.Name : defaultName,
+            Protocol = protocol,
+            BaseUrl = baseUrl,
+            ModelVendor = existing?.ModelVendor,
+            AuthEnvPreference = protocol == ProviderProtocol.Anthropic
+                ? (!string.IsNullOrWhiteSpace(existing?.AuthEnvPreference) ? existing.AuthEnvPreference : defaultAuthEnv)
+                : existing?.AuthEnvPreference,
+            Headers = existing is { Headers.Count: > 0 }
+                ? new Dictionary<string, string>(existing.Headers, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal),
+            Enabled = existing?.Enabled ?? true,
+            IsolateConfigDir = existing?.IsolateConfigDir ?? true,
+            AllowRemoteTunnel = existing?.AllowRemoteTunnel ?? true,
+            EnableAutoModeServer = protocol == ProviderProtocol.Anthropic && (existing?.EnableAutoModeServer ?? false),
+            ExternalId = existing?.ExternalId,
+            Source = existing?.Source,
+            Models = mergedModels,
+            CreatedAt = existing?.CreatedAt ?? now,
+            ModelsSyncedAt = now,
+        };
+    }
+
+    private static ManagedModelSpec CloneModelSpec(ManagedModelSpec spec) => new()
+    {
+        Id = spec.Id,
+        DisplayName = spec.DisplayName,
+        Enabled = spec.Enabled,
+        Tier = spec.Tier,
+        SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
+        ContextWindow = spec.ContextWindow,
+    };
 
     private async Task RemoveManagedProvidersAsync(CancellationToken cancellationToken)
     {

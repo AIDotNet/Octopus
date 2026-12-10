@@ -66,6 +66,64 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
     private Task SaveModelAsync() => _onModelSave(Model.Id, DefaultModelText);
 }
 
+public sealed partial class RemoteProviderModelRowViewModel : ObservableObject
+{
+    private readonly Action<RemoteProviderModelRowViewModel> _onRemove;
+    private readonly Action _onChanged;
+    private readonly bool _ready;
+
+    public RemoteProviderModelRowViewModel(
+        HostProviderModelMessage model,
+        Action<RemoteProviderModelRowViewModel> onRemove,
+        Action onChanged)
+    {
+        _onRemove = onRemove;
+        _onChanged = onChanged;
+        Id = model.Id;
+        DisplayName = model.DisplayName;
+        Tier = model.Tier;
+        _isEnabled = model.Enabled;
+        _ready = true;
+    }
+
+    public string Id { get; }
+    public string? DisplayName { get; }
+    public string? Tier { get; }
+    public bool HasDisplayName =>
+        !string.IsNullOrWhiteSpace(DisplayName)
+        && !string.Equals(DisplayName.Trim(), Id, StringComparison.OrdinalIgnoreCase);
+    public bool HasTier =>
+        !string.IsNullOrWhiteSpace(Tier)
+        && !string.Equals(Tier, nameof(ModelSlotTier.None), StringComparison.OrdinalIgnoreCase);
+    public double RowOpacity => IsEnabled ? 1.0 : 0.55;
+    public string RemoveTooltip => SettingsText.Get("移除模型", "Remove model");
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowOpacity))]
+    private bool _isEnabled;
+
+    partial void OnIsEnabledChanged(bool value)
+    {
+        if (_ready)
+        {
+            _onChanged();
+        }
+    }
+
+    public void RefreshLocalizedText() => OnPropertyChanged(nameof(RemoveTooltip));
+
+    [RelayCommand]
+    private void Remove() => _onRemove(this);
+
+    public HostProviderModelMessage ToMessage() => new()
+    {
+        Id = Id,
+        DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? null : DisplayName.Trim(),
+        Enabled = IsEnabled,
+        Tier = string.IsNullOrWhiteSpace(Tier) ? null : Tier,
+    };
+}
+
 public sealed partial class RemoteProviderRowViewModel : ObservableObject
 {
     private readonly Func<string, bool, Task> _onToggle;
@@ -74,6 +132,8 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
     private readonly Func<HostProviderUpsertMessage, Task<bool>> _onSaveEdit;
     private readonly Func<string, string, Task<bool>> _onDelete;
     private readonly bool _ready;
+    private bool _syncingModelsText;
+    private bool _batchUpdatingModels;
 
     public RemoteProviderRowViewModel(
         HostProviderSummaryMessage model,
@@ -105,9 +165,20 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
     public string Protocol => string.IsNullOrWhiteSpace(Model.Protocol)
         ? ProviderProtocolNames.Anthropic
         : HostProviderSettingsHelper.NormalizeProtocolConfigName(Model.Protocol);
-    public string Subtitle => string.IsNullOrWhiteSpace(Model.BaseUrl)
-        ? SettingsText.Get($"{Model.ModelCount} 个模型", $"{Model.ModelCount} models")
-        : $"{Model.BaseUrl} · " + SettingsText.Get($"{Model.ModelCount} 个模型", $"{Model.ModelCount} models");
+    public string Subtitle
+    {
+        get
+        {
+            var totalModels = Model.Models.Count;
+            var enabledModels = totalModels > 0 ? Model.Models.Count(static m => m.Enabled) : Model.ModelCount;
+            var countText = totalModels > 0 && enabledModels < totalModels
+                ? SettingsText.Get($"{enabledModels}/{totalModels} 个模型", $"{enabledModels}/{totalModels} models")
+                : SettingsText.Get($"{enabledModels} 个模型", $"{enabledModels} models");
+            return string.IsNullOrWhiteSpace(Model.BaseUrl)
+                ? countText
+                : $"{Model.BaseUrl} · {countText}";
+        }
+    }
     public string SecretBadge => Model.HasSecret
         ? SettingsText.Get("密钥就绪", "Key ready")
         : SettingsText.Get("未设密钥", "No key");
@@ -121,7 +192,16 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
     public bool CanToggleTunnel => !IsCoWork && !IsTeamProvider;
     public bool CanEdit => !IsTeamProvider;
     public bool CanDelete => !IsTeamProvider;
-    public bool HasLegacyMissingModels => Model.ModelIds.Count == 0 && Model.ModelCount > 0;
+    public bool HasLegacyMissingModels => Model.Models.Count == 0 && Model.ModelIds.Count == 0 && Model.ModelCount > 0;
+    public bool ShowLegacyModelsInput => HasLegacyMissingModels && EditModels.Count == 0;
+    public bool HasEditModels => EditModels.Count > 0;
+    public bool HasFilteredEditModels => FilteredEditModels.Count > 0;
+    public bool HasNoModelFilterMatches => EditModels.Count > 0 && FilteredEditModels.Count == 0;
+    public bool HasManyEditModels => EditModels.Count > 5;
+    public string EnabledModelsCountText => $"{EditModels.Count(static m => m.IsEnabled)} / {EditModels.Count}";
+
+    public ObservableCollection<RemoteProviderModelRowViewModel> EditModels { get; } = [];
+    public ObservableCollection<RemoteProviderModelRowViewModel> FilteredEditModels { get; } = [];
 
     public string TeamBadgeText => SettingsText.Get("团队托管", "Team Managed");
     public string TunnelButtonText => AllowRemoteTunnel
@@ -139,14 +219,20 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         ? SettingsText.Get("留空保持现有密钥不变，输入新值将覆盖远端密钥库", "Leave blank to keep saved key; enter a new key to replace")
         : SettingsText.Get("API Key（通过端到端加密通道直写远端密钥库）", "API Key (encrypted end-to-end to remote keychain)");
     public string ClearApiKeyLabel => SettingsText.Get("清除已保存的 API 密钥", "Clear saved API key");
-    public string ModelsLabel => SettingsText.Get("模型列表（逗号或换行分隔）", "Models (comma or newline separated)");
+    public string ModelsLabel => SettingsText.Get("托管模型", "Managed Models");
     public string ModelsPlaceholder => SettingsText.Get("如 claude-sonnet-4-6, claude-opus-4-6", "e.g. claude-sonnet-4-6, claude-opus-4-6");
+    public string ModelSearchPlaceholder => SettingsText.Get("搜索模型 ID 或名称…", "Filter models by ID or name…");
+    public string AddModelPlaceholder => SettingsText.Get("添加模型 ID（如 claude-sonnet-4-6）", "Add model ID (e.g. claude-sonnet-4-6)");
+    public string AddModelLabel => SettingsText.Get("添加", "Add");
+    public string EnableAllModelsLabel => SettingsText.Get("全选", "Enable All");
+    public string DisableAllModelsLabel => SettingsText.Get("全不选", "Disable All");
+    public string NoModelMatchesText => SettingsText.Get("没有匹配的模型", "No matching models");
     public string LegacyModelsHint => SettingsText.Get(
         $"远端主机版本较旧，未返回现有 {Model.ModelCount} 个模型 ID；留空将保留原模型列表，填写则替换。",
         $"Older remote host did not return the {Model.ModelCount} existing model IDs; leave blank to keep them, or enter IDs to replace.");
     public string CoWorkEditHint => SettingsText.Get(
-        "此提供商由 CoWork 自动托管；后续执行「同步 CoWork」可能会覆盖端点和模型列表。",
-        "Managed by CoWork; running 'Sync CoWork' later may overwrite its endpoint and model list.");
+        "此提供商由 CoWork 自动托管；禁用或调整的模型会在后续「同步 CoWork」时保留。",
+        "Managed by CoWork; disabled models and preferences are preserved when running 'Sync CoWork'.");
     public string AdvancedToggleLabel => IsAdvancedExpanded
         ? SettingsText.Get("收起高级选项", "Hide Advanced Options")
         : SettingsText.Get("展开高级选项", "Advanced Options");
@@ -213,6 +299,12 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
     private string _editModelsText = "";
 
     [ObservableProperty]
+    private string _editModelSearchQuery = "";
+
+    [ObservableProperty]
+    private string _newEditModelId = "";
+
+    [ObservableProperty]
     private string _editModelVendor = "";
 
     [ObservableProperty]
@@ -240,10 +332,22 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         }
     }
 
+    partial void OnEditModelSearchQueryChanged(string value) => RebuildFilteredEditModels();
+
+    partial void OnEditModelsTextChanged(string value)
+    {
+        if (_syncingModelsText) return;
+        SyncEditModelsFromText(value);
+    }
+
     public void UpdateOptions(IReadOnlyList<SelectOption> protocolOptions, IReadOnlyList<SelectOption> authEnvOptions)
     {
         ProtocolOptions = protocolOptions;
         AuthEnvOptions = authEnvOptions;
+        foreach (var row in EditModels)
+        {
+            row.RefreshLocalizedText();
+        }
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(SecretBadge));
         OnPropertyChanged(nameof(TeamBadgeText));
@@ -258,6 +362,12 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         OnPropertyChanged(nameof(ClearApiKeyLabel));
         OnPropertyChanged(nameof(ModelsLabel));
         OnPropertyChanged(nameof(ModelsPlaceholder));
+        OnPropertyChanged(nameof(ModelSearchPlaceholder));
+        OnPropertyChanged(nameof(AddModelPlaceholder));
+        OnPropertyChanged(nameof(AddModelLabel));
+        OnPropertyChanged(nameof(EnableAllModelsLabel));
+        OnPropertyChanged(nameof(DisableAllModelsLabel));
+        OnPropertyChanged(nameof(NoModelMatchesText));
         OnPropertyChanged(nameof(LegacyModelsHint));
         OnPropertyChanged(nameof(CoWorkEditHint));
         OnPropertyChanged(nameof(AdvancedToggleLabel));
@@ -287,7 +397,9 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         EditBaseUrl = Model.BaseUrl ?? "";
         EditApiKey = "";
         ClearApiKey = false;
-        EditModelsText = Model.ModelIds.Count > 0 ? string.Join(", ", Model.ModelIds) : "";
+        EditModelSearchQuery = "";
+        NewEditModelId = "";
+        PopulateEditModelsFromSummary();
         EditModelVendor = Model.ModelVendor ?? "";
         EditAuthEnvPreference = string.IsNullOrWhiteSpace(Model.AuthEnvPreference)
             ? "ANTHROPIC_AUTH_TOKEN"
@@ -298,6 +410,211 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         IsAdvancedExpanded = false;
         IsConfirmingDelete = false;
         EditErrorMessage = null;
+    }
+
+    private void PopulateEditModelsFromSummary()
+    {
+        EditModels.Clear();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Model.Models.Count > 0)
+        {
+            foreach (var spec in Model.Models)
+            {
+                var id = spec.Id?.Trim();
+                if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
+                EditModels.Add(new RemoteProviderModelRowViewModel(
+                    new HostProviderModelMessage
+                    {
+                        Id = id,
+                        DisplayName = spec.DisplayName,
+                        Enabled = spec.Enabled,
+                        Tier = spec.Tier,
+                    },
+                    RemoveEditModelRow,
+                    OnEditModelsChanged));
+            }
+        }
+        else if (Model.ModelIds.Count > 0)
+        {
+            foreach (var rawId in Model.ModelIds)
+            {
+                var id = rawId?.Trim();
+                if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
+                EditModels.Add(new RemoteProviderModelRowViewModel(
+                    new HostProviderModelMessage
+                    {
+                        Id = id,
+                        Enabled = true,
+                    },
+                    RemoveEditModelRow,
+                    OnEditModelsChanged));
+            }
+        }
+
+        SyncEditModelsTextFromRows();
+        RebuildFilteredEditModels();
+        NotifyEditModelsMeta();
+    }
+
+    private void SyncEditModelsFromText(string text)
+    {
+        var parsedIds = (text ?? "")
+            .Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        var existingById = new Dictionary<string, RemoteProviderModelRowViewModel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in EditModels)
+        {
+            existingById.TryAdd(row.Id, row);
+        }
+
+        EditModels.Clear();
+        foreach (var id in parsedIds)
+        {
+            if (existingById.TryGetValue(id, out var existing))
+            {
+                EditModels.Add(new RemoteProviderModelRowViewModel(
+                    new HostProviderModelMessage
+                    {
+                        Id = existing.Id,
+                        DisplayName = existing.DisplayName,
+                        Enabled = true,
+                        Tier = existing.Tier,
+                    },
+                    RemoveEditModelRow,
+                    OnEditModelsChanged));
+            }
+            else
+            {
+                EditModels.Add(new RemoteProviderModelRowViewModel(
+                    new HostProviderModelMessage
+                    {
+                        Id = id,
+                        Enabled = true,
+                    },
+                    RemoveEditModelRow,
+                    OnEditModelsChanged));
+            }
+        }
+
+        RebuildFilteredEditModels();
+        NotifyEditModelsMeta();
+    }
+
+    private void SyncEditModelsTextFromRows()
+    {
+        _syncingModelsText = true;
+        try
+        {
+            EditModelsText = string.Join(", ", EditModels.Where(static m => m.IsEnabled).Select(static m => m.Id));
+        }
+        finally
+        {
+            _syncingModelsText = false;
+        }
+    }
+
+    private void RemoveEditModelRow(RemoteProviderModelRowViewModel row)
+    {
+        if (EditModels.Remove(row))
+        {
+            OnEditModelsChanged();
+            RebuildFilteredEditModels();
+        }
+    }
+
+    private void OnEditModelsChanged()
+    {
+        if (_batchUpdatingModels) return;
+        SyncEditModelsTextFromRows();
+        NotifyEditModelsMeta();
+    }
+
+    private void RebuildFilteredEditModels()
+    {
+        var query = (EditModelSearchQuery ?? "").Trim();
+        FilteredEditModels.Clear();
+        foreach (var row in EditModels)
+        {
+            if (query.Length == 0
+                || row.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (row.DisplayName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                FilteredEditModels.Add(row);
+            }
+        }
+        OnPropertyChanged(nameof(HasFilteredEditModels));
+        OnPropertyChanged(nameof(HasNoModelFilterMatches));
+    }
+
+    private void NotifyEditModelsMeta()
+    {
+        OnPropertyChanged(nameof(ShowLegacyModelsInput));
+        OnPropertyChanged(nameof(HasEditModels));
+        OnPropertyChanged(nameof(HasManyEditModels));
+        OnPropertyChanged(nameof(EnabledModelsCountText));
+        OnPropertyChanged(nameof(HasFilteredEditModels));
+        OnPropertyChanged(nameof(HasNoModelFilterMatches));
+    }
+
+    [RelayCommand]
+    private void AddEditModel()
+    {
+        var id = (NewEditModelId ?? "").Trim();
+        if (id.Length == 0) return;
+
+        var existing = EditModels.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            existing.IsEnabled = true;
+            NewEditModelId = "";
+            EditErrorMessage = null;
+            return;
+        }
+
+        EditModels.Add(new RemoteProviderModelRowViewModel(
+            new HostProviderModelMessage
+            {
+                Id = id,
+                Enabled = true,
+            },
+            RemoveEditModelRow,
+            OnEditModelsChanged));
+        NewEditModelId = "";
+        EditErrorMessage = null;
+        OnEditModelsChanged();
+        RebuildFilteredEditModels();
+    }
+
+    [RelayCommand]
+    private void EnableAllModels()
+    {
+        SetFilteredModelsEnabled(true);
+    }
+
+    [RelayCommand]
+    private void DisableAllModels()
+    {
+        SetFilteredModelsEnabled(false);
+    }
+
+    private void SetFilteredModelsEnabled(bool enabled)
+    {
+        if (FilteredEditModels.Count == 0) return;
+        _batchUpdatingModels = true;
+        try
+        {
+            foreach (var row in FilteredEditModels)
+            {
+                row.IsEnabled = enabled;
+            }
+        }
+        finally
+        {
+            _batchUpdatingModels = false;
+        }
+        OnEditModelsChanged();
     }
 
     [RelayCommand]
@@ -371,12 +688,14 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
             return;
         }
 
-        var models = EditModelsText
-            .Split([',', '\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        var modelsPayload = EditModels.Select(static m => m.ToMessage()).ToList();
+        var enabledModelIds = EditModels
+            .Where(static m => m.IsEnabled)
+            .Select(static m => m.Id)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var replaceModels = !HasLegacyMissingModels || models.Count > 0;
+        var replaceModels = !HasLegacyMissingModels || modelsPayload.Count > 0;
         var normalizedProtocol = HostProviderSettingsHelper.NormalizeProtocolConfigName(EditProtocol);
         var isAnthropic = string.Equals(normalizedProtocol, ProviderProtocolNames.Anthropic, StringComparison.OrdinalIgnoreCase);
         var isGeminiOfficialKey = string.Equals(normalizedProtocol, ProviderProtocolNames.GeminiOfficialKey, StringComparison.OrdinalIgnoreCase);
@@ -388,7 +707,7 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
             Protocol = normalizedProtocol,
             BaseUrl = isGeminiOfficialKey ? "" : EditBaseUrl.Trim(),
             Enabled = IsEnabled,
-            AllowRemoteTunnel = !IsCoWork && EditAllowRemoteTunnel,
+            AllowRemoteTunnel = CanToggleTunnel ? EditAllowRemoteTunnel : Model.AllowRemoteTunnel,
             ApiKey = !ClearApiKey && !string.IsNullOrWhiteSpace(EditApiKey) ? EditApiKey.Trim() : null,
             ClearApiKey = ClearApiKey ? true : null,
             ModelVendor = EditModelVendor.Trim(),
@@ -396,7 +715,8 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
             IsolateConfigDir = EditIsolateConfigDir,
             EnableAutoModeServer = isAnthropic && EditEnableAutoModeServer,
             ReplaceModels = replaceModels,
-            ModelIds = models,
+            ModelIds = enabledModelIds,
+            Models = replaceModels ? modelsPayload : null,
         };
 
         IsSavingEdit = true;
@@ -1055,7 +1375,17 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
                     IsolateConfigDir = p.IsolateConfigDir,
                     EnableAutoModeServer = p.EnableAutoModeServer,
                     ReplaceModels = true,
-                    ModelIds = [.. p.Models.Select(m => m.Id)],
+                    ModelIds = [.. p.Models.Where(static m => m.Enabled).Select(static m => m.Id)],
+                    Models =
+                    [
+                        .. p.Models.Select(static m => new HostProviderModelMessage
+                        {
+                            Id = m.Id,
+                            DisplayName = m.DisplayName,
+                            Enabled = m.Enabled,
+                            Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+                        }),
+                    ],
                 });
             }
             if (list.Count > 0)

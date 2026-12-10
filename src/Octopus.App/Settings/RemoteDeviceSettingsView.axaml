@@ -9,6 +9,12 @@
         <Style Selector="arc|Button.danger-ghost">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
+        <Style Selector="Border.remote-model-row">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="10,7" />
+        </Style>
     </UserControl.Styles>
     <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}">
 
@@ -375,16 +381,108 @@
                                                           Content="{Binding ClearApiKeyLabel}" />
                                         </StackPanel>
 
-                                        <StackPanel Spacing="4">
-                                            <TextBlock Classes="label" Text="{Binding ModelsLabel}" />
-                                            <arc:Input Size="Small" IsLabelVisible="False"
-                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                       Placeholder="{Binding ModelsPlaceholder}"
-                                                       Text="{Binding EditModelsText, Mode=TwoWay}" />
+                                        <StackPanel Spacing="8">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                    <TextBlock Classes="label" Text="{Binding ModelsLabel}" VerticalAlignment="Center" />
+                                                    <arc:Badge Size="Small" Tone="Neutral"
+                                                               IsVisible="{Binding HasEditModels}"
+                                                               Content="{Binding EnabledModelsCountText}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                                                            IsVisible="{Binding HasEditModels}"
+                                                            VerticalAlignment="Center">
+                                                    <arc:Button Variant="Ghost" Size="Small"
+                                                                Content="{Binding EnableAllModelsLabel}"
+                                                                Command="{Binding EnableAllModelsCommand}" />
+                                                    <arc:Button Variant="Ghost" Size="Small"
+                                                                Content="{Binding DisableAllModelsLabel}"
+                                                                Command="{Binding DisableAllModelsCommand}" />
+                                                </StackPanel>
+                                            </Grid>
+
+                                            <arc:SearchField IsVisible="{Binding HasManyEditModels}"
+                                                             Size="Small"
+                                                             IsLabelVisible="False"
+                                                             Placeholder="{Binding ModelSearchPlaceholder}"
+                                                             Text="{Binding EditModelSearchQuery, Mode=TwoWay}" />
+
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <arc:Input Grid.Column="0" Size="Small" IsLabelVisible="False"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           Placeholder="{Binding AddModelPlaceholder}"
+                                                           Text="{Binding NewEditModelId, Mode=TwoWay}" />
+                                                <arc:Button Grid.Column="1" Variant="Secondary" Size="Small"
+                                                            Content="{Binding AddModelLabel}"
+                                                            Command="{Binding AddEditModelCommand}" />
+                                            </Grid>
+
+                                            <Border IsVisible="{Binding HasFilteredEditModels}"
+                                                    CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                    BorderThickness="1"
+                                                    ClipToBounds="True">
+                                                <ScrollViewer MaxHeight="260"
+                                                              HorizontalScrollBarVisibility="Disabled"
+                                                              VerticalScrollBarVisibility="Auto">
+                                                    <ItemsControl ItemsSource="{Binding FilteredEditModels}" Margin="0,-1,0,0">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="local:RemoteProviderModelRowViewModel">
+                                                                <Border Classes="remote-model-row">
+                                                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                                                        <arc:Checkbox Grid.Column="0"
+                                                                                      IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                                                                      VerticalAlignment="Center" />
+                                                                        <StackPanel Grid.Column="1"
+                                                                                    Spacing="1"
+                                                                                    VerticalAlignment="Center"
+                                                                                    Opacity="{Binding RowOpacity}">
+                                                                            <TextBlock Classes="mono"
+                                                                                       FontWeight="Medium"
+                                                                                       Text="{Binding Id}"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Classes="hint"
+                                                                                       IsVisible="{Binding HasDisplayName}"
+                                                                                       Text="{Binding DisplayName}"
+                                                                                       TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <arc:Badge Grid.Column="2"
+                                                                                   Size="Small"
+                                                                                   Tone="Neutral"
+                                                                                   IsVisible="{Binding HasTier}"
+                                                                                   Content="{Binding Tier}"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <arc:Button Grid.Column="3"
+                                                                                    Variant="Ghost"
+                                                                                    Size="Small"
+                                                                                    Command="{Binding RemoveCommand}"
+                                                                                    AutomationProperties.Name="{Binding RemoveTooltip}"
+                                                                                    arc:Tooltip.Tip="{Binding RemoveTooltip}"
+                                                                                    VerticalAlignment="Center">
+                                                                            <lucide:LucideIcon Kind="X" Size="13" />
+                                                                        </arc:Button>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Border>
+
                                             <TextBlock Classes="hint"
-                                                       IsVisible="{Binding HasLegacyMissingModels}"
-                                                       Text="{Binding LegacyModelsHint}"
-                                                       TextWrapping="Wrap" />
+                                                       IsVisible="{Binding HasNoModelFilterMatches}"
+                                                       Text="{Binding NoModelMatchesText}" />
+
+                                            <StackPanel Spacing="4" IsVisible="{Binding ShowLegacyModelsInput}">
+                                                <arc:Input Size="Small" IsLabelVisible="False"
+                                                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                           Placeholder="{Binding ModelsPlaceholder}"
+                                                           Text="{Binding EditModelsText, Mode=TwoWay}" />
+                                                <TextBlock Classes="hint"
+                                                           Text="{Binding LegacyModelsHint}"
+                                                           TextWrapping="Wrap" />
+                                            </StackPanel>
                                         </StackPanel>
 
                                         <!-- Collapsible Advanced Options -->
