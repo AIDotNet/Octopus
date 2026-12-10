@@ -1451,5 +1451,16 @@
     <unit id="InboxAiSummaryBadge"><segment><source>AI Summary</source></segment></unit>
     <unit id="InboxWaitingExactMinutes"><segment><source>Waiting {0}m</source></segment></unit>
     <unit id="InboxRiskReasonProtocol"><segment><source>Risk tier reported by the executing host.</source></segment></unit>
+    <unit id="QuickDispatchFabLabel"><segment><source>Dispatch</source></segment></unit>
+    <unit id="QuickDispatchSheetTitle"><segment><source>Quick Dispatch</source></segment></unit>
+    <unit id="QuickDispatchTargetLabel"><segment><source>Send to</source></segment></unit>
+    <unit id="QuickDispatchNoTargets"><segment><source>Connect an online computer or Bot first to dispatch tasks.</source></segment></unit>
+    <unit id="QuickDispatchPromptPlaceholder"><segment><source>Describe what you want done…</source></segment></unit>
+    <unit id="QuickDispatchSendAction"><segment><source>Dispatch now</source></segment></unit>
+    <unit id="QuickDispatchSendingAction"><segment><source>Dispatching…</source></segment></unit>
+    <unit id="QuickDispatchChipCi"><segment><source>Check why CI failed</source></segment></unit>
+    <unit id="QuickDispatchChipSummary"><segment><source>Summarize today's commits</source></segment></unit>
+    <unit id="QuickDispatchChipTests"><segment><source>Run tests and report status</source></segment></unit>
+    <unit id="QuickDispatchVoiceHint"><segment><source>Voice input</source></segment></unit>
   </file>
 </xliff>

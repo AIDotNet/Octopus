@@ -422,6 +422,52 @@ public sealed class MobileFourTabsTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task QuickDispatch_fab_opens_sheet_remembers_target_applies_chips_and_dispatches_to_project()
+    {
+        using var phone = new Phone(useMainTabsRoot: true);
+        var mainTabs = phone.Top<MainTabsPage>();
+        var vm = mainTabs.ViewModel;
+
+        // Floating FAB is shown on Activity tab and hidden on other tabs.
+        Assert.True(mainTabs.FindControl<Control>("QuickDispatchFabCard")!.IsVisible);
+        vm.SelectedTab = HostsViewModel.TabHosts;
+        Phone.Pump();
+        Assert.False(mainTabs.FindControl<Control>("QuickDispatchFabCard")!.IsVisible);
+        vm.SelectedTab = HostsViewModel.TabActivity;
+        Phone.Pump();
+
+        // Opening QuickDispatch loads online Bots & Projects and lazily mounts QuickDispatchSheet.
+        vm.QuickDispatch.OpenCommand.Execute(null);
+        Phone.Pump();
+        Assert.True(vm.QuickDispatch.IsOpen);
+        Assert.True(vm.QuickDispatch.HasTargets);
+        Assert.True(phone.Shell.HasOpenOverlay());
+
+        // Select first Project target and apply a quick prompt chip.
+        var projectIdx = vm.QuickDispatch.Targets
+            .Select((t, i) => (t, i))
+            .First(x => x.t.Kind == QuickDispatchTargetKind.Project).i;
+        var projectTarget = vm.QuickDispatch.Targets[projectIdx];
+        var beforeSessionCount = projectTarget.Project!.Sessions.Count;
+        vm.QuickDispatch.SelectedTargetIndex = projectIdx;
+        vm.QuickDispatch.ApplyQuickPromptCommand.Execute(vm.QuickDispatch.QuickPrompts[0]);
+        Assert.True(vm.QuickDispatch.CanDispatch);
+
+        await vm.QuickDispatch.DispatchCommand.ExecuteAsync(null);
+        Phone.Settle();
+
+        Assert.False(vm.QuickDispatch.IsOpen);
+        Assert.Equal(beforeSessionCount + 1, projectTarget.Project.Sessions.Count);
+        Assert.NotSame(mainTabs, phone.Shell.Top);
+
+        // Re-opening remembers the last chosen target.
+        phone.Shell.ShowFirst();
+        Phone.Settle();
+        vm.QuickDispatch.OpenCommand.Execute(null);
+        Assert.Equal(projectTarget.Key, vm.QuickDispatch.SelectedTarget?.Key);
+    }
+
     private sealed class TestDiagnosticsPlatform(string root) : IMobileDiagnosticsPlatform
     {
         public string LogDirectory { get; } = Path.Combine(root, "logs");

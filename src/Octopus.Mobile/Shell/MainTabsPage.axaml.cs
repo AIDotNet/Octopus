@@ -36,6 +36,7 @@ public partial class MainTabsPage : Page, IClosablePage
             DeleteAccountConfirmDialog,
             StopCloudConfirmDialog,
             CloudPreviewSheet,
+            QuickDispatchSheet,
             GlobalSearchSheet,
             AccountGlobalSearchSheet,
             NewBotGroupSheet,
@@ -53,6 +54,7 @@ public partial class MainTabsPage : Page, IClosablePage
         viewModel.Account.PropertyChanged += OnAccountViewModelPropertyChanged;
         viewModel.Account.QuickSearch.PropertyChanged += OnAccountQuickSearchPropertyChanged;
         viewModel.QuickSearch.PropertyChanged += OnQuickSearchPropertyChanged;
+        viewModel.QuickDispatch.PropertyChanged += OnQuickDispatchPropertyChanged;
         viewModel.Bots.PropertyChanged += OnBotsViewModelPropertyChanged;
         viewModel.Updater.PropertyChanged += OnUpdaterPropertyChanged;
 
@@ -127,6 +129,7 @@ public partial class MainTabsPage : Page, IClosablePage
         _viewModel.Account.PropertyChanged -= OnAccountViewModelPropertyChanged;
         _viewModel.Account.QuickSearch.PropertyChanged -= OnAccountQuickSearchPropertyChanged;
         _viewModel.QuickSearch.PropertyChanged -= OnQuickSearchPropertyChanged;
+        _viewModel.QuickDispatch.PropertyChanged -= OnQuickDispatchPropertyChanged;
         _viewModel.Bots.PropertyChanged -= OnBotsViewModelPropertyChanged;
         _viewModel.Updater.PropertyChanged -= OnUpdaterPropertyChanged;
         _refresh.Stop();
@@ -160,6 +163,14 @@ public partial class MainTabsPage : Page, IClosablePage
         if (e.PropertyName == nameof(QuickSearchViewModel.IsOpen) && _viewModel.QuickSearch.IsOpen)
         {
             LazyOverlay.EnsureMounted(ActiveOverlayHost, GlobalSearchSheet, _overlayOrder);
+        }
+    }
+
+    private void OnQuickDispatchPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(QuickDispatchViewModel.IsOpen) && _viewModel.QuickDispatch.IsOpen)
+        {
+            LazyOverlay.EnsureMounted(ActiveOverlayHost, QuickDispatchSheet, _overlayOrder);
         }
     }
 
@@ -202,6 +213,7 @@ public partial class MainTabsPage : Page, IClosablePage
         SyncHostOverlays();
         SyncBotOverlays();
         if (_viewModel.QuickSearch.IsOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, GlobalSearchSheet, _overlayOrder);
+        if (_viewModel.QuickDispatch.IsOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, QuickDispatchSheet, _overlayOrder);
         if (_viewModel.Account.QuickSearch.IsOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, AccountGlobalSearchSheet, _overlayOrder);
         if (_viewModel.Updater.IsNotesOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateNotesSheet, _overlayOrder);
         if (_viewModel.Updater.IsDeferOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, UpdateDeferSheet, _overlayOrder);

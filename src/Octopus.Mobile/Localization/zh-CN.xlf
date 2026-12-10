@@ -1451,5 +1451,16 @@
     <unit id="InboxAiSummaryBadge"><segment><source>AI Summary</source><target state="translated">AI 摘要</target></segment></unit>
     <unit id="InboxWaitingExactMinutes"><segment><source>Waiting {0}m</source><target state="translated">等待 {0} 分钟</target></segment></unit>
     <unit id="InboxRiskReasonProtocol"><segment><source>Risk tier reported by the executing host.</source><target state="translated">由执行主机上报的风险等级。</target></segment></unit>
+    <unit id="QuickDispatchFabLabel"><segment><source>Dispatch</source><target state="translated">派活</target></segment></unit>
+    <unit id="QuickDispatchSheetTitle"><segment><source>Quick Dispatch</source><target state="translated">快速派发任务</target></segment></unit>
+    <unit id="QuickDispatchTargetLabel"><segment><source>Send to</source><target state="translated">派发目标</target></segment></unit>
+    <unit id="QuickDispatchNoTargets"><segment><source>Connect an online computer or Bot first to dispatch tasks.</source><target state="translated">请先连接一台在线电脑或创建 Bot，即可随时派发任务。</target></segment></unit>
+    <unit id="QuickDispatchPromptPlaceholder"><segment><source>Describe what you want done…</source><target state="translated">说一句要交给智能体完成的任务…</target></segment></unit>
+    <unit id="QuickDispatchSendAction"><segment><source>Dispatch now</source><target state="translated">立即派发</target></segment></unit>
+    <unit id="QuickDispatchSendingAction"><segment><source>Dispatching…</source><target state="translated">正在派发…</target></segment></unit>
+    <unit id="QuickDispatchChipCi"><segment><source>Check why CI failed</source><target state="translated">查 CI 失败原因</target></segment></unit>
+    <unit id="QuickDispatchChipSummary"><segment><source>Summarize today's commits</source><target state="translated">总结今日提交</target></segment></unit>
+    <unit id="QuickDispatchChipTests"><segment><source>Run tests and report status</source><target state="translated">运行测试并汇报结果</target></segment></unit>
+    <unit id="QuickDispatchVoiceHint"><segment><source>Voice input</source><target state="translated">语音输入</target></segment></unit>
   </file>
 </xliff>

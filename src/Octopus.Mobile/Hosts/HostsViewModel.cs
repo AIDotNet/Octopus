@@ -77,6 +77,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         Bots = new BotsTabViewModel(workspace, navigator);
         Account = new AccountPageViewModel(workspace, account, navigator, openBrowser, Updater);
         QuickSearch = new QuickSearchViewModel(workspace, navigator);
+        QuickDispatch = new QuickDispatchViewModel(workspace, navigator);
         Bots.SummaryChanged += OnBotsSummaryChanged;
         MobileHost.Voice.Changed += OnVoiceChanged;
         workspace.Hosts.CollectionChanged += OnHostsChanged;
@@ -113,6 +114,9 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     /// <summary>Cross-host Global Quick Search sheet state (hosts, groups, projects, sessions, bots).</summary>
     public QuickSearchViewModel QuickSearch { get; }
+
+    /// <summary>Global Quick Dispatch sheet state (floating FAB on Activity tab, Phase 2).</summary>
+    public QuickDispatchViewModel QuickDispatch { get; }
 
     /// <summary>Unresolved ACP permission / plan approvals surfaced inline in the Activity attention card (sorted by risk &amp; wait time).</summary>
     public ObservableCollection<InboxApprovalCardViewModel> PendingApprovals { get; } = [];
@@ -187,13 +191,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void DispatchTask()
     {
-        var bot = _workspace.Hosts
-            .Where(h => h.IsOnline && h.IsPaired)
-            .SelectMany(h => h.Bots)
-            .FirstOrDefault();
-        if (bot is not null)
+        QuickDispatch.RefreshTargets();
+        if (QuickDispatch.HasTargets)
         {
-            _navigator.ShowBot(bot, BotDetailTab.Home);
+            QuickDispatch.OpenCommand.Execute(null);
             return;
         }
         SelectedTab = TabHosts;
@@ -1509,6 +1510,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         MobileHost.Voice.Changed -= OnVoiceChanged;
         Bots.Dispose();
         Account.Dispose();
+        QuickDispatch.Dispose();
         UnwatchAll();
         ClearRows();
     }

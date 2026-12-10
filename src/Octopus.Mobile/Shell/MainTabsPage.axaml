@@ -193,6 +193,32 @@
             </StackPanel>
         </ScrollViewer>
 
+        <!-- ==================== Floating Global Quick Dispatch Pill (Activity Tab, Phase 2) ==================== -->
+        <arc:GlassCard Name="QuickDispatchFabCard"
+                       Classes="appleGlassNameCapsule"
+                       IsVisible="{Binding IsActivityTab}"
+                       HorizontalAlignment="Right"
+                       VerticalAlignment="Bottom"
+                       Margin="0,0,16,74"
+                       Padding="0">
+            <Button Name="QuickDispatchFabButton"
+                    Classes="quickDispatchFabBtn"
+                    Command="{Binding QuickDispatch.OpenCommand}"
+                    AutomationProperties.Name="{l:MobileLangResource QuickDispatchSheetTitle}">
+                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Mic}"
+                                  Size="16"
+                                  Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                  VerticalAlignment="Center" />
+                    <TextBlock Text="{l:MobileLangResource QuickDispatchFabLabel}"
+                               FontSize="13.5"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </arc:GlassCard>
+
         <!-- ==================== Primary 4-Tab Liquid Glass Bottom Navigation ==================== -->
         <arc:GlassTabBar Name="MainTabbar"
                          Classes="appleMainTabs"
@@ -317,6 +343,84 @@
                                              Command="{Binding OpenCloudPreviewUrlCommand}" />
                             </StackPanel>
                         </Border>
+                    </StackPanel>
+                </arcm:Sheet>
+
+                <!-- Global Quick Dispatch Sheet (Phase 2) -->
+                <arcm:Sheet Name="QuickDispatchSheet"
+                            DataContext="{Binding QuickDispatch}"
+                            x:DataType="hosts:QuickDispatchViewModel"
+                            IsOpen="{Binding IsOpen, Mode=TwoWay}"
+                            MaxHeightFraction="0.86"
+                            Title="{l:MobileLangResource QuickDispatchSheetTitle}">
+                    <StackPanel Margin="16,4,16,24" Spacing="12">
+                        <TextBlock Classes="secondary"
+                                   Text="{l:MobileLangResource QuickDispatchNoTargets}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding HasNoTargets}" />
+
+                        <StackPanel Spacing="6" IsVisible="{Binding HasTargets}">
+                            <TextBlock Classes="fieldLabel" Text="{l:MobileLangResource QuickDispatchTargetLabel}" />
+                            <ListBox Name="QuickDispatchTargetsList"
+                                     Classes="chipPicker"
+                                     ItemsSource="{Binding Targets}"
+                                     SelectedIndex="{Binding SelectedTargetIndex, Mode=TwoWay}">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="hosts:QuickDispatchTargetItem">
+                                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <arc:ArcGlyph Data="{Binding Icon}" Size="12" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding DisplayText}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </StackPanel>
+
+                        <arcm:TextArea Name="QuickDispatchPromptField"
+                                       Text="{Binding Prompt, Mode=TwoWay}"
+                                       AcceptsReturn="True"
+                                       TextWrapping="Wrap"
+                                       MinLines="3"
+                                       MinHeight="88"
+                                       MaxHeight="160"
+                                       ShowClearButton="False"
+                                       VerticalContentAlignment="Top"
+                                       PlaceholderText="{l:MobileLangResource QuickDispatchPromptPlaceholder}"
+                                       AutomationProperties.Name="{l:MobileLangResource QuickDispatchSheetTitle}" />
+
+                        <!-- High-frequency quick prompt chips -->
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                            <ItemsControl Name="QuickDispatchChipsList" ItemsSource="{Binding QuickPrompts}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <Button Classes="chipBtn"
+                                                Command="{Binding $parent[arcm:Sheet].((hosts:QuickDispatchViewModel)DataContext).ApplyQuickPromptCommand}"
+                                                CommandParameter="{Binding}">
+                                            <TextBlock Text="{Binding}" />
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <TextBlock Text="{Binding ErrorText}"
+                                   Foreground="{arc:ArcDesignTokenResource Danger}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   TextWrapping="Wrap"
+                                   IsVisible="{Binding HasError}" />
+
+                        <arcm:Button Name="QuickDispatchSendButton"
+                                     Variant="Filled"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     IsEnabled="{Binding CanDispatch}"
+                                     Content="{Binding SendButtonText}"
+                                     Command="{Binding DispatchCommand}" />
                     </StackPanel>
                 </arcm:Sheet>
 
