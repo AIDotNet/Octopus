@@ -113,6 +113,9 @@ public static class MobileHost
     /// </summary>
     public static IMobileLiveStatusPlatform LiveStatus { get; set; } = NoOpMobileLiveStatusPlatform.Instance;
 
+    /// <summary>Platform push token provider (FCM / MiPush / APNs + Live Activity push token) for Phase 5 Step 5B.</summary>
+    public static IMobilePushTokenProvider PushTokens { get; set; } = NoOpMobilePushTokenProvider.Instance;
+
     /// <summary>Active background notification monitor bound to <see cref="Workspace"/>, if initialized.</summary>
     internal static BackgroundNotificationMonitor? NotificationMonitor { get; set; }
 

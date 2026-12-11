@@ -1,6 +1,7 @@
 using System.Reflection;
 using Octopus.Core;
 using Octopus.Mobile.Common;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -20,6 +21,7 @@ public sealed class MobileRemote : IDisposable
     private readonly RemoteHostConnections _connections;
     private readonly MobileCoWorkService _cowork;
     private readonly RemoteWorkspace _workspace;
+    private readonly RemotePushSyncCoordinator _pushSync;
     private readonly Lazy<Task<DeviceIdentity>> _identity;
 
     /// <param name="deviceName">What this phone calls itself to the service and to hosts ("Ada's iPhone").</param>
@@ -52,7 +54,23 @@ public sealed class MobileRemote : IDisposable
             : Path.Combine(store.DataDirectory, "markdown-images");
         _workspace = new RemoteWorkspace(_session, _connections, settings, new MobileProjectIconCache(store.DataDirectory), _cowork, markdownImageCacheDir);
         Account = new RelayAccountSession(_session, settings, deviceName);
+        _pushSync = new RemotePushSyncCoordinator(
+            MobileHost.PushTokens,
+            async (payload, ct) =>
+            {
+                var endpoint = await _session.GetAsync(fresh: false, ct).ConfigureAwait(false);
+                if (endpoint is not null) await RelayPushClient.RegisterPushTokenAsync(endpoint, payload, ct).ConfigureAwait(false);
+            },
+            async ct =>
+            {
+                var endpoint = await _session.GetAsync(fresh: false, ct).ConfigureAwait(false);
+                if (endpoint is not null) await RelayPushClient.DeletePushTokenAsync(endpoint, ct).ConfigureAwait(false);
+            },
+            isSignedIn: () => _session.Account is not null);
+        _session.Changed += OnSessionChangedForPush;
     }
+
+    private void OnSessionChangedForPush() => _pushSync.SyncNowAsync().SafeFireAndForget("PUSH");
 
     public IAccountSession Account { get; }
     public IRemoteWorkspace Workspace => _workspace;
@@ -95,6 +113,8 @@ public sealed class MobileRemote : IDisposable
 
     public void Dispose()
     {
+        _session.Changed -= OnSessionChangedForPush;
+        _pushSync.Dispose();
         _workspace.Dispose();
         _connections.Dispose();
         _cowork.Dispose();
