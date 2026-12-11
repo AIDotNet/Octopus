@@ -628,7 +628,13 @@ internal static class Program
         }
         finally
         {
-            services.Dispose();
+            try
+            {
+                services.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(10));
+            }
+            catch (Exception)
+            {
+            }
         }
     }
 }

@@ -193,8 +193,9 @@ public sealed class ComposerLayoutTests
             var expectedInnerHeight = UiDensityMetrics.Compact.AgentGuiComposerCapsuleInnerHeight;
             Assert.InRange(attach.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(agent.Bounds.Height, expectedInnerHeight - 0.5, expectedInnerHeight + 0.5);
-            Assert.InRange(perm.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedHeight - 0.5, expectedHeight + 0.5);
+            var permPopover = view.FindControl<TKCode.Arc.Popover>("PermissionPickerPopover")!;
+            Assert.False(permPopover.IsEffectivelyVisible);
 
             // The engine capsule holds the picker trigger (agent + model + provider) and the effort cycler.
             var wideAgentRect = BoundsIn(agent, card);
@@ -249,21 +250,10 @@ public sealed class ComposerLayoutTests
             Flush(window);
 
             Assert.False(inlineHint.IsEffectivelyVisible);
-            var permRect440 = BoundsIn(perm, card);
             var capsuleRect440 = BoundsIn(capsule, card);
             var sendRect440 = BoundsIn(send, card);
             var effortRect440 = BoundsIn(effortCycle, card);
 
-            // Verify wrapping occurred (PermissionSelector wraps onto row 2 below the unified engine capsule)
-            // and row-to-row vertical spacing matches the LineSpacing token.
-            Assert.True(permRect440.Top > capsuleRect440.Bottom - 0.5,
-                $"Expected PermissionSelector (Top={permRect440.Top:F1}) to wrap onto a second row below SplitModelCapsule (Bottom={capsuleRect440.Bottom:F1}).");
-            var rowGap = permRect440.Top - capsuleRect440.Bottom;
-            Assert.InRange(rowGap, UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing - 0.5,
-                UiDensityMetrics.Compact.AgentGuiComposerToolbarLineSpacing + 2.0);
-
-            // SendButton must align cleanly with the bottom wrapped row instead of floating in the middle.
-            Assert.InRange(Math.Abs(sendRect440.Bottom - permRect440.Bottom), 0, 2.5);
             Assert.True(capsuleRect440.Right <= sendRect440.Left - UiDensityMetrics.Compact.AgentGuiComposerToolbarColumnSpacing + 1);
             Assert.True(effortRect440.Right <= capsuleRect440.Right + 0.5);
 
@@ -375,7 +365,6 @@ public sealed class ComposerLayoutTests
             Assert.Equal(UiDensityMetrics.Comfortable.AgentGuiComposerPadding, card.Padding);
             Assert.Equal(UiDensityMetrics.Comfortable.AgentGuiComposerLineHeight, input.LineHeight);
             Assert.InRange(attach.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
-            Assert.InRange(perm.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
             Assert.InRange(capsule.Bounds.Height, expectedComfortableHeight - 0.5, expectedComfortableHeight + 0.5);
             Assert.InRange(send.Bounds.Height, UiDensityMetrics.Comfortable.AgentGuiComposerSendButtonSize - 0.5,
                 UiDensityMetrics.Comfortable.AgentGuiComposerSendButtonSize + 0.5);

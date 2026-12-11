@@ -552,7 +552,7 @@
                                     <arc:Popover x:Name="ModePickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowModeSelector}"
+                                                 IsVisible="{Binding ShowStandaloneModeSelector}"
                                                  IsOpen="{Binding Composer.IsModePickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="ModeSelector"
@@ -607,7 +607,7 @@
                                     <arc:Popover x:Name="PermissionPickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowPermissionSelector}"
+                                                 IsVisible="{Binding ShowStandalonePermissionSelector}"
                                                  IsOpen="{Binding Composer.IsPermissionPickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="PermissionSelector"
@@ -618,7 +618,9 @@
                                                     AutomationProperties.Name="{l:AppLangResource AgentGuiPermissionLabel}"
                                                     arc:Tooltip.Tip="{l:AppLangResource AgentGuiPermissionLabel}">
                                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" VerticalAlignment="Center">
-                                                    <lucide:LucideIcon Grid.Column="0" Kind="{Binding Composer.PermissionIcon}" Size="12" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Grid.Column="0" Kind="{Binding Composer.PermissionIcon}" Size="12"
+                                                                       Foreground="{Binding Composer.PermissionAccentBrush}"
+                                                                       VerticalAlignment="Center" />
                                                     <TextBlock Grid.Column="1" Text="{Binding Composer.SelectedPermissionLabel}"
                                                                FontSize="{arc:ArcDesignTokenResource TypeXS}"
                                                                FontWeight="Medium"
@@ -630,29 +632,10 @@
                                                 </Grid>
                                             </Button>
                                         </arc:Popover.Trigger>
-                                        <StackPanel MinWidth="240" MaxWidth="420" Spacing="1">
-                                            <TextBlock Classes="hint" Margin="8,4,8,4" Text="{l:AppLangResource AgentGuiPermissionLabel}" />
+                                        <StackPanel MinWidth="288" MaxWidth="420" Spacing="1">
                                             <common:DeferredContent IsRealized="{Binding #PermissionPickerPopover.IsOpen}">
                                                 <DataTemplate x:DataType="gui:RemoteAgentGuiTabViewModel">
-                                                    <ItemsControl ItemsSource="{Binding Composer.PermissionChoices}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="gui:ComposerChoiceItem">
-                                                                <Button Classes="row" Classes.selected="{Binding IsSelected}" Padding="8,5"
-                                                                        Command="{Binding SelectCommand}">
-                                                                    <Grid ColumnDefinitions="Auto,*,18" ColumnSpacing="7">
-                                                                        <lucide:LucideIcon Classes="permIcon" Classes.danger="{Binding IsDanger}"
-                                                                                           Kind="{Binding DisplayIcon}" Size="13" VerticalAlignment="Center" />
-                                                                        <TextBlock Grid.Column="1" Classes="body" FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                                                                                   Text="{Binding Label}" VerticalAlignment="Center" />
-                                                                        <lucide:LucideIcon Grid.Column="2" Kind="Check" Size="13"
-                                                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                                           IsVisible="{Binding IsSelected}"
-                                                                                           HorizontalAlignment="Right" VerticalAlignment="Center" />
-                                                                    </Grid>
-                                                                </Button>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
+                                                    <gui:PermissionSegmentedPanel Margin="6,4" DataContext="{Binding Composer}" />
                                                 </DataTemplate>
                                             </common:DeferredContent>
                                         </StackPanel>
@@ -720,7 +703,7 @@
                                     <Button x:Name="FastToggleGroup"
                                             Classes="composerChip"
                                             Classes.active="{Binding Composer.FastMode}"
-                                            IsVisible="{Binding Composer.ShowFastToggle}"
+                                            IsVisible="{Binding ShowStandaloneFastToggle}"
                                             Command="{Binding Composer.ToggleFastCommand}"
                                             AutomationProperties.Name="{l:AppLangResource AgentGuiFastLabel}"
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiFastLabel}">
@@ -735,7 +718,7 @@
                                     <Button x:Name="ThinkingToggleGroup"
                                             Classes="composerChip"
                                             Classes.active="{Binding Composer.ThinkingEnabled}"
-                                            IsVisible="{Binding Composer.ShowThinkingToggle}"
+                                            IsVisible="{Binding ShowStandaloneThinkingToggle}"
                                             Command="{Binding Composer.ToggleThinkingCommand}"
                                             AutomationProperties.Name="{l:AppLangResource AgentGuiThinkingLabel}"
                                             arc:Tooltip.Tip="{l:AppLangResource AgentGuiThinkingLabel}">
@@ -750,7 +733,7 @@
                                     <arc:Popover x:Name="CustomOptionsPickerPopover"
                                                  VerticalAlignment="Center"
                                                  Placement="Top" Alignment="Start" Offset="6"
-                                                 IsVisible="{Binding Composer.ShowCustomOptionsButton}"
+                                                 IsVisible="{Binding ShowStandaloneCustomOptions}"
                                                  IsOpen="{Binding Composer.IsCustomOptionsPickerOpen, Mode=TwoWay}">
                                         <arc:Popover.Trigger>
                                             <Button x:Name="CustomOptionsSelector"

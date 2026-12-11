@@ -158,7 +158,7 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 ## Terminal Tips & Platform Notes
 
 <details>
-<summary><strong>Shortcuts, Scrollback, File Links & Windows ConPTY Details</strong></summary>
+<summary><strong>Shortcuts, Scrollback, File Links, Windows &amp; Linux Platform Details</strong></summary>
 
 ### Terminal Shortcuts & Interactions
 - **Scrollback Navigation**: A scrollbar appears automatically when scrollback history exists. Use mouse wheel, `Shift+PageUp` / `Shift+PageDown`, or `Shift+Home` / `Shift+End`. When an app/agent enables mouse reporting, normal wheel events go to the app — hold `Shift` while scrolling to inspect terminal history. Alternate-screen apps (`vim`, `less`) manage their own scrolling.
@@ -174,6 +174,25 @@ Desktop app data is stored uniformly under `.octopus` in your home directory (ex
 - Merges the latest user and system registry `PATH` on terminal launch so newly installed CLIs work immediately without restarting Octopus.
 - Probes npm/package-manager `.cmd` / `.bat` agent shims via `cmd.exe` with output capture and timeout protection, and resolves Windows batch shims for native ACP adapters.
 - Follows ConPTY console session lifetime (without forcing children into a Job Object) for Microsoft Store PowerShell compatibility — closing a terminal ends the console session without killing detached GUI apps.
+
+### Linux Platform Notes
+- Runs on Avalonia's X11 backend (via XWayland on Wayland desktops such as KDE Plasma 6 / Kubuntu 26). By default Octopus prioritizes **EGL → GLX → Software**, enables EGL partial presentation (`UsePartialPresentation`), and enables MIT-SHM (`UseXShmFramebuffer`) and retained framebuffers (`UseRetainedFramebuffer`) so CPU fallback stays responsive. When `LIBGL_ALWAYS_SOFTWARE=1` is set, Octopus skips EGL/GLX and uses `Software` + MIT-SHM directly.
+- If you experience lag, stuttering, or frame-pacing issues on specific GPU drivers, hybrid graphics, fractional scaling, or Wayland/XWayland compositors, you can override the rendering behavior via environment variables:
+  ```bash
+  # Switch rendering backend priority (supports comma-separated lists; software fallback is always kept)
+  OCTOPUS_LINUX_RENDERER=egl octopus       # default (egl -> glx -> software)
+  OCTOPUS_LINUX_RENDERER=vulkan octopus    # try Vulkan
+  OCTOPUS_LINUX_RENDERER=glx octopus       # try GLX
+  OCTOPUS_LINUX_RENDERER=software octopus  # force CPU rendering with MIT-SHM
+
+  # Disable EGL partial presentation or MIT-SHM if a driver/compositor misbehaves
+  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
+  OCTOPUS_LINUX_XSHM=0 octopus
+
+  # Isolate IME (e.g. fcitx5 / IBus) when diagnosing typing lag
+  AVALONIA_IM_MODULE=none octopus
+  ```
+- Startup logs in `~/.octopus/logs/startup-*.log` automatically record Linux display/IME environment variables, effective X11 rendering options, compositor GPU interop availability, and window scaling/transparency to aid troubleshooting.
 
 </details>
 

@@ -103,11 +103,11 @@ public partial class AgentGuiTabView : UserControl, ITabContent
             return;
         }
         if (e.Key != Key.Escape) return;
-        if (_model.EnginePicker is { IsOpen: true, IsProviderListOpen: true } picker)
+        if (_model.EnginePicker is { IsOpen: true, HasOpenSubOverlay: true } picker)
         {
-            // First Esc folds the inline provider list; the next one closes the picker.
+            // First Esc folds any open sub-overlay (permissions, mode, or provider); the next one closes the picker.
             e.Handled = true;
-            picker.IsProviderListOpen = false;
+            picker.CloseSubOverlays();
             return;
         }
         if (_model.Composer.IsModelPickerOpen)

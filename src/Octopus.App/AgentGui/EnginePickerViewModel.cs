@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -6,8 +7,11 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Engine;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 using Octopus.Core.Agents;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.AgentGui;
 
@@ -52,13 +56,25 @@ public sealed partial class EnginePickerAgentItem(string id, string name, string
     private void Select() => select(Id);
 }
 
-/// <summary>One account / provider in the picker's inline provider list.</summary>
-public sealed partial class EnginePickerBackendItem(string backendRef, string label, string? meta, Action<string> select) : ObservableObject
+/// <summary>One account / provider in the picker's floating backend list.</summary>
+public sealed partial class EnginePickerBackendItem(
+    string backendRef,
+    string label,
+    string? meta,
+    Action<string> select,
+    EngineBackendKind kind = EngineBackendKind.Provider) : ObservableObject
 {
     public string BackendRef { get; } = backendRef;
     public string Label { get; } = label;
     public string? Meta { get; } = meta;
+    public EngineBackendKind Kind { get; } = kind;
     public bool HasMeta => !string.IsNullOrWhiteSpace(Meta);
+    public LucideIconKind Icon => Kind switch
+    {
+        EngineBackendKind.Account => LucideIconKind.UserRound,
+        EngineBackendKind.Tunnel => LucideIconKind.Zap,
+        _ => LucideIconKind.Plug,
+    };
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
 
@@ -103,6 +119,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     private readonly IAgentCatalog _agents;
     private readonly IEngineSessionHost _host;
     private readonly ObservableCollection<ComposerChoiceItem> _previewVisible = [];
+    private readonly ObservableCollection<ComposerChoiceItem> _favoritesVisible = [];
     private readonly List<EngineModel> _previewModels = [];
     private AgentComposerCapabilities _composer;
     private CancellationTokenSource? _discoverCts;
@@ -123,6 +140,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         VisibleModels = _composer.FilteredModelChoices;
         host.PropertyChanged += OnHostPropertyChanged;
         _composer.PropertyChanged += OnComposerPropertyChanged;
+        _composer.PinnedModelChoices.CollectionChanged += OnPinnedModelsChanged;
     }
 
     public ObservableCollection<EnginePickerAgentItem> Agents { get; } = [];
@@ -133,13 +151,38 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     public string PreviewAgentId { get; private set; }
     public string PreviewBackendRef { get; private set; }
 
-    [ObservableProperty] public partial bool IsProviderListOpen { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenSubOverlay))]
+    public partial bool IsProviderListOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenSubOverlay))]
+    public partial bool IsPermissionsPopupOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenSubOverlay))]
+    public partial bool IsModeListOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasOpenSubOverlay))]
+    public partial bool IsCustomOptionsOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNoModels), nameof(NoModelsText), nameof(ShowPreviewHeader), nameof(ShowApplyBar))]
+    public partial bool IsFavoritesMode { get; set; }
+
     [ObservableProperty] public partial bool IsRefreshing { get; private set; }
     [ObservableProperty] public partial EngineBackendSwitch BackendSwitch { get; private set; }
     [ObservableProperty] public partial string PreviewAgentName { get; private set; } = "";
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(PreviewBackendDisplay))]
+    [NotifyPropertyChangedFor(nameof(PreviewBackendDisplay), nameof(HasCustomBackend))]
     public partial string PreviewBackendLabel { get; private set; } = "";
+
+    [ObservableProperty]
+    public partial LucideIconKind PreviewBackendIcon { get; private set; } = LucideIconKind.Plug;
+
+    [ObservableProperty]
+    public partial string BackendSectionLabel { get; private set; } = AppLangResources.Get(AppLangResourceKind.EnginePickerProvider);
 
     // Either the live composer list (previewing the running engine) or the catalog list of another one.
     [ObservableProperty]
@@ -157,23 +200,39 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         ? AppLangResources.Get(Context.IsRemoteHost ? AppLangResourceKind.EnginePickerFollowGlobal : AppLangResourceKind.EnginePickerProviderDefault)
         : PreviewBackendLabel;
 
+    public bool HasCustomBackend => !string.IsNullOrWhiteSpace(PreviewBackendLabel);
+
     public bool ShowAgentRail => Agents.Count > 1;
     public bool ShowProviderBar => BackendSwitch == EngineBackendSwitch.Available;
     public bool ShowProviderLock => BackendSwitch == EngineBackendSwitch.LockedByTeam;
     public bool HasHits => Hits.Count > 0;
     public bool HasQuery => SearchQuery.Trim().Length > 0;
     public bool FocusRail => _host.IsAgentPickerOpen;
+    public bool HasOpenSubOverlay => IsPermissionsPopupOpen || IsModeListOpen || IsProviderListOpen || IsCustomOptionsOpen;
+    public bool ShowPreviewHeader => !IsPreviewCurrentAgent && !IsFavoritesMode;
+    public bool ShowFooterBar =>
+        _composer.ShowFastToggle
+        || _composer.ShowModeSelector
+        || _composer.ShowThinkingToggle
+        || _composer.ShowCustomOptionsButton
+        || _composer.ShowPermissionSelector
+        || ShowProviderBar
+        || ShowProviderLock;
 
     public bool IsPreviewCurrentAgent => string.Equals(PreviewAgentId, _host.AgentId, StringComparison.OrdinalIgnoreCase);
 
     public bool IsPreviewCurrentEngine => IsPreviewCurrentAgent && SessionBackend.Same(PreviewBackendRef, _host.CurrentBackendRef);
 
-    public bool ShowNoModels => !IsPreviewCurrentEngine
-        ? _previewVisible.Count == 0 && !HasHits
-        : !_composer.ShowModelSelector || (_composer.ModelChoices.Count == 0 && !_composer.CanUseCustomModelQuery);
+    public bool ShowNoModels => IsFavoritesMode
+        ? _favoritesVisible.Count == 0 && !HasHits
+        : !IsPreviewCurrentEngine
+            ? _previewVisible.Count == 0 && !HasHits
+            : !_composer.ShowModelSelector || (_composer.ModelChoices.Count == 0 && !_composer.CanUseCustomModelQuery);
 
-    public string NoModelsText => AppLangResources.Get(AppLangResourceKind.EnginePickerNoModels);
-    public bool ShowApplyBar => !IsPreviewCurrentEngine && !HasQuery;
+    public string NoModelsText => AppLangResources.Get(
+        IsFavoritesMode ? AppLangResourceKind.EnginePickerNoFavorites : AppLangResourceKind.EnginePickerNoModels);
+
+    public bool ShowApplyBar => !IsFavoritesMode && !IsPreviewCurrentEngine && !HasQuery;
     public string ApplyLabel => AppLangResources.Format(AppLangResourceKind.EnginePickerSwitchTo, PreviewDisplayName);
     public string PreviewDisplayName => string.IsNullOrWhiteSpace(PreviewBackendLabelOrNull) ? PreviewAgentName : $"{PreviewAgentName} · {PreviewBackendLabelOrNull}";
 
@@ -216,6 +275,26 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
 
     // The effort section follows the running engine through the composer, and a local preview for any other.
     public bool ShowEffort => IsPreviewCurrentEngine ? _composer.ShowEffortSelector : _previewEfforts.Count > 1;
+    public bool ShowInlineRowEffort => ShowEffort && EffortLabels.Count > 1;
+
+    public string EffortHeaderModelLabel => IsPreviewCurrentEngine
+        ? _composer.SelectedModelLabel
+        : _previewModels.FirstOrDefault(m => string.Equals(m.Id, _composer.SelectedModelId, StringComparison.OrdinalIgnoreCase))?.Label
+            ?? _previewModels.FirstOrDefault()?.Label
+            ?? PreviewAgentName;
+
+    public string? EffortHeaderIconKey
+    {
+        get
+        {
+            if (IsPreviewCurrentEngine) return _composer.SelectedModelIconKey;
+            var model = _previewModels.FirstOrDefault(m => string.Equals(m.Id, _composer.SelectedModelId, StringComparison.OrdinalIgnoreCase))
+                ?? _previewModels.FirstOrDefault();
+            return model is not null
+                ? ModelIcons.KeyFor(model.Id, model.Label, model.Note, PreviewAgentId)
+                : ModelIcons.KeyFor(null, null, null, PreviewAgentId);
+        }
+    }
 
     public IReadOnlyList<string> EffortLabels => IsPreviewCurrentEngine
         ? _composer.EffortStepLabels
@@ -278,7 +357,12 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         CancelDiscovery();
         PreviewAgentId = _host.AgentId;
         PreviewBackendRef = _host.CurrentBackendRef;
+        IsFavoritesMode = false;
         IsProviderListOpen = false;
+        IsPermissionsPopupOpen = false;
+        IsModeListOpen = false;
+        IsCustomOptionsOpen = false;
+        _composer.HoveredPermissionId = null;
         _previewQuery = "";
         _previewEffortId = null;
         RebuildAgents();
@@ -286,13 +370,15 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         OnSearchChanged();
     }
 
-    /// <summary>Moves the previewed agent, as the left rail does.</summary>
+    /// <summary>Moves the previewed agent, as the top icon bar does.</summary>
     public void PreviewAgent(string agentId)
     {
-        if (string.Equals(agentId, PreviewAgentId, StringComparison.OrdinalIgnoreCase)) return;
+        var wasFavorites = IsFavoritesMode;
+        IsFavoritesMode = false;
+        CloseSubOverlays();
+        if (!wasFavorites && string.Equals(agentId, PreviewAgentId, StringComparison.OrdinalIgnoreCase)) return;
         PreviewAgentId = agentId;
         PreviewBackendRef = IsPreviewCurrentAgent ? _host.CurrentBackendRef : "";
-        IsProviderListOpen = false;
         _previewQuery = "";
         _previewEffortId = null;
         RebuildPreview();
@@ -301,7 +387,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
 
     public void PreviewBackend(string backendRef)
     {
-        IsProviderListOpen = false;
+        CloseSubOverlays();
         if (SessionBackend.Same(backendRef, PreviewBackendRef)) return;
         PreviewBackendRef = backendRef;
         _previewQuery = "";
@@ -311,7 +397,113 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     }
 
     [RelayCommand]
-    private void ToggleProviderList() => IsProviderListOpen = ShowProviderBar && !IsProviderListOpen;
+    private void ToggleFavorites()
+    {
+        CloseSubOverlays();
+        IsFavoritesMode = !IsFavoritesMode;
+        SyncAgentTileSelection();
+        if (IsFavoritesMode)
+        {
+            RebuildFavoritesVisible();
+            VisibleModels = _favoritesVisible;
+        }
+        else
+        {
+            VisibleModels = IsPreviewCurrentEngine ? _composer.FilteredModelChoices : _previewVisible;
+        }
+        OnPropertyChanged(nameof(ShowNoModels));
+    }
+
+    [RelayCommand]
+    private void ToggleProviderList()
+    {
+        if (!ShowProviderBar) return;
+        var next = !IsProviderListOpen;
+        CloseSubOverlays();
+        IsProviderListOpen = next;
+    }
+
+    [RelayCommand]
+    private void TogglePermissionsPopup()
+    {
+        if (!_composer.ShowPermissionSelector) return;
+        var next = !IsPermissionsPopupOpen;
+        CloseSubOverlays();
+        IsPermissionsPopupOpen = next;
+    }
+
+    [RelayCommand]
+    private void ToggleModeList()
+    {
+        if (!_composer.ShowModeSelector) return;
+        var next = !IsModeListOpen;
+        CloseSubOverlays();
+        IsModeListOpen = next;
+    }
+
+    [RelayCommand]
+    private void ToggleCustomOptions()
+    {
+        if (!_composer.ShowCustomOptionsButton) return;
+        var next = !IsCustomOptionsOpen;
+        CloseSubOverlays();
+        IsCustomOptionsOpen = next;
+    }
+
+    [RelayCommand]
+    private void CloseSubOverlaysCommandAction() => CloseSubOverlays();
+
+    /// <summary>Closes any open sub-overlay (permissions, mode, provider, or custom options) and returns true if one was open.</summary>
+    public bool CloseSubOverlays()
+    {
+        var hadAny = HasOpenSubOverlay;
+        IsPermissionsPopupOpen = false;
+        IsModeListOpen = false;
+        IsProviderListOpen = false;
+        IsCustomOptionsOpen = false;
+        _composer.HoveredPermissionId = null;
+        return hadAny;
+    }
+
+    /// <summary>Selects a permission mode from the floating Permissions overlay and folds the overlay while keeping the picker open.</summary>
+    public void SelectPermissionFromOverlay(string id)
+    {
+        _composer.SelectedPermissionId = id;
+        IsPermissionsPopupOpen = false;
+        _composer.HoveredPermissionId = null;
+    }
+
+    /// <summary>Selects a mode from the footer Mode overlay and folds the overlay while keeping the picker open.</summary>
+    public void SelectModeFromOverlay(string id)
+    {
+        _composer.SelectedModeId = id;
+        IsModeListOpen = false;
+    }
+
+    [RelayCommand]
+    private void OpenProviderSettings()
+    {
+        CloseSubOverlays();
+        IsOpen = false;
+        AppHost.TryGetExisting<ISettingsNavigator>()?.OpenSettings("providers");
+    }
+
+    /// <summary>Selects a model and its reasoning effort in one click from the row hover effort bars.</summary>
+    public Task CommitModelWithEffortAsync(string modelId, int effortIndex)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)) return Task.CompletedTask;
+        if (IsPreviewCurrentEngine || IsFavoritesMode)
+        {
+            _composer.SelectModelWithEffort(modelId, effortIndex);
+            return Task.CompletedTask;
+        }
+        if (_previewEfforts.Count > 0)
+        {
+            _previewEffortId = _previewEfforts[Math.Clamp(effortIndex, 0, _previewEfforts.Count - 1)].Id;
+            NotifyEffort();
+        }
+        return CommitAsync(PreviewAgentId, PreviewBackendRef, modelId);
+    }
 
     [RelayCommand]
     private void StopTurn() => _host.StopTurn();
@@ -347,12 +539,13 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     /// <summary>Moves the keyboard highlight through the visible models.</summary>
     public bool MoveHighlight(int delta)
     {
-        if (IsPreviewCurrentEngine) return _composer.MoveModelHighlight(delta);
-        if (_previewVisible.Count == 0 || delta == 0) return false;
-        _previewHighlight = (_previewHighlight + Math.Sign(delta) + _previewVisible.Count) % _previewVisible.Count;
-        for (var i = 0; i < _previewVisible.Count; i++)
+        if (IsPreviewCurrentEngine && !IsFavoritesMode) return _composer.MoveModelHighlight(delta);
+        var list = IsFavoritesMode ? _favoritesVisible : _previewVisible;
+        if (list.Count == 0 || delta == 0) return false;
+        _previewHighlight = (_previewHighlight + Math.Sign(delta) + list.Count) % list.Count;
+        for (var i = 0; i < list.Count; i++)
         {
-            _previewVisible[i].IsKeyboardFocused = i == _previewHighlight;
+            list[i].IsKeyboardFocused = i == _previewHighlight;
         }
         return true;
     }
@@ -360,10 +553,11 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     /// <summary>Enter in the search box: commits the highlighted model, or the only/best match.</summary>
     public bool CommitHighlighted()
     {
-        if (IsPreviewCurrentEngine) return _composer.CommitHighlightedOrSearchModel();
-        var target = _previewHighlight >= 0 && _previewHighlight < _previewVisible.Count
-            ? _previewVisible[_previewHighlight]
-            : _previewVisible.FirstOrDefault();
+        if (IsPreviewCurrentEngine && !IsFavoritesMode) return _composer.CommitHighlightedOrSearchModel();
+        var list = IsFavoritesMode ? _favoritesVisible : _previewVisible;
+        var target = _previewHighlight >= 0 && _previewHighlight < list.Count
+            ? list[_previewHighlight]
+            : list.FirstOrDefault();
         if (target is null) return false;
         target.SelectCommand.Execute(null);
         return true;
@@ -376,6 +570,15 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         CancelDiscovery();
         _host.PropertyChanged -= OnHostPropertyChanged;
         _composer.PropertyChanged -= OnComposerPropertyChanged;
+        _composer.PinnedModelChoices.CollectionChanged -= OnPinnedModelsChanged;
+    }
+
+    private void OnPinnedModelsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (IsFavoritesMode)
+        {
+            RebuildFavoritesVisible();
+        }
     }
 
     private void OnHostPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -384,11 +587,17 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         {
             case nameof(IEngineSessionHost.Composer):
                 _composer.PropertyChanged -= OnComposerPropertyChanged;
+                _composer.PinnedModelChoices.CollectionChanged -= OnPinnedModelsChanged;
                 _composer = _host.Composer;
                 _composer.PropertyChanged += OnComposerPropertyChanged;
-                VisibleModels = IsPreviewCurrentEngine ? _composer.FilteredModelChoices : _previewVisible;
+                _composer.PinnedModelChoices.CollectionChanged += OnPinnedModelsChanged;
+                VisibleModels = IsFavoritesMode
+                    ? _favoritesVisible
+                    : IsPreviewCurrentEngine ? _composer.FilteredModelChoices : _previewVisible;
                 OnPropertyChanged(nameof(Composer));
                 OnPropertyChanged(nameof(IsOpen));
+                OnPropertyChanged(nameof(ShowFooterBar));
+                NotifyEffort();
                 break;
             case nameof(IEngineSessionHost.AgentId):
             case nameof(IEngineSessionHost.AgentName):
@@ -432,19 +641,34 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
                 else
                 {
                     CancelDiscovery();
-                    IsProviderListOpen = false;
+                    IsFavoritesMode = false;
+                    CloseSubOverlays();
                     _previewQuery = "";
                     if (_host.IsAgentPickerOpen) _host.IsAgentPickerOpen = false;
                     OnSearchChanged();
                 }
                 break;
             case nameof(AgentComposerCapabilities.ModelSearchQuery):
+                if (IsFavoritesMode) RebuildFavoritesVisible();
                 if (IsPreviewCurrentEngine) OnSearchChanged();
                 break;
             case nameof(AgentComposerCapabilities.ShowModelSelector):
             case nameof(AgentComposerCapabilities.HasFilteredModels):
             case nameof(AgentComposerCapabilities.ShowNoModelMatches):
                 OnPropertyChanged(nameof(ShowNoModels));
+                break;
+            case nameof(AgentComposerCapabilities.SelectedModelId):
+            case nameof(AgentComposerCapabilities.SelectedModelLabel):
+            case nameof(AgentComposerCapabilities.SelectedModelIconKey):
+                OnPropertyChanged(nameof(EffortHeaderModelLabel));
+                OnPropertyChanged(nameof(EffortHeaderIconKey));
+                break;
+            case nameof(AgentComposerCapabilities.ShowFastToggle):
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+            case nameof(AgentComposerCapabilities.ShowThinkingToggle):
+            case nameof(AgentComposerCapabilities.ShowCustomOptionsButton):
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+                OnPropertyChanged(nameof(ShowFooterBar));
                 break;
             case nameof(AgentComposerCapabilities.ShowEffortSelector):
             case nameof(AgentComposerCapabilities.SelectedEffortId):
@@ -467,12 +691,34 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowAgentRail));
     }
 
-    private void RebuildPreview()
+    private void SyncAgentTileSelection()
     {
         foreach (var item in Agents)
         {
-            item.IsPreview = string.Equals(item.Id, PreviewAgentId, StringComparison.OrdinalIgnoreCase);
+            item.IsPreview = !IsFavoritesMode && string.Equals(item.Id, PreviewAgentId, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    private void RebuildFavoritesVisible()
+    {
+        _favoritesVisible.Clear();
+        var query = SearchQuery.Trim();
+        foreach (var item in _composer.PinnedModelChoices)
+        {
+            if (query.Length == 0
+                || item.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || item.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (item.ProviderTag?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                _favoritesVisible.Add(item);
+            }
+        }
+        OnPropertyChanged(nameof(ShowNoModels));
+    }
+
+    private void RebuildPreview()
+    {
+        SyncAgentTileSelection();
 
         var definition = _agents.Find(PreviewAgentId);
         PreviewAgentName = definition?.Name ?? PreviewAgentId;
@@ -498,21 +744,38 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         }
 
         var remote = Context.IsRemoteHost;
+        var accountCount = 0;
+        var providerCount = 0;
+        var selectedIcon = LucideIconKind.Plug;
         foreach (var backend in _catalog.ListBackends(definition, Context))
         {
+            if (backend.Kind == EngineBackendKind.Account) accountCount++;
+            else providerCount++;
+
             var label = backend.IsDefaultChoice
                 ? AppLangResources.Get(remote ? AppLangResourceKind.EnginePickerFollowGlobal : AppLangResourceKind.EnginePickerProviderDefault)
-                : backend.Kind == EngineBackendKind.Tunnel ? $"⚡ {backend.Label}" : backend.Label;
-            var item = new EnginePickerBackendItem(backend.BackendRef, label, backend.Meta, PreviewBackend)
+                : backend.Label;
+            var item = new EnginePickerBackendItem(backend.BackendRef, label, backend.Meta, PreviewBackend, backend.Kind)
             {
                 IsSelected = SessionBackend.Same(backend.BackendRef, PreviewBackendRef),
             };
             Backends.Add(item);
-            if (item.IsSelected && !backend.IsDefaultChoice)
+            if (item.IsSelected)
             {
-                PreviewBackendLabel = label;
+                selectedIcon = item.Icon;
+                if (!backend.IsDefaultChoice)
+                {
+                    PreviewBackendLabel = label;
+                }
             }
         }
+        PreviewBackendIcon = selectedIcon;
+        BackendSectionLabel = (accountCount >= 2, providerCount > 0) switch
+        {
+            (true, true) => AppLangResources.Get(AppLangResourceKind.EnginePickerAccountsAndProviders),
+            (true, false) => AppLangResources.Get(AppLangResourceKind.EnginePickerAccount),
+            _ => AppLangResources.Get(AppLangResourceKind.EnginePickerProvider),
+        };
         OnProviderStateChanged();
     }
 
@@ -692,6 +955,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
 
     private void OnSearchChanged()
     {
+        if (IsFavoritesMode) RebuildFavoritesVisible();
         OnPropertyChanged(nameof(SearchQuery));
         OnPropertyChanged(nameof(HasQuery));
         OnPropertyChanged(nameof(ShowApplyBar));
@@ -702,20 +966,25 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
     {
         OnPropertyChanged(nameof(ShowProviderBar));
         OnPropertyChanged(nameof(ShowProviderLock));
+        OnPropertyChanged(nameof(ShowFooterBar));
     }
 
     private void NotifyEffort()
     {
         OnPropertyChanged(nameof(ShowEffort));
+        OnPropertyChanged(nameof(ShowInlineRowEffort));
         OnPropertyChanged(nameof(EffortLabels));
         OnPropertyChanged(nameof(EffortIndex));
         OnPropertyChanged(nameof(EffortLabel));
+        OnPropertyChanged(nameof(EffortHeaderModelLabel));
+        OnPropertyChanged(nameof(EffortHeaderIconKey));
     }
 
     private void NotifyPreviewChanged()
     {
         OnPropertyChanged(nameof(IsPreviewCurrentAgent));
         OnPropertyChanged(nameof(IsPreviewCurrentEngine));
+        OnPropertyChanged(nameof(ShowPreviewHeader));
         OnPropertyChanged(nameof(SearchQuery));
         OnPropertyChanged(nameof(ShowNoModels));
         OnPropertyChanged(nameof(ShowApplyBar));
@@ -726,6 +995,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CanCommit));
         OnPropertyChanged(nameof(RunningBackendLabel));
         OnPropertyChanged(nameof(HasRunningBackend));
+        OnPropertyChanged(nameof(ShowFooterBar));
         NotifyEffort();
     }
 }

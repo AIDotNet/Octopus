@@ -437,6 +437,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public bool CanSwitchAgent => SwitchableAgents.Count > 1;
     /// <summary>Unified engine capsule is visible whenever either the agent switcher or the model picker is available.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
+
+    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
+    public bool ShowStandaloneModeSelector => !ShowEngineCapsule && Composer.ShowModeSelector;
+    public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
+    public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
+    public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;
+    public bool ShowStandaloneCustomOptions => !ShowEngineCapsule && Composer.ShowCustomOptionsButton;
     /// <summary>Vertical separator inside the engine capsule between the agent logo and model selector.</summary>
     public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
     /// <summary>When the agent has no model picker, show the agent name + chevron inside the capsule.</summary>
@@ -596,14 +603,34 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
                 OnPropertyChanged(nameof(ShowEngineCapsule));
                 OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
                 OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
                 break;
             case nameof(AgentComposerCapabilities.IsModelPickerOpen):
                 OnPropertyChanged(nameof(IsEngineCapsuleOpen));
                 break;
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+                OnPropertyChanged(e.PropertyName);
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+                OnPropertyChanged(e.PropertyName);
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowFastToggle):
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowThinkingToggle):
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowCustomOptionsButton):
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
+                break;
             case nameof(AgentComposerCapabilities.ShowModelSearch):
             case nameof(AgentComposerCapabilities.ShowNoModelMatches):
-            case nameof(AgentComposerCapabilities.ShowModeSelector):
-            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
             case nameof(AgentComposerCapabilities.ShowEffortSelector):
             case nameof(AgentComposerCapabilities.ShowSplitEffortInCapsule):
             case nameof(AgentComposerCapabilities.ShowStandaloneEffortSelector):
@@ -2240,6 +2267,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         }
         OnPropertyChanged(nameof(CanSwitchAgent));
         OnPropertyChanged(nameof(ShowEngineCapsule));
+        OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+        OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+        OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+        OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+        OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
         OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
         OnPropertyChanged(nameof(ShowAgentNameInCapsule));
         OnPropertyChanged(nameof(IsEngineCapsuleOpen));

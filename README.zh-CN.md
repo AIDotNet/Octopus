@@ -158,7 +158,7 @@
 ## 终端使用提示与平台说明
 
 <details>
-<summary><strong>快捷键、历史滚动、路径跳转与 Windows ConPTY 说明</strong></summary>
+<summary><strong>快捷键、历史滚动、路径跳转与 Windows / Linux 平台说明</strong></summary>
 
 ### 常用交互与快捷键
 - **历史滚动**：存在历史输出时，终端右侧自动显示滚动条；支持滚轮、`Shift+PageUp` / `Shift+PageDown` 翻页及 `Shift+Home` / `Shift+End` 跳至顶部 / 底部。当程序开启鼠标上报时，普通滚轮交由程序处理，按住 `Shift` 滚轮可翻看终端历史。全屏备用屏（`vim`、`less` 等）由程序自行管理滚动。
@@ -174,6 +174,25 @@
 - 终端启动时自动合并注册表中最新的用户 / 系统 `PATH`，新安装的命令行工具无需重启 Octopus 即可直接使用。
 - npm 等工具安装的 `.cmd` / `.bat` 智能体通过 `cmd.exe` 执行探测（保留输出捕获与超时控制），ACP 原生适配器也会自动解析 Windows 批处理包装脚本。
 - 为兼容商店版 PowerShell，终端沿用 ConPTY 控制台会话生命周期，不强制把子进程放入 Job Object；关闭终端会结束控制台会话，但不会强行终止已独立拉起的 GUI 程序。
+
+### Linux 平台说明
+- 桌面端在 Linux 上使用 Avalonia X11 后端（在 KDE Plasma 6 / Kubuntu 26 等 Wayland 桌面下通过 XWayland 运行）。Octopus 默认采用 **EGL → GLX → Software** 优先级，开启 EGL 局部提交（`UsePartialPresentation`），并启用 MIT-SHM 共享内存（`UseXShmFramebuffer`）与保留帧缓冲（`UseRetainedFramebuffer`）以保证回退 CPU 渲染时依然流畅；若环境设置了 `LIBGL_ALWAYS_SOFTWARE=1`，会跳过软件 OpenGL（`llvmpipe`）直接使用 `Software + MIT-SHM`。
+- 如在特定显卡驱动、双显卡、分数缩放、高刷屏或 Wayland / XWayland 合成器下遇到界面卡顿或掉帧，可通过环境变量切换渲染模式排查：
+  ```bash
+  # 指定渲染后端优先级（支持逗号分隔；始终保留 software 兜底）
+  OCTOPUS_LINUX_RENDERER=egl octopus       # 默认（egl -> glx -> software）
+  OCTOPUS_LINUX_RENDERER=vulkan octopus    # 尝试 Vulkan
+  OCTOPUS_LINUX_RENDERER=glx octopus       # 尝试 GLX
+  OCTOPUS_LINUX_RENDERER=software octopus  # 强制 CPU + MIT-SHM 渲染
+
+  # 若特定驱动/合成器存在兼容性问题，可单独关闭局部提交或 MIT-SHM
+  OCTOPUS_LINUX_PARTIAL_PRESENTATION=0 octopus
+  OCTOPUS_LINUX_XSHM=0 octopus
+
+  # 仅打字卡顿时可临时禁用输入法集成以定位 fcitx5 / IBus 问题
+  AVALONIA_IM_MODULE=none octopus
+  ```
+- 启动日志 `~/.octopus/logs/startup-*.log` 会自动记录 Linux 显示会话/输入法环境变量、实际生效的 X11 渲染配置、合成器 GPU Interop 状态以及窗口缩放与透明状态，反馈问题时可附带该日志。
 
 </details>
 

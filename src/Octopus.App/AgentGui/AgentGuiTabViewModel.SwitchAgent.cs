@@ -129,6 +129,13 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>True when either Agent switcher or Model selector should render inside the unified engine capsule.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
 
+    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
+    public bool ShowStandaloneModeSelector => !ShowEngineCapsule && Composer.ShowModeSelector;
+    public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
+    public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
+    public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;
+    public bool ShowStandaloneCustomOptions => !ShowEngineCapsule && Composer.ShowCustomOptionsButton;
+
     /// <summary>True when both the Agent logo segment and Model segment are visible inside the unified engine capsule.</summary>
     public bool ShowAgentCapsuleDivider => CanSwitchAgent && Composer.ShowModelSelector;
 
@@ -183,6 +190,26 @@ public sealed partial class AgentGuiTabViewModel
                 OnPropertyChanged(nameof(ShowEngineCapsule));
                 OnPropertyChanged(nameof(ShowAgentCapsuleDivider));
                 OnPropertyChanged(nameof(ShowAgentNameInCapsule));
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
+                break;
+            case nameof(AgentComposerCapabilities.ShowModeSelector):
+                OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowPermissionSelector):
+                OnPropertyChanged(nameof(ShowStandalonePermissionSelector));
+                break;
+            case nameof(AgentComposerCapabilities.ShowFastToggle):
+                OnPropertyChanged(nameof(ShowStandaloneFastToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowThinkingToggle):
+                OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
+                break;
+            case nameof(AgentComposerCapabilities.ShowCustomOptionsButton):
+                OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
                 break;
             case nameof(AgentComposerCapabilities.IsModelPickerOpen):
                 if (!Composer.IsModelPickerOpen && IsAgentPickerOpen)

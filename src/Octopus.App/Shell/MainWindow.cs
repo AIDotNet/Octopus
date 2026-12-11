@@ -105,7 +105,7 @@ public class MainWindow : ArcWindow
         AddHandler(PointerPressedEvent, OnTopRowPressed, Avalonia.Interactivity.RoutingStrategies.Bubble);
         Opened += (_, _) =>
         {
-            StartupTrace.Log("window:opened");
+            StartupTrace.Log("window:opened", $"scaling={RenderScaling:0.##} transparency={ActualTransparencyLevel}");
             ApplyWindowGlass();
             SyncWindowSpinState();
         };

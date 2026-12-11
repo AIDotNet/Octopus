@@ -2966,5 +2966,16 @@
     <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source></segment></unit>
     <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source></segment></unit>
     <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source></segment></unit>
+    <unit id="EnginePickerFavorites"><segment><source>Favorites</source></segment></unit>
+    <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source></segment></unit>
+    <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source></segment></unit>
+    <unit id="EnginePickerAccount"><segment><source>Account</source></segment></unit>
+    <unit id="EnginePickerAccountsAndProviders"><segment><source>Accounts &amp; Providers</source></segment></unit>
+    <unit id="PermissionDefaultDesc"><segment><source>Ask before commands and file changes.</source></segment></unit>
+    <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source></segment></unit>
+    <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source></segment></unit>
+    <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source></segment></unit>
+    <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source></segment></unit>
   </file>
 </xliff>

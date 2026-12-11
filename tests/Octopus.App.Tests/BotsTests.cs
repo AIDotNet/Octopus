@@ -1375,4 +1375,34 @@ public sealed class BotsTests
         Assert.True(model.CanConfirm);
     }
 
+    [AvaloniaFact, FreshApp]
+    public void BotService_Load_SurvivesInaccessibleBotHomeDirectory()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("Permission Guard", "claude", "#2f9e63", "blank", null));
+
+        // Remove the generated bots directory and replace .octopus/bots with a blocking file
+        // (or read-only parent on Unix) so BotHomeManager.EnsureHome throws IOException/UnauthorizedAccessException.
+        var botsRoot = bots.Home.BotsRootDirectory;
+        if (Directory.Exists(botsRoot))
+        {
+            Directory.Delete(botsRoot, recursive: true);
+        }
+
+        File.WriteAllText(botsRoot, "blocking-file");
+        try
+        {
+            bots.Load();
+            Assert.Contains(bots.Bots, b => b.Id == bot.Id);
+            Assert.NotNull(bots.GetBackingProject(bot));
+        }
+        finally
+        {
+            if (File.Exists(botsRoot))
+            {
+                File.Delete(botsRoot);
+            }
+        }
+    }
+
 }

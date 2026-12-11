@@ -3,10 +3,11 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Octopus.App.Common;
 
 namespace Octopus.App.AgentGui;
 
-/// <summary>The composer's unified agent / provider / model / effort picker: one capsule that opens one popover.</summary>
+/// <summary>The composer's unified agent / provider / model / effort / permissions picker: one capsule that opens one popover.</summary>
 public partial class EnginePickerView : UserControl
 {
     public EnginePickerView()
@@ -24,11 +25,45 @@ public partial class EnginePickerView : UserControl
         }
     }
 
+    private void OnInlineEffortPicked(object? sender, InlineEffortPickedEventArgs e)
+    {
+        if (DataContext is not EnginePickerViewModel picker) return;
+        e.Handled = true;
+        _ = picker.CommitModelWithEffortAsync(e.ModelId, e.EffortIndex);
+    }
+
+    private void OnOverlayScrimPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (DataContext is not EnginePickerViewModel picker) return;
+        if (picker.CloseSubOverlays())
+        {
+            e.Handled = true;
+        }
+    }
+
+    private void OnOverlayPermissionPicked(object? sender, PermissionPickedEventArgs e)
+    {
+        if (DataContext is not EnginePickerViewModel picker) return;
+        e.Handled = true;
+        picker.SelectPermissionFromOverlay(e.PermissionId);
+    }
+
+    private void OnOverlayModeClicked(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not EnginePickerViewModel picker) return;
+        if (sender is not Control { DataContext: ComposerChoiceItem item }) return;
+        e.Handled = true;
+        picker.SelectModeFromOverlay(item.Id);
+    }
+
     private void OnSearchKeyDown(object? sender, KeyEventArgs e)
     {
         if (DataContext is not EnginePickerViewModel picker) return;
         switch (e.Key)
         {
+            case Key.Escape when picker.CloseSubOverlays():
+                e.Handled = true;
+                break;
             case Key.Up when picker.MoveHighlight(-1):
             case Key.Down when picker.MoveHighlight(1):
                 e.Handled = true;

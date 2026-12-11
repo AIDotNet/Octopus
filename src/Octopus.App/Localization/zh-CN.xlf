@@ -2967,5 +2967,16 @@
     <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source><target state="translated">请输入有效的星期（如 mon,wed,fri 或 weekdays）。</target></segment></unit>
     <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source><target state="translated">请输入有效的 5 段 Cron 表达式。</target></segment></unit>
     <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source><target state="translated">请先打开一个本地项目。</target></segment></unit>
+    <unit id="EnginePickerFavorites"><segment><source>Favorites</source><target state="translated">收藏的模型</target></segment></unit>
+    <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source><target state="translated">暂无收藏模型，悬停模型并点击 ☆ 即可收藏。</target></segment></unit>
+    <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source><target state="translated">配置提供商与模型</target></segment></unit>
+    <unit id="EnginePickerAccount"><segment><source>Account</source><target state="translated">账号</target></segment></unit>
+    <unit id="EnginePickerAccountsAndProviders"><segment><source>Accounts &amp; Providers</source><target state="translated">账号与提供商</target></segment></unit>
+    <unit id="PermissionDefaultDesc"><segment><source>Ask before commands and file changes.</source><target state="translated">执行命令和修改文件前先询问。</target></segment></unit>
+    <unit id="PermissionAcceptEditsDesc"><segment><source>Auto-approve file edits; ask before running commands.</source><target state="translated">自动批准文件修改，执行命令前询问。</target></segment></unit>
+    <unit id="PermissionPlanDesc"><segment><source>Read-only analysis and planning without making changes.</source><target state="translated">只读分析与规划，不修改文件或执行命令。</target></segment></unit>
+    <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
+    <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
+    <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
   </file>
 </xliff>
