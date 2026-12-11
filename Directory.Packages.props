@@ -59,5 +59,7 @@
         <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
         <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
         <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
+        <!-- Native WebView2Loader.dll only (IncludeAssets="native") for AOT-safe Windows WebView2 preview. -->
+        <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3240.44" />
     </ItemGroup>
 </Project>
