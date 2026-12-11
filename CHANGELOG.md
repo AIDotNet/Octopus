@@ -2,6 +2,22 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3047 — 2026-12-11
+
+### 新功能与改进
+
+- **Windows 原生 WebView2 预览后端**（#68）：新增 NativeAOT 兼容的 Windows WebView2 预览后端，并强化运行时探测与生命周期管理。
+- **插件支持云端项目启动智能体**（#331, #321）：`agents.launch` 异步支持在云端/远端项目启动智能体并返回镜像条目 ID；允许云端/SSH 项目传入项目自身路径作为 `workingDirectory`，并完善远端启动错误提示与目录匹配校验。
+
+### 修复
+
+- **Codex 等 ACP 智能体 stdio MCP 绝对路径校验**：本地 ACP 会话启动前自动展开 `~/` 与相对路径，并结合登录 `PATH` 与 `AgentSearchPaths` 将 `npx`/`uvx` 等裸命令解析为绝对路径；若命令未安装导致 Agent 返回非绝对路径错误，自动剔除未解析条目并重试，避免单个失效 MCP 阻断整个会话。
+- **Android WebSocket TLS 根证书信任**：为 Android 端 `ClientWebSocket` 延迟构建融合系统、用户与内置根证书的 `CertificateChainPolicy`，避免在 Android 8.1/9 上因使用 `RemoteCertificateValidationCallback` 触发异常。
+- **agy ACP 完全访问权限切换**（#328）：支持 agy ACP 经客户端审批切换至完全访问权限，并完善 `auto` 到 `full` 权限模式切换。
+- **Doubao MCP 启动超时与 Windows 更新重启**（#329, #332）：支持 Doubao `mcp_start_timeout` 精确降级重试；避免 Windows 更新重启触发 `RedirectionGuard` 并补充重启诊断日志。
+- **输入框图文一体复制与剪切**（#325, #326）：本地与远端输入框包含图片附件时，复制/剪切同时写入纯文本、带内联 `data:` 图片的 HTML 与首图位图，剪切同步移除对应附件。
+- **插件长文本通知弹窗查看**（#322, #323）：超过 6 行或 320 字符的插件通知在 Toast 中截断预览，并通过可滚动只读弹窗查看完整文本（保留插件原有动作）。
+
 ## 1.0.3046 — 2026-12-11
 
 ### 修复
