@@ -655,6 +655,38 @@ public sealed class DialogService(
             new DialogAction(AppLangResources.Get(AppLangResourceKind.CloseItem), true, ButtonVariant.Primary));
     }
 
+    public async Task<bool> ShowLongTextAsync(string title, string text, string? actionLabel = null)
+    {
+        if (windows.Window is null)
+        {
+            return false;
+        }
+
+        // A read-only text box scrolls itself and can be selected/copied, so a long notification body stays reachable
+        // without growing the window (#322).
+        var textBox = new TextBox
+        {
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = Avalonia.Media.TextWrapping.Wrap,
+            MinWidth = 520,
+            MinHeight = 220,
+            MaxHeight = 460,
+            Text = text,
+        };
+
+        var close = new DialogAction(AppLangResources.Get(AppLangResourceKind.CloseItem), "close", ButtonVariant.Secondary);
+        if (actionLabel is not { Length: > 0 })
+        {
+            _ = await Dialog.ShowAsync(windows.Window, title, textBox, null, close);
+            return false;
+        }
+
+        var run = new DialogAction(actionLabel, "run", ButtonVariant.Primary);
+        var result = await Dialog.ShowAsync(windows.Window, title, textBox, null, close, run);
+        return Equals(result, "run");
+    }
+
     public async Task<ProjectAppearanceChoice?> AskDeviceAppearanceAsync(
         string deviceKey,
         string deviceName,

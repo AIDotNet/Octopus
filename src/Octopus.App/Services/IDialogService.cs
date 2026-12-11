@@ -54,6 +54,12 @@ public interface IDialogService
     Task ShowSandboxLogsAsync(string title, Func<Task<string>> loadLogs) => Task.CompletedTask;
 
     /// <summary>
+    /// Shows a long text (a notification body that does not fit a toast) in a scrollable dialog; returns true when the
+    /// person chose <paramref name="actionLabel"/> instead of closing it (#322).
+    /// </summary>
+    Task<bool> ShowLongTextAsync(string title, string text, string? actionLabel = null) => Task.FromResult(false);
+
+    /// <summary>
     /// Lets the person choose what a device's badge shows (the same color, icon or picture choices as projects); null when dismissed.
     /// </summary>
     Task<ProjectAppearanceChoice?> AskDeviceAppearanceAsync(
