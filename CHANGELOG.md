@@ -2,6 +2,12 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3046 — 2026-12-11
+
+### 修复
+
+- **设置页切换至远端设备卡死与内存暴涨**：修复在设置页切换到在线远端设备（默认「智能体」页）时，无托管供应商选项的智能体行 `arc:Select` 将 `SelectedValue` 回写为 `null` 导致并发触发 `UpdateHostSettingsAsync` 与全量行重建的指数级死循环；同步为所有远端设置行增加 `Detach()` 与已提交状态比对、忽略 `SelectingItemsControl` 空值回写，并在快照应用时对数值范围做边界钳位，防止未加载/卸载/切换语言期间触发多余远程写回。
+
 ## 1.0.3045 — 2026-12-11
 
 ### 新功能与改进
