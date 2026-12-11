@@ -8,6 +8,7 @@ using Octopus.App.Common;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
+using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -24,6 +25,9 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
     private readonly Func<string, string?, Task> _onModelSave;
     private readonly Func<string, string?, Task>? _onBackendSave;
     private readonly bool _ready;
+    private bool _detached;
+    private bool _committedEnabled;
+    private string _committedBackendRef;
 
     public RemoteAgentRowViewModel(
         HostAgentSettingMessage model,
@@ -37,15 +41,20 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
         _onModelSave = onModelSave;
         _onBackendSave = onBackendSave;
         _isEnabled = model.Enabled;
+        _committedEnabled = model.Enabled;
         _defaultModelText = model.DefaultModel ?? "";
         ProviderOptions = providerOptions is { Count: > 0 } ? providerOptions : [];
         HasProviderOptions = ProviderOptions.Count > 1;
         var initialBackend = model.DefaultBackend?.Trim() ?? "";
-        _selectedBackendRef = ProviderOptions.Any(o => string.Equals(o.Value?.ToString(), initialBackend, StringComparison.Ordinal))
+        _committedBackendRef = HasProviderOptions
+            && ProviderOptions.Any(o => string.Equals(o.Value?.ToString(), initialBackend, StringComparison.Ordinal))
             ? initialBackend
             : "";
+        _selectedBackendRef = HasProviderOptions ? _committedBackendRef : null;
         _ready = true;
     }
+
+    public void Detach() => _detached = true;
 
     public HostAgentSettingMessage Model { get; }
     public string Id => Model.Id;
@@ -69,26 +78,37 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
     private string _defaultModelText = "";
 
     [ObservableProperty]
-    private string _selectedBackendRef = "";
+    private string? _selectedBackendRef;
 
     partial void OnIsEnabledChanged(bool value)
     {
-        if (_ready)
+        if (!_ready || _detached || value == _committedEnabled)
         {
-            _ = _onToggle(Model.Id, value);
+            return;
         }
+        _committedEnabled = value;
+        _ = _onToggle(Model.Id, value);
     }
 
-    partial void OnSelectedBackendRefChanged(string value)
+    partial void OnSelectedBackendRefChanged(string? value)
     {
-        if (_ready && _onBackendSave is not null)
+        // SelectingItemsControl writes null back when ItemsSource is empty, resets, or detaches;
+        // selecting the "Default provider" option yields "" (non-null). Never push null or unchanged values.
+        if (!_ready || _detached || !HasProviderOptions || _onBackendSave is null || value is null)
         {
-            _ = _onBackendSave(Model.Id, value);
+            return;
         }
+        var normalized = value.Trim();
+        if (string.Equals(normalized, _committedBackendRef, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _committedBackendRef = normalized;
+        _ = _onBackendSave(Model.Id, normalized);
     }
 
     [RelayCommand]
-    private Task SaveModelAsync() => _onModelSave(Model.Id, DefaultModelText);
+    private Task SaveModelAsync() => _detached ? Task.CompletedTask : _onModelSave(Model.Id, DefaultModelText);
 }
 
 public sealed partial class RemoteProviderModelRowViewModel : ObservableObject
@@ -157,6 +177,8 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
     private readonly Func<HostProviderUpsertMessage, Task<bool>> _onSaveEdit;
     private readonly Func<string, string, Task<bool>> _onDelete;
     private readonly bool _ready;
+    private bool _detached;
+    private bool _committedEnabled;
     private bool _syncingModelsText;
     private bool _batchUpdatingModels;
 
@@ -179,10 +201,13 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
         _onSaveEdit = onSaveEdit;
         _onDelete = onDelete;
         _isEnabled = model.Enabled;
+        _committedEnabled = model.Enabled;
         _allowRemoteTunnel = model.AllowRemoteTunnel;
         ResetEditFields();
         _ready = true;
     }
+
+    public void Detach() => _detached = true;
 
     public HostProviderSummaryMessage Model { get; }
     public string Id => Model.Id;
@@ -351,10 +376,12 @@ public sealed partial class RemoteProviderRowViewModel : ObservableObject
 
     partial void OnIsEnabledChanged(bool value)
     {
-        if (_ready && !IsTeamProvider)
+        if (!_ready || _detached || IsTeamProvider || value == _committedEnabled)
         {
-            _ = _onToggle(Model.Id, value);
+            return;
         }
+        _committedEnabled = value;
+        _ = _onToggle(Model.Id, value);
     }
 
     partial void OnEditModelSearchQueryChanged(string value) => RebuildFilteredEditModels();
@@ -765,14 +792,19 @@ public sealed partial class RemoteMcpRowViewModel : ObservableObject
 {
     private readonly Func<string, bool, Task> _onToggle;
     private readonly bool _ready;
+    private bool _detached;
+    private bool _committedEnabled;
 
     public RemoteMcpRowViewModel(HostMcpServerMessage model, Func<string, bool, Task> onToggle)
     {
         Model = model;
         _onToggle = onToggle;
         _isEnabled = model.Enabled;
+        _committedEnabled = model.Enabled;
         _ready = true;
     }
+
+    public void Detach() => _detached = true;
 
     public HostMcpServerMessage Model { get; }
     public string Id => Model.Id;
@@ -790,10 +822,12 @@ public sealed partial class RemoteMcpRowViewModel : ObservableObject
 
     partial void OnIsEnabledChanged(bool value)
     {
-        if (_ready)
+        if (!_ready || _detached || value == _committedEnabled)
         {
-            _ = _onToggle(Model.Id, value);
+            return;
         }
+        _committedEnabled = value;
+        _ = _onToggle(Model.Id, value);
     }
 }
 
@@ -867,14 +901,19 @@ public sealed partial class RemotePluginRowViewModel : ObservableObject
 {
     private readonly Func<string, bool, Task> _onToggle;
     private readonly bool _ready;
+    private bool _detached;
+    private bool _committedEnabled;
 
     public RemotePluginRowViewModel(HostPluginSummaryMessage model, Func<string, bool, Task> onToggle)
     {
         Model = model;
         _onToggle = onToggle;
         _isEnabled = model.Enabled;
+        _committedEnabled = model.Enabled;
         _ready = true;
     }
+
+    public void Detach() => _detached = true;
 
     public HostPluginSummaryMessage Model { get; }
     public string Id => Model.Id;
@@ -889,10 +928,12 @@ public sealed partial class RemotePluginRowViewModel : ObservableObject
 
     partial void OnIsEnabledChanged(bool value)
     {
-        if (_ready)
+        if (!_ready || _detached || value == _committedEnabled)
         {
-            _ = _onToggle(Model.Id, value);
+            return;
         }
+        _committedEnabled = value;
+        _ = _onToggle(Model.Id, value);
     }
 }
 
@@ -1758,25 +1799,37 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
 
     // ---- Reactive Toggle Handlers ----
 
-    partial void OnDefaultSurfaceChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { DefaultSurface = value });
-    partial void OnDefaultPermissionChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { DefaultPermission = value });
-    partial void OnAcpAdapterPolicyChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { AcpAdapterPolicy = value });
+    partial void OnDefaultSurfaceChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { DefaultSurface = value });
+    }
+    partial void OnDefaultPermissionChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { DefaultPermission = value });
+    }
+    partial void OnAcpAdapterPolicyChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { AcpAdapterPolicy = value });
+    }
     partial void OnAcpEnableFormElicitationChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AcpEnableFormElicitation = value });
     partial void OnAcpEnableUrlElicitationChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AcpEnableUrlElicitation = value });
     partial void OnAcpEnableClientFileSystemChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AcpEnableClientFileSystem = value });
     partial void OnAcpEnableClientTerminalChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AcpEnableClientTerminal = value });
     partial void OnUseSystemProxyChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { UseSystemProxy = value });
     partial void OnCollabEnabledChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CollabEnabled = value });
-    partial void OnCollabDefaultIsolationChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { CollabDefaultIsolation = value });
+    partial void OnCollabDefaultIsolationChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { CollabDefaultIsolation = value });
+    }
     partial void OnCollabEnableTerminalBridgeChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CollabEnableTerminalBridge = value });
     partial void OnAllowRemoteHostsChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { AllowRemoteHosts = value });
     partial void OnBudgetEnabledChanged(bool value)
     {
-        if (!_applyingSnapshot && !_disposed) _ = SaveBudgetAsync();
+        if (!_applyingSnapshot && !_disposed && IsLoaded) _ = SaveBudgetAsync();
     }
     partial void OnBudgetActionChanged(string value)
     {
-        if (!_applyingSnapshot && !_disposed) _ = SaveBudgetAsync();
+        if (!_applyingSnapshot && !_disposed && IsLoaded && !string.IsNullOrWhiteSpace(value)) _ = SaveBudgetAsync();
     }
     partial void OnCleanupDeleteMergedChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CleanupDeleteMerged = value });
     partial void OnCleanupDeleteMergedBranchChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CleanupDeleteMergedBranch = value });
@@ -1789,8 +1842,14 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     partial void OnResumeAgentsOnRestartChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { ResumeAgentsOnRestart = value });
     partial void OnLaunchAtLoginChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { LaunchAtLogin = value });
     partial void OnCloseToTrayChanged(bool value) => PushIfInteractive(new UpdateHostSettingsMessage { CloseToTray = value });
-    partial void OnUpdateModeChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { UpdateMode = value });
-    partial void OnUpdateChannelChanged(string value) => PushIfInteractive(new UpdateHostSettingsMessage { UpdateChannel = value });
+    partial void OnUpdateModeChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { UpdateMode = value });
+    }
+    partial void OnUpdateChannelChanged(string value)
+    {
+        if (!string.IsNullOrWhiteSpace(value)) PushIfInteractive(new UpdateHostSettingsMessage { UpdateChannel = value });
+    }
     partial void OnUpdateDeferDaysChanged(string value)
     {
         if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var days))
@@ -1801,8 +1860,17 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
 
     private void PushIfInteractive(UpdateHostSettingsMessage update)
     {
-        if (_applyingSnapshot || _disposed) return;
+        if (_applyingSnapshot || _disposed || !IsLoaded) return;
         _ = ApplyUpdateAsync(update);
+    }
+
+    private Task ApplyRowUpdateAsync(UpdateHostSettingsMessage update)
+    {
+        if (_applyingSnapshot || _disposed || !IsLoaded)
+        {
+            return Task.CompletedTask;
+        }
+        return ApplyUpdateAsync(update);
     }
 
     private RemoteHostClient? ResolveClient(string hostId) =>
@@ -1852,12 +1920,12 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
             CleanupDeleteMergedBranch = s.CleanupDeleteMergedBranch;
             CleanupDeleteUnchanged = s.CleanupDeleteUnchanged;
             CleanupDeleteInactive = s.CleanupDeleteInactive;
-            CleanupInactiveDays = s.CleanupInactiveDays;
+            CleanupInactiveDays = Math.Clamp(s.CleanupInactiveDays, WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
             CleanupCandidateCount = s.CleanupCandidateCount;
             CleanupLastSummary = s.CleanupLastSummary;
 
             ShellPath = s.Shell ?? "";
-            ScrollbackLines = s.ScrollbackLines;
+            ScrollbackLines = Math.Clamp(s.ScrollbackLines, 100, 100_000);
             ConfirmMultilinePaste = s.ConfirmMultilinePaste;
             EnableShellIntegration = s.EnableShellIntegration;
 
@@ -1875,10 +1943,10 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
                 var providerOptions = BuildAgentProviderOptions(a, s.Providers);
                 Agents.Add(new RemoteAgentRowViewModel(
                     a,
-                    (id, enabled) => ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleAgentId = id, ToggleAgentEnabled = enabled }),
-                    (id, model) => ApplyUpdateAsync(new UpdateHostSettingsMessage { SetAgentModelId = id, SetAgentModelValue = model ?? "" }),
+                    (id, enabled) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { ToggleAgentId = id, ToggleAgentEnabled = enabled }),
+                    (id, model) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { SetAgentModelId = id, SetAgentModelValue = model ?? "" }),
                     providerOptions,
-                    (id, backend) => ApplyUpdateAsync(new UpdateHostSettingsMessage { SetAgentBackendId = id, SetAgentBackendValue = backend ?? "" })));
+                    (id, backend) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { SetAgentBackendId = id, SetAgentBackendValue = backend ?? "" })));
             }
             foreach (var p in s.Providers)
             {
@@ -1886,8 +1954,8 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
                     p,
                     ProviderProtocolOptions,
                     ProviderAuthEnvOptions,
-                    (id, enabled) => ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleProviderId = id, ToggleProviderEnabled = enabled }),
-                    (id, tunnel) => ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleProviderTunnelId = id, ToggleProviderTunnelEnabled = tunnel }),
+                    (id, enabled) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { ToggleProviderId = id, ToggleProviderEnabled = enabled }),
+                    (id, tunnel) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { ToggleProviderTunnelId = id, ToggleProviderTunnelEnabled = tunnel }),
                     OnProviderBeginEdit,
                     SaveEditedProviderAsync,
                     DeleteProviderAsync));
@@ -1896,7 +1964,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
             {
                 McpServers.Add(new RemoteMcpRowViewModel(
                     m,
-                    (id, enabled) => ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleMcpServerId = id, ToggleMcpServerEnabled = enabled })));
+                    (id, enabled) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { ToggleMcpServerId = id, ToggleMcpServerEnabled = enabled })));
             }
             foreach (var ssh in s.SshHosts)
             {
@@ -1906,7 +1974,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
             {
                 Plugins.Add(new RemotePluginRowViewModel(
                     pl,
-                    (id, enabled) => ApplyUpdateAsync(new UpdateHostSettingsMessage { TogglePluginId = id, TogglePluginEnabled = enabled })));
+                    (id, enabled) => ApplyRowUpdateAsync(new UpdateHostSettingsMessage { TogglePluginId = id, TogglePluginEnabled = enabled })));
             }
         }
         finally
@@ -1979,6 +2047,10 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
 
     private void ClearCollections()
     {
+        foreach (var row in Agents) row.Detach();
+        foreach (var row in Providers) row.Detach();
+        foreach (var row in McpServers) row.Detach();
+        foreach (var row in Plugins) row.Detach();
         Agents.Clear();
         Providers.Clear();
         McpServers.Clear();
@@ -2070,10 +2142,19 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e)
     {
-        BuildOptions();
-        foreach (var provider in Providers)
+        var wasApplying = _applyingSnapshot;
+        _applyingSnapshot = true;
+        try
         {
-            provider.UpdateOptions(ProviderProtocolOptions, ProviderAuthEnvOptions);
+            BuildOptions();
+            foreach (var provider in Providers)
+            {
+                provider.UpdateOptions(ProviderProtocolOptions, ProviderAuthEnvOptions);
+            }
+        }
+        finally
+        {
+            _applyingSnapshot = wasApplying;
         }
         OnPropertyChanged(nameof(WakeButtonLabel));
         OnPropertyChanged(nameof(WakeStageText));
@@ -2106,5 +2187,9 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     {
         _disposed = true;
         ArcLanguage.Changed -= OnLanguageChanged;
+        foreach (var row in Agents) row.Detach();
+        foreach (var row in Providers) row.Detach();
+        foreach (var row in McpServers) row.Detach();
+        foreach (var row in Plugins) row.Detach();
     }
 }

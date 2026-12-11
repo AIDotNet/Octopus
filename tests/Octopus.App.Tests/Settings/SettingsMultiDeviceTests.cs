@@ -745,6 +745,168 @@ public class SettingsMultiDeviceTests
         Assert.False(Assert.Single(captured.Models!, m => m.Id == "deepseek-chat").Enabled);
     }
 
+    [AvaloniaFact]
+    public async Task Switching_to_online_remote_device_on_agents_section_does_not_trigger_update_storm()
+    {
+        var remoteTempDir = Path.Combine(Path.GetTempPath(), "octopus-remote-repro-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(remoteTempDir);
+        var remotePaths = new TempAppPaths(remoteTempDir);
+        var remoteSettingsStore = new JsonSettingsStore(remotePaths);
+        remoteSettingsStore.Update(s =>
+        {
+            s.Remote.DeviceName = "Cloud-Repro";
+            s.Remote.RelayHostEnabled = true;
+            s.Agents.DefaultSurface = AgentSurface.Gui;
+            s.Agents.DefaultPermission = PermissionModes.Default;
+        });
+        var remoteProviderService = new ModelProviderService(new JsonProviderStore(remotePaths), new InMemorySecretStore());
+        await remoteProviderService.SaveAsync(new ModelProviderRecord
+        {
+            Id = "custom-anthropic",
+            Name = "Anthropic Custom",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://api.anthropic.com",
+            Enabled = true,
+            Models = [new ManagedModelSpec { Id = "claude-sonnet-4-6" }],
+        });
+
+        var updateCount = 0;
+        remoteSettingsStore.Changed += (_, _) => Interlocked.Increment(ref updateCount);
+
+        using var hostIdentity = DeviceIdentity.Create();
+        using var clientIdentity = DeviceIdentity.Create();
+        var hostPeers = new PairedPeerStore(null);
+        hostPeers.Add(clientIdentity.PublicKey, new DeviceDescription("Controller-Mac", DeviceKind.Desktop));
+
+        var workspace = new HostWorkspace(
+            AppHost.Get<IProjectService>(),
+            AppHost.Get<IItemLaunchService>(),
+            AppHost.Get<ITerminalConnectionFactory>(),
+            AppHost.Get<TerminalSessionRegistry>(),
+            AppHost.Get<ITabContentRegistry>(),
+            AppHost.Get<IItemActivityService>(),
+            AppHost.Get<IAgentCatalog>(),
+            new SettingsTestSupport.FakeScanner("claude", "codex"),
+            remoteSettingsStore,
+            AppHost.Get<IShellResolver>(),
+            AppHost.Get<Octopus.FileSystem.IFileTreeService>(),
+            AppHost.Get<Octopus.Git.IGitService>(),
+            AppHost.Get<PathComparer>(),
+            providers: remoteProviderService,
+            appPaths: remotePaths);
+
+        var hello = new HelloMessage
+        {
+            AppVersion = "1.4.2-test",
+            Capabilities = [RemoteMethods.CapabilityWorkspace, RemoteMethods.CapabilityHostSettings],
+        };
+        await using var hostService = new RemoteHostService(
+            hostIdentity,
+            () => new DeviceDescription("Cloud-Repro", DeviceKind.Cloud),
+            hostPeers,
+            workspace,
+            hello);
+
+        var (a, b) = InMemoryTransport.CreatePair();
+        _ = hostService.ServeAsync(b);
+        await using var client = await WaitOnUiAsync(RemoteHostClient.ConnectAsync(
+            a,
+            clientIdentity,
+            new DeviceDescription("Controller-Mac", DeviceKind.Desktop),
+            PeerExpectation.Paired(hostIdentity.PublicKey),
+            hello));
+
+        try
+        {
+            using var vm = new RemoteDeviceSettingsViewModel(
+                remoteRuntime: null,
+                cloud: null,
+                localSettings: AppHost.Get<ISettingsStore>(),
+                localProviders: AppHost.Get<IModelProviderService>(),
+                switchToLocal: () => { },
+                openLocalTerminal: () => { },
+                openSyncFromLocal: () => { },
+                clientOverride: id => id == hostIdentity.Id ? client : null);
+
+            var targetDevice = new SettingsDeviceOption(
+                key: SettingsDeviceOption.RemoteKey(hostIdentity.Id),
+                hostId: hostIdentity.Id,
+                kind: SettingsDeviceKind.Cloud,
+                name: "Cloud-Repro",
+                subtitle: "Octopus Cloud · Running",
+                statusBadge: "Cloud",
+                isOnline: true,
+                isConnecting: false,
+                isHibernated: false,
+                cloudMachineId: null,
+                select: _ => { });
+
+            var remoteView = new RemoteDeviceSettingsView { DataContext = vm };
+            var window = new Window { Width = 1100, Height = 800, Content = remoteView };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try
+            {
+                vm.SetTarget(targetDevice, "agents");
+                await WaitUntilAsync(() => vm.IsLoaded);
+
+                for (var i = 0; i < 10; i++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                }
+
+                // Loading the agents section with 60+ rows (most without managed providers) must not
+                // trigger SelectingItemsControl SelectedValue=null writeback loops.
+                Assert.True(vm.Agents.Count > 10);
+                Assert.Equal(0, Volatile.Read(ref updateCount));
+
+                // Explicit user backend selection still saves cleanly (exactly one update, no loop).
+                var claudeRow = Assert.Single(vm.Agents, row => row.Id == "claude");
+                Assert.True(claudeRow.HasProviderOptions);
+                var expectedRef = AgentBackendRefs.Provider("custom-anthropic");
+                claudeRow.SelectedBackendRef = expectedRef;
+                await WaitUntilAsync(() => remoteSettingsStore.Current.Agents.ProfileOf("claude").DefaultBackend == expectedRef);
+                for (var i = 0; i < 6; i++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                }
+                Assert.Equal(1, Volatile.Read(ref updateCount));
+
+                // Simulated SelectingItemsControl null writeback (e.g. during detach/reset) must be ignored.
+                var refreshedClaude = Assert.Single(vm.Agents, row => row.Id == "claude");
+                refreshedClaude.SelectedBackendRef = null;
+                for (var i = 0; i < 4; i++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                }
+                Assert.Equal(1, Volatile.Read(ref updateCount));
+                Assert.Equal(expectedRef, remoteSettingsStore.Current.Agents.ProfileOf("claude").DefaultBackend);
+
+                // Explicit switch back to "Default provider" ("") clears the remote backend override cleanly.
+                refreshedClaude.SelectedBackendRef = "";
+                await WaitUntilAsync(() => remoteSettingsStore.Current.Agents.ProfileOf("claude").DefaultBackend is null);
+                for (var i = 0; i < 6; i++)
+                {
+                    Dispatcher.UIThread.RunJobs();
+                    await Task.Delay(15, TestContext.Current.CancellationToken);
+                }
+                Assert.Equal(2, Volatile.Read(ref updateCount));
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            workspace.Dispose();
+            try { Directory.Delete(remoteTempDir, recursive: true); } catch { }
+        }
+    }
+
     private sealed class TempAppPaths(string root) : IAppPaths
     {
         public string DataDirectory { get; } = root;
