@@ -2,6 +2,23 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3045 — 2026-12-11
+
+### 新功能与改进
+
+- **Grok CLI 会话识别与恢复**：新增 `GrokSessionSource` 读取本地 `~/.grok/sessions/`（支持 `summary.json`、`updates.jsonl` 与 `.cwd` 长路径分组，过滤隐藏/子智能体及空会话），接入会话面板、ACP 会话历史元数据补全与本地转录兜底，并支持 `grok --resume {id}` 按 ID 恢复与跨账户迁移。
+- **引擎与权限选择器重设计**：重构 `EnginePickerView` 与分级权限面板（`PermissionSegmentedPanel`）及行内推理强度条（`InlineEffortBars`），支持收藏分组、统一智能体/模型切换与会话中途切换供应商；启动器、设置页、Bot 与无头宿主同步支持云主机模型供应商选择（#297）。
+- **Linux X11 渲染调优与诊断**：新增 `LinuxRenderingOptions`（支持 `OCTOPUS_LINUX_RENDERER`、`OCTOPUS_LINUX_PARTIAL_PRESENTATION`、`OCTOPUS_LINUX_XSHM` 环境变量与运行时图形探针），补充中英文 README 平台说明。
+- **Bot 委派对话与无头宿主发布**：支持将委派的 Bot 子对话嵌套展示并绑定本地项目；CI 支持将 Linux `Octopus-Host` 运行时包随 GitHub Releases 一起发布（#317）。
+- **移动端 4 标签壳与协作体验升级**：重构四标签主壳（Activity / Bots / Devices / Account）；Activity 新增审批风险分级、合并收件箱、深链高亮、全局快速派单悬浮按钮（QuickDispatch）与日历页（`BotCalendarPage`）；变更页支持按风险汇总与行级反馈，新增三档通知预设与免打扰时段。
+
+### 修复
+
+- **ACP 断连可见性与自动重连**（#318）：保持断连提示可见并在桌面端、移动端与无头宿主侧自动重连。
+- **插件引擎故障预算与启动串行化**（#289）：为插件内部引擎故障分配独立重启预算，并串行化 `agents.launch` 界面稳定等待。
+- **无头宿主退出与 Bot 目录健壮性**：改进 `Octopus.Host` 退出时的异步服务释放保护，确保 Bot 根目录不可访问时 `BotService.Load` 不崩溃。
+- **移动端图片压缩与图标缓存写入**：防止缩放后的图片被原图发送，并串行化项目图标磁盘缓存写入。
+
 ## 1.0.3044 — 2026-12-10
 
 ### 新功能与改进
