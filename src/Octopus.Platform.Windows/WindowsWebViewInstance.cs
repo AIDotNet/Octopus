@@ -20,6 +20,8 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
 
     private const uint WmSize = 0x0005;
     private const uint WmWindowPosChanged = 0x0047;
+    private const uint WmNcDestroy = 0x0082;
+    private const int ErrorClassAlreadyExists = 1410;
     private const int SwHide = 0;
     private const int SwShowNoActivate = 4;
 
@@ -39,6 +41,7 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
     private long _newWindowToken;
 
     private Uri? _pendingUri;
+    private Uri? _lastStartedUri;
     private (string Message, int Code)? _pendingInitFailure;
     private bool _visible;
     private int _fallbackWidth;
@@ -404,6 +407,10 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
             return;
         }
 
+        if (isMainFrame)
+        {
+            _lastStartedUri = uri;
+        }
         var eventArgs = new WebViewNavigationStartingEventArgs(uri, isMainFrame);
         NavigationStarting?.Invoke(this, eventArgs);
         if (eventArgs.Cancel)
@@ -426,9 +433,7 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
         }
 
         var rawSource = webView != IntPtr.Zero ? WindowsWebViewCom.WebViewGetSource(webView) : null;
-        var uri = !string.IsNullOrWhiteSpace(rawSource) && Uri.TryCreate(rawSource, UriKind.Absolute, out var parsed)
-            ? parsed
-            : _pendingUri;
+        var uri = ResolveCompletedUri(rawSource, isSuccess, _lastStartedUri, _pendingUri);
         var title = webView != IntPtr.Zero ? WindowsWebViewCom.WebViewGetDocumentTitle(webView) : null;
         var canGoBack = webView != IntPtr.Zero && WindowsWebViewCom.WebViewGetCanGoBack(webView);
         var canGoForward = webView != IntPtr.Zero && WindowsWebViewCom.WebViewGetCanGoForward(webView);
@@ -516,6 +521,19 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
                 errorCode: failure.Code));
     }
 
+    internal static Uri? ResolveCompletedUri(string? rawSource, bool isSuccess, Uri? lastStartedUri, Uri? pendingUri)
+    {
+        if (!isSuccess
+            && (string.IsNullOrWhiteSpace(rawSource)
+                || string.Equals(rawSource, "about:blank", StringComparison.OrdinalIgnoreCase)))
+        {
+            return lastStartedUri ?? pendingUri;
+        }
+        return !string.IsNullOrWhiteSpace(rawSource) && Uri.TryCreate(rawSource, UriKind.Absolute, out var parsed)
+            ? parsed
+            : lastStartedUri ?? pendingUri;
+    }
+
     private static void EnsureWindowClassRegistered()
     {
         if (s_windowClassRegistered) return;
@@ -534,9 +552,12 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
                     HInstance = hInstance,
                     LpszClassName = className,
                 };
-                _ = RegisterClassExW(&wc);
+                var atom = RegisterClassExW(&wc);
+                if (atom != 0 || Marshal.GetLastPInvokeError() == ErrorClassAlreadyExists)
+                {
+                    s_windowClassRegistered = true;
+                }
             }
-            s_windowClassRegistered = true;
         }
     }
 
@@ -545,7 +566,16 @@ internal sealed unsafe class WindowsWebViewInstance : IWebViewInstance
     {
         try
         {
-            if ((msg == WmSize || msg == WmWindowPosChanged)
+            if (msg == WmNcDestroy)
+            {
+                if (Instances.TryRemove(hwnd, out var dyingWeak)
+                    && dyingWeak.TryGetTarget(out var dyingInstance)
+                    && dyingInstance._hwnd == hwnd)
+                {
+                    dyingInstance._hwnd = IntPtr.Zero;
+                }
+            }
+            else if ((msg == WmSize || msg == WmWindowPosChanged)
                 && Instances.TryGetValue(hwnd, out var weak)
                 && weak.TryGetTarget(out var instance)
                 && !instance._disposed

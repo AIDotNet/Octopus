@@ -10378,21 +10378,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private string? ResolveClientSideFullExitNativeMode(IAcpSession session, string? permConfigId, bool forceDefaultWhenUnknown = false)
     {
-        if (!HasNativePermissionMode(PermissionModes.Plan, out var nativePlanMode)
-            || !HasNativePermissionMode(PermissionModes.Default, out var nativeDefaultMode))
+        if (!HasNativePermissionMode(PermissionModes.Default, out var nativeDefaultMode))
         {
             return null;
         }
         var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
-        if (string.Equals(reportedMode, nativePlanMode, StringComparison.OrdinalIgnoreCase))
+        if (string.IsNullOrWhiteSpace(reportedMode))
         {
-            return nativeDefaultMode;
+            return forceDefaultWhenUnknown ? nativeDefaultMode : null;
         }
-        if (forceDefaultWhenUnknown && string.IsNullOrWhiteSpace(reportedMode))
-        {
-            return nativeDefaultMode;
-        }
-        return null;
+        // Only "default" and "acceptEdits" are compatible with client-side Full approval; any other native mode
+        // (such as read-only "plan" or sandboxed "auto") must switch back to native default first.
+        var matched = _definition.Acp?.PermissionModes?
+            .FirstOrDefault(kv => string.Equals(kv.Value, reportedMode, StringComparison.OrdinalIgnoreCase)).Key;
+        return matched is PermissionModes.Default or PermissionModes.AcceptEdits ? null : nativeDefaultMode;
     }
 
     private async Task<string?> ApplyStartupPermissionAsync(

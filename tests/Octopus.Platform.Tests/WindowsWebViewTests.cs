@@ -64,6 +64,17 @@ public sealed class WindowsWebViewTests
     }
 
     [Fact]
+    public void ResolveCompletedUri_PreservesTargetUrlWhenFailedInitialLoadReportsAboutBlank()
+    {
+        var started = new Uri("http://localhost:5173/app");
+        var pending = new Uri("http://localhost:5173/");
+
+        Assert.Equal(started, WindowsWebViewInstance.ResolveCompletedUri("about:blank", isSuccess: false, started, pending));
+        Assert.Equal(pending, WindowsWebViewInstance.ResolveCompletedUri(null, isSuccess: false, lastStartedUri: null, pending));
+        Assert.Equal(new Uri("http://localhost:5173/final"), WindowsWebViewInstance.ResolveCompletedUri("http://localhost:5173/final", isSuccess: true, started, pending));
+    }
+
+    [Fact]
     public void ComCallback_SupportsQueryInterfaceRefCountingAndInvoke()
     {
         var expectedIid = WindowsWebViewCom.IidNavigationCompletedEventHandler;

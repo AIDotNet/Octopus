@@ -93,11 +93,10 @@ public sealed class WindowsWebViewFactory : IWebViewFactory
         }
         try
         {
-            if (!NativeLibrary.TryLoad(
-                LoaderDll,
-                typeof(WindowsWebViewFactory).Assembly,
-                DllImportSearchPath.ApplicationDirectory | DllImportSearchPath.AssemblyDirectory | DllImportSearchPath.SafeDirectories,
-                out _))
+            // Pass searchPath: null so .NET uses AssemblyLoadContext default probing, which resolves both
+            // runtimes/win-{arch}/native/WebView2Loader.dll (framework-dependent / dotnet run) and the
+            // app root directory (NativeAOT single-directory publish).
+            if (!NativeLibrary.TryLoad(LoaderDll, typeof(WindowsWebViewFactory).Assembly, searchPath: null, out _))
             {
                 return EvaluateRuntimeProbe(loaderLoaded: false, hresult: -1, version: null);
             }

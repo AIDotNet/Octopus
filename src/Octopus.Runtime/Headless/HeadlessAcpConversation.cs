@@ -2174,13 +2174,16 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
         else if (string.Equals(permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
             && _definition.Acp.FullAccessArgs is { Count: > 0 }
-            && map.TryGetValue(PermissionModes.Plan, out var nativePlanMode)
-            && !string.IsNullOrWhiteSpace(nativePlanMode)
             && map.TryGetValue(PermissionModes.Default, out var nativeDefaultMode)
             && !string.IsNullOrWhiteSpace(nativeDefaultMode))
         {
             var reportedMode = TryGetReportedNativePermissionMode(session, permissionConfigId);
-            if (!string.Equals(reportedMode, nativePlanMode, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(reportedMode))
+            {
+                return;
+            }
+            var matched = map.FirstOrDefault(kv => string.Equals(kv.Value, reportedMode, StringComparison.OrdinalIgnoreCase)).Key;
+            if (matched is PermissionModes.Default or PermissionModes.AcceptEdits)
             {
                 return;
             }

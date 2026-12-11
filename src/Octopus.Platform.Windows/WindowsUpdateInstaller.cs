@@ -72,9 +72,13 @@ public sealed class WindowsUpdateInstaller : IUpdateInstaller
         // ProcessRedirectionTrustPolicy (RedirectionGuard), which child processes inherit and which makes pnpm/Node
         // fail with Win32 ERROR_UNTRUSTED_MOUNT_POINT (os error 448) when traversing user-owned junctions.
         var relaunchBlock = request.Relaunch
-            ? $"""
+            ? $$"""
                     Write-Log 'relaunching Octopus'
-                    Start-Process -FilePath {UpdateHelper.PsQuote(Path.Combine(Location, "Octopus.exe"))} -WorkingDirectory {UpdateHelper.PsQuote(Location)}
+                    try {
+                        Start-Process -FilePath {{UpdateHelper.PsQuote(Path.Combine(Location, "Octopus.exe"))}} -WorkingDirectory {{UpdateHelper.PsQuote(Location)}}
+                    } catch {
+                        Write-Log ('relaunch failed: ' + $_.Exception.Message)
+                    }
             """
             : "";
         return $$"""

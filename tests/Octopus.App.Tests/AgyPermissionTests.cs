@@ -355,6 +355,69 @@ public sealed class AgyPermissionTests
     }
 
     [AvaloniaFact]
+    public async Task Agy_switch_from_auto_to_full_exits_native_auto_via_default_and_stays_full()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-agy-auto-full-").FullName;
+        var settings = AppHost.Get<ISettingsStore>();
+        var prevDefaultPerm = settings.Current.Agents.DefaultPermission;
+        var prevProfilePerm = settings.Current.Agents.ProfileOf("agy").Permission;
+        settings.Update(s =>
+        {
+            s.Agents.DefaultPermission = PermissionModes.Default;
+            s.Agents.ProfileOf("agy").Permission = null;
+        });
+
+        // Simulate a host where native "auto" IS available (e.g. macOS / Win11 24H2+).
+        var wire = new AgyWireSession.Server(initialMode: "default", rejectAutoMode: false);
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.CreateOverride = (plan, callbacks) => new AgyWireSession(plan, callbacks, wire);
+        AppHost.Get<IAgentScanner>().Current.Installations.Add(new AgentInstallation { AgentId = "agy", Path = "/usr/local/bin/agy" });
+
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir, "agy-auto-full");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("agy", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            Permission = PermissionModes.Auto,
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(
+                () => vm.State == AgentGuiState.Ready && vm.Composer.SelectedPermissionId == PermissionModes.Auto && wire.CurrentMode == "auto",
+                "Agy tab did not reach Ready in native Auto mode.");
+
+            // Switch Auto -> Full: must exit native "auto" to "default" so Full isn't reverted on subsequent config updates.
+            vm.Composer.SelectedPermissionId = PermissionModes.Full;
+            await WaitUntilAsync(
+                () => wire.CurrentMode == "default" && item.Launch?.Permission == PermissionModes.Full,
+                "Switching agy from Auto to Full did not exit native auto mode to default.");
+            await wire.SendModeConfigUpdateAsync("default");
+            await PumpUiAsync();
+
+            Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
+            Assert.False(vm.HasErrorBanner);
+        }
+        finally
+        {
+            factory.CreateOverride = null;
+            settings.Update(s =>
+            {
+                s.Agents.DefaultPermission = prevDefaultPerm;
+                s.Agents.ProfileOf("agy").Permission = prevProfilePerm;
+            });
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await wire.DisposeAsync();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Agy_turn_permission_override_between_plan_and_full_round_trips_without_auto_mode_rpc()
     {
         var tempDir = Directory.CreateTempSubdirectory("octopus-agy-turn-perm-").FullName;
