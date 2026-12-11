@@ -2124,6 +2124,38 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         if (activityChanged) ActivityChanged?.Invoke();
     }
 
+    private string? TryGetReportedNativePermissionMode(IAcpSession session, string? permissionConfigId)
+    {
+        var permOpt = session.ConfigOptions.FirstOrDefault(c =>
+            (!string.IsNullOrWhiteSpace(permissionConfigId) && string.Equals(c.Id, permissionConfigId, StringComparison.OrdinalIgnoreCase))
+            || string.Equals(c.Category, "_permission", StringComparison.OrdinalIgnoreCase));
+        if (permOpt is not null)
+        {
+            return Blank(permOpt.CurrentValue);
+        }
+
+        var permValues = _definition.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var modeOpt = session.ConfigOptions.FirstOrDefault(c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
+        if (Blank(modeOpt?.CurrentValue) is { } modeValue
+            && permValues is { Count: > 0 }
+            && (modeOpt!.Options.Count > 0 ? modeOpt.Options.All(o => permValues.Contains(o.Value)) : permValues.Contains(modeValue)))
+        {
+            return modeValue;
+        }
+
+        if (session.Modes is { } modes
+            && Blank(modes.CurrentModeId) is { } currentMode
+            && permValues is { Count: > 0 }
+            && (modes.AvailableModes.Count > 0 ? modes.AvailableModes.All(m => permValues.Contains(m.Id)) : permValues.Contains(currentMode)))
+        {
+            return currentMode;
+        }
+
+        return null;
+    }
+
     private async Task ApplyAgentModePermissionAsync(
         IAcpSession session,
         string permissionMode,
@@ -2135,7 +2167,26 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             return;
         }
 
-        if (!map.TryGetValue(permissionMode, out var nativeMode) || string.IsNullOrWhiteSpace(nativeMode))
+        string? nativeMode;
+        if (map.TryGetValue(permissionMode, out var mapped) && !string.IsNullOrWhiteSpace(mapped))
+        {
+            nativeMode = mapped;
+        }
+        else if (string.Equals(permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+            && _definition.Acp.FullAccessArgs is { Count: > 0 }
+            && map.TryGetValue(PermissionModes.Plan, out var nativePlanMode)
+            && !string.IsNullOrWhiteSpace(nativePlanMode)
+            && map.TryGetValue(PermissionModes.Default, out var nativeDefaultMode)
+            && !string.IsNullOrWhiteSpace(nativeDefaultMode))
+        {
+            var reportedMode = TryGetReportedNativePermissionMode(session, permissionConfigId);
+            if (!string.Equals(reportedMode, nativePlanMode, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            nativeMode = nativeDefaultMode;
+        }
+        else
         {
             return;
         }
@@ -2270,8 +2321,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         // Permissions
         var permMap = _definition.Acp?.PermissionModes;
         var permValues = permMap?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var supportsClientFull = permMap?.ContainsKey(PermissionModes.Full) != true
+            && (_definition.Acp?.FullAccessArgs is { Count: > 0 }
+                || _definition.Capabilities.Permission?.Modes.ContainsKey(PermissionModes.Full) == true);
         var supportedPerms = permMap is { Count: > 0 }
-            ? PermissionModes.All.Where(p => permMap.ContainsKey(p)).ToList()
+            ? PermissionModes.All.Where(p => permMap.ContainsKey(p) || (p == PermissionModes.Full && supportsClientFull)).ToList()
             : [PermissionModes.Default, PermissionModes.AcceptEdits, PermissionModes.DontAsk, PermissionModes.Full];
 
         if (permOpt is not null)
@@ -2280,7 +2334,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             if (!string.IsNullOrWhiteSpace(permOpt.CurrentValue) && permMap is { Count: > 0 })
             {
                 var matched = permMap.FirstOrDefault(kv => string.Equals(kv.Value, permOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
-                if (!string.IsNullOrEmpty(matched)) _permissionMode = matched;
+                if (!string.IsNullOrEmpty(matched)
+                    && !(supportsClientFull
+                        && string.Equals(_permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+                        && matched is PermissionModes.Default or PermissionModes.AcceptEdits))
+                {
+                    _permissionMode = matched;
+                }
             }
         }
 

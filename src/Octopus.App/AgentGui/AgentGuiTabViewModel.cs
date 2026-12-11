@@ -10359,6 +10359,42 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try { await _session.SetModeAsync(modeId); } catch { }
     }
 
+    private bool HasNativePermissionMode(string unifiedMode, out string nativeMode)
+    {
+        if (_definition.Acp?.PermissionModes?.TryGetValue(unifiedMode, out var mapped) == true
+            && !string.IsNullOrWhiteSpace(mapped))
+        {
+            nativeMode = mapped;
+            return true;
+        }
+        nativeMode = "";
+        return false;
+    }
+
+    private bool UsesClientSideFullPermission(string unifiedMode) =>
+        string.Equals(unifiedMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+        && !HasNativePermissionMode(PermissionModes.Full, out _)
+        && _definition.Acp?.FullAccessArgs is { Count: > 0 };
+
+    private string? ResolveClientSideFullExitNativeMode(IAcpSession session, string? permConfigId, bool forceDefaultWhenUnknown = false)
+    {
+        if (!HasNativePermissionMode(PermissionModes.Plan, out var nativePlanMode)
+            || !HasNativePermissionMode(PermissionModes.Default, out var nativeDefaultMode))
+        {
+            return null;
+        }
+        var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+        if (string.Equals(reportedMode, nativePlanMode, StringComparison.OrdinalIgnoreCase))
+        {
+            return nativeDefaultMode;
+        }
+        if (forceDefaultWhenUnknown && string.IsNullOrWhiteSpace(reportedMode))
+        {
+            return nativeDefaultMode;
+        }
+        return null;
+    }
+
     private async Task<string?> ApplyStartupPermissionAsync(
         IAcpSession session,
         long generation,
@@ -10373,8 +10409,28 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return null;
         }
 
-        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
-            || string.IsNullOrWhiteSpace(nativeMode))
+        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
+        var isClientSideFull = UsesClientSideFullPermission(unifiedMode);
+        string? nativeMode;
+        if (isClientSideFull)
+        {
+            nativeMode = ResolveClientSideFullExitNativeMode(session, permConfigId);
+            if (string.IsNullOrWhiteSpace(nativeMode))
+            {
+                Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
+                _permissionRestoreBlocked = false;
+                if (!string.Equals(Composer.SelectedPermissionId, unifiedMode, StringComparison.Ordinal))
+                {
+                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    {
+                        if (_disposed || !ReferenceEquals(_session, session)) return;
+                        Composer.SyncPermissionSelectionSilently(unifiedMode);
+                    });
+                }
+                return unifiedMode;
+            }
+        }
+        else if (!HasNativePermissionMode(unifiedMode, out nativeMode))
         {
             Interlocked.CompareExchange(ref _startupPermissionPendingGeneration, 0, generation);
             if (isExplicitLaunchPermission)
@@ -10384,7 +10440,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return ResolveConfirmedUnifiedPermissionMode(session);
         }
 
-        var permConfigId = Composer.PermissionConfigId ?? _definition.Acp.PermissionConfigId;
         try
         {
             if (!string.IsNullOrWhiteSpace(permConfigId))
@@ -10476,6 +10531,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 .FirstOrDefault(kv => string.Equals(kv.Value, reportedNative, StringComparison.OrdinalIgnoreCase)).Key;
             if (!string.IsNullOrEmpty(matched))
             {
+                if (UsesClientSideFullPermission(PermissionModes.Full)
+                    && string.Equals(Composer.SelectedPermissionId, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+                    && matched is PermissionModes.Default or PermissionModes.AcceptEdits)
+                {
+                    return PermissionModes.Full;
+                }
                 return matched;
             }
         }
@@ -10532,8 +10593,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             return (true, null);
         }
-        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
-            || string.IsNullOrWhiteSpace(nativeMode))
+        var isClientSideFull = UsesClientSideFullPermission(unifiedMode);
+        string? nativeMode = null;
+        if (!isClientSideFull && !HasNativePermissionMode(unifiedMode, out nativeMode))
         {
             return (false, $"{AgentName} does not support permission mode '{unifiedMode}'.");
         }
@@ -10543,13 +10605,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         try
         {
             Interlocked.Increment(ref _permissionWriteSeq);
+            if (isClientSideFull)
+            {
+                nativeMode = ResolveClientSideFullExitNativeMode(session, permConfigId);
+                if (string.IsNullOrWhiteSpace(nativeMode))
+                {
+                    _permissionRestoreBlocked = false;
+                    return (true, null);
+                }
+            }
             if (!string.IsNullOrWhiteSpace(permConfigId))
             {
-                await session.SetConfigOptionAsync(permConfigId, nativeMode, ct).ConfigureAwait(false);
+                await session.SetConfigOptionAsync(permConfigId, nativeMode!, ct).ConfigureAwait(false);
             }
             else
             {
-                await session.SetModeAsync(nativeMode, ct).ConfigureAwait(false);
+                await session.SetModeAsync(nativeMode!, ct).ConfigureAwait(false);
             }
             var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
             if (!string.IsNullOrWhiteSpace(reportedMode)
@@ -10612,8 +10683,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         var session = _session;
         if (session is null || _definition.Acp?.PermissionStrategy != AcpPermissionStrategy.AgentMode) return;
-        if (_definition.Acp.PermissionModes?.TryGetValue(unifiedMode, out var nativeMode) != true
-            || string.IsNullOrWhiteSpace(nativeMode))
+        var isClientSideFull = UsesClientSideFullPermission(unifiedMode);
+        string? nativeMode = null;
+        if (!isClientSideFull && !HasNativePermissionMode(unifiedMode, out nativeMode))
         {
             return;
         }
@@ -10630,39 +10702,46 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 return;
             }
-            if (!string.IsNullOrWhiteSpace(permConfigId))
-            {
-                await session.SetConfigOptionAsync(permConfigId, nativeMode).ConfigureAwait(false);
-            }
-            else
-            {
-                await session.SetModeAsync(nativeMode).ConfigureAwait(false);
-            }
-            if (seq != Volatile.Read(ref _permissionWriteSeq)
-                || Volatile.Read(ref _turnPermissionOverrideActive) != 0
-                || _disposed
-                || !ReferenceEquals(_session, session))
-            {
-                return;
-            }
-            var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
             var wasRestoreBlocked = _permissionRestoreBlocked;
-            var modeMismatched = !string.IsNullOrWhiteSpace(reportedMode)
-                && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase);
-            var missingConfirmationWhileBlocked = wasRestoreBlocked
-                && string.IsNullOrWhiteSpace(reportedMode);
-            if (modeMismatched || missingConfirmationWhileBlocked)
+            if (isClientSideFull)
             {
-                SetUi(() =>
+                nativeMode = ResolveClientSideFullExitNativeMode(session, permConfigId, forceDefaultWhenUnknown: wasRestoreBlocked);
+            }
+            if (!string.IsNullOrWhiteSpace(nativeMode))
+            {
+                if (!string.IsNullOrWhiteSpace(permConfigId))
                 {
-                    if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
-                    ErrorBanner = missingConfirmationWhileBlocked
-                        ? $"{AgentName} did not confirm permission mode '{unifiedMode}' ({nativeMode})."
-                        : $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
-                    OnPropertyChanged(nameof(HasErrorBanner));
-                    UpdateComposerFromSession(session, preserveConfiguredPermission: false);
-                });
-                return;
+                    await session.SetConfigOptionAsync(permConfigId, nativeMode).ConfigureAwait(false);
+                }
+                else
+                {
+                    await session.SetModeAsync(nativeMode).ConfigureAwait(false);
+                }
+                if (seq != Volatile.Read(ref _permissionWriteSeq)
+                    || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+                    || _disposed
+                    || !ReferenceEquals(_session, session))
+                {
+                    return;
+                }
+                var reportedMode = TryGetReportedNativePermissionMode(session, permConfigId);
+                var modeMismatched = !string.IsNullOrWhiteSpace(reportedMode)
+                    && !string.Equals(reportedMode, nativeMode, StringComparison.OrdinalIgnoreCase);
+                var missingConfirmationWhileBlocked = wasRestoreBlocked
+                    && string.IsNullOrWhiteSpace(reportedMode);
+                if (modeMismatched || missingConfirmationWhileBlocked)
+                {
+                    SetUi(() =>
+                    {
+                        if (_disposed || !ReferenceEquals(_session, session) || seq != Volatile.Read(ref _permissionWriteSeq)) return;
+                        ErrorBanner = missingConfirmationWhileBlocked
+                            ? $"{AgentName} did not confirm permission mode '{unifiedMode}' ({nativeMode})."
+                            : $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).";
+                        OnPropertyChanged(nameof(HasErrorBanner));
+                        UpdateComposerFromSession(session, preserveConfiguredPermission: false);
+                    });
+                    return;
+                }
             }
             _item.Launch ??= new AgentLaunchOptions();
             _item.Launch.Permission = unifiedMode;

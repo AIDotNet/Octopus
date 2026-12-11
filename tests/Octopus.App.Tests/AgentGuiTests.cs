@@ -799,6 +799,9 @@ public class AgentGuiTests
                 commands: [],
                 preserveConfiguredPermission: true);
             Assert.False(agyComposer.ShowModeSelector); // collapsed into Permission
+            Assert.Equal(
+                [PermissionModes.Default, PermissionModes.AcceptEdits, PermissionModes.Plan, PermissionModes.Auto, PermissionModes.Full],
+                agyComposer.PermissionChoices.Select(c => c.Id).ToArray());
             Assert.Equal(PermissionModes.Full, agyComposer.SelectedPermissionId); // server default must NOT wipe user's Full permission!
             Assert.False(agyComposer.ShowEffortSelector); // no live effort option -> hidden!
             Assert.True(agyComposer.ShowModelSelector);
@@ -810,6 +813,25 @@ public class AgentGuiTests
             // Switching model after session init must NOT resurrect the dead catalog Effort selector.
             agyComposer.SelectedModelId = "gemini-4-hydrogen-high";
             Assert.False(agyComposer.ShowEffortSelector);
+            // Even when preserveConfiguredPermission is false, client-side Full must not be clobbered by default / accept-edits.
+            agyComposer.UpdateFromSession(
+                new AcpInitializeResult { AgentCapabilities = new() { PromptCapabilities = new() { Image = true } } },
+                modes: new AcpSessionModeState
+                {
+                    CurrentModeId = "accept-edits",
+                    AvailableModes =
+                    [
+                        new AcpSessionMode { Id = "default", Name = "Default" },
+                        new AcpSessionMode { Id = "accept-edits", Name = "Accept edits" },
+                        new AcpSessionMode { Id = "auto", Name = "Auto" },
+                        new AcpSessionMode { Id = "plan", Name = "Plan" },
+                    ],
+                },
+                models: null,
+                configOptions: [],
+                commands: [],
+                preserveConfiguredPermission: false);
+            Assert.Equal(PermissionModes.Full, agyComposer.SelectedPermissionId);
         }
         finally
         {

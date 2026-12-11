@@ -422,8 +422,11 @@ public class CatalogTests
         Assert.Equal("antigravity", back.Acp!.Dialect);
         Assert.Equal(AcpPermissionStrategy.AgentMode, back.Acp.PermissionStrategy);
         Assert.Contains("--dangerously-skip-permissions", back.Acp.FullAccessArgs);
-        Assert.Equal("accept-edits", back.Acp.PermissionModes!["acceptEdits"]);
-        Assert.Equal("auto", back.Acp.PermissionModes!["full"]);
+        Assert.Equal("default", back.Acp.PermissionModes![PermissionModes.Default]);
+        Assert.Equal("accept-edits", back.Acp.PermissionModes[PermissionModes.AcceptEdits]);
+        Assert.Equal("auto", back.Acp.PermissionModes[PermissionModes.Auto]);
+        Assert.Equal("plan", back.Acp.PermissionModes[PermissionModes.Plan]);
+        Assert.False(back.Acp.PermissionModes.ContainsKey(PermissionModes.Full));
 
         // Surface resolver enforces hard constraint: non-ACP agents ALWAYS resolve to Terminal.
         var settings = new Octopus.Core.Settings.AgentSettings { DefaultSurface = AgentSurface.Gui };

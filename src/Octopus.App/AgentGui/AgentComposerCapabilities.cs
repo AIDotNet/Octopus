@@ -886,15 +886,26 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         IsModelPickerOpen = false;
     }
 
+    private bool SupportsClientSideFullPermission =>
+        _definition.Acp?.PermissionModes?.ContainsKey(PermissionModes.Full) != true
+        && (_definition.Acp?.FullAccessArgs is { Count: > 0 }
+            || _definition.Capabilities.Permission?.Modes.ContainsKey(PermissionModes.Full) == true);
+
+    private bool ShouldPreserveClientSideFull(string? configuredPerm, string matched) =>
+        SupportsClientSideFullPermission
+        && string.Equals(configuredPerm, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+        && matched is PermissionModes.Default or PermissionModes.AcceptEdits;
+
     /// <summary>Seeds composer controls from static catalog metadata before the ACP handshake completes.</summary>
     private void InitializeFromCatalog()
     {
         var permModes = new List<(string Id, string Label)>();
         if (_definition.Acp?.PermissionModes is { Count: > 0 } acpPerms)
         {
+            var includeClientFull = SupportsClientSideFullPermission;
             foreach (var key in PermissionModes.All)
             {
-                if (acpPerms.ContainsKey(key))
+                if (acpPerms.ContainsKey(key) || (key == PermissionModes.Full && includeClientFull))
                 {
                     permModes.Add((key, AgentLaunchViewModel.PermissionLabel(key)));
                 }
@@ -1226,7 +1237,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 {
                     var matched = permMap
                         .FirstOrDefault(kv => string.Equals(kv.Value, permOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
-                    if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
+                    if (!string.IsNullOrEmpty(matched) && !ShouldPreserveClientSideFull(configuredPerm, matched))
+                    {
+                        SelectedPermissionId = matched;
+                    }
                 }
             }
 
@@ -1257,7 +1271,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modeOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
-                        if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
+                        if (!string.IsNullOrEmpty(matched) && !ShouldPreserveClientSideFull(configuredPerm, matched))
+                        {
+                            SelectedPermissionId = matched;
+                        }
                     }
                 }
                 else if (allModesAreEffort)
@@ -1297,7 +1314,10 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                     {
                         var matched = _definition.Acp!.PermissionModes!
                             .FirstOrDefault(kv => string.Equals(kv.Value, modes.CurrentModeId, StringComparison.OrdinalIgnoreCase)).Key;
-                        if (!string.IsNullOrEmpty(matched)) SelectedPermissionId = matched;
+                        if (!string.IsNullOrEmpty(matched) && !ShouldPreserveClientSideFull(configuredPerm, matched))
+                        {
+                            SelectedPermissionId = matched;
+                        }
                     }
                 }
                 else if (allModesAreEffort)
