@@ -42,4 +42,43 @@ public sealed class PluginToastBodyTests
         Assert.False(PluginToastBody.IsLong(""));
         Assert.Equal("", PluginToastBody.Preview(""));
     }
+
+    [Fact]
+    public void Preview_does_not_split_surrogate_pair_at_char_limit()
+    {
+        // Put a 2-char UTF-16 surrogate pair (rocket emoji) right across the MaxChars boundary.
+        var body = new string('a', PluginToastBody.MaxChars - 1) + "🚀tail";
+
+        var preview = PluginToastBody.Preview(body);
+        Assert.EndsWith("…", preview);
+        Assert.Equal(PluginToastBody.MaxChars - 1, preview.Length - 1);
+        Assert.False(char.IsHighSurrogate(preview[^2]));
+    }
+
+    [Fact]
+    public void FormatToast_truncates_long_title_only_toast_message()
+    {
+        var longMessage = string.Join('\n', Enumerable.Range(1, 10).Select(i => $"step {i}"));
+
+        var formatted = PluginToastBody.FormatToast(longMessage, description: null, source: "My Plugin");
+
+        Assert.True(formatted.IsLong);
+        Assert.Equal("My Plugin", formatted.ToastTitle);
+        Assert.Equal(PluginToastBody.Preview(longMessage), formatted.ToastDescription);
+        Assert.Equal("My Plugin", formatted.DialogTitle);
+        Assert.Equal(longMessage, formatted.DialogBody);
+    }
+
+    [Fact]
+    public void FormatToast_truncates_long_title_with_short_body_and_preserves_both_in_dialog()
+    {
+        var longTitle = new string('T', PluginToastBody.MaxTitleChars + 30);
+
+        var formatted = PluginToastBody.FormatToast(longTitle, "short body", "My Plugin");
+
+        Assert.True(formatted.IsLong);
+        Assert.EndsWith("…", formatted.ToastTitle);
+        Assert.Equal("short body\nMy Plugin", formatted.ToastDescription);
+        Assert.Equal($"{longTitle}\n\nshort body", formatted.DialogBody);
+    }
 }

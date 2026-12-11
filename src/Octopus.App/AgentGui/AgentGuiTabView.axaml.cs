@@ -387,10 +387,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         if (_model is null) return;
 
-        // Cmd/Ctrl+C or Cmd/Ctrl+X with pictures in the composer: the text box alone copies text, so the pictures would be
-        // lost on the way to another window. Write text + pictures ourselves (#325).
+        // Cmd/Ctrl+C or Cmd/Ctrl+X with pictures in the composer (full or empty selection): write text + pictures
+        // ourselves, or the text box would drop the pictures on the way to another window (#325).
         var primaryModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
-        if (e.Key is Key.C or Key.X && e.KeyModifiers == primaryModifier && ComposerImageCopy.HasImages(_model.Attachments))
+        if (e.Key is Key.C or Key.X
+            && e.KeyModifiers == primaryModifier
+            && ComposerImageCopy.ShouldInterceptCopyOrCut(ComposerInput.Text, ComposerInput.SelectedText, ComposerImageCopy.HasImages(_model.Attachments)))
         {
             e.Handled = true;
             _ = CopyComposerWithImagesAsync(cut: e.Key == Key.X);
@@ -531,7 +533,14 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     private async Task CopyComposerWithImagesAsync(bool cut)
     {
         if (_model is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
-        await ComposerImageCopy.CopyAsync(ComposerInput, _model.Attachments, clipboard, cut);
+        try
+        {
+            await ComposerImageCopy.CopyAsync(ComposerInput, _model.Attachments, clipboard, cut);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Trace.WriteLine($"[Octopus.AgentGui] Failed to copy composer images: {ex.Message}");
+        }
     }
 
     private async Task TryPasteClipboardImageAsync()

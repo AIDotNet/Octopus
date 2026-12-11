@@ -21,9 +21,12 @@ public static class ComposerImageClipboard
         var plain = text ?? "";
         var html = new StringBuilder(plain.Length + images.Count * 256);
         var normalized = plain.Replace("\r\n", "\n").Replace('\r', '\n');
-        foreach (var paragraph in normalized.Split("\n\n"))
+        if (normalized.Length > 0)
         {
-            html.Append("<p>").Append(EncodeWithBreaks(paragraph)).Append("</p>");
+            foreach (var paragraph in normalized.Split("\n\n"))
+            {
+                html.Append("<p>").Append(EncodeWithBreaks(paragraph)).Append("</p>");
+            }
         }
         foreach (var image in images)
         {
@@ -51,16 +54,8 @@ public static class ComposerImageClipboard
         return image.Base64.Length * 3L / 4 <= MaxInlineBytes;
     }
 
-    private static string EncodeWithBreaks(string text)
-    {
-        var builder = new StringBuilder(text.Length + 16);
-        foreach (var ch in text)
-        {
-            if (ch == '\n') builder.Append("<br>");
-            else builder.Append(Encode(ch.ToString()));
-        }
-        return builder.ToString();
-    }
+    private static string EncodeWithBreaks(string text) =>
+        Encode(text).Replace("\n", "<br>", StringComparison.Ordinal);
 
     private static string Encode(string text) => System.Net.WebUtility.HtmlEncode(text);
 }

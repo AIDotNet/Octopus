@@ -670,6 +670,7 @@ public sealed class DialogService(
             AcceptsReturn = true,
             TextWrapping = Avalonia.Media.TextWrapping.Wrap,
             MinWidth = 520,
+            MaxWidth = 640,
             MinHeight = 220,
             MaxHeight = 460,
             Text = text,

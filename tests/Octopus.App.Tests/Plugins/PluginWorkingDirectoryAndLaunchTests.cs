@@ -114,6 +114,13 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
         var ex = Assert.Throws<PluginApiException>(() =>
             PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, "/home/ci/workspace/sub"));
         Assert.Equal("InvalidArgument", ex.Code);
+
+        // Windows remote path compared from any client OS (macOS/Linux have '/' as both DirectorySeparatorChar and AltDirectorySeparatorChar).
+        var windowsRemote = new Project { Id = "p3", Name = "win", Path = @"C:\Users\dev\workspace", RemoteHost = "win-1" };
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(windowsRemote, @"C:\Users\dev\workspace\"));
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(windowsRemote, @"C:\Users\dev\workspace"));
+        Assert.Throws<PluginApiException>(() =>
+            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(windowsRemote, @"C:\Users\dev\workspace\sub"));
     }
 
     [Fact]
@@ -216,16 +223,20 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
     }
 
     [Fact]
-    public void ResolveAgentLaunchWorkingDirectory_RejectsRemoteAndSshProjects()
+    public void ResolveAgentLaunchWorkingDirectory_RejectsCustomPathOnRemoteAndSshProjects()
     {
-        var (projectDir, _) = CreateFixtureDirs();
+        var (projectDir, outsideDir) = CreateFixtureDirs();
+        var subDir = Path.Combine(projectDir, "sub");
         var remoteProject = new Project { Id = "r1", Name = "remote", Path = projectDir, RemoteHost = "peer-1" };
         var sshProject = new Project { Id = "s1", Name = "ssh", Path = projectDir, SshHost = "prod" };
 
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(remoteProject, projectDir));
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(sshProject, projectDir));
+
         Assert.Equal("InvalidArgument", Assert.Throws<PluginApiException>(() =>
-            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(remoteProject, projectDir)).Code);
+            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(remoteProject, subDir)).Code);
         Assert.Equal("InvalidArgument", Assert.Throws<PluginApiException>(() =>
-            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(sshProject, projectDir)).Code);
+            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(sshProject, outsideDir)).Code);
     }
 
     [Fact]
@@ -377,15 +388,15 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
     }
 
     [AvaloniaFact]
-    public async Task AgentsLaunch_WithWorkingDirectory_RejectsRemoteProject()
+    public async Task AgentsLaunch_WithCustomWorkingDirectory_RejectsRemoteProject()
     {
         var (projectDir, _) = CreateFixtureDirs();
         var remoteProject = AppHost.Get<IProjectService>().AddRemoteProject("peer-1", "remote-p1", projectDir, "Remote");
-        var dirJson = JsonSerializer.Serialize(projectDir);
+        var customDirJson = JsonSerializer.Serialize(Path.Combine(projectDir, "sub"));
 
         var body = $$"""
             try {
-              await agents.launch('claude', { workingDirectory: {{dirJson}} });
+              await agents.launch('claude', { workingDirectory: {{customDirJson}} });
               console.log('unexpected-remote-launch');
             } catch (e) {
               console.log('remote:' + e.code);

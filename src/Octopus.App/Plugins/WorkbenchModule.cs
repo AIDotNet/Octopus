@@ -718,28 +718,29 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         if (services.GetRequiredService<IWindowAccessor>().Window is not { } window) return null;
         // The plugin's name goes under the message: a toast must always say who sent it (design 05 §6).
         var source = PluginWorkbench.NameOf(plugin);
-        if (description is { } body && PluginToastBody.IsLong(body))
+        var formatted = PluginToastBody.FormatToast(title, description, source);
+        if (formatted.IsLong)
         {
-            // A long body would grow the toast past the bottom of the screen (Arc measures it at infinite height): show a
-            // preview with a way into the full text, which opens in a scrollable dialog (#322).
+            // A long message would grow the toast past the bottom of the screen (Arc measures it at infinite height):
+            // show a preview with a way into the full text, which opens in a scrollable dialog (#322).
             var pluginAction = action;
             var viewAll = new ToastAction(
                 PluginText.Get("查看全部", "View all"),
-                toastId => _ = ShowLongToastBodyAsync(title, body, pluginAction, toastId));
+                toastId => _ = ShowLongToastBodyAsync(plugin, formatted.DialogTitle, formatted.DialogBody, pluginAction, toastId));
             return TKCode.Arc.Toast.Show(
                 window,
-                title,
+                formatted.ToastTitle,
                 kind,
-                $"{PluginToastBody.Preview(body)}\n{source}",
+                formatted.ToastDescription,
                 viewAll,
                 duration ?? TimeSpan.FromSeconds(12),
                 id!);
         }
-        return TKCode.Arc.Toast.Show(window, title, kind, description is null ? source : $"{description}\n{source}", action!, duration, id!);
+        return TKCode.Arc.Toast.Show(window, formatted.ToastTitle, kind, formatted.ToastDescription, action!, duration, id!);
     }
 
     /// <summary>Shows the full body of a notification that did not fit its toast, and runs the plugin's action if the person chose it.</summary>
-    private async Task ShowLongToastBodyAsync(string title, string body, ToastAction? pluginAction, string toastId)
+    private async Task ShowLongToastBodyAsync(PluginHost plugin, string title, string body, ToastAction? pluginAction, string toastId)
     {
         try
         {
@@ -752,6 +753,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             // The notification is already delivered as a toast preview; a dialog that cannot open must not crash the plugin call.
+            plugin.Write(PluginLogLevel.Warn, $"Failed to open full notification dialog: {e.Message}");
         }
     }
 

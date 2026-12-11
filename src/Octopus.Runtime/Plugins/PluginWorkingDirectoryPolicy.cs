@@ -119,19 +119,26 @@ public static class PluginWorkingDirectoryPolicy
 
     /// <summary>
     /// Compares two directory paths that may live on another machine, so they cannot be resolved locally:
-    /// trailing separators are ignored and the platform's comparison is used.
+    /// surrounding whitespace and trailing separators (both <c>/</c> and <c>\</c>) are ignored.
     /// </summary>
     private static bool SameDirectory(string left, string right)
     {
-        if (string.IsNullOrEmpty(left) || string.IsNullOrEmpty(right))
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
         {
             return false;
         }
 
         return string.Equals(
-            left.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            right.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            NormalizeRemoteDirectory(left),
+            NormalizeRemoteDirectory(right),
             PathComparison);
+    }
+
+    private static string NormalizeRemoteDirectory(string path)
+    {
+        var trimmed = path.Trim();
+        var withoutTrailing = trimmed.TrimEnd('/', '\\');
+        return withoutTrailing.Length == 0 && trimmed.Length > 0 ? trimmed[..1] : withoutTrailing;
     }
 
     /// <summary>

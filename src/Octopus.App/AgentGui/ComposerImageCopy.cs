@@ -17,8 +17,20 @@ internal static class ComposerImageCopy
         chips?.Any(IsClipboardImage) == true;
 
     /// <summary>
-    /// Writes text + pictures to <paramref name="clipboard"/>. When <paramref name="cut"/> is true the copied pictures are
-    /// removed from the composer afterwards (and the selected text, which the text box would have removed itself).
+    /// True when Cmd/Ctrl+C or Cmd/Ctrl+X should bundle the composer's image attachments with the text.
+    /// Partial text selections stay with the native <see cref="TextBox"/> so copying or cutting a single word never
+    /// deletes attached images or overwrites the clipboard with a bitmap.
+    /// </summary>
+    internal static bool ShouldInterceptCopyOrCut(string? fullText, string? selectedText, bool hasImages)
+    {
+        if (!hasImages) return false;
+        if (string.IsNullOrEmpty(selectedText)) return true;
+        return !string.IsNullOrEmpty(fullText) && selectedText.Length >= fullText.Length;
+    }
+
+    /// <summary>
+    /// Writes text + pictures to <paramref name="clipboard"/>. When <paramref name="cut"/> is true and the clipboard
+    /// write succeeds, the copied pictures and copied text are removed from the composer.
     /// </summary>
     internal static async Task CopyAsync(
         TextBox input,
@@ -38,33 +50,53 @@ internal static class ComposerImageCopy
 
         // The selection wins when there is one; without it the whole composer text goes out with the pictures.
         var selection = input.SelectedText;
-        var text = string.IsNullOrEmpty(selection) ? input.Text ?? "" : selection;
+        var hasSelection = !string.IsNullOrEmpty(selection);
+        var text = hasSelection ? selection : input.Text ?? "";
         var (plainText, html) = ComposerImageClipboard.Build(text, images);
         using var data = RichClipboardWriter.CreateDataTransfer(plainText, html);
 
-        // A target that only takes pictures (a chat window) still gets the first one as a bitmap.
+        // A target that only takes pictures (a chat window) still gets the first inline-safe picture as a bitmap.
         Bitmap? bitmap = null;
-        try
+        var firstInline = images.FirstOrDefault(ComposerImageClipboard.CanInline);
+        if (firstInline is not null)
         {
-            bitmap = new Bitmap(new MemoryStream(Convert.FromBase64String(images[0].Base64)));
-        }
-        catch (Exception e) when (e is FormatException or ArgumentException or NotSupportedException or IOException)
-        {
-            // Undecodable payload: the HTML data URI still carries the picture.
+            try
+            {
+                using var stream = new MemoryStream(Convert.FromBase64String(firstInline.Base64));
+                bitmap = new Bitmap(stream);
+            }
+            catch (Exception e) when (e is FormatException or ArgumentException or NotSupportedException or IOException)
+            {
+                // Undecodable payload: the HTML data URI still carries the picture.
+            }
         }
         if (bitmap is not null) data.Items[0].SetBitmap(bitmap);
+
+        var written = false;
         try
         {
             await clipboard.SetDataAsync(data);
+            written = true;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Trace.WriteLine($"[Octopus.AgentGui] Failed to write rich image clipboard payload: {ex.Message}");
         }
         finally
         {
             bitmap?.Dispose();
         }
 
-        if (!cut) return;
+        if (!cut || !written) return;
         foreach (var chip in copied) chip.RemoveChipCommand?.Execute(null);
-        if (!string.IsNullOrEmpty(selection)) input.SelectedText = "";
+        if (hasSelection)
+        {
+            input.SelectedText = "";
+        }
+        else if (!string.IsNullOrEmpty(input.Text))
+        {
+            input.Text = "";
+        }
     }
 
     private static bool IsClipboardImage(AttachmentChipViewModel chip) =>

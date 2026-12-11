@@ -1,3 +1,4 @@
+using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Xunit;
 
@@ -19,6 +20,18 @@ public sealed class ComposerImageClipboardTests
         Assert.Contains("<p>#图1 &lt;fix&gt; 这个<br>再看一眼</p>", html);
         Assert.Contains("src=\"data:image/png;base64," + Png + "\"", html);
         Assert.Contains("alt=\"图1\"", html);
+    }
+
+    [Fact]
+    public void Surrogate_pair_emojis_survive_html_encoding()
+    {
+        var (_, html) = ComposerImageClipboard.Build(
+            "看看这个 🚀🔥\n<ok>",
+            [new ComposerClipboardImage("image/png", Png, "shot")]);
+
+        // WebUtility.HtmlEncode emits full Unicode code points (&#128640;&#128293;) rather than splitting UTF-16 surrogates.
+        Assert.Contains("<p>看看这个 &#128640;&#128293;<br>&lt;ok&gt;</p>", html);
+        Assert.Contains("看看这个 🚀🔥", System.Net.WebUtility.HtmlDecode(html));
     }
 
     [Fact]
@@ -57,6 +70,17 @@ public sealed class ComposerImageClipboardTests
         var (plain, html) = ComposerImageClipboard.Build("", [new ComposerClipboardImage("image/png", Png, "图1")]);
 
         Assert.Equal("", plain);
-        Assert.StartsWith("<p></p><img ", html);
+        Assert.StartsWith("<img ", html);
+        Assert.DoesNotContain("<p>", html);
+    }
+
+    [Fact]
+    public void Partial_text_selection_does_not_intercept_copy_or_cut_with_images()
+    {
+        Assert.False(ComposerImageCopy.ShouldInterceptCopyOrCut("fix this typo", "typo", hasImages: true));
+        Assert.False(ComposerImageCopy.ShouldInterceptCopyOrCut("fix this typo", "", hasImages: false));
+        Assert.True(ComposerImageCopy.ShouldInterceptCopyOrCut("fix this typo", "fix this typo", hasImages: true));
+        Assert.True(ComposerImageCopy.ShouldInterceptCopyOrCut("fix this typo", "", hasImages: true));
+        Assert.True(ComposerImageCopy.ShouldInterceptCopyOrCut("", "", hasImages: true));
     }
 }
