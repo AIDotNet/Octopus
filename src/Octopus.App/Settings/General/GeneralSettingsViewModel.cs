@@ -249,6 +249,20 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         }
     }
 
+    public bool AutoResumeInterruptedTurns
+    {
+        get => _settings.Current.Terminal.AutoResumeInterruptedTurns;
+        set
+        {
+            if (value == AutoResumeInterruptedTurns)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool TrayEnabled
     {
         get => _settings.Current.Tray.Enabled;

@@ -127,6 +127,13 @@ public sealed class ProjectItem
     /// </summary>
     public bool TabClosed { get; set; }
 
+    /// <summary>
+    /// A turn was running when this item was last written. The flag is set before the prompt is sent and cleared when the
+    /// turn settles, so a crash leaves it behind: the next start resumes the interrupted turn (or offers to, when the last
+    /// turn was stuck in a tool call) instead of waiting for the person to retype it (#334).
+    /// </summary>
+    public bool PendingTurn { get; set; }
+
     /// <summary>Terminal and agent: the working directory; null means the project directory.</summary>
     public string? WorkingDirectory { get; set; }
     /// <summary>The <see cref="ProjectWorkspace.Id"/> this item belongs to; null means the project's default directory.</summary>

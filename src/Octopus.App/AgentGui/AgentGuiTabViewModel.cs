@@ -3092,6 +3092,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 SideQuestCommand.NotifyCanExecuteChanged();
                 LogoutCommand.NotifyCanExecuteChanged();
                 RefreshDiagnostics();
+                ScheduleInterruptedTurnCheck();
             });
             if (needsConnectorReconnect)
             {
@@ -3690,6 +3691,68 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         await StartPumpAsync();
     }
 
+    private bool _interruptedTurnChecked;
+    private bool _interruptedTurnResumeAttempted;
+
+    /// <summary>Set when the last turn was cut short by the app going away and needs a human decision before it runs again.</summary>
+    [ObservableProperty] public partial bool ShowInterruptedTurnBar { get; set; }
+
+    /// <summary>
+    /// The previous turn never settled (the app exited or crashed mid-turn). Once the session is ready and the replayed
+    /// history has been laid out, continue it by itself — unless the turn was stuck in a tool call, which may have already
+    /// had side effects and is left to the person (#334).
+    /// </summary>
+    private void ScheduleInterruptedTurnCheck()
+    {
+        if (_interruptedTurnChecked || _disposed || !_item.PendingTurn) return;
+        if (_item.ParentItemId is not null) return;
+        _interruptedTurnChecked = true;
+        // Loaded: the session/load replay has built the timeline by the time the check runs.
+        Dispatcher.UIThread.Post(
+            () =>
+            {
+                if (!_disposed) _ = TryResumeInterruptedTurnAsync();
+            },
+            DispatcherPriority.Loaded);
+    }
+
+    private async Task TryResumeInterruptedTurnAsync()
+    {
+        if (_interruptedTurnResumeAttempted || _disposed || !_item.PendingTurn) return;
+        _interruptedTurnResumeAttempted = true;
+
+        var stuckInToolCall = Timeline.OfType<AssistantTurnItem>().LastOrDefault() is { } last
+            && last.ToolCalls.Any(call => call.IsRunning);
+        var autoResume = _settings.Current.Terminal.AutoResumeInterruptedTurns
+            && !stuckInToolCall
+            && !IsTurnActive
+            && State == AgentGuiState.Ready
+            && string.IsNullOrEmpty(InputText)
+            && !HasQueuedPrompts;
+        if (!autoResume)
+        {
+            // Stuck in a tool call, auto-resume turned off, or the composer already has something in it: ask first.
+            ShowInterruptedTurnBar = true;
+            return;
+        }
+
+        _projects.SetItemPendingTurn(_item.Id, pending: false);
+        InputText = AppLangResources.Get(AppLangResourceKind.AgentGuiResumeInterruptedTurnPrompt);
+        await SendPromptAsync();
+    }
+
+    /// <summary>Continues the turn that the previous run left unfinished, from the bar above the composer.</summary>
+    [RelayCommand]
+    private async Task ContinueInterruptedTurnAsync()
+    {
+        if (_disposed) return;
+        ShowInterruptedTurnBar = false;
+        _interruptedTurnResumeAttempted = true;
+        _projects.SetItemPendingTurn(_item.Id, pending: false);
+        InputText = AppLangResources.Get(AppLangResourceKind.AgentGuiResumeInterruptedTurnPrompt);
+        await SendPromptAsync();
+    }
+
     private async Task InterruptAndSendAsync(QueuedPrompt urgent)
     {
         if (_disposed || _session is null) return;
@@ -4165,6 +4228,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _activeCollabExpectReply = collabExpectReply;
             _activeCollabTransferred = false;
             _isTurnActive = true;
+            // Written before the prompt is sent so a crash leaves the fact behind; the next start resumes this turn (#334).
+            _projects.SetItemPendingTurn(_item.Id, pending: true);
             _activeOperationId = operationId;
             TurnStarted?.Invoke(_item.Id, operationId);
             var telemetryStartTs = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -4594,6 +4659,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
                 SetUi(EnsureLiveTickTimer);
                 _isTurnActive = false;
+                // The turn settled (finished, failed or cancelled): nothing to resume on the next start (#334).
+                _projects.SetItemPendingTurn(_item.Id, pending: false);
                 if (ReferenceEquals(_activeTurnSettled, turnSettled))
                 {
                     _activeTurnSettled = null;

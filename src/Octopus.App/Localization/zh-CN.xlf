@@ -535,6 +535,8 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source><target state="translated">恢复智能体时自动续接它之前的会话（若支持），而不是开启新会话。</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurns"><segment><source>Resume interrupted turns</source><target state="translated">自动继续被中断的任务</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurnsHint"><segment><source>After a restart, continue the turn that was running when the app went away. A turn that was stuck in a tool call is offered above the composer instead, because its side effects may already have happened.</source><target state="translated">重启后自动继续上次退出时仍在运行的任务；如果那一轮卡在工具调用上（可能已产生副作用），则改为在输入框上方提示，由你确认后再继续。</target></segment></unit>
     <unit id="SettingsTrayShow"><segment><source>Show the tray icon</source><target state="translated">显示托盘图标</target></segment></unit>
     <unit id="SettingsTrayShowHint"><segment><source>An Octopus icon in the notification area (the menu bar on macOS) brings the window back and has a Quit command.</source><target state="translated">在通知区域（macOS 为菜单栏）显示 Octopus 图标，点击可以唤回窗口，右键菜单里有退出。</target></segment></unit>
     <unit id="SettingsTrayClose"><segment><source>Keep running in the tray when the window is closed</source><target state="translated">关闭窗口时保留在托盘</target></segment></unit>
@@ -1068,6 +1070,10 @@
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source><target state="translated">在终端继续</target></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
     <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source><target state="translated">连接已断开</target></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnTitle"><segment><source>Previous turn was interrupted</source><target state="translated">上一轮任务被中断</target></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnHint"><segment><source>The app quit while this turn was still running. Continue it from where it stopped.</source><target state="translated">应用退出时这一轮还没跑完，可以从中断处继续。</target></segment></unit>
+    <unit id="AgentGuiContinueInterruptedTurn"><segment><source>Continue turn</source><target state="translated">继续上一轮</target></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnPrompt"><segment><source>The previous turn was interrupted by an app restart. Continue that task from where it stopped, and do not redo steps that already completed.</source><target state="translated">上一次任务被应用重启中断了，请从中断处继续完成该任务，不要重复已经完成的步骤。</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>
