@@ -535,6 +535,8 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurns"><segment><source>Resume interrupted turns</source></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurnsHint"><segment><source>After a restart, continue the turn that was running when the app went away. A turn that was stuck in a tool call is offered above the composer instead, because its side effects may already have happened.</source></segment></unit>
     <unit id="SettingsTrayShow"><segment><source>Show the tray icon</source></segment></unit>
     <unit id="SettingsTrayShowHint"><segment><source>An Octopus icon in the notification area (the menu bar on macOS) brings the window back and has a Quit command.</source></segment></unit>
     <unit id="SettingsTrayClose"><segment><source>Keep running in the tray when the window is closed</source></segment></unit>
@@ -1067,6 +1069,10 @@
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source></segment></unit>
     <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnTitle"><segment><source>Previous turn was interrupted</source></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnHint"><segment><source>The app quit while this turn was still running. Continue it from where it stopped.</source></segment></unit>
+    <unit id="AgentGuiContinueInterruptedTurn"><segment><source>Continue turn</source></segment></unit>
+    <unit id="AgentGuiResumeInterruptedTurnPrompt"><segment><source>The previous turn was interrupted by an app restart. Continue that task from where it stopped, and do not redo steps that already completed.</source></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source></segment></unit>

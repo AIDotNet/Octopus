@@ -488,6 +488,11 @@ public sealed class TerminalSettings
     public bool RestoreItemsOnStartup { get; set; } = true;
     /// <summary>Restored agents continue their previous session when supported instead of starting fresh.</summary>
     public bool ResumeAgentsOnRestart { get; set; } = true;
+    /// <summary>
+    /// A turn that was running when the app last exited is continued on the next start. When the turn was stuck in a tool
+    /// call, whose side effects may have happened already, a bar above the composer offers it instead of running it.
+    /// </summary>
+    public bool AutoResumeInterruptedTurns { get; set; } = true;
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
     /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>

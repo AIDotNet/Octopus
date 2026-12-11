@@ -97,6 +97,11 @@ public interface IProjectService
     void SetProjectAgentBackend(string projectId, string agentId, string? backendRef);
     /// <summary>Persists the backend binding (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) on one session item.</summary>
     void SetItemBackendRef(string itemId, string? backendRef) { }
+    /// <summary>
+    /// Records whether a turn is running on one session item, so a crash can be found and resumed on the next start. A
+    /// silent save: it must not rebuild the sidebar twice per turn.
+    /// </summary>
+    void SetItemPendingTurn(string itemId, bool pending) { }
     /// <summary>Sets or clears a project's sandbox execution configuration.</summary>
     void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox);
     /// <summary>Hides a project into the rail's bottom-left overflow drawer or restores it to the main rail.</summary>

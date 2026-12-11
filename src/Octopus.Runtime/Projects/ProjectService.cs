@@ -1357,6 +1357,19 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemPendingTurn(string itemId, bool pending)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null || item.PendingTurn == pending)
+        {
+            return;
+        }
+        item.PendingTurn = pending;
+        // A silent save: only the file needs this fact, and a turn must not rebuild the sidebar twice.
+        Raise(ProjectChangeKind.Layout, project, item);
+    }
+
     public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
     {
         var project = Find(projectId);
