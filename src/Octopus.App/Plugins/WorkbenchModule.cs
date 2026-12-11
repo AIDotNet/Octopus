@@ -14,6 +14,7 @@ using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Common;
 using Octopus.App.Plugins.Rendering;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
@@ -433,12 +434,12 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Request("agents.launch", (call, ct) =>
         {
             call.Plugin.Grants.Require("agents.launch");
-            return SerializeAgentLaunchAsync(call, LaunchAgent, ct);
+            return SerializeAgentLaunchAsync(call, LaunchAgentAsync, ct);
         });
         router.Request("agents.launchOnSurface", (call, ct) =>
         {
             call.Plugin.Grants.Require("agents.launch");
-            return SerializeAgentLaunchAsync(call, LaunchAgentOnSurface, ct);
+            return SerializeAgentLaunchAsync(call, call2 => Task.FromResult(LaunchAgentOnSurface(call2)), ct);
         });
     }
 
@@ -1170,13 +1171,13 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
 
     private async Task<PluginReply> SerializeAgentLaunchAsync(
         PluginCall call,
-        Func<PluginCall, PluginReply> launch,
+        Func<PluginCall, Task<PluginReply>> launch,
         CancellationToken ct)
     {
         await _agentLaunchGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            var reply = await OnUi(() => Task.FromResult(launch(call))).ConfigureAwait(false);
+            var reply = await OnUi(() => launch(call)).ConfigureAwait(false);
             // Let the UI thread flush the newly added tab's view creation before resolving the plugin promise.
             await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
             return reply;
@@ -1187,11 +1188,12 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         }
     }
 
-    private PluginReply LaunchAgent(PluginCall call)
+    private async Task<PluginReply> LaunchAgentAsync(PluginCall call)
     {
         var agentId = call.RequiredString("agentId");
+        var project = Projects.Current;
         var workingDirectory = PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(
-            Projects.Current,
+            project,
             call.String("workingDirectory"));
         var options = new AgentLaunchOptions
         {
@@ -1199,6 +1201,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             Effort = call.String("effort"),
             Prompt = call.String("prompt"),
         };
+        // A project on another computer starts the agent there and has no local item to return, which used to
+        // surface as "the agent is not available or no project is open" after the run had already started.
+        // Create the item and wait for it; the mirrored item is the id the plugin gets back.
+        if (project is { } remote && ProjectLocation.IsOnRemoteHost(remote)
+            && services.GetService<RemoteProjects>() is { } remoteProjects)
+        {
+            var created = await remoteProjects.CreateItemAsync(remote, agentId, options).ConfigureAwait(false)
+                ?? throw new PluginApiException("NotFound", "The agent could not be started on that computer.");
+            return PluginReply.Of(created.Id);
+        }
         var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options, workingDirectory: workingDirectory)
             ?? throw new PluginApiException("NotFound", "The agent is not available or no project is open.");
         return PluginReply.Of(item.Id);
