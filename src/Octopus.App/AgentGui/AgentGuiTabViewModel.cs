@@ -5069,6 +5069,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     return transcriptPath is null ? null : ClaudeSessionSource.ReadTurnsFromFile(transcriptPath, ct);
                 }
 
+                if (string.Equals(AgentId, GrokSessionSource.Id, StringComparison.OrdinalIgnoreCase))
+                {
+                    var grokHome = environment.FirstOrDefault(kv => comparer.Equals(kv.Key, "GROK_HOME")).Value;
+                    if (string.IsNullOrWhiteSpace(grokHome))
+                    {
+                        grokHome = Path.Combine(home, ".grok");
+                    }
+                    var updatesPath = GrokSessionSource.FindUpdatesFile(grokHome, sessionId);
+                    return updatesPath is null ? null : GrokSessionSource.ReadTurnsFromFile(updatesPath, ct);
+                }
+
                 return null;
             }, ct).ConfigureAwait(false);
         }
