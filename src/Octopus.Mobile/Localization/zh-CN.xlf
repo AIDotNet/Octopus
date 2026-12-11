@@ -1495,5 +1495,25 @@
     <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source><target state="translated">仅静默角标</target></segment></unit>
     <unit id="SettingsQuietHours"><segment><source>Quiet hours</source><target state="translated">夜间免打扰</target></segment></unit>
     <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source><target state="translated">每日 {0:00}:00–{1:00}:00 暂停系统弹窗，动态角标照常更新</target></segment></unit>
+    <unit id="InboxHighRiskConfirmLabel"><segment><source>Confirm: {0}</source><target state="translated">再次点击确认：{0}</target></segment></unit>
+    <unit id="InboxHighRiskConfirmPrompt"><segment><source>High-risk action: tap again to execute, or open the session to verify full context.</source><target state="translated">高危操作防误触：请再次点击确认执行，或先点「查看会话」核对上下文。</target></segment></unit>
+    <unit id="InboxBatchAllowLowRisk"><segment><source>Allow {0} low-risk</source><target state="translated">一键允许 {0} 项低风险</target></segment></unit>
+    <unit id="InboxBatchAllowingLowRisk"><segment><source>Allowing low-risk…</source><target state="translated">正在批量允许…</target></segment></unit>
+    <unit id="InboxAnomalyErrorTitle"><segment><source>{0} stopped with an error</source><target state="translated">{0} 遇到错误已中止</target></segment></unit>
+    <unit id="InboxAnomalyStalledTitle"><segment><source>{0} blocked on approval for {1}m</source><target state="translated">{0} 审批已阻塞 {1} 分钟</target></segment></unit>
+    <unit id="InboxAnomalyInspectAction"><segment><source>Inspect</source><target state="translated">去处理</target></segment></unit>
+    <unit id="InboxAnomalyStopAction"><segment><source>Stop</source><target state="translated">急停</target></segment></unit>
+    <unit id="SettingsQuietHoursStart"><segment><source>Starts at</source><target state="translated">开始时间</target></segment></unit>
+    <unit id="SettingsQuietHoursEnd"><segment><source>Ends at</source><target state="translated">结束时间</target></segment></unit>
+    <unit id="SettingsMutedHostsHeader"><segment><source>Per-device mute</source><target state="translated">按设备静音</target></segment></unit>
+    <unit id="SettingsMutedHostsHint"><segment><source>Silence OS banners from specific computers while keeping badges active</source><target state="translated">单独静音测试机或非主力设备弹窗，动态角标照常保留</target></segment></unit>
+    <unit id="SettingsMutedHostsEmpty"><segment><source>Connect a computer to configure per-device notification mute.</source><target state="translated">连接设备后可单独设置某台电脑是否静音通知。</target></segment></unit>
+    <unit id="QuickDispatchSaveOfflineAction"><segment><source>Queue for later</source><target state="translated">暂存待发箱</target></segment></unit>
+    <unit id="QuickDispatchOutboxHeader"><segment><source>Pending offline dispatches ({0})</source><target state="translated">待发箱 · {0} 条任务待补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxResendAll"><segment><source>Send ready</source><target state="translated">一键补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxResendOne"><segment><source>Send now</source><target state="translated">补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxDiscard"><segment><source>Discard</source><target state="translated">移除</target></segment></unit>
+    <unit id="QuickDispatchOutboxSavedToast"><segment><source>Saved to pending dispatch queue</source><target state="translated">已暂存待发箱，主机在线后可一键补发</target></segment></unit>
+    <unit id="QuickDispatchOutboxHostOfflineHint"><segment><source>Target host is offline</source><target state="translated">目标主机当前离线</target></segment></unit>
   </file>
 </xliff>

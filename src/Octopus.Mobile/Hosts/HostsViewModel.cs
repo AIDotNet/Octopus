@@ -130,8 +130,14 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     /// <summary>C-class Bot NeedsYou decision cards unified into Activity as the single actionable surface (§2 &amp; §9).</summary>
     public ObservableCollection<InboxBotDecisionCardViewModel> PendingBotWorkItems { get; } = [];
 
+    /// <summary>Threshold after which an unanswered pending approval triggers an Activity anomaly radar alert (P4-3).</summary>
+    public static readonly TimeSpan StalledApprovalThreshold = TimeSpan.FromMinutes(15);
+
     /// <summary>D-class disconnect alerts synthesized when an offline host still has running sessions (§6).</summary>
     public ObservableCollection<DisconnectedHostAlertViewModel> DisconnectedHostAlerts { get; } = [];
+
+    /// <summary>Phase 4 P4-3 Agent anomaly radar cards (errored sessions &amp; approvals stalled &gt;= 15 min).</summary>
+    public ObservableCollection<AgentAnomalyAlertViewModel> AgentAnomalyAlerts { get; } = [];
 
     /// <summary>Today's 1–3 Bot follow-up summary items shown in Tab 1 Activity (Phase 3 §4.5).</summary>
     public ObservableCollection<BotCalendarTaskCardViewModel> TodayFollowUps { get; } = [];
@@ -149,11 +155,17 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     public bool HasAttentionOnlySessions => AttentionOnlySessions.Count > 0;
     public bool HasPendingBotWorkItems => PendingBotWorkItems.Count > 0;
     public bool HasDisconnectedHostAlerts => DisconnectedHostAlerts.Count > 0;
+    public bool HasAgentAnomalyAlerts => AgentAnomalyAlerts.Count > 0;
     public bool HasTodayFollowUps => TodayFollowUps.Count > 0;
+    public int LowRiskPendingApprovalsCount => PendingApprovals.Count(c => c.IsLowRisk && c.CanAct && c.Options.Any(o => o.IsAllow));
+    public bool CanBatchAllowLowRisk => LowRiskPendingApprovalsCount >= 2 && !IsBatchAllowingLowRisk;
+    public string BatchAllowLowRiskText => IsBatchAllowingLowRisk
+        ? MobileLangResources.Get(MobileLangResourceKind.InboxBatchAllowingLowRisk)
+        : MobileLangResources.Format(MobileLangResourceKind.InboxBatchAllowLowRisk, LowRiskPendingApprovalsCount);
     public int HiddenPendingApprovalsCount => Math.Max(0, PendingApprovals.Count - CollapsedPendingApprovalsCount);
     public bool HasHiddenPendingApprovals => HiddenPendingApprovalsCount > 0;
     public int TotalAttentionBannerCount => PendingApprovals.Count + AttentionOnlySessions.Count + PendingBotWorkItems.Count + DisconnectedHostAlerts.Count;
-    public bool HasAnyAttention => TotalAttentionBannerCount > 0;
+    public bool HasAnyAttention => TotalAttentionBannerCount > 0 || HasAgentAnomalyAlerts;
     public string AttentionBannerTitle => MobileLangResources.Format(MobileLangResourceKind.DevicesAttentionBanner, TotalAttentionBannerCount);
     public bool HasOfflineHostsSummary => OfflineLocal.Count > 0;
     public string OfflineHostsSummaryText => MobileLangResources.Format(MobileLangResourceKind.InboxOfflineHostsSummary, OfflineLocal.Count);
@@ -177,7 +189,42 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(HasResolvedConfirmation))]
     public partial string? ResolvedConfirmationText { get; private set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanBatchAllowLowRisk), nameof(BatchAllowLowRiskText))]
+    public partial bool IsBatchAllowingLowRisk { get; private set; }
+
     public bool HasResolvedConfirmation => !string.IsNullOrWhiteSpace(ResolvedConfirmationText);
+
+    [RelayCommand]
+    private async Task BatchAllowLowRiskAsync()
+    {
+        if (!CanBatchAllowLowRisk) return;
+        var targets = PendingApprovals
+            .Where(c => c.IsLowRisk && c.CanAct)
+            .ToList();
+        if (targets.Count == 0) return;
+
+        IsBatchAllowingLowRisk = true;
+        MobileHost.Haptic(Voice.HapticKind.Medium);
+        try
+        {
+            foreach (var card in targets)
+            {
+                var allowOpt = card.Approval.Options.FirstOrDefault(o =>
+                                   string.Equals(o.Kind, "allow_once", StringComparison.OrdinalIgnoreCase))
+                               ?? card.Approval.Options.FirstOrDefault(o => o.IsAllow);
+                if (allowOpt is null) continue;
+                await RespondPendingApprovalAsync(card.Approval, allowOpt.Id);
+            }
+        }
+        finally
+        {
+            IsBatchAllowingLowRisk = false;
+            OnPropertyChanged(nameof(LowRiskPendingApprovalsCount));
+            OnPropertyChanged(nameof(CanBatchAllowLowRisk));
+            OnPropertyChanged(nameof(BatchAllowLowRiskText));
+        }
+    }
 
     [RelayCommand]
     private void ToggleAttentionExpanded() => IsAttentionExpanded = !IsAttentionExpanded;
@@ -2075,6 +2122,61 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         }
         MobileCollectionSync.SyncByReference(DisconnectedHostAlerts, nextDisconnects);
 
+        // Phase 4 P4-3: Agent Anomaly Radar (errored sessions + approvals stalled >= StalledApprovalThreshold).
+        List<AgentAnomalyAlertViewModel> nextAnomalies = [];
+        var seenAnomalySessions = new HashSet<string>(StringComparer.Ordinal);
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var card in PendingApprovals)
+        {
+            if (!card.IsHostOnline) continue;
+            var elapsed = now - card.FirstObservedAt;
+            if (elapsed < StalledApprovalThreshold) continue;
+
+            var sessionKey = $"{card.Approval.Host.Id}\0{card.Approval.ItemId}";
+            if (!seenAnomalySessions.Add(sessionKey)) continue;
+
+            var minutes = Math.Max(1, (int)Math.Floor(elapsed.TotalMinutes));
+            var capturedApproval = card.Approval;
+            var session = capturedApproval.Host.Projects
+                .SelectMany(p => p.Sessions)
+                .FirstOrDefault(s => string.Equals(s.Id, capturedApproval.ItemId, StringComparison.Ordinal));
+            Func<Task>? stopHandler = session is { IsGui: true } && _workspace.SupportsConversations(capturedApproval.Host)
+                ? () => StopAnomalousSessionAsync(session)
+                : null;
+
+            nextAnomalies.Add(new AgentAnomalyAlertViewModel(
+                $"stalled:{sessionKey}",
+                AgentAnomalyKind.StalledApproval,
+                MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyStalledTitle, capturedApproval.SessionTitle, minutes),
+                $"{capturedApproval.Host.Name} · {capturedApproval.ProjectName}",
+                inspect: () => OpenApprovalSession(capturedApproval),
+                stop: stopHandler));
+        }
+
+        foreach (var host in _workspace.Hosts)
+        {
+            if (!host.IsOnline) continue;
+            foreach (var project in host.Projects)
+            {
+                foreach (var session in project.Sessions)
+                {
+                    if (session.Activity != SessionActivity.Error) continue;
+                    var sessionKey = $"{host.Id}\0{session.Id}";
+                    if (!seenAnomalySessions.Add(sessionKey)) continue;
+
+                    var capturedSession = session;
+                    nextAnomalies.Add(new AgentAnomalyAlertViewModel(
+                        $"error:{sessionKey}",
+                        AgentAnomalyKind.SessionError,
+                        MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyErrorTitle, capturedSession.Title),
+                        $"{host.Name} · {project.Name}",
+                        inspect: () => _navigator.ShowSession(capturedSession)));
+                }
+            }
+        }
+        MobileCollectionSync.SyncByReference(AgentAnomalyAlerts, nextAnomalies);
+
         var nextFollowUps = BotCalendarViewModel.BuildTodayDigest(
             _workspace,
             b => _navigator.ShowBot(b, BotDetailTab.Home));
@@ -2086,7 +2188,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasAttentionOnlySessions));
         OnPropertyChanged(nameof(HasPendingBotWorkItems));
         OnPropertyChanged(nameof(HasDisconnectedHostAlerts));
+        OnPropertyChanged(nameof(HasAgentAnomalyAlerts));
         OnPropertyChanged(nameof(HasTodayFollowUps));
+        OnPropertyChanged(nameof(LowRiskPendingApprovalsCount));
+        OnPropertyChanged(nameof(CanBatchAllowLowRisk));
+        OnPropertyChanged(nameof(BatchAllowLowRiskText));
         OnPropertyChanged(nameof(HiddenPendingApprovalsCount));
         OnPropertyChanged(nameof(HasHiddenPendingApprovals));
         OnPropertyChanged(nameof(ApprovalsExpandToggleText));
@@ -2108,6 +2214,22 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             ? PendingApprovals.ToList()
             : PendingApprovals.Take(CollapsedPendingApprovalsCount).ToList();
         MobileCollectionSync.SyncByReference(VisiblePendingApprovals, slice);
+    }
+
+    private async Task StopAnomalousSessionAsync(RemoteSession session)
+    {
+        try
+        {
+            using var conv = await _workspace.OpenConversationAsync(session);
+            await conv.CancelAsync();
+            await RefreshPendingApprovalsAsync();
+        }
+        catch (IOException ex)
+        {
+            ApprovalErrorText = string.IsNullOrWhiteSpace(ex.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : ex.Message;
+        }
     }
 
     private ActivitySessionRowViewModel GetOrCreateActivityRow(RemoteSession session)

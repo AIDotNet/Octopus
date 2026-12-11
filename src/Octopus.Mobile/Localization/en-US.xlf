@@ -1495,5 +1495,25 @@
     <unit id="SettingsNotificationTierSilent"><segment><source>Silent</source></segment></unit>
     <unit id="SettingsQuietHours"><segment><source>Quiet hours</source></segment></unit>
     <unit id="SettingsQuietHoursHint"><segment><source>Mute OS banners during {0:00}:00–{1:00}:00 (badges still update)</source></segment></unit>
+    <unit id="InboxHighRiskConfirmLabel"><segment><source>Confirm: {0}</source></segment></unit>
+    <unit id="InboxHighRiskConfirmPrompt"><segment><source>High-risk action: tap again to execute, or open the session to verify full context.</source></segment></unit>
+    <unit id="InboxBatchAllowLowRisk"><segment><source>Allow {0} low-risk</source></segment></unit>
+    <unit id="InboxBatchAllowingLowRisk"><segment><source>Allowing low-risk…</source></segment></unit>
+    <unit id="InboxAnomalyErrorTitle"><segment><source>{0} stopped with an error</source></segment></unit>
+    <unit id="InboxAnomalyStalledTitle"><segment><source>{0} blocked on approval for {1}m</source></segment></unit>
+    <unit id="InboxAnomalyInspectAction"><segment><source>Inspect</source></segment></unit>
+    <unit id="InboxAnomalyStopAction"><segment><source>Stop</source></segment></unit>
+    <unit id="SettingsQuietHoursStart"><segment><source>Starts at</source></segment></unit>
+    <unit id="SettingsQuietHoursEnd"><segment><source>Ends at</source></segment></unit>
+    <unit id="SettingsMutedHostsHeader"><segment><source>Per-device mute</source></segment></unit>
+    <unit id="SettingsMutedHostsHint"><segment><source>Silence OS banners from specific computers while keeping badges active</source></segment></unit>
+    <unit id="SettingsMutedHostsEmpty"><segment><source>Connect a computer to configure per-device notification mute.</source></segment></unit>
+    <unit id="QuickDispatchSaveOfflineAction"><segment><source>Queue for later</source></segment></unit>
+    <unit id="QuickDispatchOutboxHeader"><segment><source>Pending offline dispatches ({0})</source></segment></unit>
+    <unit id="QuickDispatchOutboxResendAll"><segment><source>Send ready</source></segment></unit>
+    <unit id="QuickDispatchOutboxResendOne"><segment><source>Send now</source></segment></unit>
+    <unit id="QuickDispatchOutboxDiscard"><segment><source>Discard</source></segment></unit>
+    <unit id="QuickDispatchOutboxSavedToast"><segment><source>Saved to pending dispatch queue</source></segment></unit>
+    <unit id="QuickDispatchOutboxHostOfflineHint"><segment><source>Target host is offline</source></segment></unit>
   </file>
 </xliff>

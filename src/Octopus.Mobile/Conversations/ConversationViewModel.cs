@@ -971,6 +971,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private async Task CancelAsync()
     {
         if (_conversation is null) return;
+        MobileHost.Haptic(HapticKind.Medium);
         try
         {
             await _conversation.CancelAsync(_lifetime.Token);

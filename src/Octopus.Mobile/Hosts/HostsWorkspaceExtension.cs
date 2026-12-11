@@ -7,6 +7,7 @@ using Octopus.Mobile.Bots;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
+using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
 using TKCode.Arc;
 
@@ -24,10 +25,18 @@ public sealed partial class InboxApprovalOptionViewModel : ObservableObject
     }
 
     public RemoteApprovalOption Option { get; }
-    public string Label => Option.Label;
+    public string RawLabel => Option.Label;
     public string? Kind => Option.Kind;
     public bool IsAllow => Option.IsAllow;
     public bool IsReject => Option.IsReject;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Label))]
+    public partial bool IsArmedForConfirm { get; internal set; }
+
+    public string Label => IsArmedForConfirm
+        ? MobileLangResources.Format(MobileLangResourceKind.InboxHighRiskConfirmLabel, Option.Label)
+        : Option.Label;
 
     [RelayCommand]
     private Task ChooseAsync() => _choose(Option);
@@ -164,6 +173,12 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(CanAct))]
     public partial bool IsBusy { get; set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPendingHighRiskConfirm))]
+    public partial string? PendingConfirmOptionId { get; private set; }
+
+    public bool HasPendingHighRiskConfirm => !string.IsNullOrEmpty(PendingConfirmOptionId);
+
     public bool CanAct => IsHostOnline && !IsBusy && !IsStale;
 
     public void RefreshRuntimeState(DateTimeOffset now)
@@ -197,6 +212,18 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
     private async Task ChooseOptionAsync(RemoteApprovalOption option)
     {
         if (!CanAct) return;
+
+        // P4-2 anti-blind-sign guard: High-risk Allow requires explicit second tap + Error haptic; Reject stays 1-tap instant.
+        if (IsHighRisk && option.IsAllow && !string.Equals(PendingConfirmOptionId, option.Id, StringComparison.Ordinal))
+        {
+            SetArmedOption(option.Id);
+            MobileHost.Haptic(HapticKind.Error);
+            return;
+        }
+
+        SetArmedOption(null);
+        MobileHost.Haptic(option.IsReject || IsLowRisk ? HapticKind.Light : HapticKind.Medium);
+
         IsBusy = true;
         ErrorText = null;
         LastChosenOptionKind = option.Kind;
@@ -207,6 +234,16 @@ public sealed partial class InboxApprovalCardViewModel : ObservableObject
         finally
         {
             IsBusy = false;
+        }
+    }
+
+    private void SetArmedOption(string? optionId)
+    {
+        PendingConfirmOptionId = optionId;
+        foreach (var opt in Options)
+        {
+            opt.IsArmedForConfirm = optionId is not null
+                && string.Equals(opt.Option.Id, optionId, StringComparison.Ordinal);
         }
     }
 
@@ -271,6 +308,66 @@ public sealed partial class DisconnectedHostAlertViewModel : ObservableObject
 
     [RelayCommand]
     private Task ReconnectAsync() => _reconnect();
+}
+
+/// <summary>Category of an anomaly surfaced by the Activity tab Agent Anomaly Radar (Phase 4 P4-3).</summary>
+public enum AgentAnomalyKind
+{
+    SessionError = 0,
+    StalledApproval = 1,
+}
+
+/// <summary>High-visibility anomaly card for errored or long-stalled agent sessions with 1-tap inspect or stop.</summary>
+public sealed partial class AgentAnomalyAlertViewModel : ObservableObject
+{
+    private readonly Action _inspect;
+    private readonly Func<Task>? _stop;
+
+    public AgentAnomalyAlertViewModel(
+        string key,
+        AgentAnomalyKind kind,
+        string title,
+        string subtitle,
+        Action inspect,
+        Func<Task>? stop = null)
+    {
+        Key = key;
+        Kind = kind;
+        Title = title;
+        Subtitle = subtitle;
+        _inspect = inspect;
+        _stop = stop;
+    }
+
+    public string Key { get; }
+    public AgentAnomalyKind Kind { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public bool CanStop => _stop is not null && !IsStopping;
+    public bool ShowStopAction => _stop is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanStop))]
+    public partial bool IsStopping { get; private set; }
+
+    [RelayCommand]
+    private void Inspect() => _inspect();
+
+    [RelayCommand]
+    private async Task StopAsync()
+    {
+        if (_stop is null || IsStopping) return;
+        IsStopping = true;
+        MobileHost.Haptic(HapticKind.Medium);
+        try
+        {
+            await _stop();
+        }
+        finally
+        {
+            IsStopping = false;
+        }
+    }
 }
 
 /// <summary>One quick-jump project or Desktop project group chip shown inside the root Workspace hero card.</summary>

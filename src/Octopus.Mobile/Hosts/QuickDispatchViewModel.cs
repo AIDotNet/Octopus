@@ -68,10 +68,11 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
         Voice = new VoiceComposerViewModel(
             MobileHost.Voice,
             fill: AppendDictatedText,
-            send: async text =>
+            // Respect mobile STT recognition accuracy: always land transcribed text into the visible prompt for user review instead of blind auto-send.
+            send: text =>
             {
                 AppendDictatedText(text);
-                await DispatchAsync();
+                return Task.CompletedTask;
             },
             openSettings: () => _navigator.ShowSettings(),
             notice: msg => ErrorText = msg);
@@ -204,9 +205,11 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
 
             Prompt = "";
             IsOpen = false;
+            MobileHost.Haptic(HapticKind.Medium);
         }
         catch (IOException ex)
         {
+            MobileHost.Haptic(HapticKind.Error);
             ErrorText = string.IsNullOrWhiteSpace(ex.Message)
                 ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
                 : ex.Message;

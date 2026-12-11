@@ -249,6 +249,58 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
 
+                    <!-- Phase 4 P4-3: Agent Anomaly Radar (errored sessions & long-stalled approvals) -->
+                    <ItemsControl Name="InboxAnomalyAlertsList"
+                                  ItemsSource="{Binding AgentAnomalyAlerts}"
+                                  IsVisible="{Binding HasAgentAnomalyAlerts}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="8" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AgentAnomalyAlertViewModel">
+                                <Border Classes="inboxApprovalCard highRisk">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <arc:ArcGlyph Grid.Column="0"
+                                                      Data="{x:Static arc:ArcIcons.CircleAlert}"
+                                                      Size="16"
+                                                      Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                      VerticalAlignment="Center" />
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Title}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                       FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Classes="secondary"
+                                                       FontSize="11.5"
+                                                       Text="{Binding Subtitle}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <arcm:Button Variant="Tinted"
+                                                         Content="{l:MobileLangResource InboxAnomalyStopAction}"
+                                                         Command="{Binding StopCommand}"
+                                                         IsEnabled="{Binding CanStop}"
+                                                         IsVisible="{Binding ShowStopAction}" />
+                                            <arcm:Button Variant="Tinted"
+                                                         Content="{l:MobileLangResource InboxAnomalyInspectAction}"
+                                                         Command="{Binding InspectCommand}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- Phase 4 P4-2: Batch allow low-risk approvals action (shown only when >= 2 low-risk approvals wait) -->
+                    <arcm:Button Name="BatchAllowLowRiskButton"
+                                 Variant="Tinted"
+                                 HorizontalAlignment="Stretch"
+                                 Content="{Binding BatchAllowLowRiskText}"
+                                 Command="{Binding BatchAllowLowRiskCommand}"
+                                 IsVisible="{Binding CanBatchAllowLowRisk}" />
+
                     <!-- A-class: Risk-gated Pending Approvals (top 3 collapsed by default, §3.2 & §4) -->
                     <ItemsControl Name="InboxApprovalsList"
                                   ItemsSource="{Binding VisiblePendingApprovals}"
@@ -386,6 +438,14 @@
                                                    FontSize="11.5"
                                                    TextWrapping="Wrap"
                                                    IsVisible="{Binding HasWarning}" />
+
+                                        <!-- Phase 4 P4-2: High-risk second-tap confirmation prompt -->
+                                        <TextBlock Text="{l:MobileLangResource InboxHighRiskConfirmPrompt}"
+                                                   Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                   FontSize="11.5"
+                                                   FontWeight="SemiBold"
+                                                   TextWrapping="Wrap"
+                                                   IsVisible="{Binding HasPendingHighRiskConfirm}" />
 
                                         <!-- Row 5: Action buttons (>=44pt height, 10pt spacing, disabled when offline/busy/stale) -->
                                         <ItemsControl ItemsSource="{Binding Options}" IsEnabled="{Binding CanAct}">
