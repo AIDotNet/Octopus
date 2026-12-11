@@ -822,6 +822,16 @@ public class BackgroundNotificationTests
             clock.SetUtcNow(new DateTimeOffset(2026, 6, 2, 8, 5, 0, TimeSpan.Zero));
             workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-day-1", "DayFail", SessionActivity.Working, SessionActivity.Error));
             Assert.True(WaitUntil(() => platform.Shown.Count == 2));
+
+            // 4. Per-host mute silences h1 while keeping h2 active (Phase 4 P4-4).
+            MobilePreferences.Current.QuietHoursEnabled = false;
+            MobilePreferences.Current.SetHostNotificationMuted("h1", true);
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h1", "Mac", "p1", "App", "s-muted", "MutedFail", SessionActivity.Working, SessionActivity.Error));
+            Thread.Sleep(50);
+            Assert.Equal(2, platform.Shown.Count);
+
+            workspace.EmitTransition(new BackgroundSessionActivityEvent("h2", "Cloud", "p2", "Api", "s-unmuted", "UnmutedFail", SessionActivity.Working, SessionActivity.Error));
+            Assert.True(WaitUntil(() => platform.Shown.Count == 3));
         }
         finally
         {

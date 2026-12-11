@@ -423,6 +423,14 @@
                                    TextWrapping="Wrap"
                                    IsVisible="{Binding HasError}" />
 
+                        <arcm:Button Name="QuickDispatchSaveOfflineButton"
+                                     Variant="Tinted"
+                                     HorizontalAlignment="Stretch"
+                                     HorizontalContentAlignment="Center"
+                                     Content="{l:MobileLangResource QuickDispatchSaveOfflineAction}"
+                                     Command="{Binding SaveToOutboxCommand}"
+                                     IsVisible="{Binding ShowSaveOfflineButton}" />
+
                         <arcm:Button Name="QuickDispatchSendButton"
                                      Variant="Filled"
                                      HorizontalAlignment="Stretch"

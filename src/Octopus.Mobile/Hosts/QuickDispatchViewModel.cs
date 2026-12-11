@@ -1,7 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Voice;
@@ -18,16 +21,31 @@ public enum QuickDispatchTargetKind
 
 public sealed class QuickDispatchTargetItem
 {
-    public QuickDispatchTargetItem(string key, QuickDispatchTargetKind kind, string label, string hostName, bool isCloud, RemoteBot? bot, RemoteProject? project)
+    public QuickDispatchTargetItem(
+        string key,
+        QuickDispatchTargetKind kind,
+        string label,
+        string hostId,
+        string hostName,
+        string targetId,
+        bool isCloud,
+        bool isHostOnline,
+        RemoteBot? bot,
+        RemoteProject? project)
     {
         Key = key;
         Kind = kind;
         Label = label;
+        HostId = hostId;
         HostName = hostName;
+        TargetId = targetId;
         IsCloud = isCloud;
+        IsHostOnline = isHostOnline;
         Bot = bot;
         Project = project;
-        DisplayText = $"{label} · {hostName}";
+        DisplayText = isHostOnline
+            ? $"{label} · {hostName}"
+            : $"{label} · {hostName} ({MobileLangResources.Get(MobileLangResourceKind.LinkOffline)})";
         Icon = kind == QuickDispatchTargetKind.Bot
             ? ArcIcons.MessageSquare
             : (isCloud ? ArcIcons.Cloud : ArcIcons.Monitor);
@@ -36,29 +54,99 @@ public sealed class QuickDispatchTargetItem
     public string Key { get; }
     public QuickDispatchTargetKind Kind { get; }
     public string Label { get; }
+    public string HostId { get; }
     public string HostName { get; }
+    public string TargetId { get; }
     public bool IsCloud { get; }
+    public bool IsHostOnline { get; }
     public RemoteBot? Bot { get; }
     public RemoteProject? Project { get; }
     public string DisplayText { get; }
     public Geometry Icon { get; }
 }
 
+/// <summary>Persisted offline dispatch record for the Phase 4 P4-5 Outbox queue (NativeAOT-safe JSON).</summary>
+public sealed class PendingDispatchRecord
+{
+    public string Id { get; set; } = "";
+    public string TargetKey { get; set; } = "";
+    public string TargetKind { get; set; } = "project";
+    public string HostId { get; set; } = "";
+    public string HostName { get; set; } = "";
+    public string TargetId { get; set; } = "";
+    public string TargetLabel { get; set; } = "";
+    public string Prompt { get; set; } = "";
+    public long CreatedAtMs { get; set; }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSerializable(typeof(List<PendingDispatchRecord>))]
+internal sealed partial class QuickDispatchOutboxJsonContext : JsonSerializerContext;
+
+/// <summary>One queued offline dispatch card shown in the Activity tab Outbox strip.</summary>
+public sealed partial class PendingDispatchItemViewModel : ObservableObject
+{
+    private readonly Func<PendingDispatchItemViewModel, Task> _resend;
+    private readonly Action<PendingDispatchItemViewModel> _discard;
+
+    public PendingDispatchItemViewModel(
+        PendingDispatchRecord record,
+        bool isHostOnline,
+        Func<PendingDispatchItemViewModel, Task> resend,
+        Action<PendingDispatchItemViewModel> discard)
+    {
+        Record = record;
+        IsHostOnline = isHostOnline;
+        _resend = resend;
+        _discard = discard;
+    }
+
+    public PendingDispatchRecord Record { get; }
+    public string Id => Record.Id;
+    public string TargetDisplay => $"{Record.TargetLabel} · {Record.HostName}";
+    public string Prompt => Record.Prompt;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResend), nameof(IsHostOffline))]
+    public partial bool IsHostOnline { get; internal set; }
+
+    public bool IsHostOffline => !IsHostOnline;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResend))]
+    public partial bool IsSending { get; internal set; }
+
+    public bool CanResend => IsHostOnline && !IsSending;
+
+    [RelayCommand]
+    private Task ResendAsync() => _resend(this);
+
+    [RelayCommand]
+    private void Discard() => _discard(this);
+}
+
 /// <summary>
-/// Phase 2 global "Quick Dispatch" sheet state (design: octopus-mobile-product-design.md §4.3):
-/// lets users pick any online Bot or Project (remembering last choice), pick a quick prompt chip or dictate via voice,
-/// and dispatch an async task in 1 tap from the Activity tab.
+/// Phase 2 + Phase 4 global "Quick Dispatch" sheet &amp; offline Outbox state:
+/// remembers target choice and unsent draft, respects mobile STT accuracy by filling transcribed text for user review
+/// before sending, and queues tasks locally when the target host is offline or unreachable.
 /// </summary>
 public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposable
 {
+    private const string OutboxFileName = "quick-dispatch-outbox.json";
+
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
+    private readonly string? _outboxDirectoryOverride;
     private string? _lastTargetKey;
 
-    public QuickDispatchViewModel(IRemoteWorkspace workspace, INavigator navigator)
+    public QuickDispatchViewModel(
+        IRemoteWorkspace workspace,
+        INavigator navigator,
+        string? outboxDirectory = null)
     {
         _workspace = workspace;
         _navigator = navigator;
+        _outboxDirectoryOverride = outboxDirectory;
         QuickPrompts =
         [
             MobileLangResources.Get(MobileLangResourceKind.QuickDispatchChipCi),
@@ -76,44 +164,66 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
             },
             openSettings: () => _navigator.ShowSettings(),
             notice: msg => ErrorText = msg);
+
+        LoadOutbox();
     }
 
     public ObservableCollection<QuickDispatchTargetItem> Targets { get; } = [];
+    public ObservableCollection<PendingDispatchItemViewModel> OutboxItems { get; } = [];
     public IReadOnlyList<string> QuickPrompts { get; }
     public VoiceComposerViewModel Voice { get; }
 
     [ObservableProperty] public partial bool IsOpen { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTarget), nameof(CanDispatch))]
+    [NotifyPropertyChangedFor(nameof(SelectedTarget), nameof(IsSelectedTargetOffline), nameof(CanDispatch), nameof(CanSaveToOutbox), nameof(ShowSaveOfflineButton), nameof(SendButtonText))]
     public partial int SelectedTargetIndex { get; set; } = -1;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanDispatch))]
+    [NotifyPropertyChangedFor(nameof(CanDispatch), nameof(CanSaveToOutbox), nameof(ShowSaveOfflineButton))]
     public partial string Prompt { get; set; } = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(CanDispatch), nameof(SendButtonText))]
+    [NotifyPropertyChangedFor(nameof(CanDispatch), nameof(CanSaveToOutbox), nameof(ShowSaveOfflineButton), nameof(SendButtonText))]
     public partial bool IsSending { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasError))]
+    [NotifyPropertyChangedFor(nameof(HasError), nameof(ShowSaveOfflineButton))]
     public partial string? ErrorText { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanResendAnyOutbox))]
+    public partial bool IsResendingOutbox { get; private set; }
 
     public bool HasTargets => Targets.Count > 0;
     public bool HasNoTargets => Targets.Count == 0;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
+    public bool HasOutboxItems => OutboxItems.Count > 0;
+    public string OutboxHeaderText => MobileLangResources.Format(MobileLangResourceKind.QuickDispatchOutboxHeader, OutboxItems.Count);
+    public bool CanResendAnyOutbox => !IsResendingOutbox && OutboxItems.Any(i => i.CanResend);
     public QuickDispatchTargetItem? SelectedTarget => SelectedTargetIndex >= 0 && SelectedTargetIndex < Targets.Count ? Targets[SelectedTargetIndex] : null;
+    public bool IsSelectedTargetOffline => SelectedTarget is { IsHostOnline: false };
     public bool CanDispatch => !IsSending && SelectedTarget is not null && !string.IsNullOrWhiteSpace(Prompt);
-    public string SendButtonText => MobileLangResources.Get(
-        IsSending ? MobileLangResourceKind.QuickDispatchSendingAction : MobileLangResourceKind.QuickDispatchSendAction);
+    public bool CanSaveToOutbox => !IsSending && SelectedTarget is not null && !string.IsNullOrWhiteSpace(Prompt);
+    public bool ShowSaveOfflineButton => CanSaveToOutbox && HasError && !IsSelectedTargetOffline;
+    public string SendButtonText => IsSending
+        ? MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendingAction)
+        : IsSelectedTargetOffline
+            ? MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSaveOfflineAction)
+            : MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendAction);
 
     public void RefreshTargets()
     {
         var previousKey = SelectedTarget?.Key ?? _lastTargetKey;
         Targets.Clear();
 
-        foreach (var host in _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired))
+        // Online paired hosts first, then offline paired hosts (so subway/airplane users can still compose & queue).
+        var orderedHosts = _workspace.Hosts
+            .Where(h => h.IsPaired)
+            .OrderByDescending(h => h.IsOnline)
+            .ToList();
+
+        foreach (var host in orderedHosts)
         {
             foreach (var bot in host.Bots)
             {
@@ -121,14 +231,17 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
                     $"bot:{host.Id}:{bot.Id}",
                     QuickDispatchTargetKind.Bot,
                     bot.Name,
+                    host.Id,
                     host.Name,
+                    bot.Id,
                     host.IsCloud,
+                    host.IsOnline,
                     bot,
                     project: null));
             }
         }
 
-        foreach (var host in _workspace.Hosts.Where(h => h.IsOnline && h.IsPaired))
+        foreach (var host in orderedHosts)
         {
             foreach (var project in host.Projects)
             {
@@ -136,8 +249,11 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
                     $"proj:{host.Id}:{project.Id}",
                     QuickDispatchTargetKind.Project,
                     project.Name,
+                    host.Id,
                     host.Name,
+                    project.Id,
                     host.IsCloud,
+                    host.IsOnline,
                     bot: null,
                     project));
             }
@@ -158,10 +274,27 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
         if (idx < 0 && Targets.Count > 0) idx = 0;
         SelectedTargetIndex = idx;
 
+        RefreshOutboxHostStatus();
+
         OnPropertyChanged(nameof(HasTargets));
         OnPropertyChanged(nameof(HasNoTargets));
         OnPropertyChanged(nameof(SelectedTarget));
+        OnPropertyChanged(nameof(IsSelectedTargetOffline));
         OnPropertyChanged(nameof(CanDispatch));
+        OnPropertyChanged(nameof(CanSaveToOutbox));
+        OnPropertyChanged(nameof(ShowSaveOfflineButton));
+        OnPropertyChanged(nameof(SendButtonText));
+    }
+
+    /// <summary>Updates online readiness of queued offline dispatches when host connectivity changes.</summary>
+    public void RefreshOutboxHostStatus()
+    {
+        if (OutboxItems.Count == 0) return;
+        foreach (var item in OutboxItems)
+        {
+            item.IsHostOnline = IsHostOnline(item.Record.HostId);
+        }
+        OnPropertyChanged(nameof(CanResendAnyOutbox));
     }
 
     [RelayCommand]
@@ -188,6 +321,12 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
     {
         if (!CanDispatch) return;
         var target = SelectedTarget!;
+        if (!target.IsHostOnline)
+        {
+            SaveToOutbox();
+            return;
+        }
+
         var text = Prompt.Trim();
         _lastTargetKey = target.Key;
         IsSending = true;
@@ -218,6 +357,172 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
         {
             IsSending = false;
         }
+    }
+
+    /// <summary>Saves the current draft into the persistent offline Outbox queue and closes the sheet.</summary>
+    [RelayCommand]
+    private void SaveToOutbox()
+    {
+        if (!CanSaveToOutbox) return;
+        var target = SelectedTarget!;
+        var text = Prompt.Trim();
+        _lastTargetKey = target.Key;
+
+        var record = new PendingDispatchRecord
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            TargetKey = target.Key,
+            TargetKind = target.Kind == QuickDispatchTargetKind.Bot ? "bot" : "project",
+            HostId = target.HostId,
+            HostName = target.HostName,
+            TargetId = target.TargetId,
+            TargetLabel = target.Label,
+            Prompt = text,
+            CreatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        };
+        OutboxItems.Add(new PendingDispatchItemViewModel(record, target.IsHostOnline, ResendOutboxItemAsync, DiscardOutboxItem));
+        SaveOutbox();
+        NotifyOutboxChanged();
+
+        Prompt = "";
+        ErrorText = null;
+        IsOpen = false;
+        MobileHost.Haptic(HapticKind.Light);
+    }
+
+    [RelayCommand]
+    private async Task ResendReadyOutboxAsync()
+    {
+        if (!CanResendAnyOutbox) return;
+        IsResendingOutbox = true;
+        try
+        {
+            var ready = OutboxItems.Where(i => i.CanResend).ToList();
+            foreach (var item in ready)
+            {
+                await ResendOutboxItemAsync(item);
+            }
+        }
+        finally
+        {
+            IsResendingOutbox = false;
+            NotifyOutboxChanged();
+        }
+    }
+
+    private async Task ResendOutboxItemAsync(PendingDispatchItemViewModel item)
+    {
+        if (!item.CanResend) return;
+        var host = _workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, item.Record.HostId, StringComparison.Ordinal));
+        if (host is null || !host.IsOnline)
+        {
+            item.IsHostOnline = false;
+            NotifyOutboxChanged();
+            return;
+        }
+
+        item.IsSending = true;
+        try
+        {
+            if (string.Equals(item.Record.TargetKind, "bot", StringComparison.OrdinalIgnoreCase))
+            {
+                var bot = host.Bots.FirstOrDefault(b => string.Equals(b.Id, item.Record.TargetId, StringComparison.Ordinal));
+                if (bot is null) return;
+                await DispatchToBotAsync(bot, item.Record.Prompt);
+            }
+            else
+            {
+                var project = host.Projects.FirstOrDefault(p => string.Equals(p.Id, item.Record.TargetId, StringComparison.Ordinal));
+                if (project is null) return;
+                await DispatchToProjectAsync(project, item.Record.Prompt);
+            }
+
+            OutboxItems.Remove(item);
+            SaveOutbox();
+            NotifyOutboxChanged();
+            MobileHost.Haptic(HapticKind.Medium);
+        }
+        catch (IOException ex)
+        {
+            MobileHost.Haptic(HapticKind.Error);
+            ErrorText = string.IsNullOrWhiteSpace(ex.Message)
+                ? MobileLangResources.Get(MobileLangResourceKind.StatusError)
+                : ex.Message;
+        }
+        finally
+        {
+            item.IsSending = false;
+            OnPropertyChanged(nameof(CanResendAnyOutbox));
+        }
+    }
+
+    private void DiscardOutboxItem(PendingDispatchItemViewModel item)
+    {
+        if (OutboxItems.Remove(item))
+        {
+            SaveOutbox();
+            NotifyOutboxChanged();
+        }
+    }
+
+    private bool IsHostOnline(string hostId) =>
+        _workspace.Hosts.Any(h => string.Equals(h.Id, hostId, StringComparison.Ordinal) && h.IsOnline);
+
+    private string? ResolveOutboxPath()
+    {
+        var dir = _outboxDirectoryOverride ?? MobilePreferences.Current.DataDirectory;
+        return string.IsNullOrWhiteSpace(dir) ? null : Path.Combine(dir, OutboxFileName);
+    }
+
+    private void LoadOutbox()
+    {
+        var path = ResolveOutboxPath();
+        if (path is null || !File.Exists(path)) return;
+        try
+        {
+            var json = File.ReadAllText(path);
+            var records = JsonSerializer.Deserialize(json, QuickDispatchOutboxJsonContext.Default.ListPendingDispatchRecord);
+            if (records is null || records.Count == 0) return;
+            foreach (var rec in records)
+            {
+                if (string.IsNullOrWhiteSpace(rec.Prompt)) continue;
+                OutboxItems.Add(new PendingDispatchItemViewModel(
+                    rec,
+                    IsHostOnline(rec.HostId),
+                    ResendOutboxItemAsync,
+                    DiscardOutboxItem));
+            }
+            NotifyOutboxChanged();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+    }
+
+    private void SaveOutbox()
+    {
+        var path = ResolveOutboxPath();
+        if (path is null) return;
+        try
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
+            var records = OutboxItems.Select(i => i.Record).ToList();
+            var json = JsonSerializer.Serialize(records, QuickDispatchOutboxJsonContext.Default.ListPendingDispatchRecord);
+            var temp = Path.Combine(dir, $"{OutboxFileName}.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+    }
+
+    private void NotifyOutboxChanged()
+    {
+        OnPropertyChanged(nameof(HasOutboxItems));
+        OnPropertyChanged(nameof(OutboxHeaderText));
+        OnPropertyChanged(nameof(CanResendAnyOutbox));
     }
 
     private async Task DispatchToBotAsync(RemoteBot bot, string prompt)

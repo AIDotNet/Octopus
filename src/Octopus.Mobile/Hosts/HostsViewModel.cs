@@ -2045,6 +2045,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(ShowRecentCompletedEmpty));
         OnPropertyChanged(nameof(ShowMarkAllReadAction));
         SyncAttentionBanner();
+        QuickDispatch.RefreshOutboxHostStatus();
         RebuildCloudProjectChips();
         if (updateWorkspace) RebuildActiveWorkspace();
     }

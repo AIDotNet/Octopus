@@ -1,4 +1,6 @@
+using System.Collections.ObjectModel;
 using System.Reflection;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Common;
@@ -10,9 +12,48 @@ using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 using TKCode.Arc.Localization;
 
 namespace Octopus.Mobile.Settings;
+
+/// <summary>One paired host row under Settings -> Notifications for per-device mute (Phase 4 P4-4).</summary>
+public sealed partial class MutedHostToggleViewModel : ObservableObject
+{
+    private bool _syncing;
+
+    public MutedHostToggleViewModel(RemoteHost host, bool isMuted)
+    {
+        HostId = host.Id;
+        HostName = host.Name;
+        IsCloud = host.IsCloud;
+        Icon = host.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor;
+        _syncing = true;
+        IsMuted = isMuted;
+        _syncing = false;
+    }
+
+    public string HostId { get; }
+    public string HostName { get; }
+    public bool IsCloud { get; }
+    public Geometry Icon { get; }
+
+    [ObservableProperty] public partial bool IsMuted { get; set; }
+
+    internal void SyncMuted(bool value)
+    {
+        if (IsMuted == value) return;
+        _syncing = true;
+        IsMuted = value;
+        _syncing = false;
+    }
+
+    partial void OnIsMutedChanged(bool value)
+    {
+        if (_syncing) return;
+        MobilePreferences.Current.SetHostNotificationMuted(HostId, value);
+    }
+}
 
 /// <summary>
 /// Focused mobile Preferences page pushed from the "Me" tab (Scheme 1 — zero duplication with Me tab):
@@ -83,14 +124,26 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(ShowApprovalFailedToggles))]
     [NotifyPropertyChangedFor(nameof(ShowCompletedToggle))]
     public partial int SelectedNotificationTierIndex { get; set; }
-    [ObservableProperty] public partial bool QuietHoursEnabled { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowQuietHoursWindow))]
+    public partial bool QuietHoursEnabled { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(QuietHoursStartText), nameof(QuietHoursHintText))]
+    public partial int QuietHoursStartHour { get; set; } = MobilePreferences.DefaultQuietHoursStartHour;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(QuietHoursEndText), nameof(QuietHoursHintText))]
+    public partial int QuietHoursEndHour { get; set; } = MobilePreferences.DefaultQuietHoursEndHour;
     [ObservableProperty] public partial bool CompactDensity { get; set; }
     [ObservableProperty] public partial bool SuspendStreamInBackground { get; set; }
     [ObservableProperty] public partial bool SnapshotResyncOnResume { get; set; }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowApprovalFailedToggles))]
     [NotifyPropertyChangedFor(nameof(ShowCompletedToggle))]
+    [NotifyPropertyChangedFor(nameof(ShowQuietHoursWindow))]
+    [NotifyPropertyChangedFor(nameof(ShowHostMuteSection))]
     public partial bool BackgroundNotificationsEnabled { get; set; }
+
+    public ObservableCollection<MutedHostToggleViewModel> HostMuteRows { get; } = [];
     [ObservableProperty] public partial bool NotifyApprovals { get; set; }
     [ObservableProperty] public partial bool NotifyCompleted { get; set; }
     [ObservableProperty] public partial bool NotifyFailed { get; set; }
@@ -113,10 +166,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool IsNotificationPermissionDenied => NotificationPermissionStatus == NotificationPermissionStatus.Denied;
     public bool ShowApprovalFailedToggles => BackgroundNotificationsEnabled && SelectedNotificationTierIndex != (int)MobileNotificationTier.Silent;
     public bool ShowCompletedToggle => BackgroundNotificationsEnabled && SelectedNotificationTierIndex == (int)MobileNotificationTier.All;
+    public bool ShowQuietHoursWindow => BackgroundNotificationsEnabled && QuietHoursEnabled;
+    public bool HasHostMuteRows => HostMuteRows.Count > 0;
+    public bool ShowHostMuteSection => BackgroundNotificationsEnabled && HasHostMuteRows;
+    public string QuietHoursStartText => $"{QuietHoursStartHour:00}:00";
+    public string QuietHoursEndText => $"{QuietHoursEndHour:00}:00";
     public string QuietHoursHintText => MobileLangResources.Format(
         MobileLangResourceKind.SettingsQuietHoursHint,
-        MobilePreferences.Current.QuietHoursStartHour,
-        MobilePreferences.Current.QuietHoursEndHour);
+        QuietHoursStartHour,
+        QuietHoursEndHour);
 
     /// <summary>Unified single toggle for background stream suspension + single-snapshot resume recovery.</summary>
     public bool BackgroundAntiFreezeProtection
@@ -192,6 +250,30 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         if (_syncingPrefs) return;
         MobilePreferences.Current.QuietHoursEnabled = value;
     }
+
+    partial void OnQuietHoursStartHourChanged(int value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.QuietHoursStartHour = value;
+    }
+
+    partial void OnQuietHoursEndHourChanged(int value)
+    {
+        if (_syncingPrefs) return;
+        MobilePreferences.Current.QuietHoursEndHour = value;
+    }
+
+    [RelayCommand]
+    private void StepQuietHoursStartBackward() => QuietHoursStartHour = (QuietHoursStartHour + 23) % 24;
+
+    [RelayCommand]
+    private void StepQuietHoursStartForward() => QuietHoursStartHour = (QuietHoursStartHour + 1) % 24;
+
+    [RelayCommand]
+    private void StepQuietHoursEndBackward() => QuietHoursEndHour = (QuietHoursEndHour + 23) % 24;
+
+    [RelayCommand]
+    private void StepQuietHoursEndForward() => QuietHoursEndHour = (QuietHoursEndHour + 1) % 24;
 
     partial void OnCompactDensityChanged(bool value)
     {
@@ -449,6 +531,9 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             BackgroundNotificationsEnabled = prefs.BackgroundNotificationsEnabled;
             SelectedNotificationTierIndex = (int)prefs.NotificationTier;
             QuietHoursEnabled = prefs.QuietHoursEnabled;
+            QuietHoursStartHour = prefs.QuietHoursStartHour;
+            QuietHoursEndHour = prefs.QuietHoursEndHour;
+            SyncHostMuteRows(prefs);
             NotifyApprovals = prefs.NotifyApprovals;
             NotifyCompleted = prefs.NotifyCompleted;
             NotifyFailed = prefs.NotifyFailed;
@@ -488,6 +573,29 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         var normalized = UpdateSettingValues.NormalizeDeferDays(days);
         var idx = Array.IndexOf(UpdateDeferDayOptions, normalized);
         return idx >= 0 ? idx : 0;
+    }
+
+    private void SyncHostMuteRows(MobilePreferences prefs)
+    {
+        var pairedHosts = _workspace.Hosts.Where(h => h.IsPaired).ToList();
+        var existingById = HostMuteRows.ToDictionary(r => r.HostId, StringComparer.Ordinal);
+        List<MutedHostToggleViewModel> next = [];
+        foreach (var host in pairedHosts)
+        {
+            var isMuted = prefs.IsHostNotificationMuted(host.Id);
+            if (existingById.TryGetValue(host.Id, out var row))
+            {
+                row.SyncMuted(isMuted);
+                next.Add(row);
+            }
+            else
+            {
+                next.Add(new MutedHostToggleViewModel(host, isMuted));
+            }
+        }
+        MobileCollectionSync.SyncByReference(HostMuteRows, next);
+        OnPropertyChanged(nameof(HasHostMuteRows));
+        OnPropertyChanged(nameof(ShowHostMuteSection));
     }
 
     private static Task OnUiAsync(Action action)

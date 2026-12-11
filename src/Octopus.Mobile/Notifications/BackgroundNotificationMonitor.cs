@@ -231,21 +231,21 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
 
         if (evt.CurrentActivity == SessionActivity.Waiting)
         {
-            if (!IsCategoryEnabled(MobileNotificationCategory.Approval)) return;
+            if (!IsCategoryEnabled(MobileNotificationCategory.Approval, evt.HostId)) return;
             _ = HandleApprovalTransitionAsync(evt);
             return;
         }
 
         if (evt.PreviousActivity == SessionActivity.Working && evt.CurrentActivity == SessionActivity.Error)
         {
-            if (!IsCategoryEnabled(MobileNotificationCategory.Failed)) return;
+            if (!IsCategoryEnabled(MobileNotificationCategory.Failed, evt.HostId)) return;
             EmitSimpleNotification(evt, MobileNotificationCategory.Failed);
             return;
         }
 
         if (evt.PreviousActivity == SessionActivity.Working && evt.CurrentActivity == SessionActivity.Idle)
         {
-            if (!IsCategoryEnabled(MobileNotificationCategory.Completed)) return;
+            if (!IsCategoryEnabled(MobileNotificationCategory.Completed, evt.HostId)) return;
             ScheduleCompletedNotification(evt);
         }
     }
@@ -276,7 +276,7 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
             if (!_latestActivity.TryGetValue(key, out var latest) || latest != SessionActivity.Waiting) return;
         }
 
-        if (!_isBackgrounded() || !IsCategoryEnabled(MobileNotificationCategory.Approval)) return;
+        if (!_isBackgrounded() || !IsCategoryEnabled(MobileNotificationCategory.Approval, evt.HostId)) return;
 
         var projectName = !string.IsNullOrWhiteSpace(match?.ProjectName) ? match.ProjectName : evt.ProjectName;
         var sessionTitle = !string.IsNullOrWhiteSpace(match?.SessionTitle) ? match.SessionTitle : evt.SessionTitle;
@@ -339,7 +339,7 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
                 if (!_latestActivity.TryGetValue(key, out var latest) || latest != SessionActivity.Idle) return;
             }
 
-            if (!_isBackgrounded() || !IsCategoryEnabled(MobileNotificationCategory.Completed)) return;
+            if (!_isBackgrounded() || !IsCategoryEnabled(MobileNotificationCategory.Completed, evt.HostId)) return;
             EmitSimpleNotification(evt, MobileNotificationCategory.Completed);
         }
         catch (OperationCanceledException)
@@ -375,7 +375,7 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
     {
         lock (_gate)
         {
-            if (_disposed || !_isBackgrounded() || !IsCategoryEnabled(category)) return false;
+            if (_disposed || !_isBackgrounded() || !IsCategoryEnabled(category, key.HostId)) return false;
             if (_activeNotifications.ContainsKey(identifier)) return false;
 
             var now = _timeProvider.GetUtcNow();
@@ -406,10 +406,11 @@ public sealed partial class BackgroundNotificationMonitor : IDisposable
         }
     }
 
-    private bool IsCategoryEnabled(MobileNotificationCategory category)
+    private bool IsCategoryEnabled(MobileNotificationCategory category, string? hostId = null)
     {
         var prefs = MobilePreferences.Current;
         if (!prefs.BackgroundNotificationsEnabled) return false;
+        if (prefs.IsHostNotificationMuted(hostId)) return false;
         if (prefs.IsInQuietHours(_timeProvider.GetLocalNow())) return false;
         switch (prefs.NotificationTier)
         {

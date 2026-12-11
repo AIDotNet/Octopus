@@ -74,6 +74,7 @@ public sealed class MobilePreferences
     private bool _quietHoursEnabled;
     private int _quietHoursStartHour = DefaultQuietHoursStartHour;
     private int _quietHoursEndHour = DefaultQuietHoursEndHour;
+    private readonly HashSet<string> _mutedNotificationHostIds = new(StringComparer.Ordinal);
     private int _updateDeferDays = UpdateSettingValues.DeferImmediate;
     private DateTimeOffset? _updateCooldownBaselineAt;
     private DateTimeOffset? _updateDeferredUntil;
@@ -86,6 +87,18 @@ public sealed class MobilePreferences
     public const int DefaultQuietHoursEndHour = 8;
 
     public static MobilePreferences Current { get; } = new();
+
+    /// <summary>Active data directory passed to <see cref="Load"/>, or null when running purely in-memory.</summary>
+    public string? DataDirectory
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _filePath is null ? null : Path.GetDirectoryName(_filePath);
+            }
+        }
+    }
 
     public event Action? Changed;
 
@@ -329,6 +342,42 @@ public sealed class MobilePreferences
             : hour >= start || hour < end;
     }
 
+    /// <summary>Snapshot of host IDs muted from local OS background notification banners (Activity badges remain active).</summary>
+    public IReadOnlyList<string> MutedNotificationHostIds
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _mutedNotificationHostIds];
+            }
+        }
+    }
+
+    /// <summary>Returns true if local OS notifications from <paramref name="hostId"/> are muted.</summary>
+    public bool IsHostNotificationMuted(string? hostId)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return false;
+        lock (_gate)
+        {
+            return _mutedNotificationHostIds.Contains(hostId);
+        }
+    }
+
+    /// <summary>Mutes or unmutes local OS notifications for a specific host ID (persisted via source-generated JSON).</summary>
+    public void SetHostNotificationMuted(string hostId, bool muted)
+    {
+        if (string.IsNullOrWhiteSpace(hostId)) return;
+        bool changed;
+        lock (_gate)
+        {
+            changed = muted
+                ? _mutedNotificationHostIds.Add(hostId)
+                : _mutedNotificationHostIds.Remove(hostId);
+        }
+        if (changed) SaveAndNotify();
+    }
+
     /// <summary>Minimum days between quiet startup update checks on mobile: 0 (immediate), 3, 7, 14, or 30.</summary>
     public int UpdateDeferDays
     {
@@ -418,6 +467,14 @@ public sealed class MobilePreferences
                         _quietHoursEnabled = data.QuietHoursEnabled;
                         _quietHoursStartHour = Math.Clamp(data.QuietHoursStartHour, 0, 23);
                         _quietHoursEndHour = Math.Clamp(data.QuietHoursEndHour, 0, 23);
+                        _mutedNotificationHostIds.Clear();
+                        if (data.MutedNotificationHostIds is { Count: > 0 })
+                        {
+                            foreach (var id in data.MutedNotificationHostIds)
+                            {
+                                if (!string.IsNullOrWhiteSpace(id)) _mutedNotificationHostIds.Add(id);
+                            }
+                        }
                         _updateDeferDays = UpdateSettingValues.NormalizeDeferDays(data.UpdateDeferDays);
                         _updateCooldownBaselineAt = data.UpdateCooldownBaselineAt;
                         _updateDeferredUntil = data.UpdateDeferredUntil;
@@ -497,6 +554,7 @@ public sealed class MobilePreferences
             _quietHoursEnabled = false;
             _quietHoursStartHour = DefaultQuietHoursStartHour;
             _quietHoursEndHour = DefaultQuietHoursEndHour;
+            _mutedNotificationHostIds.Clear();
             _updateDeferDays = UpdateSettingValues.DeferImmediate;
             _updateCooldownBaselineAt = null;
             _updateDeferredUntil = null;
@@ -535,6 +593,7 @@ public sealed class MobilePreferences
                 QuietHoursEnabled = _quietHoursEnabled,
                 QuietHoursStartHour = _quietHoursStartHour,
                 QuietHoursEndHour = _quietHoursEndHour,
+                MutedNotificationHostIds = _mutedNotificationHostIds.Count > 0 ? [.. _mutedNotificationHostIds] : null,
                 UpdateDeferDays = _updateDeferDays,
                 UpdateCooldownBaselineAt = _updateCooldownBaselineAt,
                 UpdateDeferredUntil = _updateDeferredUntil,
@@ -673,6 +732,7 @@ internal sealed class MobilePreferencesData
     public bool QuietHoursEnabled { get; set; }
     public int QuietHoursStartHour { get; set; } = MobilePreferences.DefaultQuietHoursStartHour;
     public int QuietHoursEndHour { get; set; } = MobilePreferences.DefaultQuietHoursEndHour;
+    public List<string>? MutedNotificationHostIds { get; set; }
     public int UpdateDeferDays { get; set; } = UpdateSettingValues.DeferImmediate;
     public DateTimeOffset? UpdateCooldownBaselineAt { get; set; }
     public DateTimeOffset? UpdateDeferredUntil { get; set; }
