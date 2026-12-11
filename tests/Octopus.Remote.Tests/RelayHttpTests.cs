@@ -735,6 +735,8 @@ public class RelayHttpTests
     {
         using var tcp = await listener.AcceptTcpClientAsync(cancellationToken);
         await using var ssl = new SslStream(tcp.GetStream(), leaveInnerStreamOpen: false);
+        var requestBytes = new byte[4096];
+        var read = 0;
         try
         {
             await ssl.AuthenticateAsServerAsync(
@@ -744,20 +746,20 @@ public class RelayHttpTests
                     ClientCertificateRequired = false,
                 },
                 cancellationToken);
+
+            // Under TLS 1.3 (notably Windows Schannel), AuthenticateAsServerAsync can complete before the
+            // client's certificate-rejection alert arrives, surfacing that alert on the first ReadAsync.
+            while (read < requestBytes.Length)
+            {
+                var chunk = await ssl.ReadAsync(requestBytes.AsMemory(read), cancellationToken);
+                if (chunk == 0) return;
+                read += chunk;
+                if (requestBytes.AsSpan(0, read).IndexOf("\r\n\r\n"u8) >= 0) break;
+            }
         }
         catch (Exception e) when (e is AuthenticationException or IOException)
         {
             return;
-        }
-
-        var requestBytes = new byte[4096];
-        var read = 0;
-        while (read < requestBytes.Length)
-        {
-            var chunk = await ssl.ReadAsync(requestBytes.AsMemory(read), cancellationToken);
-            if (chunk == 0) return;
-            read += chunk;
-            if (requestBytes.AsSpan(0, read).IndexOf("\r\n\r\n"u8) >= 0) break;
         }
 
         var lines = Encoding.ASCII.GetString(requestBytes, 0, read).Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
