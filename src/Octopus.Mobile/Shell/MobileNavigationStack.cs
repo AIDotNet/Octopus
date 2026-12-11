@@ -2,6 +2,7 @@ using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Octopus.Mobile.Common;
 using Avalonia.Styling;
 using Octopus.Mobile.Diagnostics;
 using TKCode.Arc.Gestures;
@@ -96,7 +97,7 @@ public sealed class MobileNavigationStack : ContentControl
     private readonly Panel _host = new() { ClipToBounds = true };
     private readonly Border _dim = new()
     {
-        Background = new SolidColorBrush(Color.FromArgb(46, 0, 0, 0)),
+        Background = MobileBrushCache.FromArgb(46, 0, 0, 0),
         IsHitTestVisible = false,
         IsVisible = false,
         Opacity = 0,
@@ -299,7 +300,7 @@ public sealed class MobileNavigationStack : ContentControl
     private void UpdateDimBrush()
     {
         var alpha = ActualThemeVariant == ThemeVariant.Dark ? (byte)96 : (byte)46;
-        _dim.Background = new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0));
+        _dim.Background = MobileBrushCache.FromArgb(alpha, 0, 0, 0);
     }
 
     private void ClearFocusedInput() => TopLevel.GetTopLevel(this)?.FocusManager?.Focus(null);

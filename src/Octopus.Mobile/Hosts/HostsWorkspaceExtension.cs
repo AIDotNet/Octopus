@@ -384,7 +384,7 @@ public sealed partial class WorkspaceQuickChipViewModel : ObservableObject
         Label = label;
         _colorHex = colorHex;
         HasColorDot = !string.IsNullOrWhiteSpace(colorHex);
-        DotBrush = HasColorDot ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
+        DotBrush = HasColorDot ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
         ActiveCount = activeCount;
     }
 
@@ -407,7 +407,7 @@ public sealed partial class WorkspaceQuickChipViewModel : ObservableObject
         {
             _colorHex = colorHex;
             HasColorDot = !string.IsNullOrWhiteSpace(colorHex);
-            DotBrush = HasColorDot ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
+            DotBrush = HasColorDot ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
         }
         ActiveCount = activeCount;
     }
@@ -509,7 +509,7 @@ public sealed partial class QuickSearchHitViewModel : ObservableObject
         Subtitle = subtitle;
         Badge = badge;
         HasColorDot = !string.IsNullOrWhiteSpace(colorHex);
-        DotBrush = HasColorDot ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
+        DotBrush = HasColorDot ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
         _open = open;
     }
 

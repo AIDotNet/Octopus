@@ -942,7 +942,7 @@ public sealed partial class SessionSwitchItemViewModel : ObservableObject, IDisp
         var agent = session.AgentId is null ? null : session.Project.Host.Agents.FirstOrDefault(a => a.Id == session.AgentId);
         IsAgent = session.Kind == SessionKind.Agent;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
-        Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
+        Tint = agent is not null ? MobileBrushCache.TryParse(agent.Color) : null;
         session.PropertyChanged += OnSessionChanged;
     }
 

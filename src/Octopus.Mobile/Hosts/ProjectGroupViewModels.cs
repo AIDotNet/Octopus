@@ -45,7 +45,7 @@ public sealed partial class ProjectGroupFilterChipViewModel : ObservableObject
         if (!string.Equals(_lastColorHex, colorHex, StringComparison.OrdinalIgnoreCase))
         {
             _lastColorHex = colorHex;
-            ColorBrush = hasDot ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
+            ColorBrush = hasDot ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(colorHex)) : Brushes.Transparent;
         }
         IsMerged = isMerged;
         IsSelected = isSelected;
@@ -140,13 +140,13 @@ public sealed partial class ProjectGroupCardViewModel : ObservableObject
             _colorInitialized = true;
             _lastColorHex = Group.Color;
             var baseColor = ProjectGroup2x2View.ParseGroupColor(Group.Color);
-            TintBrush = new SolidColorBrush(baseColor);
-            OpenFolderBg = new SolidColorBrush(Color.FromArgb(46, baseColor.R, baseColor.G, baseColor.B));
-            ExpandedCapsuleBg = new SolidColorBrush(Color.FromArgb(22, baseColor.R, baseColor.G, baseColor.B));
-            ExpandedCapsuleBorder = new SolidColorBrush(Color.FromArgb(92, baseColor.R, baseColor.G, baseColor.B));
-            CollapsedCapsuleBorder = new SolidColorBrush(Color.FromArgb(58, baseColor.R, baseColor.G, baseColor.B));
-            MergeBarBg = new SolidColorBrush(Color.FromArgb(26, baseColor.R, baseColor.G, baseColor.B));
-            MergeBarBorder = new SolidColorBrush(Color.FromArgb(74, baseColor.R, baseColor.G, baseColor.B));
+            TintBrush = MobileBrushCache.FromColor(baseColor);
+            OpenFolderBg = MobileBrushCache.FromArgb(46, baseColor.R, baseColor.G, baseColor.B);
+            ExpandedCapsuleBg = MobileBrushCache.FromArgb(22, baseColor.R, baseColor.G, baseColor.B);
+            ExpandedCapsuleBorder = MobileBrushCache.FromArgb(92, baseColor.R, baseColor.G, baseColor.B);
+            CollapsedCapsuleBorder = MobileBrushCache.FromArgb(58, baseColor.R, baseColor.G, baseColor.B);
+            MergeBarBg = MobileBrushCache.FromArgb(26, baseColor.R, baseColor.G, baseColor.B);
+            MergeBarBorder = MobileBrushCache.FromArgb(74, baseColor.R, baseColor.G, baseColor.B);
             OnPropertyChanged(nameof(GroupColor));
             OnPropertyChanged(nameof(ActiveBorderBrush));
         }
@@ -235,7 +235,7 @@ public sealed partial class ProjectGroupColorSwatchViewModel : ObservableObject
     public ProjectGroupColorSwatchViewModel(string hex, bool isSelected, Action<string> select)
     {
         Hex = hex;
-        Brush = new SolidColorBrush(Color.Parse(hex));
+        Brush = MobileBrushCache.FromColor(Color.Parse(hex));
         IsSelected = isSelected;
         _select = select;
     }

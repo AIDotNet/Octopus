@@ -58,12 +58,12 @@ public static class MobileProjectIcons
         if (project.ImageBitmap is not null) return Brushes.Transparent;
         if (!string.IsNullOrWhiteSpace(project.Color) && Color.TryParse(project.Color, out var parsed))
         {
-            return new SolidColorBrush(parsed);
+            return MobileBrushCache.FromColor(parsed);
         }
         var key = !string.IsNullOrWhiteSpace(project.Id) ? project.Id : project.Name;
         var hash = 17;
         foreach (var ch in key) hash = unchecked(hash * 31 + ch);
         var hex = FallbackPalette[(int)((uint)hash % (uint)FallbackPalette.Length)];
-        return new SolidColorBrush(Color.Parse(hex));
+        return MobileBrushCache.FromColor(Color.Parse(hex));
     }
 }

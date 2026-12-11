@@ -37,7 +37,7 @@ public sealed partial class SessionRowViewModel : ObservableObject, IDisposable
         AgentId = session.AgentId;
         AgentName = agent?.Name ?? session.AgentId;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
-        Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
+        Tint = agent is not null ? MobileBrushCache.TryParse(agent.Color) : null;
         session.PropertyChanged += OnSessionChanged;
     }
 

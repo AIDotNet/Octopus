@@ -49,6 +49,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private readonly Dictionary<RemoteSession, RecentCompletedSessionRowViewModel> _recentCompletedRows = [];
     private readonly Dictionary<RemoteHost, DeviceSwitcherRowViewModel> _deviceSwitcherRows = [];
     private readonly Dictionary<string, WorkspaceQuickChipViewModel> _quickChips = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, WorkspaceQuickChipViewModel> _cloudProjectChips = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, InboxBotDecisionCardViewModel> _botDecisionCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, DisconnectedHostAlertViewModel> _disconnectAlerts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AgentAnomalyAlertViewModel> _anomalyAlerts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BotCalendarTaskCardViewModel> _todayFollowUpCards = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> _approvalObservedAt = new(StringComparer.Ordinal);
     private readonly HashSet<string> _telemetryShownApprovals = new(StringComparer.Ordinal);
     private string? _activeWorkspaceHostId;
@@ -59,6 +64,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private CoWorkIntegrationStatus? _walletStatus;
     private bool _walletLoadedOnce;
     private int _walletRefreshing;
+    private int _refreshInFlight;
     private bool _disposed;
 
     public HostsViewModel(IRemoteWorkspace workspace, IAccountSession account, INavigator navigator, Action<Uri>? openBrowser = null, MobileUpdater? updater = null, int initialTab = TabActivity, bool canGoBack = false)
@@ -1295,14 +1301,35 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _account.LeaveLocalOnly();
     }
 
-    /// <summary>Reads the account's computers again; the page asks while it is showing.</summary>
+    /// <summary>Reads the account's computers again; coalesces overlapping timer polls so slow relays cannot stack requests.</summary>
     public async Task RefreshAsync()
     {
-        await _workspace.RefreshAsync();
-        await RefreshPendingApprovalsAsync();
-        if (IsAccountTab && IsSignedIn)
+        if (_disposed || Interlocked.CompareExchange(ref _refreshInFlight, 1, 0) != 0) return;
+        try
         {
-            _ = RefreshWalletQuietlyAsync();
+            await _workspace.RefreshAsync();
+            await RefreshPendingApprovalsAsync();
+            if (IsAccountTab && IsSignedIn)
+            {
+                _ = RefreshWalletQuietlyAsync();
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _refreshInFlight, 0);
+        }
+    }
+
+    private async Task<IReadOnlyList<RemotePendingApproval>> SafeListPendingApprovalsAsync(RemoteHost host)
+    {
+        try
+        {
+            return await _workspace.ListPendingApprovalsAsync(host);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            MobileDiagnostics.Warn("INBOX", $"Pending approval poll failed for host '{host.Id}': {ex.Message}");
+            return [];
         }
     }
 
@@ -1326,7 +1353,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         List<RemotePendingApproval> incoming = [];
         if (onlineHosts.Count > 0)
         {
-            var results = await Task.WhenAll(onlineHosts.Select(h => _workspace.ListPendingApprovalsAsync(h)));
+            var results = await Task.WhenAll(onlineHosts.Select(SafeListPendingApprovalsAsync));
             if (_disposed) return;
             incoming = results.SelectMany(list => list).ToList();
         }
@@ -1416,7 +1443,6 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             _telemetryShownApprovals.Remove(key);
             ShowResolvedConfirmation(approval, chosenOption?.IsReject == true);
             RebuildActivity();
-            SyncAttentionBanner();
         }
         catch (IOException e)
         {
@@ -1638,9 +1664,74 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OnActivityStructureChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        UnwatchAll();
-        WatchAll();
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { Count: > 0 })
+        {
+            foreach (var added in e.NewItems)
+            {
+                switch (added)
+                {
+                    case RemoteProject project:
+                        WatchProject(project);
+                        break;
+                    case RemoteSession session:
+                        WatchSession(session);
+                        break;
+                }
+            }
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is { Count: > 0 })
+        {
+            foreach (var removed in e.OldItems)
+            {
+                switch (removed)
+                {
+                    case RemoteProject project:
+                        UnwatchProject(project);
+                        break;
+                    case RemoteSession session:
+                        UnwatchSession(session);
+                        break;
+                }
+            }
+        }
+        else if (e.Action != NotifyCollectionChangedAction.Move)
+        {
+            UnwatchAll();
+            WatchAll();
+        }
         RebuildActivity();
+    }
+
+    private void WatchProject(RemoteProject project)
+    {
+        if (_watchedProjects.Contains(project)) return;
+        project.Sessions.CollectionChanged += OnActivityStructureChanged;
+        _watchedProjects.Add(project);
+        foreach (var session in project.Sessions) WatchSession(session);
+    }
+
+    private void UnwatchProject(RemoteProject project)
+    {
+        if (_watchedProjects.Remove(project))
+        {
+            project.Sessions.CollectionChanged -= OnActivityStructureChanged;
+        }
+        foreach (var session in project.Sessions) UnwatchSession(session);
+    }
+
+    private void WatchSession(RemoteSession session)
+    {
+        if (_watchedSessions.Contains(session)) return;
+        session.PropertyChanged += OnSessionChanged;
+        _watchedSessions.Add(session);
+    }
+
+    private void UnwatchSession(RemoteSession session)
+    {
+        if (_watchedSessions.Remove(session))
+        {
+            session.PropertyChanged -= OnSessionChanged;
+        }
     }
 
     private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
@@ -1780,6 +1871,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     {
         var cloudHost = _workspace.Hosts.FirstOrDefault(h => h.IsCloud && h.IsOnline && h.IsPaired);
         List<WorkspaceQuickChipViewModel> next = [];
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         if (cloudHost is not null)
         {
             var count = 0;
@@ -1787,19 +1879,34 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             {
                 if (count++ >= 8) break;
                 var active = project.Sessions.Count(s => s.Activity != SessionActivity.Idle);
-                var p = project;
-                var h = cloudHost;
-                next.Add(new WorkspaceQuickChipViewModel(
-                    $"cloud\0{p.Id}",
-                    p.Name,
-                    p.Color,
-                    active,
-                    isGroup: false,
-                    () => OpenHostProject(h, p)));
+                var key = $"cloud\0{project.Id}";
+                seenKeys.Add(key);
+                if (_cloudProjectChips.TryGetValue(key, out var existing))
+                {
+                    existing.Update(project.Name, project.Color, active);
+                    next.Add(existing);
+                }
+                else
+                {
+                    var p = project;
+                    var h = cloudHost;
+                    var chip = new WorkspaceQuickChipViewModel(
+                        key,
+                        p.Name,
+                        p.Color,
+                        active,
+                        isGroup: false,
+                        () => OpenHostProject(h, p));
+                    _cloudProjectChips[key] = chip;
+                    next.Add(chip);
+                }
             }
         }
-        CloudProjectChips.Clear();
-        foreach (var chip in next) CloudProjectChips.Add(chip);
+        foreach (var stale in _cloudProjectChips.Keys.Where(k => !seenKeys.Contains(k)).ToList())
+        {
+            _cloudProjectChips.Remove(stale);
+        }
+        MobileCollectionSync.SyncByReference(CloudProjectChips, next);
         OnPropertyChanged(nameof(HasCloudProjectChips));
     }
 
@@ -2091,41 +2198,68 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             .ToList();
         MobileCollectionSync.SyncByReference(AttentionOnlySessions, nextOnly);
 
-        // C-class: Bot NeedsYou decisions unified into Activity.
+        // C-class: Bot NeedsYou decisions unified into Activity (reused by state key to avoid visual-tree churn).
         List<InboxBotDecisionCardViewModel> nextBotItems = [];
+        var seenBotKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var host in _workspace.Hosts)
         {
             foreach (var bot in host.Bots)
             {
                 foreach (var item in bot.Items.Where(i => i.IsNeedsYou))
                 {
-                    var capturedBot = bot;
-                    nextBotItems.Add(new InboxBotDecisionCardViewModel(
-                        capturedBot,
-                        item,
-                        ResolveInboxBotWorkItemAsync,
-                        b => _navigator.ShowBot(b, BotDetailTab.Home)));
+                    var title = !string.IsNullOrWhiteSpace(item.Question) ? item.Question! : item.Title;
+                    var optSig = string.Join("\u001f", item.Options);
+                    var cacheKey = $"{host.Id}\0{bot.Id}\0{item.Id}\0{title}\0{host.IsOnline}\0{optSig}";
+                    seenBotKeys.Add(cacheKey);
+                    if (!_botDecisionCards.TryGetValue(cacheKey, out var botCard))
+                    {
+                        var capturedBot = bot;
+                        botCard = new InboxBotDecisionCardViewModel(
+                            capturedBot,
+                            item,
+                            ResolveInboxBotWorkItemAsync,
+                            b => _navigator.ShowBot(b, BotDetailTab.Home));
+                        _botDecisionCards[cacheKey] = botCard;
+                    }
+                    nextBotItems.Add(botCard);
                 }
             }
         }
+        foreach (var stale in _botDecisionCards.Keys.Where(k => !seenBotKeys.Contains(k)).ToList())
+        {
+            _botDecisionCards.Remove(stale);
+        }
         MobileCollectionSync.SyncByReference(PendingBotWorkItems, nextBotItems);
 
-        // D-class: Disconnect alerts for offline hosts that still have Working sessions (§6).
+        // D-class: Disconnect alerts for offline hosts that still have Working sessions (§6, reused by key).
         List<DisconnectedHostAlertViewModel> nextDisconnects = [];
+        var seenDisconnectKeys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var host in _workspace.Hosts)
         {
             if (host.IsOnline) continue;
             var workingCount = host.Projects.SelectMany(p => p.Sessions).Count(s => s.Activity == SessionActivity.Working);
             if (workingCount > 0)
             {
-                nextDisconnects.Add(new DisconnectedHostAlertViewModel(host, workingCount, RefreshAsync));
+                var cacheKey = $"{host.Id}\0{host.Name}\0{workingCount}";
+                seenDisconnectKeys.Add(cacheKey);
+                if (!_disconnectAlerts.TryGetValue(cacheKey, out var alert))
+                {
+                    alert = new DisconnectedHostAlertViewModel(host, workingCount, RefreshAsync);
+                    _disconnectAlerts[cacheKey] = alert;
+                }
+                nextDisconnects.Add(alert);
             }
+        }
+        foreach (var stale in _disconnectAlerts.Keys.Where(k => !seenDisconnectKeys.Contains(k)).ToList())
+        {
+            _disconnectAlerts.Remove(stale);
         }
         MobileCollectionSync.SyncByReference(DisconnectedHostAlerts, nextDisconnects);
 
-        // Phase 4 P4-3: Agent Anomaly Radar (errored sessions + approvals stalled >= StalledApprovalThreshold).
+        // Phase 4 P4-3: Agent Anomaly Radar (errored sessions + approvals stalled >= StalledApprovalThreshold, reused by key).
         List<AgentAnomalyAlertViewModel> nextAnomalies = [];
         var seenAnomalySessions = new HashSet<string>(StringComparer.Ordinal);
+        var seenAnomalyCacheKeys = new HashSet<string>(StringComparer.Ordinal);
         var now = DateTimeOffset.UtcNow;
 
         foreach (var card in PendingApprovals)
@@ -2142,17 +2276,26 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
             var session = capturedApproval.Host.Projects
                 .SelectMany(p => p.Sessions)
                 .FirstOrDefault(s => string.Equals(s.Id, capturedApproval.ItemId, StringComparison.Ordinal));
-            Func<Task>? stopHandler = session is { IsGui: true } && _workspace.SupportsConversations(capturedApproval.Host)
-                ? () => StopAnomalousSessionAsync(session)
-                : null;
-
-            nextAnomalies.Add(new AgentAnomalyAlertViewModel(
-                $"stalled:{sessionKey}",
-                AgentAnomalyKind.StalledApproval,
-                MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyStalledTitle, capturedApproval.SessionTitle, minutes),
-                $"{capturedApproval.Host.Name} · {capturedApproval.ProjectName}",
-                inspect: () => OpenApprovalSession(capturedApproval),
-                stop: stopHandler));
+            var canStop = session is { IsGui: true } && _workspace.SupportsConversations(capturedApproval.Host);
+            var title = MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyStalledTitle, capturedApproval.SessionTitle, minutes);
+            var subtitle = $"{capturedApproval.Host.Name} · {capturedApproval.ProjectName}";
+            var cacheKey = $"stalled:{sessionKey}\0{title}\0{subtitle}\0{canStop}";
+            seenAnomalyCacheKeys.Add(cacheKey);
+            if (!_anomalyAlerts.TryGetValue(cacheKey, out var anomaly))
+            {
+                Func<Task>? stopHandler = canStop && session is not null
+                    ? () => StopAnomalousSessionAsync(session)
+                    : null;
+                anomaly = new AgentAnomalyAlertViewModel(
+                    $"stalled:{sessionKey}",
+                    AgentAnomalyKind.StalledApproval,
+                    title,
+                    subtitle,
+                    inspect: () => OpenApprovalSession(capturedApproval),
+                    stop: stopHandler);
+                _anomalyAlerts[cacheKey] = anomaly;
+            }
+            nextAnomalies.Add(anomaly);
         }
 
         foreach (var host in _workspace.Hosts)
@@ -2166,21 +2309,51 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                     var sessionKey = $"{host.Id}\0{session.Id}";
                     if (!seenAnomalySessions.Add(sessionKey)) continue;
 
-                    var capturedSession = session;
-                    nextAnomalies.Add(new AgentAnomalyAlertViewModel(
-                        $"error:{sessionKey}",
-                        AgentAnomalyKind.SessionError,
-                        MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyErrorTitle, capturedSession.Title),
-                        $"{host.Name} · {project.Name}",
-                        inspect: () => _navigator.ShowSession(capturedSession)));
+                    var title = MobileLangResources.Format(MobileLangResourceKind.InboxAnomalyErrorTitle, session.Title);
+                    var subtitle = $"{host.Name} · {project.Name}";
+                    var cacheKey = $"error:{sessionKey}\0{title}\0{subtitle}";
+                    seenAnomalyCacheKeys.Add(cacheKey);
+                    if (!_anomalyAlerts.TryGetValue(cacheKey, out var anomaly))
+                    {
+                        var capturedSession = session;
+                        anomaly = new AgentAnomalyAlertViewModel(
+                            $"error:{sessionKey}",
+                            AgentAnomalyKind.SessionError,
+                            title,
+                            subtitle,
+                            inspect: () => _navigator.ShowSession(capturedSession));
+                        _anomalyAlerts[cacheKey] = anomaly;
+                    }
+                    nextAnomalies.Add(anomaly);
                 }
             }
         }
+        foreach (var stale in _anomalyAlerts.Keys.Where(k => !seenAnomalyCacheKeys.Contains(k)).ToList())
+        {
+            _anomalyAlerts.Remove(stale);
+        }
         MobileCollectionSync.SyncByReference(AgentAnomalyAlerts, nextAnomalies);
 
-        var nextFollowUps = BotCalendarViewModel.BuildTodayDigest(
+        var freshFollowUps = BotCalendarViewModel.BuildTodayDigest(
             _workspace,
             b => _navigator.ShowBot(b, BotDetailTab.Home));
+        List<BotCalendarTaskCardViewModel> nextFollowUps = [with(capacity: freshFollowUps.Count)];
+        var seenFollowUpKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var candidate in freshFollowUps)
+        {
+            var cacheKey = $"{candidate.Bot.Host.Id}\0{candidate.Bot.Id}\0{candidate.Item.Id}\0{candidate.Title}\0{candidate.Item.Status}\0{candidate.Item.Progress}\0{candidate.SpanText}\0{candidate.IsOverdue}\0{candidate.IsNeedsYou}";
+            seenFollowUpKeys.Add(cacheKey);
+            if (!_todayFollowUpCards.TryGetValue(cacheKey, out var cachedCard))
+            {
+                cachedCard = candidate;
+                _todayFollowUpCards[cacheKey] = cachedCard;
+            }
+            nextFollowUps.Add(cachedCard);
+        }
+        foreach (var stale in _todayFollowUpCards.Keys.Where(k => !seenFollowUpKeys.Contains(k)).ToList())
+        {
+            _todayFollowUpCards.Remove(stale);
+        }
         MobileCollectionSync.SyncByReference(TodayFollowUps, nextFollowUps);
 
         SyncVisiblePendingApprovals();
@@ -2254,6 +2427,11 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         _recentCompletedRows.Clear();
         _deviceSwitcherRows.Clear();
         _quickChips.Clear();
+        _cloudProjectChips.Clear();
+        _botDecisionCards.Clear();
+        _disconnectAlerts.Clear();
+        _anomalyAlerts.Clear();
+        _todayFollowUpCards.Clear();
         Online.Clear();
         OnlineLocal.Clear();
         Offline.Clear();
@@ -2283,7 +2461,7 @@ public sealed partial class RecentCompletedSessionRowViewModel : ObservableObjec
         AgentId = session.AgentId;
         AgentName = agent?.Name ?? session.AgentId;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
-        Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
+        Tint = agent is not null ? MobileBrushCache.TryParse(agent.Color) : null;
         RefreshState(DateTimeOffset.UtcNow);
         session.PropertyChanged += OnSessionChanged;
     }
@@ -2384,7 +2562,7 @@ public sealed partial class ActivitySessionRowViewModel : ObservableObject, IDis
         AgentId = session.AgentId;
         AgentName = agent?.Name ?? session.AgentId;
         Initial = agent?.Initial ?? (IsAgent ? "A" : "");
-        Tint = agent is not null && Color.TryParse(agent.Color, out var color) ? new SolidColorBrush(color) : null;
+        Tint = agent is not null ? MobileBrushCache.TryParse(agent.Color) : null;
         session.PropertyChanged += OnSessionChanged;
     }
 
@@ -2482,6 +2660,7 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
     private readonly Action<RemoteHost, RemoteProject>? _openProject;
     private readonly List<RemoteProject> _projects = [];
     private readonly List<RemoteSession> _sessions = [];
+    private readonly Dictionary<string, WorkspaceQuickChipViewModel> _projectChips = new(StringComparer.Ordinal);
 
     public HostRowViewModel(RemoteHost host, Action<RemoteHost> open, Action<RemoteHost, RemoteProject>? openProject = null)
     {
@@ -2611,7 +2790,8 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 
     private void RebuildProjectChips()
     {
-        ProjectChips.Clear();
+        List<WorkspaceQuickChipViewModel> next = [];
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
         if (Host.IsOnline && Host.IsPaired)
         {
             var shown = 0;
@@ -2619,27 +2799,89 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
             {
                 if (shown++ >= 8) break;
                 var active = project.Sessions.Count(s => s.Activity != SessionActivity.Idle);
-                var p = project;
-                ProjectChips.Add(new WorkspaceQuickChipViewModel(
-                    $"{Host.Id}\0{p.Id}",
-                    p.Name,
-                    p.Color,
-                    active,
-                    isGroup: false,
-                    () =>
-                    {
-                        if (_openProject is not null) _openProject(Host, p);
-                        else _open(Host);
-                    }));
+                var key = $"{Host.Id}\0{project.Id}";
+                seenKeys.Add(key);
+                if (_projectChips.TryGetValue(key, out var existing))
+                {
+                    existing.Update(project.Name, project.Color, active);
+                    next.Add(existing);
+                }
+                else
+                {
+                    var p = project;
+                    var chip = new WorkspaceQuickChipViewModel(
+                        key,
+                        p.Name,
+                        p.Color,
+                        active,
+                        isGroup: false,
+                        () =>
+                        {
+                            if (_openProject is not null) _openProject(Host, p);
+                            else _open(Host);
+                        });
+                    _projectChips[key] = chip;
+                    next.Add(chip);
+                }
             }
         }
+        foreach (var stale in _projectChips.Keys.Where(k => !seenKeys.Contains(k)).ToList())
+        {
+            _projectChips.Remove(stale);
+        }
+        MobileCollectionSync.SyncByReference(ProjectChips, next);
         OnPropertyChanged(nameof(HasProjectChips));
     }
 
     private void OnStructureChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        Unwatch();
-        Watch();
+        if (e.Action == NotifyCollectionChangedAction.Add && e.NewItems is { Count: > 0 })
+        {
+            foreach (var added in e.NewItems)
+            {
+                if (added is RemoteProject project && !_projects.Contains(project))
+                {
+                    project.Sessions.CollectionChanged += OnStructureChanged;
+                    _projects.Add(project);
+                    foreach (var s in project.Sessions)
+                    {
+                        if (!_sessions.Contains(s))
+                        {
+                            s.PropertyChanged += OnSessionChanged;
+                            _sessions.Add(s);
+                        }
+                    }
+                }
+                else if (added is RemoteSession session && !_sessions.Contains(session))
+                {
+                    session.PropertyChanged += OnSessionChanged;
+                    _sessions.Add(session);
+                }
+            }
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Remove && e.OldItems is { Count: > 0 })
+        {
+            foreach (var removed in e.OldItems)
+            {
+                if (removed is RemoteProject project && _projects.Remove(project))
+                {
+                    project.Sessions.CollectionChanged -= OnStructureChanged;
+                    foreach (var s in project.Sessions)
+                    {
+                        if (_sessions.Remove(s)) s.PropertyChanged -= OnSessionChanged;
+                    }
+                }
+                else if (removed is RemoteSession session && _sessions.Remove(session))
+                {
+                    session.PropertyChanged -= OnSessionChanged;
+                }
+            }
+        }
+        else if (e.Action != NotifyCollectionChangedAction.Move)
+        {
+            Unwatch();
+            Watch();
+        }
         RebuildProjectChips();
         OnPropertyChanged(string.Empty);
     }

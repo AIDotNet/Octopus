@@ -143,7 +143,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
     public string ActiveGroupName => ActiveProjectGroup?.Name ?? "";
     public bool ActiveGroupIsMerged => ActiveProjectGroup?.MergeWorkspaces == true;
     public IBrush ActiveGroupTintBrush => ActiveProjectGroup is { } g
-        ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(g.Color))
+        ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(g.Color))
         : Brushes.Transparent;
     public IBrush ActiveGroupOpenBg
     {
@@ -151,7 +151,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         {
             if (ActiveProjectGroup is not { } g) return Brushes.Transparent;
             var c = ProjectGroup2x2View.ParseGroupColor(g.Color);
-            return new SolidColorBrush(Color.FromArgb(46, c.R, c.G, c.B));
+            return MobileBrushCache.FromArgb(46, c.R, c.G, c.B);
         }
     }
     public IBrush ActiveGroupBannerBg
@@ -160,7 +160,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         {
             if (ActiveProjectGroup is not { } g) return Brushes.Transparent;
             var c = ProjectGroup2x2View.ParseGroupColor(g.Color);
-            return new SolidColorBrush(Color.FromArgb(26, c.R, c.G, c.B));
+            return MobileBrushCache.FromArgb(26, c.R, c.G, c.B);
         }
     }
     public IBrush ActiveGroupBannerBorder
@@ -169,7 +169,7 @@ public sealed partial class HostViewModel : ObservableObject, IDisposable
         {
             if (ActiveProjectGroup is not { } g) return Brushes.Transparent;
             var c = ProjectGroup2x2View.ParseGroupColor(g.Color);
-            return new SolidColorBrush(Color.FromArgb(96, c.R, c.G, c.B));
+            return MobileBrushCache.FromArgb(96, c.R, c.G, c.B);
         }
     }
     public string ActiveGroupCountText => ActiveProjectGroup is { } g
@@ -1058,7 +1058,7 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     public bool HasGroupDot => CurrentGroup is not null;
     public bool IsMergedGroup => CurrentGroup?.MergeWorkspaces == true;
     public IBrush GroupDotBrush => CurrentGroup is { } g
-        ? new SolidColorBrush(ProjectGroup2x2View.ParseGroupColor(g.Color))
+        ? MobileBrushCache.FromColor(ProjectGroup2x2View.ParseGroupColor(g.Color))
         : Brushes.Transparent;
     public string GroupActionLabel => CurrentGroup?.Name ?? MobileLangResources.Get(MobileLangResourceKind.ProjectGroupMoveAction);
 
@@ -1465,13 +1465,13 @@ public sealed partial class ProjectSectionViewModel : ObservableObject, IDisposa
     {
         if (!string.IsNullOrWhiteSpace(project.Color) && Color.TryParse(project.Color, out var parsed))
         {
-            return new SolidColorBrush(parsed);
+            return MobileBrushCache.FromColor(parsed);
         }
         var key = !string.IsNullOrWhiteSpace(project.Id) ? project.Id : project.Name;
         var hash = 17;
         foreach (var ch in key) hash = unchecked(hash * 31 + ch);
         var hex = FallbackPalette[(int)((uint)hash % (uint)FallbackPalette.Length)];
-        return new SolidColorBrush(Color.Parse(hex));
+        return MobileBrushCache.FromColor(Color.Parse(hex));
     }
 }
 

@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Avalonia.Media;
-using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Core.Bots;
@@ -73,9 +72,7 @@ public sealed partial class BotCalendarTaskCardViewModel : ObservableObject
 
         BotName = bot.Name;
         BotInitial = bot.Name.Length > 0 ? bot.Name[..1].ToUpperInvariant() : "B";
-        AvatarBrush = Color.TryParse(bot.Color, out var color)
-            ? new ImmutableSolidColorBrush(color)
-            : new ImmutableSolidColorBrush(Color.Parse("#5B5BD6"));
+        AvatarBrush = Common.MobileBrushCache.ParseOrDefault(bot.Color, Color.Parse("#5B5BD6"));
         HeaderLine = $"{bot.Name} · #{item.Number}";
         Title = item.Title;
         Question = item.Question;
