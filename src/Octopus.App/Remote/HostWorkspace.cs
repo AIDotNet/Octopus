@@ -2660,6 +2660,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         Options = [.. item.Options],
         ChatId = item.ChatId,
         Meta = item.Meta,
+        StartAt = item.StartAt,
+        DueAt = item.DueAt,
+        Progress = item.Progress,
     };
 
     public Task ToggleBotConnectorAsync(ToggleBotConnectorMessage request) => OnUi(() =>

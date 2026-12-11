@@ -740,6 +740,9 @@ public sealed partial class HeadlessHostWorkspace
         Options = [.. item.Options],
         ChatId = item.ChatId,
         Meta = item.Meta,
+        StartAt = item.StartAt,
+        DueAt = item.DueAt,
+        Progress = item.Progress,
     };
 
     private BotMessage ToBotMessage(BotDefinition bot)

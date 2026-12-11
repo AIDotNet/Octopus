@@ -403,6 +403,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 switch (timelineItem)
                 {
                     case PermissionCardItem { IsResolved: false } card:
+                        var cardDetail = Tail(Blank(card.ActionDetail), 600);
+                        var cardWarning = Blank(card.WarningMessage);
                         result.Add(new PendingApprovalMessage
                         {
                             ItemId = pair.Item.Id,
@@ -413,12 +415,16 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                             EntryId = IdOf(card),
                             Kind = "permission",
                             Title = card.Title,
-                            Detail = Tail(Blank(card.ActionDetail), 600),
-                            Warning = Blank(card.WarningMessage),
+                            Detail = cardDetail,
+                            Warning = cardWarning,
+                            Risk = ApprovalProtocolMetadata.ClassifyRisk(card.Title, cardDetail, cardWarning, "permission"),
+                            Summary = ApprovalProtocolMetadata.BuildSummary(card.Title, cardDetail, "permission"),
+                            CreatedAtMs = card.CreatedAtMs,
                             Options = [.. card.Actions.Select(ToOption)],
                         });
                         break;
                     case PlanApprovalCardItem { IsResolved: false } plan:
+                        var planDetail = Tail(Blank(plan.PlanMarkdown), 600);
                         result.Add(new PendingApprovalMessage
                         {
                             ItemId = pair.Item.Id,
@@ -429,7 +435,10 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                             EntryId = IdOf(plan),
                             Kind = "plan",
                             Title = plan.Title,
-                            Detail = Tail(Blank(plan.PlanMarkdown), 600),
+                            Detail = planDetail,
+                            Risk = ApprovalProtocolMetadata.ClassifyRisk(plan.Title, planDetail, warning: null, "plan"),
+                            Summary = ApprovalProtocolMetadata.BuildSummary(plan.Title, planDetail, "plan"),
+                            CreatedAtMs = plan.CreatedAtMs,
                             Options = [.. plan.Actions.Select(ToOption)],
                         });
                         break;

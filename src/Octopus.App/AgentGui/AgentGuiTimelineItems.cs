@@ -6147,6 +6147,7 @@ public sealed partial class PermissionCardItem : AgentTimelineItem
     public string Title { get; }
     public string? ActionDetail { get; }
     public string? WarningMessage { get; }
+    public long CreatedAtMs { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public bool HasActionDetail => !string.IsNullOrWhiteSpace(ActionDetail);
     public bool HasWarning => !string.IsNullOrWhiteSpace(WarningMessage);
     public ObservableCollection<PermissionActionViewModel> Actions { get; } = [];

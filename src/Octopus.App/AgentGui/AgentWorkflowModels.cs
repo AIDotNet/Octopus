@@ -819,6 +819,7 @@ public sealed partial class PlanApprovalCardItem : AgentTimelineItem
 
     public string Title { get; }
     public string? PlanMarkdown { get; }
+    public long CreatedAtMs { get; } = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public bool HasPlanMarkdown => !string.IsNullOrWhiteSpace(PlanMarkdown);
     public ObservableCollection<PermissionActionViewModel> Actions { get; } = [];
 

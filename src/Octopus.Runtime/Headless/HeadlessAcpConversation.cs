@@ -835,6 +835,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             var list = new List<PendingApprovalMessage>(_pendingPermissions.Count);
             foreach (var (entryId, pending) in _pendingPermissions)
             {
+                var kind = pending.Request.IsPlanApproval ? "plan" : "permission";
+                var title = pending.Entry.Permission?.Title ?? pending.Request.ToolCall.Title ?? _definition.Name;
+                var detail = pending.Entry.Permission?.Detail;
+                var warning = pending.Entry.Permission?.Warning;
                 list.Add(new PendingApprovalMessage
                 {
                     ItemId = _item.Id,
@@ -843,10 +847,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     SessionTitle = _title,
                     AgentId = _definition.Id,
                     EntryId = entryId,
-                    Kind = pending.Request.IsPlanApproval ? "plan" : "permission",
-                    Title = pending.Entry.Permission?.Title ?? pending.Request.ToolCall.Title ?? _definition.Name,
-                    Detail = pending.Entry.Permission?.Detail,
-                    Warning = pending.Entry.Permission?.Warning,
+                    Kind = kind,
+                    Title = title,
+                    Detail = detail,
+                    Warning = warning,
+                    Risk = ApprovalProtocolMetadata.ClassifyRisk(title, detail, warning, kind),
+                    Summary = ApprovalProtocolMetadata.BuildSummary(title, detail, kind),
+                    CreatedAtMs = pending.CreatedAtMs,
                     Options = [.. (pending.Entry.Permission?.Options ?? []).Select(CloneOption)],
                 });
             }
@@ -1990,7 +1997,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     EntryId = entryId,
                     OptionId = optionId,
                 }));
-            _pendingPermissions[entryId] = new PendingPermission(request, entry, tcs, approval);
+            _pendingPermissions[entryId] = new PendingPermission(request, entry, tcs, approval, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             _state = AcpStates.Waiting;
         }
 
@@ -3166,7 +3173,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         AcpPermissionRequest Request,
         AcpEntryMessage Entry,
         TaskCompletionSource<string?> Tcs,
-        AgentGuiPendingApproval Approval);
+        AgentGuiPendingApproval Approval,
+        long CreatedAtMs);
 
     private sealed class PendingQuestion(
         AcpQuestionRequest request,
