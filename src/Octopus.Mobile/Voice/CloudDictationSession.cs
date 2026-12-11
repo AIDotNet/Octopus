@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.WebSockets;
 using System.Threading.Channels;
+using Octopus.Remote.Relay;
 
 namespace Octopus.Mobile.Voice;
 
@@ -103,7 +104,7 @@ internal abstract class CloudDictationSession : IDictationSession
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
-            await socket.ConnectAsync(uri, timeout.Token).ConfigureAwait(false);
+            await RelayHttp.ConnectWebSocketAsync(socket, uri, timeout.Token).ConfigureAwait(false);
         }
         catch (WebSocketException e)
         {

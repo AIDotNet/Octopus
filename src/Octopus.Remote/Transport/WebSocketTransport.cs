@@ -35,8 +35,7 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
             var target = string.IsNullOrEmpty(address.AbsolutePath) || address.AbsolutePath == "/"
                 ? new UriBuilder(address) { Path = Path }.Uri
                 : address;
-            RelayHttp.ConfigureWebSocket(client.Options, target);
-            await client.ConnectAsync(target, cancellationToken).ConfigureAwait(false);
+            await RelayHttp.ConnectWebSocketAsync(client, target, cancellationToken).ConfigureAwait(false);
             return new WebSocketTransport(client);
         }
         catch

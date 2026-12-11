@@ -65,7 +65,11 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
             if (roots.Count > 0)
             {
                 AndroidTlsTrust.Initialize(roots);
-                RelayHttp.WebSocketCertificateValidationCallback = RelayHttp.CreateCustomRootsValidator(roots);
+                // Use CertificateChainPolicy (not RemoteCertificateValidationCallback) for wss:// on Android so .NET 11
+                // does not call SSLStreamGetCipherSuite during inline cert validation (SIGSEGV on API 27, ArgumentException
+                // for SSL_NULL_WITH_NULL_NULL on API 28 / Android 9).
+                RelayHttp.WebSocketCertificateChainPolicyFactory = AndroidTlsTrust.CreateWebSocketChainPolicy;
+                RelayHttp.WebSocketCertificateValidationCallback = null;
             }
         }
         catch (Exception ex)

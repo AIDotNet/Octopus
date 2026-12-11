@@ -649,8 +649,7 @@ internal static class RelaySockets
         try
         {
             var target = relay.WebSocket(path);
-            RelayHttp.ConfigureWebSocket(socket.Options, target);
-            await socket.ConnectAsync(target, cancellationToken).ConfigureAwait(false);
+            await RelayHttp.ConnectWebSocketAsync(socket, target, cancellationToken).ConfigureAwait(false);
             return socket;
         }
         catch (Exception e) when (e is WebSocketException or IOException or HttpRequestException or InvalidOperationException)

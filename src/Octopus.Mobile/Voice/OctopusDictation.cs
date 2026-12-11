@@ -102,7 +102,7 @@ internal sealed class OctopusDictationSession(VoiceSettings settings, IAudioCapt
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 timeout.CancelAfter(TimeSpan.FromSeconds(10));
-                await socket.ConnectAsync(OctopusVoiceProtocol.StreamUri(endpoint.Url), timeout.Token).ConfigureAwait(false);
+                await RelayHttp.ConnectWebSocketAsync(socket, OctopusVoiceProtocol.StreamUri(endpoint.Url), timeout.Token).ConfigureAwait(false);
                 return socket;
             }
             catch (WebSocketException e)

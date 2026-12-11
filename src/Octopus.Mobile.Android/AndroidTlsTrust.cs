@@ -3,6 +3,7 @@ using Java.Net;
 using Java.Security;
 using Java.Security.Cert;
 using Javax.Net.Ssl;
+using Octopus.Remote.Relay;
 using Xamarin.Android.Net;
 using JavaX509Certificate = Java.Security.Cert.X509Certificate;
 
@@ -17,6 +18,8 @@ namespace Octopus.Mobile.Android;
 /// </summary>
 internal static class AndroidTlsTrust
 {
+    private static Lazy<X509Certificate2Collection>? s_webSocketRoots;
+
     public static SSLSocketFactory? SocketFactory { get; private set; }
 
     public static void Initialize(X509Certificate2Collection bundledRoots)
@@ -26,14 +29,22 @@ internal static class AndroidTlsTrust
             return;
         }
 
+        IX509TrustManager? primary = null;
         var defaultTmf = TrustManagerFactory.GetInstance(TrustManagerFactory.DefaultAlgorithm);
-        if (defaultTmf is null)
+        if (defaultTmf is not null)
         {
-            return;
+            defaultTmf.Init((KeyStore?)null);
+            primary = FindX509TrustManager(defaultTmf.GetTrustManagers());
         }
 
-        defaultTmf.Init((KeyStore?)null);
-        var primary = FindX509TrustManager(defaultTmf.GetTrustManagers());
+        // Build the combined system + user + bundled root store lazily off the UI thread on the first wss://
+        // handshake so app startup pays no extra JNI decoding cost and ClientWebSocket can use CertificateChainPolicy
+        // without setting RemoteCertificateValidationCallback (which triggers .NET 11's early SSLStreamGetCipherSuite
+        // query on Android 8.1/9).
+        s_webSocketRoots = new Lazy<X509Certificate2Collection>(
+            () => BuildCombinedRoots(primary, bundledRoots),
+            LazyThreadSafetyMode.ExecutionAndPublication);
+
         if (primary is null)
         {
             return;
@@ -93,6 +104,118 @@ internal static class AndroidTlsTrust
 
         sslContext.Init(null, [new CompositeTrustManager(primary, fallback)], null);
         SocketFactory = sslContext.SocketFactory;
+    }
+
+    public static X509ChainPolicy CreateWebSocketChainPolicy() =>
+        RelayHttp.CreateCustomRootsChainPolicy(s_webSocketRoots?.Value ?? []);
+
+    private static X509Certificate2Collection BuildCombinedRoots(IX509TrustManager? primary, X509Certificate2Collection bundledRoots)
+    {
+        var combined = new X509Certificate2Collection();
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+
+        var platformLoaded = 0;
+        if (primary is not null)
+        {
+            try
+            {
+                var issuers = primary.GetAcceptedIssuers();
+                if (issuers is not null)
+                {
+                    for (var i = 0; i < issuers.Length; i++)
+                    {
+                        if (TryAddJavaCertificate(issuers[i], combined, seen))
+                        {
+                            platformLoaded++;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Diagnostics.MobileDiagnostics.Warn("NET", $"Could not enumerate default TrustManager roots: {ex.Message}");
+            }
+        }
+
+        if (platformLoaded == 0)
+        {
+            LoadAndroidCaStoreRoots(combined, seen);
+        }
+
+        for (var i = 0; i < bundledRoots.Count; i++)
+        {
+            var cert = bundledRoots[i];
+            if (seen.Add(cert.Thumbprint))
+            {
+                combined.Add(cert);
+            }
+        }
+
+        return combined;
+    }
+
+    private static void LoadAndroidCaStoreRoots(X509Certificate2Collection target, HashSet<string> seen)
+    {
+        try
+        {
+            var store = KeyStore.GetInstance("AndroidCAStore");
+            if (store is null)
+            {
+                return;
+            }
+
+            store.Load(null, null);
+            var aliases = store.Aliases();
+            if (aliases is null)
+            {
+                return;
+            }
+
+            while (aliases.HasMoreElements)
+            {
+                if (aliases.NextElement()?.ToString() is { Length: > 0 } alias
+                    && store.GetCertificate(alias) is JavaX509Certificate cert)
+                {
+                    _ = TryAddJavaCertificate(cert, target, seen);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.MobileDiagnostics.Warn("NET", $"Could not enumerate AndroidCAStore roots: {ex.Message}");
+        }
+    }
+
+    private static bool TryAddJavaCertificate(JavaX509Certificate? issuer, X509Certificate2Collection target, HashSet<string> seen)
+    {
+        if (issuer is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            var encoded = issuer.GetEncoded();
+            if (encoded is not { Length: > 0 })
+            {
+                return false;
+            }
+
+            var cert = X509CertificateLoader.LoadCertificate(encoded);
+            if (seen.Add(cert.Thumbprint))
+            {
+                target.Add(cert);
+                return true;
+            }
+
+            cert.Dispose();
+            return false;
+        }
+        catch (Exception ex)
+        {
+            Diagnostics.MobileDiagnostics.Warn("NET", $"Skipped platform root CA: {ex.Message}");
+            return false;
+        }
     }
 
     private static IX509TrustManager? FindX509TrustManager(ITrustManager[]? managers)
