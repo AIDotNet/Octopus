@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Sandbox.Providers.AppleContainer;
 using Octopus.Sandbox.Providers.Cloud;
 using Octopus.Sandbox.Providers.Docker;
+using Octopus.Sandbox.Providers.Floo;
 using Octopus.Sandbox.Providers.OpenSandbox;
 using Octopus.Sandbox.Providers.Podman;
 using Octopus.Sandbox.Providers.RemoteDocker;
@@ -22,6 +23,7 @@ public static class SandboxServiceCollectionExtensions
         services.AddSingleton<ISandboxProvider, RemoteDockerSandboxProvider>();
         services.AddSingleton<ISandboxProvider, OpenSandboxProvider>();
         services.AddSingleton<ISandboxProvider, OctopusCloudSandboxProvider>();
+        services.AddSingleton<ISandboxProvider, FlooSandboxProvider>();
         services.TryAddSingleton<SandboxSignalBridge>();
         services.TryAddSingleton<SandboxEgressProxy>();
         services.TryAddSingleton<ISandboxManager, SandboxManager>();

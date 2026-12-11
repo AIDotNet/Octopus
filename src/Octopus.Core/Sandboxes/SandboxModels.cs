@@ -15,6 +15,8 @@ public enum SandboxProviderKind
     OpenSandbox,
     /// <summary>Official Octopus Cloud managed host (single cloud workspace; does not support per-worktree sandboxes).</summary>
     OctopusCloud,
+    /// <summary>Floo managed cloud sandboxes (micro-VMs over HTTPS, API-key auth, tunnel preview URLs).</summary>
+    Floo,
 }
 
 /// <summary>Outbound/inbound network policy applied to a sandbox instance.</summary>
@@ -108,6 +110,13 @@ public sealed record SandboxProviderCapabilities(
             SupportsResourceLimits: true,
             SupportsPreviewUrl: false),
         SandboxProviderKind.OpenSandbox => new(
+            SupportsPerWorktreeSandbox: true,
+            SupportsBindMount: false,
+            SupportsDynamicPortMapping: true,
+            SupportsNetworkPolicy: true,
+            SupportsResourceLimits: true,
+            SupportsPreviewUrl: true),
+        SandboxProviderKind.Floo => new(
             SupportsPerWorktreeSandbox: true,
             SupportsBindMount: false,
             SupportsDynamicPortMapping: true,

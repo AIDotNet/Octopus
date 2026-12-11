@@ -100,6 +100,7 @@ public sealed partial class SandboxesSettingsViewModel : ObservableObject, IDisp
             new SelectOption(SandboxProviderKind.RemoteDocker, SandboxText.ProviderName(SandboxProviderKind.RemoteDocker)),
             new SelectOption(SandboxProviderKind.OpenSandbox, SandboxText.ProviderName(SandboxProviderKind.OpenSandbox)),
             new SelectOption(SandboxProviderKind.OctopusCloud, SandboxText.ProviderName(SandboxProviderKind.OctopusCloud)),
+            new SelectOption(SandboxProviderKind.Floo, SandboxText.ProviderName(SandboxProviderKind.Floo)),
         ];
 
         NetworkPolicyOptions =
@@ -149,7 +150,9 @@ public sealed partial class SandboxesSettingsViewModel : ObservableObject, IDisp
     public string ProviderLabel => SandboxText.Get("沙盒后端", "Sandbox Provider");
     public string EndpointLabel => SandboxText.Get("连接地址 / Socket（留空自动探测）", "Endpoint / Socket (blank = auto-detect)");
     public string SshHostLabel => SandboxText.Get("SSH 主机别名（可选，来自 ~/.ssh/config，优先于 TCP 地址）", "SSH Host Alias (optional, from ~/.ssh/config)");
-    public string CloudPoolLabel => SandboxText.Get("节点池 / Pool（可选，自建 ControlPlane 用）", "Scheduling Pool (optional, for ControlPlane)");
+    public string CloudPoolLabel => CurrentProviderKind == SandboxProviderKind.Floo
+        ? SandboxText.Get("Floo Org ID（可选，个人 API Key 需要）", "Floo Org ID (optional, for personal API keys)")
+        : SandboxText.Get("节点池 / Pool（可选，自建 ControlPlane 用）", "Scheduling Pool (optional, for ControlPlane)");
     public string ApiKeyLabel => SandboxText.Get("API Key / Token（安全存入系统钥匙串）", "API Key / Token (stored in OS Keychain)");
     public string ImageLabel => SandboxText.Get("容器镜像", "Container Image");
     public string ShellLabel => SandboxText.Get("容器默认 Shell", "Default Shell");
@@ -188,7 +191,7 @@ public sealed partial class SandboxesSettingsViewModel : ObservableObject, IDisp
     [ObservableProperty] public partial string EditName { get; set; } = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCloudProvider), nameof(NeedsEndpoint), nameof(NeedsSshHost), nameof(NeedsCloudPool), nameof(NeedsApiKey), nameof(ShowContainerFields), nameof(EndpointPlaceholder))]
+    [NotifyPropertyChangedFor(nameof(IsCloudProvider), nameof(NeedsEndpoint), nameof(NeedsSshHost), nameof(NeedsCloudPool), nameof(NeedsApiKey), nameof(ShowContainerFields), nameof(EndpointPlaceholder), nameof(CloudPoolLabel))]
     public partial object? EditProviderKind { get; set; } = SandboxProviderKind.Docker;
 
     [ObservableProperty] public partial string EditEndpoint { get; set; } = "";
@@ -219,8 +222,8 @@ public sealed partial class SandboxesSettingsViewModel : ObservableObject, IDisp
     public bool ShowContainerFields => CurrentProviderKind != SandboxProviderKind.OctopusCloud;
     public bool NeedsEndpoint => CurrentProviderKind is SandboxProviderKind.Docker or SandboxProviderKind.Podman or SandboxProviderKind.RemoteDocker or SandboxProviderKind.OpenSandbox;
     public bool NeedsSshHost => CurrentProviderKind == SandboxProviderKind.RemoteDocker;
-    public bool NeedsCloudPool => CurrentProviderKind == SandboxProviderKind.OpenSandbox;
-    public bool NeedsApiKey => CurrentProviderKind == SandboxProviderKind.OpenSandbox;
+    public bool NeedsCloudPool => CurrentProviderKind is SandboxProviderKind.OpenSandbox or SandboxProviderKind.Floo;
+    public bool NeedsApiKey => CurrentProviderKind is SandboxProviderKind.OpenSandbox or SandboxProviderKind.Floo;
 
     public string EndpointPlaceholder => CurrentProviderKind switch
     {
