@@ -118,7 +118,7 @@ public sealed class AcpSessionCallbacks
 }
 
 /// <summary>Production factory spawning local stdio ACP subprocesses or remote WebSocket / Streamable HTTP ACP sessions.</summary>
-public sealed class AcpProcessSessionFactory(AcpDialectRegistry dialects) : IAcpSessionFactory
+public sealed class AcpProcessSessionFactory(AcpDialectRegistry dialects, IExecutableLocator? locator = null) : IAcpSessionFactory
 {
     public IAcpSession Create(AcpLaunchPlan plan, AcpSessionCallbacks callbacks)
     {
@@ -127,7 +127,7 @@ public sealed class AcpProcessSessionFactory(AcpDialectRegistry dialects) : IAcp
         {
             return new AcpRemoteSession(plan, dialect, callbacks);
         }
-        return new AcpProcessSession(plan, dialect, callbacks);
+        return new AcpProcessSession(plan, dialect, callbacks, locator);
     }
 }
 
@@ -139,6 +139,7 @@ public sealed class AcpProcessSession : IAcpSession
     private readonly AcpLaunchPlan _plan;
     private readonly IAcpDialect _dialect;
     private readonly AcpSessionCallbacks _callbacks;
+    private readonly IExecutableLocator? _locator;
     private readonly StringBuilder _stderr = new();
     private readonly StringBuilder _diagnostics = new();
     private readonly object _stderrGate = new();
@@ -165,11 +166,16 @@ public sealed class AcpProcessSession : IAcpSession
     // Hands a process started on the thread pool over to this session, or to nothing when it was disposed meanwhile.
     private readonly Lock _processGate = new();
 
-    public AcpProcessSession(AcpLaunchPlan plan, IAcpDialect dialect, AcpSessionCallbacks callbacks)
+    public AcpProcessSession(
+        AcpLaunchPlan plan,
+        IAcpDialect dialect,
+        AcpSessionCallbacks callbacks,
+        IExecutableLocator? locator = null)
     {
         _plan = plan;
         _dialect = dialect;
         _callbacks = callbacks;
+        _locator = locator;
     }
 
     public event Action<AcpRuntimeEvent>? EventReceived;
@@ -330,6 +336,12 @@ public sealed class AcpProcessSession : IAcpSession
         }
         var (proc, onExited, effectiveCwd) = start;
         var stderrTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
+        var resolvedMcpServers = AcpMcpCommandResolver.Resolve(
+            _callbacks.McpServers,
+            _locator,
+            _plan.Environment,
+            effectiveCwd,
+            AppendDiagnostic);
         AcpSessionRuntime? runtime = null;
         var adopted = false;
         lock (_processGate)
@@ -369,7 +381,7 @@ public sealed class AcpProcessSession : IAcpSession
                         InitializeTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60),
                         DescribeEofCloseAsync = ct => DescribeProcessExitAsync(proc, ct),
                         Environment = _plan.Environment,
-                        McpServers = _callbacks.McpServers,
+                        McpServers = resolvedMcpServers,
                         FileSystemHandler = fsHandler,
                         TerminalHandler = _terminalHandler,
                         GetActivePermissionMode = _callbacks.GetActivePermissionMode,
@@ -738,7 +750,7 @@ public sealed class AcpProcessSession : IAcpSession
             EnableTerminalAuth = false,
             GetActivePermissionMode = _callbacks.GetActivePermissionMode,
         };
-        await using var helper = new AcpProcessSession(_plan with { Environment = environment, UnsetEnvironment = unset }, _dialect, callbacks);
+        await using var helper = new AcpProcessSession(_plan with { Environment = environment, UnsetEnvironment = unset }, _dialect, callbacks, _locator);
         await helper.StartAsync(workingDirectory, cancellationToken: cancellationToken).ConfigureAwait(false);
         return await helper.RequireRuntime()
             .ForkSessionAsync(sessionId: sourceSessionId, workingDirectory: workingDirectory, cancellationToken: cancellationToken)

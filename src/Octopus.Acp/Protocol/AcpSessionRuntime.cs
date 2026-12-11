@@ -387,14 +387,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
-                            if (_options.Dialect.DropFailedMcpServersOnStartup
-                                && currentMcpServers.Count > 0
-                                && IsMcpServerStartupError(ex)
-                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/load", out var fallbackServers))
                             {
-                                Emit(new AcpDiagnosticEvent(
-                                    $"session/load failed to start MCP server(s) ({failureSummary}); retrying session/load without the failed MCP server(s) " +
-                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
                                 currentMcpServers = fallbackServers;
                                 baseParams["mcpServers"] = currentMcpServers.DeepClone();
                                 continue;
@@ -462,14 +456,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
-                            if (_options.Dialect.DropFailedMcpServersOnStartup
-                                && currentMcpServers.Count > 0
-                                && IsMcpServerStartupError(ex)
-                                && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/resume", out var fallbackServers))
                             {
-                                Emit(new AcpDiagnosticEvent(
-                                    $"session/resume failed to start MCP server(s) ({failureSummary}); retrying session/resume without the failed MCP server(s) " +
-                                    $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
                                 currentMcpServers = fallbackServers;
                                 baseParams["mcpServers"] = currentMcpServers.DeepClone();
                                 resumeParams["mcpServers"] = currentMcpServers.DeepClone();
@@ -501,14 +489,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                 {
-                    if (_options.Dialect.DropFailedMcpServersOnStartup
-                        && currentMcpServers.Count > 0
-                        && IsMcpServerStartupError(ex)
-                        && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out var fallbackServers, out var failureSummary))
+                    if (TryPrepareMcpFallback(currentMcpServers, ex, "session/new", out var fallbackServers))
                     {
-                        Emit(new AcpDiagnosticEvent(
-                            $"session/new failed to start MCP server(s) ({failureSummary}); retrying session/new without the failed MCP server(s) " +
-                            $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
                         currentMcpServers = fallbackServers;
                         baseParams["mcpServers"] = currentMcpServers.DeepClone();
                         continue;
@@ -2440,6 +2422,124 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             || ex.Message.Contains("in use by another Codex client", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("already open in another process", StringComparison.OrdinalIgnoreCase)
             || ex.Message.Contains("session is locked", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private bool TryPrepareMcpFallback(
+        JsonArray currentMcpServers,
+        AcpRpcException ex,
+        string rpcMethod,
+        out JsonArray fallbackServers)
+    {
+        if (currentMcpServers.Count == 0)
+        {
+            fallbackServers = currentMcpServers;
+            return false;
+        }
+
+        if (_options.Dialect.DropFailedMcpServersOnStartup
+            && IsMcpServerStartupError(ex)
+            && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out fallbackServers, out var failureSummary))
+        {
+            Emit(new AcpDiagnosticEvent(
+                $"{rpcMethod} failed to start MCP server(s) ({failureSummary}); retrying {rpcMethod} without the failed MCP server(s) " +
+                $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+            return true;
+        }
+
+        if (IsNonAbsoluteMcpCommandError(ex)
+            && TryCreateNonAbsoluteMcpCommandFallbackServers(currentMcpServers, ex, out fallbackServers, out var skippedSummary))
+        {
+            Emit(new AcpDiagnosticEvent(
+                $"{rpcMethod} rejected non-absolute MCP server command ({skippedSummary}); retrying {rpcMethod} without unresolved MCP server(s) " +
+                $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
+            return true;
+        }
+
+        fallbackServers = currentMcpServers;
+        return false;
+    }
+
+    private static bool IsNonAbsoluteMcpCommandError(AcpRpcException ex)
+    {
+        var combined = ExtractDetailedErrorMessage(ex);
+        return combined.Contains("MCP server command must be an absolute path", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryCreateNonAbsoluteMcpCommandFallbackServers(
+        JsonArray servers,
+        AcpRpcException ex,
+        out JsonArray fallbackServers,
+        out string skippedSummary)
+    {
+        var rejectedCommand = TryExtractRejectedNonAbsoluteCommand(ex);
+
+        fallbackServers = new JsonArray();
+        var skipped = new List<string>();
+        var removedAny = false;
+        foreach (var server in servers)
+        {
+            var command = TryGetMcpServerCommand(server);
+            if (command is not null)
+            {
+                var matchesReported = rejectedCommand is not null
+                    && string.Equals(command, rejectedCommand, StringComparison.Ordinal);
+                var isNonAbsolute = !Path.IsPathFullyQualified(command) && !command.StartsWith('/');
+                if (matchesReported || isNonAbsolute)
+                {
+                    var name = TryGetMcpServerName(server);
+                    skipped.Add(string.IsNullOrEmpty(name) ? command : $"{name} ({command})");
+                    removedAny = true;
+                    continue;
+                }
+            }
+            fallbackServers.Add(server?.DeepClone());
+        }
+
+        skippedSummary = skipped.Count == 0 ? rejectedCommand ?? "unknown" : string.Join(", ", skipped);
+        return removedAny;
+    }
+
+    private static string? TryExtractRejectedNonAbsoluteCommand(AcpRpcException ex)
+    {
+        const string marker = "MCP server command must be an absolute path:";
+
+        static string? ExtractFrom(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+            var markerIdx = text.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (markerIdx < 0)
+            {
+                return null;
+            }
+            var tail = text[(markerIdx + marker.Length)..].Trim();
+            var lineEnd = tail.IndexOfAny(['\r', '\n']);
+            if (lineEnd >= 0)
+            {
+                tail = tail[..lineEnd].Trim();
+            }
+            return string.IsNullOrEmpty(tail) ? null : tail;
+        }
+
+        if (ex.ErrorData is { } data && ExtractFrom(ExtractErrorDataText(data)) is { } fromData)
+        {
+            return fromData;
+        }
+        return ExtractFrom(ex.Message);
+    }
+
+    private static string? TryGetMcpServerCommand(JsonNode? server)
+    {
+        if (server is not JsonObject obj
+            || !obj.TryGetPropertyValue("command", out var cmdNode)
+            || cmdNode is not JsonValue value
+            || !value.TryGetValue<string>(out var command))
+        {
+            return null;
+        }
+        return command;
     }
 
     private static bool IsMcpServerStartupError(AcpRpcException ex)
