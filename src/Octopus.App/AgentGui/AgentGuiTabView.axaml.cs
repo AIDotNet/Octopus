@@ -387,6 +387,16 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         if (_model is null) return;
 
+        // Cmd/Ctrl+C or Cmd/Ctrl+X with pictures in the composer: the text box alone copies text, so the pictures would be
+        // lost on the way to another window. Write text + pictures ourselves (#325).
+        var primaryModifier = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        if (e.Key is Key.C or Key.X && e.KeyModifiers == primaryModifier && ComposerImageCopy.HasImages(_model.Attachments))
+        {
+            e.Handled = true;
+            _ = CopyComposerWithImagesAsync(cut: e.Key == Key.X);
+            return;
+        }
+
         // Cmd/Ctrl+Shift+V pastes the clipboard's plain text only: no rich-text links, no image.
         if (ComposerRichPaste.IsPlainPasteGesture(e.Key, e.KeyModifiers))
         {
@@ -516,6 +526,12 @@ public partial class AgentGuiTabView : UserControl, ITabContent
                 }
             }
         }
+    }
+
+    private async Task CopyComposerWithImagesAsync(bool cut)
+    {
+        if (_model is null || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        await ComposerImageCopy.CopyAsync(ComposerInput, _model.Attachments, clipboard, cut);
     }
 
     private async Task TryPasteClipboardImageAsync()
