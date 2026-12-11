@@ -1526,5 +1526,18 @@
     <unit id="BotsFilterGroups"><segment><source>Groups {0}</source><target state="translated">群组 {0}</target></segment></unit>
     <unit id="BotsAddMenuTitle"><segment><source>Create or import</source><target state="translated">新建或导入</target></segment></unit>
     <unit id="BotWorkspaceSwitchSession"><segment><source>Switch session</source><target state="translated">切换会话</target></segment></unit>
+    <unit id="ChangesProofPassed"><segment><source>Checks passed</source><target state="translated">验证通过</target></segment></unit>
+    <unit id="ChangesProofFailed"><segment><source>Checks failed</source><target state="translated">验证失败</target></segment></unit>
+    <unit id="ChangesProofRunning"><segment><source>Checks running</source><target state="translated">验证运行中</target></segment></unit>
+    <unit id="ChangesProofNotRun"><segment><source>No tests detected</source><target state="translated">未检测到测试运行</target></segment></unit>
+    <unit id="ChangesProofRunTestsAction"><segment><source>Run tests</source><target state="translated">让 Agent 跑测试</target></segment></unit>
+    <unit id="ChangesProofRunTestsPrompt"><segment><source>Please run the build and unit tests for the current changes and report pass/fail results.</source><target state="translated">请运行与当前变更相关的构建和单元测试，并汇报通过或失败结果。</target></segment></unit>
+    <unit id="ChangesProofVisualsLabel"><segment><source>Visual proofs ({0})</source><target state="translated">产物截图 ({0})</target></segment></unit>
+    <unit id="ChangesProofIntentLabel"><segment><source>Agent summary</source><target state="translated">Agent 变更意图</target></segment></unit>
+    <unit id="WidgetTitle"><segment><source>Octopus Fleet</source><target state="translated">Octopus 实时动态</target></segment></unit>
+    <unit id="WidgetIdleHeadline"><segment><source>All clear</source><target state="translated">一切平稳</target></segment></unit>
+    <unit id="WidgetIdleSubtitle"><segment><source>No active tasks</source><target state="translated">暂无待处理任务</target></segment></unit>
+    <unit id="WidgetDispatchButton"><segment><source>+ Dispatch</source><target state="translated">+ 派活</target></segment></unit>
+    <unit id="ShareDispatchReceived"><segment><source>Shared content loaded. Pick a target and confirm before sending.</source><target state="translated">已带入分享内容，请确认目标与文案后再发送。</target></segment></unit>
   </file>
 </xliff>

@@ -190,6 +190,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         MobileHost.Haptic = AndroidHaptics.Perform;
         MobileHost.Notifications = new AndroidNotificationPlatform(context);
         MobileHost.LiveStatus = new AndroidLiveStatusPlatform(context);
+        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory, _ => AndroidStatusWidgetProvider.RequestUpdate(context));
         MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
         MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>
             AndroidFileDownload.SaveAsync(context, topLevel, sourcePath, fileName, mimeType, ct);
@@ -221,6 +222,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density | ConfigChanges.FontScale | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden,
     WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable], DataScheme = "octopus")]
+[IntentFilter([Intent.ActionSend], Categories = [Intent.CategoryDefault], DataMimeType = "text/plain", Label = "Octopus")]
 public sealed class MainActivity : AvaloniaMainActivity
 {
     private bool _prefsSubscribed;
@@ -312,7 +314,18 @@ public sealed class MainActivity : AvaloniaMainActivity
 
     private static void DispatchDeepLink(Intent? intent)
     {
-        if (intent?.DataString is { Length: > 0 } raw && Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+        if (intent is null) return;
+        if (string.Equals(intent.Action, Intent.ActionSend, StringComparison.Ordinal))
+        {
+            var sharedText = intent.GetStringExtra(Intent.ExtraText);
+            var subject = intent.GetStringExtra(Intent.ExtraSubject);
+            if (!string.IsNullOrWhiteSpace(sharedText) || !string.IsNullOrWhiteSpace(subject))
+            {
+                MobileHost.HandleDeepLink(Notifications.ShareDispatchDeepLink.BuildDispatchUri(sharedText, subject));
+            }
+            return;
+        }
+        if (intent.DataString is { Length: > 0 } raw && Uri.TryCreate(raw, UriKind.Absolute, out var uri))
         {
             MobileHost.HandleDeepLink(uri);
         }

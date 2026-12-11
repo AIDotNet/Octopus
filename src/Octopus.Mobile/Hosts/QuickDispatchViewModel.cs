@@ -212,6 +212,37 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
             ? MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSaveOfflineAction)
             : MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendAction);
 
+    /// <summary>
+    /// Opens QuickDispatch pre-filled with text received from the OS Share Sheet or Home Screen Widget
+    /// (<c>octopus://dispatch?...</c>). Preserves any unsent draft and never blind auto-sends.
+    /// </summary>
+    public void OpenWithSharedDraft(string? text, string? title = null, string? preferredTargetKey = null)
+    {
+        RefreshTargets();
+        if (!string.IsNullOrWhiteSpace(preferredTargetKey))
+        {
+            for (var i = 0; i < Targets.Count; i++)
+            {
+                if (string.Equals(Targets[i].Key, preferredTargetKey, StringComparison.Ordinal))
+                {
+                    SelectedTargetIndex = i;
+                    break;
+                }
+            }
+        }
+
+        var formatted = Notifications.ShareDispatchDeepLink.FormatDraft(title, text);
+        if (!string.IsNullOrWhiteSpace(formatted))
+        {
+            Prompt = string.IsNullOrWhiteSpace(Prompt)
+                ? formatted
+                : $"{Prompt.TrimEnd()}\n\n{formatted}";
+        }
+
+        ErrorText = null;
+        IsOpen = true;
+    }
+
     public void RefreshTargets()
     {
         var previousKey = SelectedTarget?.Key ?? _lastTargetKey;

@@ -1526,5 +1526,18 @@
     <unit id="BotsFilterGroups"><segment><source>Groups {0}</source></segment></unit>
     <unit id="BotsAddMenuTitle"><segment><source>Create or import</source></segment></unit>
     <unit id="BotWorkspaceSwitchSession"><segment><source>Switch session</source></segment></unit>
+    <unit id="ChangesProofPassed"><segment><source>Checks passed</source></segment></unit>
+    <unit id="ChangesProofFailed"><segment><source>Checks failed</source></segment></unit>
+    <unit id="ChangesProofRunning"><segment><source>Checks running</source></segment></unit>
+    <unit id="ChangesProofNotRun"><segment><source>No tests detected</source></segment></unit>
+    <unit id="ChangesProofRunTestsAction"><segment><source>Run tests</source></segment></unit>
+    <unit id="ChangesProofRunTestsPrompt"><segment><source>Please run the build and unit tests for the current changes and report pass/fail results.</source></segment></unit>
+    <unit id="ChangesProofVisualsLabel"><segment><source>Visual proofs ({0})</source></segment></unit>
+    <unit id="ChangesProofIntentLabel"><segment><source>Agent summary</source></segment></unit>
+    <unit id="WidgetTitle"><segment><source>Octopus Fleet</source></segment></unit>
+    <unit id="WidgetIdleHeadline"><segment><source>All clear</source></segment></unit>
+    <unit id="WidgetIdleSubtitle"><segment><source>No active tasks</source></segment></unit>
+    <unit id="WidgetDispatchButton"><segment><source>+ Dispatch</source></segment></unit>
+    <unit id="ShareDispatchReceived"><segment><source>Shared content loaded. Pick a target and confirm before sending.</source></segment></unit>
   </file>
 </xliff>

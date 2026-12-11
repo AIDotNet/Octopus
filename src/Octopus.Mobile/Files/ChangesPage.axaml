@@ -41,8 +41,120 @@
             </Grid>
         </Border>
 
-        <!-- L1 Intent Overview + L2 Category Filter Chips (Phase 2 §4.4) -->
+        <!-- L1 Proof-First Overview + L2 Category Filter Chips (Phase 2 §4.4 + Phase 5 Step 5C) -->
         <StackPanel Name="ChangesIntentPanel" Grid.Row="1" Margin="14,8,14,4" Spacing="8" IsVisible="{Binding ShowIntentSummary}">
+            <!-- Proof-First Verification & Visual Artifacts Card -->
+            <Border Name="ChangesProofCard"
+                    Padding="12,10"
+                    CornerRadius="12"
+                    Background="{arc:ArcDesignTokenResource SurfaceRaised}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    IsVisible="{Binding ShowProofCard}">
+                <StackPanel Spacing="6">
+                    <!-- Row 1: Verification proof status capsule + optional "Run tests" action -->
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Border Name="ChangesProofPassedPill"
+                                    Padding="8,3"
+                                    CornerRadius="999"
+                                    Background="{arc:ArcDesignTokenResource SuccessSubtle}"
+                                    IsVisible="{Binding IsProofPassed}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.CircleCheck}" Size="12" Foreground="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding VerificationBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Success}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="ChangesProofFailedPill"
+                                    Padding="8,3"
+                                    CornerRadius="999"
+                                    Background="{arc:ArcDesignTokenResource DangerSubtle}"
+                                    IsVisible="{Binding IsProofFailed}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.CircleAlert}" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding VerificationBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="ChangesProofRunningPill"
+                                    Padding="8,3"
+                                    CornerRadius="999"
+                                    Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                    IsVisible="{Binding IsProofRunning}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Clock}" Size="12" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding VerificationBadgeText}" FontSize="11" FontWeight="SemiBold" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <Border Name="ChangesProofNotRunPill"
+                                    Padding="8,3"
+                                    CornerRadius="999"
+                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                    IsVisible="{Binding IsProofNotRun}">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Terminal}" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding VerificationBadgeText}" FontSize="11" FontWeight="Medium" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <Button Name="ChangesProofRunTestsButton"
+                                Grid.Column="1"
+                                Classes="chipBtn"
+                                IsVisible="{Binding ShowRunTestsAction}"
+                                Command="{Binding RequestRunTestsCommand}">
+                            <TextBlock Text="{l:MobileLangResource ChangesProofRunTestsAction}" FontSize="11" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Verification command & pass/fail detail -->
+                    <TextBlock Name="ChangesProofDetailText"
+                               Text="{Binding VerificationDetailText}"
+                               IsVisible="{Binding HasVerificationDetail}"
+                               FontSize="12"
+                               FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="1" />
+
+                    <!-- Agent intent summary (1-2 lines) -->
+                    <TextBlock Name="ChangesProofIntentText"
+                               Text="{Binding AgentIntentSummary}"
+                               IsVisible="{Binding HasAgentIntent}"
+                               FontSize="12"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               TextWrapping="Wrap"
+                               TextTrimming="CharacterEllipsis"
+                               MaxLines="2" />
+
+                    <!-- Visual artifacts (screenshots / diagrams) horizontal strip -->
+                    <StackPanel Name="ChangesVisualArtifactsRow" Spacing="4" IsVisible="{Binding HasVisualArtifacts}">
+                        <TextBlock Text="{Binding VisualArtifactsHeader}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding VisualArtifacts}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="6" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ChangeVisualArtifactItemViewModel">
+                                        <Button Classes="chipBtn" Command="{Binding OpenCommand}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Eye}" Size="12" Foreground="{arc:ArcDesignTokenResource Accent}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding Name}" FontSize="11" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
             <!-- Sensitive/config file alert -->
             <Border Name="ChangesSensitiveBanner"
                     Padding="10,8"

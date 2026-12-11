@@ -149,7 +149,9 @@ public sealed class MobileShell : ContentControl, INavigator
         var isBotImport = string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
             && string.Equals(uri.AbsolutePath.Trim('/'), "import", StringComparison.OrdinalIgnoreCase);
         var isSession = string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase);
-        if (!isPair && !isBotImport && !isSession) return;
+        var isActivity = string.Equals(uri.Host, "activity", StringComparison.OrdinalIgnoreCase);
+        var isDispatch = string.Equals(uri.Host, "dispatch", StringComparison.OrdinalIgnoreCase);
+        if (!isPair && !isBotImport && !isSession && !isActivity && !isDispatch) return;
 
         if (isSession)
         {
@@ -167,6 +169,37 @@ public sealed class MobileShell : ContentControl, INavigator
         if (!_account.IsSignedIn)
         {
             _pendingSignedInDeepLink = uri;
+            return;
+        }
+
+        if (isActivity)
+        {
+            ShowFirst();
+            if (_stack?.Root is MainTabsPage mainTabs)
+            {
+                mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+            }
+            else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
+            {
+                hosts.SelectedTab = HostsViewModel.TabActivity;
+            }
+            return;
+        }
+
+        if (isDispatch)
+        {
+            if (!ShareDispatchDeepLink.TryParse(uri, out var text, out var title, out var targetKey)) return;
+            ShowFirst();
+            if (_stack?.Root is MainTabsPage mainTabs)
+            {
+                mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
+                mainTabs.ViewModel.QuickDispatch.OpenWithSharedDraft(text, title, targetKey);
+            }
+            else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
+            {
+                hosts.SelectedTab = HostsViewModel.TabActivity;
+                hosts.QuickDispatch.OpenWithSharedDraft(text, title, targetKey);
+            }
             return;
         }
 

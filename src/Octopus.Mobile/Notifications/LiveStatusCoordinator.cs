@@ -246,10 +246,12 @@ public sealed class LiveStatusCoordinator : IDisposable
             if (nextSnapshot is null)
             {
                 platform.Clear();
+                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow()));
             }
             else
             {
                 platform.Update(nextSnapshot);
+                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.FromLiveStatus(nextSnapshot, _timeProvider.GetUtcNow()));
                 if (scheduleClearAfterCompleted)
                 {
                     ScheduleCompletedClear();
@@ -381,6 +383,7 @@ public sealed class LiveStatusCoordinator : IDisposable
         try
         {
             platform.Clear();
+            MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow()));
         }
         catch (Exception ex)
         {

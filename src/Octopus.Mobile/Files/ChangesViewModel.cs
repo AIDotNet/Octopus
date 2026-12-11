@@ -23,6 +23,8 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
     private readonly CancellationTokenSource _lifetime = new();
     private CancellationTokenSource? _countCts;
     private IReadOnlyList<ChangeRowViewModel> _allRows = [];
+    private IReadOnlyList<RemoteChange> _rawChanges = [];
+    private ChangeProofEvidence _proofEvidence = ChangeProofEvidence.Empty;
     private int _loads;
 
     /// <param name="workspacePath">The branch workspace's folder; null for the project's own.</param>
@@ -117,6 +119,31 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
     public bool CanFetchBack => TargetBranchWorkspace is { IsOnOtherDevice: true };
     public bool ShowReviewActionBar => ShowIntentSummary;
 
+    // Phase 5 Step 5C: Proof-First verification evidence & visual artifact previews
+    [ObservableProperty] public partial IReadOnlyList<ChangeVisualArtifactItemViewModel> VisualArtifacts { get; private set; } = [];
+    public ChangeVerificationStatus VerificationStatus => _proofEvidence.Status;
+    public bool ShowProofCard => ShowIntentSummary;
+    public bool IsProofPassed => VerificationStatus == ChangeVerificationStatus.Passed;
+    public bool IsProofFailed => VerificationStatus == ChangeVerificationStatus.Failed;
+    public bool IsProofRunning => VerificationStatus == ChangeVerificationStatus.Running;
+    public bool IsProofNotRun => VerificationStatus == ChangeVerificationStatus.NotRun;
+    public bool ShowRunTestsAction => ShowIntentSummary && VerificationStatus is ChangeVerificationStatus.NotRun or ChangeVerificationStatus.Failed;
+    public string VerificationBadgeText => VerificationStatus switch
+    {
+        ChangeVerificationStatus.Passed => MobileLangResources.Get(MobileLangResourceKind.ChangesProofPassed),
+        ChangeVerificationStatus.Failed => MobileLangResources.Get(MobileLangResourceKind.ChangesProofFailed),
+        ChangeVerificationStatus.Running => MobileLangResources.Get(MobileLangResourceKind.ChangesProofRunning),
+        _ => MobileLangResources.Get(MobileLangResourceKind.ChangesProofNotRun),
+    };
+    public string? VerificationDetailText => string.Join(" · ", new[] { _proofEvidence.CommandLabel, _proofEvidence.SummaryDetail }.Where(static s => !string.IsNullOrWhiteSpace(s))) is { Length: > 0 } text
+        ? text
+        : null;
+    public bool HasVerificationDetail => !string.IsNullOrWhiteSpace(VerificationDetailText);
+    public string? AgentIntentSummary => _proofEvidence.AgentIntentSummary;
+    public bool HasAgentIntent => !string.IsNullOrWhiteSpace(AgentIntentSummary);
+    public bool HasVisualArtifacts => VisualArtifacts.Count > 0;
+    public string VisualArtifactsHeader => MobileLangResources.Format(MobileLangResourceKind.ChangesProofVisualsLabel, VisualArtifacts.Count);
+
     /// <summary>Reads the changes; the line counts the host did not give come after, file by file.</summary>
     public async Task LoadAsync()
     {
@@ -132,9 +159,16 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
             if (load != _loads || _lifetime.IsCancellationRequested) return;
             IsRepository = changes.IsRepository;
             Branch = changes.Branch;
+            _rawChanges = changes.Changes;
             var built = new ChangeRowViewModel[changes.Changes.Count];
             for (var i = 0; i < changes.Changes.Count; i++) built[i] = new ChangeRowViewModel(changes.Changes[i], Open);
             _allRows = built;
+            ApplyProofEvidence(new ChangeProofEvidence(
+                ChangeVerificationStatus.NotRun,
+                null,
+                null,
+                null,
+                ChangeProofAnalyzer.ExtractVisualArtifacts(_rawChanges)));
             ApplyFilter();
         }
         catch (OperationCanceledException)
@@ -145,7 +179,9 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
         {
             if (load != _loads) return;
             _allRows = [];
+            _rawChanges = [];
             Rows = [];
+            ApplyProofEvidence(ChangeProofEvidence.Empty);
             ErrorText = e.Message;
         }
         finally
@@ -157,7 +193,10 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
                 Refresh();
             }
         }
-        if (load == _loads && !_lifetime.IsCancellationRequested) await CountAsync(load);
+        if (load == _loads && !_lifetime.IsCancellationRequested)
+        {
+            await Task.WhenAll(CountAsync(load), LoadProofEvidenceAsync(load));
+        }
     }
 
     public void Dispose()
@@ -186,6 +225,18 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
     private void OpenFeedback()
     {
         ActionNoticeText = null;
+        IsFeedbackOpen = true;
+    }
+
+    /// <summary>Opens the visible feedback sheet pre-filled with a test/build verification request (never blind auto-sends).</summary>
+    [RelayCommand]
+    private void RequestRunTests()
+    {
+        ActionNoticeText = null;
+        if (string.IsNullOrWhiteSpace(FeedbackText))
+        {
+            FeedbackText = MobileLangResources.Get(MobileLangResourceKind.ChangesProofRunTestsPrompt);
+        }
         IsFeedbackOpen = true;
     }
 
@@ -266,6 +317,53 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
             .OrderByDescending(s => s.Activity != SessionActivity.Idle)
             .FirstOrDefault()
         ?? Project.Sessions.FirstOrDefault(s => s.IsGui);
+
+    private async Task LoadProofEvidenceAsync(int load)
+    {
+        if (_rawChanges.Count == 0) return;
+        var session = FindPreferredProjectSession();
+        if (session is null || !session.IsGui || !_workspace.SupportsConversations(Project.Host)) return;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromMilliseconds(2500));
+        try
+        {
+            using var conv = await _workspace.OpenConversationAsync(session, timeoutCts.Token);
+            if (load != _loads || _lifetime.IsCancellationRequested) return;
+            var evidence = ChangeProofAnalyzer.AnalyzeConversation(conv.Entries, _rawChanges);
+            ApplyProofEvidence(evidence);
+            Refresh();
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException)
+        {
+            // Proof extraction is best-effort; file list & visual artifacts remain intact.
+        }
+    }
+
+    private void ApplyProofEvidence(ChangeProofEvidence evidence)
+    {
+        _proofEvidence = evidence;
+        VisualArtifacts = evidence.VisualArtifacts
+            .Select(artifact => new ChangeVisualArtifactItemViewModel(artifact, OpenVisualArtifact))
+            .ToArray();
+        OnPropertyChanged(nameof(VerificationStatus));
+        OnPropertyChanged(nameof(ShowProofCard));
+        OnPropertyChanged(nameof(IsProofPassed));
+        OnPropertyChanged(nameof(IsProofFailed));
+        OnPropertyChanged(nameof(IsProofRunning));
+        OnPropertyChanged(nameof(IsProofNotRun));
+        OnPropertyChanged(nameof(ShowRunTestsAction));
+        OnPropertyChanged(nameof(VerificationBadgeText));
+        OnPropertyChanged(nameof(VerificationDetailText));
+        OnPropertyChanged(nameof(HasVerificationDetail));
+        OnPropertyChanged(nameof(AgentIntentSummary));
+        OnPropertyChanged(nameof(HasAgentIntent));
+        OnPropertyChanged(nameof(HasVisualArtifacts));
+        OnPropertyChanged(nameof(VisualArtifactsHeader));
+    }
+
+    private void OpenVisualArtifact(ChangeVisualArtifact artifact) =>
+        _navigator.ShowFile(Project, artifact.FullPath, artifact.RelativePath);
 
     private void Open(ChangeRowViewModel row)
     {
@@ -386,9 +484,30 @@ public sealed partial class ChangesViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasDocsRows));
         OnPropertyChanged(nameof(CanFetchBack));
         OnPropertyChanged(nameof(ShowReviewActionBar));
+        OnPropertyChanged(nameof(ShowProofCard));
+        OnPropertyChanged(nameof(ShowRunTestsAction));
     }
 
     partial void OnBranchChanged(string? value) => OnPropertyChanged(nameof(Subtitle));
+}
+
+/// <summary>One visual proof chip (screenshot / diagram) surfaced in the Proof-First card at the top of <see cref="ChangesPage"/>.</summary>
+public sealed partial class ChangeVisualArtifactItemViewModel : ObservableObject
+{
+    private readonly Action<ChangeVisualArtifact> _open;
+
+    public ChangeVisualArtifactItemViewModel(ChangeVisualArtifact artifact, Action<ChangeVisualArtifact> open)
+    {
+        Artifact = artifact;
+        _open = open;
+    }
+
+    public ChangeVisualArtifact Artifact { get; }
+    public string Name => Artifact.Name;
+    public string RelativePath => Artifact.RelativePath;
+
+    [RelayCommand]
+    private void Open() => _open(Artifact);
 }
 
 /// <summary>One changed file: a letter for what happened (M, A, D, R, !), its name and folder, and the line counts.</summary>

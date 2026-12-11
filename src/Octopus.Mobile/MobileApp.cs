@@ -116,6 +116,9 @@ public static class MobileHost
     /// <summary>Platform push token provider (FCM / MiPush / APNs + Live Activity push token) for Phase 5 Step 5B.</summary>
     public static IMobilePushTokenProvider PushTokens { get; set; } = NoOpMobilePushTokenProvider.Instance;
 
+    /// <summary>Zero-plaintext Home Screen Widget status bridge (Android AppWidgetProvider / iOS WidgetKit) for Phase 5 Step 5D.</summary>
+    public static IMobileWidgetSnapshotStore WidgetSnapshot { get; set; } = NoOpMobileWidgetSnapshotStore.Instance;
+
     /// <summary>Active background notification monitor bound to <see cref="Workspace"/>, if initialized.</summary>
     internal static BackgroundNotificationMonitor? NotificationMonitor { get; set; }
 
@@ -215,7 +218,9 @@ public static class MobileHost
         if (string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "relay", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "activity", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "dispatch", StringComparison.OrdinalIgnoreCase))
         {
             Action<Uri>? handlers;
             lock (DeepLinkGate)

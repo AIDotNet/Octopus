@@ -1576,4 +1576,19 @@ public enum MobileLangResourceKind
     BotsFilterGroups,
     BotsAddMenuTitle,
     BotWorkspaceSwitchSession,
+    // Phase 5 Step 5C: Proof-First Changes verification evidence & visual artifact previews.
+    ChangesProofPassed,
+    ChangesProofFailed,
+    ChangesProofRunning,
+    ChangesProofNotRun,
+    ChangesProofRunTestsAction,
+    ChangesProofRunTestsPrompt,
+    ChangesProofVisualsLabel,
+    ChangesProofIntentLabel,
+    // Phase 5 Step 5D: System Share Sheet -> QuickDispatch & Home Screen Widget status bridge.
+    WidgetTitle,
+    WidgetIdleHeadline,
+    WidgetIdleSubtitle,
+    WidgetDispatchButton,
+    ShareDispatchReceived,
 }

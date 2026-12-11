@@ -227,7 +227,7 @@ public static class RemotePushPayloadHandler
                     _ => MobileLangResources.Format(MobileLangResourceKind.LiveStatusShortRunning, effectiveRunning),
                 };
 
-                livePlatform.Update(new MobileLiveStatusSnapshot(
+                var snapshot = new MobileLiveStatusSnapshot(
                     stage,
                     effectiveRunning,
                     pendingApprovalCount,
@@ -238,11 +238,14 @@ public static class RemotePushPayloadHandler
                     stage == MobileLiveStatusStage.WaitingApproval ? 70 : stage == MobileLiveStatusStage.Error ? 100 : 40,
                     stage == MobileLiveStatusStage.Running,
                     clock.GetUtcNow(),
-                    deepLink));
+                    deepLink);
+                livePlatform.Update(snapshot);
+                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.FromLiveStatus(snapshot, clock.GetUtcNow()));
             }
             else
             {
                 livePlatform.Clear();
+                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.CreateIdle(clock.GetUtcNow()));
             }
         }
 
