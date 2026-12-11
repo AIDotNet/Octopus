@@ -223,7 +223,7 @@ public class ProjectListTests
         row.OpenCommand.Execute(null);
         Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
         var section = Assert.Single(phone.Model<HostViewModel>().Sections);
-        var brush = Assert.IsType<SolidColorBrush>(section.ProjectBrush);
+        var brush = Assert.IsAssignableFrom<ISolidColorBrush>(section.ProjectBrush);
         Assert.Equal(Color.Parse("#1F9D74"), brush.Color);
     }
 }
