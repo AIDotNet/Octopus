@@ -1207,8 +1207,23 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         if (project is { } remote && ProjectLocation.IsOnRemoteHost(remote)
             && services.GetService<RemoteProjects>() is { } remoteProjects)
         {
-            var created = await remoteProjects.CreateItemAsync(remote, agentId, options).ConfigureAwait(false)
-                ?? throw new PluginApiException("NotFound", "The agent could not be started on that computer.");
+            ProjectItem? created;
+            try
+            {
+                created = await remoteProjects.CreateItemAsync(remote, agentId, options).ConfigureAwait(false);
+            }
+            catch (Octopus.Remote.Protocol.RemoteException ex)
+            {
+                throw new PluginApiException("Unavailable", ex.Message);
+            }
+            catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or IOException)
+            {
+                throw new PluginApiException("Unavailable", ex.Message);
+            }
+            if (created is null)
+            {
+                throw new PluginApiException("NotFound", "The agent could not be started on that computer.");
+            }
             return PluginReply.Of(created.Id);
         }
         var item = services.GetRequiredService<IItemOpener>().OpenAgent(agentId, options, workingDirectory: workingDirectory)

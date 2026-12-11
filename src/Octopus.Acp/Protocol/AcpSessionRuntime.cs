@@ -2444,15 +2444,21 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
     private static bool IsMcpServerStartupError(AcpRpcException ex)
     {
-        if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data
-            && string.Equals(AcpProtocolParser.TryStr(data, "reason"), "mcp_server_start_failed", StringComparison.OrdinalIgnoreCase))
+        if (ex.ErrorData is { ValueKind: JsonValueKind.Object } data)
         {
-            return true;
+            var reason = AcpProtocolParser.TryStr(data, "reason");
+            if (string.Equals(reason, "mcp_server_start_failed", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(reason, "mcp_start_timeout", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
         }
 
         var combined = ExtractDetailedErrorMessage(ex);
         return combined.Contains("mcp_server_start_failed", StringComparison.OrdinalIgnoreCase)
-            || combined.Contains("MCP server startup failed", StringComparison.OrdinalIgnoreCase);
+            || combined.Contains("MCP server startup failed", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("mcp_start_timeout", StringComparison.OrdinalIgnoreCase)
+            || combined.Contains("MCP servers did not become ready in time", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryCreateMcpStartupFallbackServers(
@@ -2530,6 +2536,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             var state = entry.TryGetProperty("state", out var stateElement) && stateElement.ValueKind == JsonValueKind.String
                 ? stateElement.GetString()
                 : null;
+            // Timeout/startup snapshots may include already-ready servers alongside stuck ones; keep ready servers.
+            if (string.Equals(state, "READY", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "CONNECTED", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "RUNNING", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
             var errorCode = entry.TryGetProperty("errorCode", out var errorCodeElement) && errorCodeElement.ValueKind == JsonValueKind.String
                 ? errorCodeElement.GetString()
                 : null;
