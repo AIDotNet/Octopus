@@ -204,6 +204,120 @@ public sealed partial class BotGroupCardViewModel : ObservableObject
 }
 
 /// <summary>
+/// Unified IM list row in the root Bots tab representing either a single Bot or a multi-Bot Group.
+/// Single Bots and Groups share identical 2-line IM geometry and differ primarily by avatar (single tile vs 2×2 group tile).
+/// Tapping a Bot lands directly on its Home Chat; tapping a Group opens the collaborative group room.
+/// </summary>
+public sealed partial class BotUnifiedListItemViewModel : ObservableObject
+{
+    private readonly Action _open;
+
+    public BotUnifiedListItemViewModel(BotAccordionCardViewModel botCard)
+    {
+        BotCard = botCard;
+        IsBot = true;
+        IsGroup = false;
+        _open = () => botCard.OpenHomeCommand.Execute(null);
+
+        var bot = botCard.Bot;
+        Name = botCard.Name;
+        Initial = botCard.Initial;
+        UsesAppLogo = botCard.UsesAppLogo;
+        ShowBotInitialAvatar = !botCard.UsesAppLogo;
+        AvatarBrush = botCard.AvatarBrush;
+        GroupAvatars = [];
+        HostName = bot.Host.Name;
+
+        var latestChat = bot.Chats
+            .OrderByDescending(c => c.LastActivityAt)
+            .ThenByDescending(c => c.IsHome)
+            .FirstOrDefault();
+        var preview = latestChat?.Subtitle?.Trim() ?? "";
+        LatestPreview = preview;
+        SubtitleLine = preview.Length > 0 ? $"{HostName} · {preview}" : HostName;
+        SortTimestamp = latestChat?.LastActivityAt ?? DateTimeOffset.MinValue;
+        TimeText = latestChat is not null && latestChat.LastActivityAt != default
+            ? BotUiHelpers.FormatRelativeTime(latestChat.LastActivityAt)
+            : "";
+        HasTime = TimeText.Length > 0;
+
+        HasAttention = botCard.HasAttention;
+        HasCornerBadge = botCard.HasCornerBadge;
+        CornerBadgeText = botCard.CornerBadgeText;
+        StatusIsWaiting = botCard.StatusIsWaiting;
+        StatusIsWorking = botCard.StatusIsWorking;
+        ShowStatusPill = botCard.StatusIsWaiting || botCard.StatusIsWorking || botCard.IsOffline || bot.IsPaused;
+        StatusPillText = botCard.StatusPillText;
+    }
+
+    public BotUnifiedListItemViewModel(BotGroupCardViewModel groupCard)
+    {
+        GroupCard = groupCard;
+        IsBot = false;
+        IsGroup = true;
+        _open = () => groupCard.OpenCommand.Execute(null);
+
+        var group = groupCard.Group;
+        Name = groupCard.Name;
+        Initial = groupCard.Name.Length > 0 ? groupCard.Name[..1].ToUpperInvariant() : "G";
+        UsesAppLogo = false;
+        ShowBotInitialAvatar = false;
+        AvatarBrush = Brushes.Transparent;
+        GroupAvatars = groupCard.MemberAvatars;
+        HostName = groupCard.HostName;
+        MemberCountBadge = group.Members.Count.ToString();
+        HasMemberCountBadge = group.Members.Count > 0;
+
+        LatestPreview = groupCard.LatestPreview;
+        SubtitleLine = groupCard.HasLatestPreview
+            ? $"{HostName} · {groupCard.LatestPreview}"
+            : groupCard.MemberCountText;
+        SortTimestamp = group.LatestAt ?? group.CreatedAt;
+        TimeText = groupCard.LatestTimeText;
+        HasTime = groupCard.HasLatestTime;
+
+        HasAttention = groupCard.HasAttention;
+        HasCornerBadge = groupCard.HasPendingApprovals;
+        CornerBadgeText = groupCard.PendingApprovalCount > 99 ? "99+" : groupCard.PendingApprovalCount.ToString();
+        StatusIsWaiting = groupCard.HasPendingApprovals;
+        StatusIsWorking = groupCard.StatusIsWorking;
+        ShowStatusPill = groupCard.HasPendingApprovals || groupCard.StatusIsWorking;
+        StatusPillText = groupCard.HasPendingApprovals
+            ? groupCard.ApprovalBadgeText
+            : MobileLangResources.Get(MobileLangResourceKind.BotsStatusWorking);
+    }
+
+    public BotAccordionCardViewModel? BotCard { get; }
+    public BotGroupCardViewModel? GroupCard { get; }
+    public bool IsBot { get; }
+    public bool IsGroup { get; }
+    public string Name { get; }
+    public string Initial { get; }
+    public bool UsesAppLogo { get; }
+    public bool ShowBotInitialAvatar { get; }
+    public IBrush AvatarBrush { get; }
+    public IReadOnlyList<BotGroupAvatarViewModel> GroupAvatars { get; }
+    public string HostName { get; }
+    public string MemberCountBadge { get; } = "";
+    public bool HasMemberCountBadge { get; }
+    public string LatestPreview { get; }
+    public string SubtitleLine { get; }
+    public DateTimeOffset SortTimestamp { get; }
+    public string TimeText { get; }
+    public bool HasTime { get; }
+    public bool HasAttention { get; }
+    public bool HasCornerBadge { get; }
+    public string CornerBadgeText { get; }
+    public bool StatusIsWaiting { get; }
+    public bool StatusIsWorking { get; }
+    public bool ShowStatusPill { get; }
+    public string StatusPillText { get; }
+
+    [RelayCommand]
+    private void Open() => _open();
+}
+
+/// <summary>
 /// ViewModel for the root Bots tab (Scheme A): cross-host Bot &amp; Bot Group aggregation, accordion session cards,
 /// 1-tap work item approval, New Group sheet, New Bot sheet, Import from <c>octopus://bot/import</c> sheet, and quick New Chat sheet.
 /// </summary>
@@ -246,6 +360,7 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     public IReadOnlyList<string> GroupReplyModeLabels { get; }
     public ObservableCollection<BotGroupCardViewModel> VisibleGroups { get; } = [];
     public ObservableCollection<BotAccordionCardViewModel> VisibleBots { get; } = [];
+    public ObservableCollection<BotUnifiedListItemViewModel> VisibleItems { get; } = [];
     public ObservableCollection<string> OnlineHostNames { get; } = [];
     public ObservableCollection<string> AvailableAgentNames { get; } = [];
     public ObservableCollection<BotAgentChoiceItem> AvailableAgentItems { get; } = [];
@@ -255,8 +370,8 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial string SearchQuery { get; set; } = "";
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsFilterAll), nameof(IsFilterNeeds), nameof(IsFilterWorking))]
-    public partial int SelectedFilter { get; set; } // 0 = All, 1 = Needs, 2 = Working
+    [NotifyPropertyChangedFor(nameof(IsFilterAll), nameof(IsFilterNeeds), nameof(IsFilterWorking), nameof(IsFilterGroups))]
+    public partial int SelectedFilter { get; set; } // 0 = All, 1 = Needs, 2 = Working, 3 = Groups
 
     [ObservableProperty] public partial int TotalBotCount { get; private set; }
     [ObservableProperty] public partial int TotalNeedsCount { get; private set; }
@@ -267,11 +382,16 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool HasVisibleBots { get; private set; }
     [ObservableProperty] public partial bool HasGroups { get; private set; }
     [ObservableProperty] public partial bool HasVisibleGroups { get; private set; }
+    [ObservableProperty] public partial bool HasVisibleItems { get; private set; }
     [ObservableProperty] public partial bool HasOnlineHosts { get; private set; }
     [ObservableProperty] public partial string FilterAllText { get; private set; } = "";
     [ObservableProperty] public partial string FilterNeedsText { get; private set; } = "";
     [ObservableProperty] public partial string FilterWorkingText { get; private set; } = "";
+    [ObservableProperty] public partial string FilterGroupsText { get; private set; } = "";
     [ObservableProperty] public partial string? ErrorMessage { get; private set; }
+
+    // Unified '+' Add ActionSheet (New Bot / New Group / Import Bot)
+    [ObservableProperty] public partial bool IsAddMenuOpen { get; set; }
 
     // New Bot Group Sheet
     [ObservableProperty] public partial bool IsNewGroupOpen { get; set; }
@@ -307,6 +427,8 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     public bool IsFilterAll => SelectedFilter == 0;
     public bool IsFilterNeeds => SelectedFilter == 1;
     public bool IsFilterWorking => SelectedFilter == 2;
+    public bool IsFilterGroups => SelectedFilter == 3;
+    public bool ShowGroupsFilterChip => HasGroups;
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorMessage);
     public bool HasNoOnlineHosts => !HasOnlineHosts;
     public bool HasNewGroupMemberChoices => NewGroupMemberChoices.Count > 0;
@@ -328,8 +450,10 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     partial void OnHasGroupsChanged(bool value)
     {
         OnPropertyChanged(nameof(HasAnyBotsOrGroups));
+        OnPropertyChanged(nameof(ShowGroupsFilterChip));
         OnPropertyChanged(nameof(IsEmpty));
         OnPropertyChanged(nameof(IsFilteredEmpty));
+        if (!value && SelectedFilter == 3) SelectedFilter = 0;
     }
     partial void OnHasVisibleBotsChanged(bool value)
     {
@@ -354,8 +478,15 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     private void SelectFilterWorking() => SelectedFilter = 2;
 
     [RelayCommand]
+    private void SelectFilterGroups() => SelectedFilter = 3;
+
+    [RelayCommand]
+    private void OpenAddMenu() => IsAddMenuOpen = true;
+
+    [RelayCommand]
     private void OpenNewGroup()
     {
+        IsAddMenuOpen = false;
         ErrorMessage = null;
         NewGroupName = "";
         SelectedGroupReplyModeIndex = 2;
@@ -407,6 +538,7 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenNewBot()
     {
+        IsAddMenuOpen = false;
         ErrorMessage = null;
         NewBotName = "";
         NewBotSoul = "";
@@ -418,6 +550,7 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenImportBot()
     {
+        IsAddMenuOpen = false;
         ErrorMessage = null;
         ImportLink = "";
         RebuildHostChoices();
@@ -570,6 +703,7 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         FilterAllText = MobileLangResources.Format(MobileLangResourceKind.BotsFilterAll, TotalBotCount + TotalGroupCount);
         FilterNeedsText = MobileLangResources.Format(MobileLangResourceKind.BotsFilterNeeds, TotalNeedsCount + TotalGroupApprovalCount);
         FilterWorkingText = MobileLangResources.Format(MobileLangResourceKind.BotsFilterWorking, TotalWorkingCount + allGroups.Count(g => g.IsWorking));
+        FilterGroupsText = MobileLangResources.Format(MobileLangResourceKind.BotsFilterGroups, TotalGroupCount);
 
         var q = SearchQuery.Trim();
         var filteredGroups = allGroups.Where(g =>
@@ -601,6 +735,10 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
 
         var filtered = allBots.Where(b =>
         {
+            if (SelectedFilter == 3)
+            {
+                return false;
+            }
             if (SelectedFilter == 1 && b.NeedsAttentionCount == 0)
             {
                 return false;
@@ -635,6 +773,31 @@ public sealed partial class BotsTabViewModel : ObservableObject, IDisposable
         }
 
         HasVisibleBots = VisibleBots.Count > 0;
+
+        // Build unified IM list merging Bots and Groups (differentiated solely by avatar style), ordered by urgency & recency.
+        List<BotUnifiedListItemViewModel> unified = [with(capacity: VisibleBots.Count + VisibleGroups.Count)];
+        foreach (var groupCard in VisibleGroups)
+        {
+            unified.Add(new BotUnifiedListItemViewModel(groupCard));
+        }
+        foreach (var botCard in VisibleBots)
+        {
+            unified.Add(new BotUnifiedListItemViewModel(botCard));
+        }
+        unified.Sort(static (a, b) =>
+        {
+            var attnCmp = b.HasAttention.CompareTo(a.HasAttention);
+            if (attnCmp != 0) return attnCmp;
+            var workCmp = b.StatusIsWorking.CompareTo(a.StatusIsWorking);
+            if (workCmp != 0) return workCmp;
+            var timeCmp = b.SortTimestamp.CompareTo(a.SortTimestamp);
+            if (timeCmp != 0) return timeCmp;
+            return string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase);
+        });
+
+        VisibleItems.Clear();
+        foreach (var item in unified) VisibleItems.Add(item);
+        HasVisibleItems = VisibleItems.Count > 0;
         SummaryChanged?.Invoke();
     }
 

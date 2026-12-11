@@ -1572,4 +1572,8 @@ public enum MobileLangResourceKind
     LiveStatusShortApproval,
     LiveStatusShortError,
     LiveStatusShortCompleted,
+    // Bots unified IM list + BotHomePage 1-tap session switcher.
+    BotsFilterGroups,
+    BotsAddMenuTitle,
+    BotWorkspaceSwitchSession,
 }

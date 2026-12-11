@@ -420,7 +420,7 @@
     <unit id="FileOpenPreview"><segment><source>Open file</source><target state="translated">打开文件</target></segment></unit>
     <unit id="TabBots"><segment><source>Bots</source><target state="translated">Bots</target></segment></unit>
     <unit id="TabBotsBadge"><segment><source>Bots ({0})</source><target state="translated">Bots ({0})</target></segment></unit>
-    <unit id="BotsSearchPlaceholder"><segment><source>Search bots, chats, or computers...</source><target state="translated">搜索 Bot、会话或电脑...</target></segment></unit>
+    <unit id="BotsSearchPlaceholder"><segment><source>Search bots, groups, or computers…</source><target state="translated">搜索 Bot、群组或电脑…</target></segment></unit>
     <unit id="BotsFilterAll"><segment><source>All {0}</source><target state="translated">全部 {0}</target></segment></unit>
     <unit id="BotsFilterNeeds"><segment><source>Needs you {0}</source><target state="translated">需要你 {0}</target></segment></unit>
     <unit id="BotsFilterWorking"><segment><source>Working {0}</source><target state="translated">工作中 {0}</target></segment></unit>
@@ -1523,5 +1523,8 @@
     <unit id="LiveStatusShortApproval"><segment><source>Act {0}</source><target state="translated">待批 {0}</target></segment></unit>
     <unit id="LiveStatusShortError"><segment><source>Err {0}</source><target state="translated">异常 {0}</target></segment></unit>
     <unit id="LiveStatusShortCompleted"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
+    <unit id="BotsFilterGroups"><segment><source>Groups {0}</source><target state="translated">群组 {0}</target></segment></unit>
+    <unit id="BotsAddMenuTitle"><segment><source>Create or import</source><target state="translated">新建或导入</target></segment></unit>
+    <unit id="BotWorkspaceSwitchSession"><segment><source>Switch session</source><target state="translated">切换会话</target></segment></unit>
   </file>
 </xliff>

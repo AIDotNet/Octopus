@@ -76,6 +76,9 @@ public sealed partial class BotHomeViewModel
     public ObservableCollection<BotSpaceItemViewModel> SpaceDocumentItems { get; } = [];
     public ObservableCollection<BotSpaceItemViewModel> SpaceMediaItems { get; } = [];
     public ObservableCollection<BotSpaceItemViewModel> SystemFileItems { get; } = [];
+    public ObservableCollection<BotSessionSwitcherRowViewModel> SessionSwitcherItems { get; } = [];
+
+    [ObservableProperty] public partial bool IsSessionSwitcherOpen { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(
@@ -179,10 +182,43 @@ public sealed partial class BotHomeViewModel
     [RelayCommand] private void SelectWorkspaceSpaceTab() => SelectedWorkspaceTab = WorkspaceTabSpace;
 
     [RelayCommand]
+    private void OpenSessionSwitcher()
+    {
+        IsSpaceOverflowOpen = false;
+        RebuildSessionSwitcherItems();
+        IsSessionSwitcherOpen = true;
+    }
+
+    [RelayCommand]
     private void OpenNewSubChat()
     {
         IsSpaceOverflowOpen = false;
+        IsSessionSwitcherOpen = false;
         ActiveBotDetail?.OpenNewChatCommand.Execute(null);
+    }
+
+    private void RebuildSessionSwitcherItems()
+    {
+        SessionSwitcherItems.Clear();
+        if (ActiveBot is null) return;
+        var activeId = ActiveChat?.Id ?? ActiveBot.HomeChatId;
+        var ordered = ActiveBot.Chats
+            .OrderByDescending(c => c.IsHome)
+            .ThenByDescending(c => c.IsOpen)
+            .ThenByDescending(c => c.LastActivityAt)
+            .ToList();
+        foreach (var chat in ordered)
+        {
+            var isCurrent = !string.IsNullOrEmpty(activeId)
+                && string.Equals(chat.Id, activeId, StringComparison.Ordinal);
+            SessionSwitcherItems.Add(new BotSessionSwitcherRowViewModel(chat, isCurrent, SelectChatFromSwitcher));
+        }
+    }
+
+    private void SelectChatFromSwitcher(RemoteBotChat chat)
+    {
+        IsSessionSwitcherOpen = false;
+        OpenBotChatInline(chat);
     }
 
     [RelayCommand]
@@ -706,4 +742,35 @@ public sealed partial class BotHomeViewModel
         var idx = trimmed.LastIndexOfAny(['/', '\\']);
         return idx >= 0 ? trimmed[(idx + 1)..] : trimmed;
     }
+}
+
+/// <summary>One selectable chat row inside <c>BotSessionSwitcherSheet</c> on <see cref="BotHomePage"/>.</summary>
+public sealed partial class BotSessionSwitcherRowViewModel : ObservableObject
+{
+    private readonly Action<RemoteBotChat> _select;
+
+    public BotSessionSwitcherRowViewModel(RemoteBotChat chat, bool isCurrent, Action<RemoteBotChat> select)
+    {
+        Chat = chat;
+        IsCurrent = isCurrent;
+        _select = select;
+        Title = chat.Title;
+        Subtitle = chat.Subtitle?.Trim() ?? "";
+        HasSubtitle = Subtitle.Length > 0;
+        IsHome = chat.IsHome;
+        TimeText = chat.LastActivityAt != default ? BotUiHelpers.FormatRelativeTime(chat.LastActivityAt) : "";
+        HasTime = TimeText.Length > 0;
+    }
+
+    public RemoteBotChat Chat { get; }
+    public string Title { get; }
+    public string Subtitle { get; }
+    public bool HasSubtitle { get; }
+    public bool IsHome { get; }
+    public bool IsCurrent { get; }
+    public string TimeText { get; }
+    public bool HasTime { get; }
+
+    [RelayCommand]
+    private void Select() => _select(Chat);
 }

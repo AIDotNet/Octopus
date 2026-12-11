@@ -501,9 +501,12 @@ public sealed class MobileFourTabsTests
             Phone.Pump();
 
             Assert.NotNull(view.FindControl<Control>("BotsTabContent"));
-            Assert.NotNull(view.FindControl<Control>("BotGroupsSection"));
             Assert.NotNull(view.FindControl<Control>("BotAccordionList"));
             Assert.True(hostsVm.Bots.HasBots);
+            Assert.True(hostsVm.Bots.HasVisibleItems);
+            // Unified IM list merges single Bots and Groups in one feed with no embedded session sub-rows.
+            Assert.Contains(hostsVm.Bots.VisibleItems, i => i.IsBot);
+            Assert.Contains(hostsVm.Bots.VisibleItems, i => i.IsGroup && i.GroupAvatars.Count > 0);
 
             // Actionable approvals live exclusively in Activity; BotsTabView keeps pending items read-only.
             var optionButtons = view.GetVisualDescendants()
@@ -516,5 +519,53 @@ public sealed class MobileFourTabsTests
         {
             window.Close();
         }
+    }
+
+    [AvaloniaFact]
+    public void Bots_unified_list_opens_BotHomePage_on_HomeChat_and_provides_1tap_session_switcher()
+    {
+        using var phone = new Phone(useMainTabsRoot: true);
+        var mainTabs = phone.Top<MainTabsPage>();
+        var vm = mainTabs.ViewModel;
+        vm.SelectedTab = HostsViewModel.TabBots;
+        Phone.Pump();
+
+        // Bots tab header hides duplicate global search icon and uses '+' for unified add menu.
+        Assert.False(vm.ShowSearchAction);
+        vm.Bots.OpenAddMenuCommand.Execute(null);
+        Assert.True(vm.Bots.IsAddMenuOpen);
+        vm.Bots.OpenNewBotCommand.Execute(null);
+        Assert.False(vm.Bots.IsAddMenuOpen);
+        Assert.True(vm.Bots.IsNewBotOpen);
+        vm.Bots.IsNewBotOpen = false;
+
+        // Groups filter chip filters unified feed to groups only; All restores both Bots and Groups.
+        Assert.True(vm.Bots.ShowGroupsFilterChip);
+        vm.Bots.SelectFilterGroupsCommand.Execute(null);
+        Assert.NotEmpty(vm.Bots.VisibleItems);
+        Assert.All(vm.Bots.VisibleItems, item => Assert.True(item.IsGroup));
+        vm.Bots.SelectFilterAllCommand.Execute(null);
+        Assert.Contains(vm.Bots.VisibleItems, item => item.IsBot);
+        Assert.Contains(vm.Bots.VisibleItems, item => item.IsGroup);
+
+        // Tapping a single Bot opens BotHomePage directly on Chat tab (Home Chat) with 1-tap session switcher.
+        var botItem = vm.Bots.VisibleItems.First(item => item.IsBot);
+        botItem.OpenCommand.Execute(null);
+        Phone.Settle();
+
+        var botHome = phone.Top<BotHomePage>();
+        Assert.Equal(BotHomeViewModel.WorkspaceTabChat, botHome.ViewModel.SelectedWorkspaceTab);
+
+        botHome.ViewModel.OpenSessionSwitcherCommand.Execute(null);
+        Phone.Pump();
+        Assert.True(botHome.ViewModel.IsSessionSwitcherOpen);
+        Assert.NotEmpty(botHome.ViewModel.SessionSwitcherItems);
+        Assert.True(botHome.ViewModel.SessionSwitcherItems[0].IsHome);
+
+        // Switching to another session (or Home) closes the switcher sheet cleanly.
+        var targetRow = botHome.ViewModel.SessionSwitcherItems.Last();
+        targetRow.SelectCommand.Execute(null);
+        Phone.Pump();
+        Assert.False(botHome.ViewModel.IsSessionSwitcherOpen);
     }
 }

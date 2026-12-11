@@ -39,6 +39,7 @@ public partial class MainTabsPage : Page, IClosablePage
             QuickDispatchSheet,
             GlobalSearchSheet,
             AccountGlobalSearchSheet,
+            BotsAddActionSheet,
             NewBotGroupSheet,
             NewBotSheet,
             ImportBotSheet,
@@ -186,6 +187,7 @@ public partial class MainTabsPage : Page, IClosablePage
     {
         switch (e.PropertyName)
         {
+            case nameof(BotsTabViewModel.IsAddMenuOpen):
             case nameof(BotsTabViewModel.IsNewGroupOpen):
             case nameof(BotsTabViewModel.IsNewBotOpen):
             case nameof(BotsTabViewModel.IsImportOpen):
@@ -233,6 +235,7 @@ public partial class MainTabsPage : Page, IClosablePage
 
     private void SyncBotOverlays()
     {
+        if (_viewModel.Bots.IsAddMenuOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, BotsAddActionSheet, _overlayOrder);
         if (_viewModel.Bots.IsNewGroupOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, NewBotGroupSheet, _overlayOrder);
         if (_viewModel.Bots.IsNewBotOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, NewBotSheet, _overlayOrder);
         if (_viewModel.Bots.IsImportOpen) LazyOverlay.EnsureMounted(ActiveOverlayHost, ImportBotSheet, _overlayOrder);
