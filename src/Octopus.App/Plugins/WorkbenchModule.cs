@@ -47,6 +47,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private readonly ConcurrentDictionary<PluginHost, byte> _layoutListeners = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _telemetryListeners = new();
     private readonly ConcurrentDictionary<(string Event, PluginHost Plugin), byte> _sessionEventListeners = new();
+    private readonly SemaphoreSlim _agentLaunchGate = new(1, 1);
     private int _layoutWired;
     private int _telemetryWired;
     private int _sessionEventsWired;
@@ -428,16 +429,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Notify("timeline.card.unregister", call => TimelineService?.UnregisterCard(call.Plugin, call.RequiredString("id")));
         router.Notify("timeline.card.refresh", call => TimelineService?.RefreshCards(call.Plugin, call.String("id")));
 
-        // agents
-        router.Request("agents.launch", (call, _) =>
+        // agents — serialize launches and wait for the UI frame's tab creation to settle before resolving (#289)
+        router.Request("agents.launch", (call, ct) =>
         {
             call.Plugin.Grants.Require("agents.launch");
-            return OnUi(() => Task.FromResult(LaunchAgent(call)));
+            return SerializeAgentLaunchAsync(call, LaunchAgent, ct);
         });
-        router.Request("agents.launchOnSurface", (call, _) =>
+        router.Request("agents.launchOnSurface", (call, ct) =>
         {
             call.Plugin.Grants.Require("agents.launch");
-            return OnUi(() => Task.FromResult(LaunchAgentOnSurface(call)));
+            return SerializeAgentLaunchAsync(call, LaunchAgentOnSurface, ct);
         });
     }
 
@@ -1129,6 +1130,25 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         }
         await services.GetRequiredService<Workspace.IWorkspaceCommands>().CloseItemAsync(item.Id);
         return PluginReply.Empty;
+    }
+
+    private async Task<PluginReply> SerializeAgentLaunchAsync(
+        PluginCall call,
+        Func<PluginCall, PluginReply> launch,
+        CancellationToken ct)
+    {
+        await _agentLaunchGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var reply = await OnUi(() => Task.FromResult(launch(call))).ConfigureAwait(false);
+            // Let the UI thread flush the newly added tab's view creation before resolving the plugin promise.
+            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+            return reply;
+        }
+        finally
+        {
+            _agentLaunchGate.Release();
+        }
     }
 
     private PluginReply LaunchAgent(PluginCall call)

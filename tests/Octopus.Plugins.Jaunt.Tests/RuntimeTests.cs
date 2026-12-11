@@ -426,6 +426,45 @@ public sealed class RuntimeTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public async Task Host_sink_exceptions_on_notify_and_sync_do_not_fault_the_plugin()
+    {
+        var package = _h.Plugin(
+            "acme.sink-guard",
+            """
+            import { ui, workspace } from 'octopus';
+            export function activate() {
+              ui.toast('hi');
+              const item = workspace.activeItem;
+              if (item !== undefined) throw new Error('expected undefined fallback from throwing sync');
+              console.log('still-alive');
+            }
+            """);
+        var runtime = new JauntPluginRuntime();
+        var sink = new ThrowingSink();
+        await runtime.StartAsync(
+            new PluginRuntimeOptions("acme.sink-guard", package, "main.js", false, TurnBudgets.Default),
+            sink,
+            TestContext.Current.CancellationToken);
+        runtime.Post(new PluginInbound(InboundKind.Lifecycle, 1, "activate", "{}"));
+        await Harness.WaitUntil(() => sink.Logs.Contains("still-alive"));
+        await runtime.DisposeAsync();
+
+        Assert.Empty(sink.Faults);
+        Assert.Contains(sink.Logs, l => l.Contains("post failed in the host", StringComparison.Ordinal) && l.Contains("IndexOutOfRangeException", StringComparison.Ordinal));
+        Assert.Contains(sink.Logs, l => l.Contains("sync \"workspace.activeItem\" failed in the host", StringComparison.Ordinal) && l.Contains("IndexOutOfRangeException", StringComparison.Ordinal));
+    }
+
+    private sealed class ThrowingSink : IPluginRuntimeSink
+    {
+        public ConcurrentQueue<string> Logs { get; } = new();
+        public ConcurrentQueue<PluginFault> Faults { get; } = new();
+        public void OnOutbound(in PluginOutbound message) => throw new IndexOutOfRangeException("simulated host UI notify failure");
+        public void OnLog(PluginLogLevel level, string text) => Logs.Enqueue(text);
+        public string OnSync(string method, string json) => throw new IndexOutOfRangeException("simulated host sync getter failure");
+        public void OnFault(PluginFault fault) => Faults.Enqueue(fault);
+    }
+
     private sealed class RecordingSink : IPluginRuntimeSink
     {
         public ConcurrentQueue<string> Logs { get; } = new();
