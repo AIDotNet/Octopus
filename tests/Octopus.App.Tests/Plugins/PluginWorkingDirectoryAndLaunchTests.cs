@@ -101,6 +101,22 @@ public sealed class PluginWorkingDirectoryAndLaunchTests : IDisposable
     }
 
     [Fact]
+    public void ResolveAgentLaunchWorkingDirectory_AcceptsTheProjectPathForRemoteProjects()
+    {
+        var project = new Project { Id = "p2", Name = "workspace", Path = "/home/ci/workspace", RemoteHost = "cloud-1" };
+
+        // A plugin that does not branch on location forwards project.path for every project. That is exactly the
+        // directory a launch without "workingDirectory" would use, so it must not fail the run.
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, "/home/ci/workspace"));
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, "/home/ci/workspace/"));
+        Assert.Null(PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, "  /home/ci/workspace  "));
+
+        var ex = Assert.Throws<PluginApiException>(() =>
+            PluginWorkingDirectoryPolicy.ResolveAgentLaunchWorkingDirectory(project, "/home/ci/workspace/sub"));
+        Assert.Equal("InvalidArgument", ex.Code);
+    }
+
+    [Fact]
     public void ResolveAgentLaunchWorkingDirectory_RejectsAncestorSymlinkEscapeInsideProject()
     {
         var (projectDir, outsideDir) = CreateFixtureDirs();
