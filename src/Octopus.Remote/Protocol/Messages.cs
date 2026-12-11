@@ -331,4 +331,6 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(ConfigApplyResponseMessage))]
 [JsonSerializable(typeof(TeamAuthenticateMessage))]
 [JsonSerializable(typeof(TeamAuthenticateResultMessage))]
+[JsonSerializable(typeof(AgentProviderChoiceMessage))]
+[JsonSerializable(typeof(AgentProviderModelChoiceMessage))]
 public sealed partial class RemoteJsonContext : JsonSerializerContext;

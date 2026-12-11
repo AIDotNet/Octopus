@@ -53,6 +53,10 @@ public sealed class AgentCatalog : IAgentCatalog
     public AgentDefinition? FindBuiltIn(string agentId) =>
         _builtIns.TryGetValue(agentId, out var def) ? def : null;
 
+    /// <summary>Looks up a built-in agent definition from the embedded catalog without requiring an <see cref="IAppPaths"/> instance.</summary>
+    public static AgentDefinition? FindBuiltInDefinition(string agentId) =>
+        CachedBuiltIns.Value.Definitions.FirstOrDefault(d => string.Equals(d.Id, agentId, StringComparison.OrdinalIgnoreCase));
+
     public void Reload()
     {
         var (builtInList, builtInErrors) = CachedBuiltIns.Value;

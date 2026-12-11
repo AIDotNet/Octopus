@@ -369,6 +369,14 @@ public sealed partial class HostWorkspace
                     var nextModel = request.SetAgentModelValue?.Trim();
                     profile.Model = string.IsNullOrWhiteSpace(nextModel) ? null : nextModel;
                 }
+                if (!string.IsNullOrWhiteSpace(request.SetAgentBackendId))
+                {
+                    if (!model.Agents.Profiles.TryGetValue(request.SetAgentBackendId, out var profile))
+                    {
+                        model.Agents.Profiles[request.SetAgentBackendId] = profile = new AgentProfile();
+                    }
+                    profile.DefaultBackend = HostProviderSettingsHelper.NormalizeHostBackendRef(request.SetAgentBackendValue);
+                }
                 if (!string.IsNullOrWhiteSpace(request.ToggleMcpServerId) && request.ToggleMcpServerEnabled is { } mcpEnabled)
                 {
                     var server = model.Agents.McpServers.FirstOrDefault(s => string.Equals(s.Id, request.ToggleMcpServerId, StringComparison.Ordinal));
@@ -420,13 +428,14 @@ public sealed partial class HostWorkspace
             return true;
         }).ConfigureAwait(false);
 
-        await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(_providers, request, cancellationToken).ConfigureAwait(false);
+        var providersChanged = await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(_providers, request, cancellationToken).ConfigureAwait(false);
 
         if (request.SyncCoWorkProviders == true && _cowork is not null)
         {
             try
             {
                 await _cowork.SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
+                providersChanged = true;
             }
             catch (Exception)
             {
@@ -437,6 +446,19 @@ public sealed partial class HostWorkspace
         if (!string.IsNullOrWhiteSpace(request.TogglePluginId) && request.TogglePluginEnabled is { } pluginEnabled && _pluginManager is not null)
         {
             await _pluginManager.SetEnabledAsync(request.TogglePluginId, pluginEnabled).ConfigureAwait(false);
+        }
+
+        if (providersChanged
+            || !string.IsNullOrWhiteSpace(request.ToggleAgentId)
+            || !string.IsNullOrWhiteSpace(request.SetAgentModelId)
+            || !string.IsNullOrWhiteSpace(request.SetAgentBackendId))
+        {
+            await OnUi(() =>
+            {
+                AgentCatalogChanged?.Invoke();
+                _conversations.NotifyAgentsChanged();
+                return true;
+            }).ConfigureAwait(false);
         }
 
         return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
@@ -703,6 +725,7 @@ public sealed partial class HostWorkspace
                 Version = inst?.Version,
                 Enabled = profile.Enabled,
                 DefaultModel = profile.Model,
+                DefaultBackend = profile.DefaultBackend,
                 DefaultEffort = profile.Effort,
                 Surface = profile.Surface?.ToString().ToLowerInvariant(),
                 SupportsAcp = def.SupportsAcp,

@@ -33,6 +33,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     private readonly List<AgentOption> _customModels = [];
     private readonly IReadOnlyList<AgentAccountRecord> _accounts;
     private readonly IReadOnlyList<ModelProviderRecord> _providers;
+    private readonly IReadOnlyList<ModelProviderRecord> _remoteHostProviders;
     private readonly bool _isRemoteHostProject;
     private readonly string _permissionId;
     private readonly string? _initialModelId;
@@ -58,7 +59,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         Action<PinnedLaunchPreset>? onPin = null,
         Action? onOpenProviders = null,
         string? sandboxNotice = null,
-        string? globalDefaultModel = null)
+        string? globalDefaultModel = null,
+        IReadOnlyList<ModelProviderRecord>? remoteHostProviders = null)
     {
         _definition = definition;
         _profile = profile;
@@ -68,6 +70,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         _launch = launch;
         _accounts = accounts ?? [];
         _providers = compatibleProviders ?? [];
+        _remoteHostProviders = remoteHostProviders ?? [];
         _isRemoteHostProject = isRemoteHostProject;
         _onPin = onPin;
         _onOpenProviders = onOpenProviders;
@@ -80,7 +83,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         HasFast = capabilities.Fast is not null;
         HasPrompt = capabilities.Prompt is not null;
         HasAccounts = _accounts.Count >= 2;
-        HasBackends = HasAccounts || _providers.Count > 0;
+        HasBackends = HasAccounts || _providers.Count > 0 || _remoteHostProviders.Count > 0;
         AllowCustomModel = capabilities.Model?.AllowCustom ?? false;
         AgentName = definition.Name;
         SupportsAcp = allowGui ?? definition.SupportsAcp;
@@ -208,11 +211,16 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         }
         if (!string.IsNullOrWhiteSpace(preferredBackendRef))
         {
-            if (AgentBackendRefs.TryParseProvider(preferredBackendRef, out var pId)
-                && !_isRemoteHostProject
-                && _providers.Any(p => p.Id == pId))
+            if (AgentBackendRefs.TryParseProvider(preferredBackendRef, out var pId))
             {
-                return preferredBackendRef;
+                if (_isRemoteHostProject && _remoteHostProviders.Any(p => p.Id == pId))
+                {
+                    return preferredBackendRef;
+                }
+                if (!_isRemoteHostProject && _providers.Any(p => p.Id == pId))
+                {
+                    return preferredBackendRef;
+                }
             }
             if (AgentBackendRefs.TryParseTunnel(preferredBackendRef, out var tId)
                 && _isRemoteHostProject
@@ -241,18 +249,18 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         {
             return null;
         }
-        if (AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var pid)
-            || AgentBackendRefs.TryParseTunnel(SelectedBackendRef, out pid))
+        if (AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var pid))
+        {
+            return _isRemoteHostProject
+                ? _remoteHostProviders.FirstOrDefault(p => p.Id == pid)
+                : _providers.FirstOrDefault(p => p.Id == pid);
+        }
+        if (AgentBackendRefs.TryParseTunnel(SelectedBackendRef, out pid))
         {
             return _providers.FirstOrDefault(p => p.Id == pid);
         }
         return null;
     }
-
-    private string BackendRefFor(ModelProviderRecord provider) =>
-        _isRemoteHostProject
-            ? AgentBackendRefs.Tunnel(provider.Id)
-            : AgentBackendRefs.Provider(provider.Id);
 
     private void SeedDefaultKnownModels()
     {
@@ -459,7 +467,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         var tunnelGroup = AppLangResources.Get(AppLangResourceKind.BackendRemoteTunnelGroup);
         var accountsGroup = AppLangResources.Get(AppLangResourceKind.BackendAccountsGroup);
         var providersGroup = AppLangResources.Get(AppLangResourceKind.BackendProvidersGroup);
-        foreach (var backend in EngineRules.BuildBackends(_accounts, _providers, _isRemoteHostProject))
+        foreach (var backend in EngineRules.BuildBackends(_accounts, _providers, _isRemoteHostProject, _remoteHostProviders))
         {
             var isImplicitDefault = backend.BackendRef.Length == 0;
             var label = isImplicitDefault
@@ -652,34 +660,46 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         }
 
         // Cross-provider model search: when user types a query, also match models from other compatible providers under a group header.
-        if (query.Length > 0 && _providers.Count > 0)
+        if (query.Length > 0 && (_providers.Count > 0 || _remoteHostProviders.Count > 0))
         {
             var crossMatches = new List<ModelOptionViewModel>();
-            foreach (var other in _providers)
+            void CollectMatches(IReadOnlyList<ModelProviderRecord> source, bool isTunnel)
             {
-                if (activeProvider is not null && other.Id == activeProvider.Id) continue;
-                var targetRef = BackendRefFor(other);
-                var badge = _isRemoteHostProject ? $"⚡ {other.Name}" : other.Name;
-                foreach (var spec in other.Models)
+                foreach (var other in source)
                 {
-                    if (!spec.Enabled) continue;
-                    var display = string.IsNullOrWhiteSpace(spec.DisplayName) ? spec.Id : spec.DisplayName;
-                    if (!display.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        && !spec.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        && !other.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                    var targetRef = isTunnel ? AgentBackendRefs.Tunnel(other.Id) : AgentBackendRefs.Provider(other.Id);
+                    if (string.Equals(targetRef, SelectedBackendRef, StringComparison.Ordinal)) continue;
+                    var badge = isTunnel ? $"⚡ {other.Name}" : other.Name;
+                    foreach (var spec in other.Models)
                     {
-                        continue;
+                        if (!spec.Enabled) continue;
+                        var display = string.IsNullOrWhiteSpace(spec.DisplayName) ? spec.Id : spec.DisplayName;
+                        if (!display.Contains(query, StringComparison.OrdinalIgnoreCase)
+                            && !spec.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                            && !other.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        var iconKey = ModelIcons.KeyFor(spec.Id, display, null, _definition.Id);
+                        crossMatches.Add(new ModelOptionViewModel(
+                            spec.Id,
+                            display,
+                            note: null,
+                            select: SelectModel,
+                            iconKey: iconKey,
+                            switchBackendRef: targetRef,
+                            sourceBadge: badge));
                     }
-                    var iconKey = ModelIcons.KeyFor(spec.Id, display, null, _definition.Id);
-                    crossMatches.Add(new ModelOptionViewModel(
-                        spec.Id,
-                        display,
-                        note: null,
-                        select: SelectModel,
-                        iconKey: iconKey,
-                        switchBackendRef: targetRef,
-                        sourceBadge: badge));
                 }
+            }
+            if (_isRemoteHostProject)
+            {
+                CollectMatches(_remoteHostProviders, isTunnel: false);
+                CollectMatches(_providers, isTunnel: true);
+            }
+            else
+            {
+                CollectMatches(_providers, isTunnel: false);
             }
             if (crossMatches.Count > 0)
             {

@@ -25,6 +25,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -323,10 +324,15 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             };
             RemoteTunnelProviderSpec? tunnelSpec = null;
             string? tunnelLoopback = null;
+            string? requestedBackendRef = null;
             if (teamProxy is null && request.TunnelProvider is { } tp && !string.IsNullOrWhiteSpace(tp.LoopbackBaseUrl))
             {
                 tunnelLoopback = tp.LoopbackBaseUrl;
                 tunnelSpec = ToTunnelSpec(tp);
+            }
+            else if (teamProxy is null)
+            {
+                requestedBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
             }
             var requestedPermission = ResolveRemotePermission(definition, request.Permission);
             item = new ProjectItem
@@ -350,6 +356,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                     Surface = requestedSurface,
                     TunnelProvider = tunnelSpec,
                     TunnelLoopbackBaseUrl = tunnelLoopback,
+                    BackendRef = requestedBackendRef,
+                    BackendPinned = requestedBackendRef is not null,
                     CollabDeliveryId = Blank(request.CollabDeliveryId),
                 },
             };
@@ -865,14 +873,15 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             foreach (var installation in _scanner.Current.Installations)
             {
                 if (_catalog.Find(installation.AgentId) is not { } definition || !agents.ProfileOf(definition.Id).Enabled) continue;
+                var profile = agents.ProfileOf(definition.Id);
                 var capabilities = definition.Capabilities;
                 list.Add(new AgentMessage
                 {
                     Id = definition.Id,
                     Name = definition.Name,
-                    Models = [.. _agentModels.GetModels(definition, installation.Path, agents.ProfileOf(definition.Id))
+                    Models = [.. _agentModels.GetModels(definition, installation.Path, profile)
                         .Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
-                    DefaultModel = agents.ProfileOf(definition.Id).Model,
+                    DefaultModel = profile.Model,
                     AllowCustomModel = capabilities.Model?.AllowCustom ?? false,
                     EffortLabel = capabilities.Effort is null ? null : capabilities.Effort.Label ?? "Effort",
                     Efforts = [.. (capabilities.Effort?.Options ?? []).Select(option => new AgentChoiceMessage { Id = option.Id, Label = option.DisplayLabel })],
@@ -882,6 +891,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                     DefaultSurface = definition.SupportsAcp && AgentSurfaceResolver.Resolve(definition, agents) == AgentSurface.Gui
                         ? ItemSurfaces.Gui
                         : ItemSurfaces.Terminal,
+                    DefaultBackend = profile.DefaultBackend,
+                    Providers = HostProviderSettingsHelper.BuildAgentProviders(_providers, definition),
                 });
             }
             return list;
@@ -2153,7 +2164,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             request.Soul,
             HostDeviceKey: "local",
             Model: request.Model,
-            Surface: request.Surface));
+            Surface: request.Surface,
+            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)));
         return ToBotMessage(bot);
     });
 
@@ -2268,7 +2280,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             bots.SetBotPaused(bot.Id, request.IsPaused.Value);
         }
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
-            || model is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
+            || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
             || request.LookAroundIntervalHours.HasValue || request.StaleAfterDays.HasValue
             || request.NotifyNeedsPermission.HasValue || request.NotifyTaskCompleted.HasValue || request.NotifyUnableToComplete.HasValue)
         {
@@ -2278,6 +2290,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
+                if (request.BackendRef is not null) target.BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
                 if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;
@@ -2990,6 +3003,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             Slug = bot.Slug,
             AgentId = bot.AgentId,
             Model = bot.Model,
+            BackendRef = bot.BackendRef,
             SettingsVersion = 1,
             PermissionMode = bot.PermissionMode,
             WhoCanAsk = bot.WhoCanAsk,

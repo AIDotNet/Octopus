@@ -318,6 +318,37 @@ public sealed class EngineCatalogTests : IDisposable
         Assert.Equal("/tmp/claude-work", _discovery.LastEnvironment?["CLAUDE_CONFIG_DIR"]);
     }
 
+    [Fact]
+    public void Remote_host_backends_include_host_providers_before_local_tunnel_providers()
+    {
+        var hostProvider = new ModelProviderRecord
+        {
+            Id = "cloud-anthropic",
+            Name = "Cloud Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            Enabled = true,
+            Models = [new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true }],
+        };
+        var tunnelProvider = new ModelProviderRecord
+        {
+            Id = "local-tunnel",
+            Name = "Local Tunnel",
+            Protocol = ProviderProtocol.Anthropic,
+            Enabled = true,
+            AllowRemoteTunnel = true,
+            Models = [new ManagedModelSpec { Id = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", Enabled = true }],
+        };
+
+        var backends = EngineRules.BuildBackends([], [tunnelProvider], isRemoteHost: true, remoteHostProviders: [hostProvider]);
+
+        Assert.Equal(3, backends.Count);
+        Assert.Equal("", backends[0].BackendRef);
+        Assert.Equal(AgentBackendRefs.Provider("cloud-anthropic"), backends[1].BackendRef);
+        Assert.Equal(EngineBackendKind.Provider, backends[1].Kind);
+        Assert.Equal(AgentBackendRefs.Tunnel("local-tunnel"), backends[2].BackendRef);
+        Assert.Equal(EngineBackendKind.Tunnel, backends[2].Kind);
+    }
+
     private sealed class FakeDiscovery : IModelDiscovery
     {
         public IReadOnlyList<AgentOption> Result { get; set; } = [];

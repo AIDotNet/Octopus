@@ -8,6 +8,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 
 namespace Octopus.Runtime.Headless;
 
@@ -43,7 +44,8 @@ public sealed partial class HeadlessHostWorkspace
             request.Soul,
             HostDeviceKey: "local",
             Model: request.Model,
-            Surface: request.Surface));
+            Surface: request.Surface,
+            BackendRef: HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)));
         return Task.FromResult(ToBotMessage(bot));
     }
 
@@ -150,7 +152,7 @@ public sealed partial class HeadlessHostWorkspace
         if (request.IsPaused.HasValue) bots.SetBotPaused(bot.Id, request.IsPaused.Value);
 
         if (request.LookAroundEnabled.HasValue || request.TidyUpMemoryEnabled.HasValue || !string.IsNullOrWhiteSpace(agent)
-            || model is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
+            || model is not null || request.BackendRef is not null || request.PermissionMode is not null || request.WhoCanAsk is not null
             || request.LookAroundIntervalHours.HasValue || request.StaleAfterDays.HasValue
             || request.NotifyNeedsPermission.HasValue || request.NotifyTaskCompleted.HasValue || request.NotifyUnableToComplete.HasValue)
         {
@@ -160,6 +162,7 @@ public sealed partial class HeadlessHostWorkspace
                 if (request.TidyUpMemoryEnabled.HasValue) target.TidyUpMemoryEnabled = request.TidyUpMemoryEnabled.Value;
                 if (!string.IsNullOrWhiteSpace(agent)) target.AgentId = agent;
                 if (model is not null) target.Model = model.Length == 0 ? null : model;
+                if (request.BackendRef is not null) target.BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef);
                 if (request.PermissionMode is not null) target.PermissionMode = request.PermissionMode;
                 if (request.WhoCanAsk is not null) target.WhoCanAsk = request.WhoCanAsk;
                 if (request.LookAroundIntervalHours is { } hours) target.LookAroundIntervalHours = hours;
@@ -757,6 +760,7 @@ public sealed partial class HeadlessHostWorkspace
             Slug = bot.Slug,
             AgentId = bot.AgentId,
             Model = bot.Model,
+            BackendRef = bot.BackendRef,
             SettingsVersion = 1,
             PermissionMode = bot.PermissionMode,
             WhoCanAsk = bot.WhoCanAsk,

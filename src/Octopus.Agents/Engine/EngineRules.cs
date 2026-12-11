@@ -17,12 +17,24 @@ public static class EngineRules
     public static IReadOnlyList<EngineBackend> BuildBackends(
         IReadOnlyList<AgentAccountRecord> accounts,
         IReadOnlyList<ModelProviderRecord> providers,
-        bool isRemoteHost)
+        bool isRemoteHost,
+        IReadOnlyList<ModelProviderRecord>? remoteHostProviders = null)
     {
         var result = new List<EngineBackend>();
         if (isRemoteHost)
         {
             result.Add(new EngineBackend("", "", null, EngineBackendKind.Account, IsDefaultChoice: true));
+            if (remoteHostProviders is { Count: > 0 })
+            {
+                foreach (var provider in remoteHostProviders)
+                {
+                    result.Add(new EngineBackend(
+                        AgentBackendRefs.Provider(provider.Id),
+                        provider.Name,
+                        ProviderProtocolNames.DisplayLabel(provider.Protocol),
+                        EngineBackendKind.Provider));
+                }
+            }
             foreach (var provider in providers)
             {
                 result.Add(new EngineBackend(

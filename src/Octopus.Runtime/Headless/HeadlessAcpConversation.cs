@@ -74,9 +74,20 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     public event Action<string>? ActivityChanged;
     public event Action<string, string>? TitleChanged;
 
+    /// <summary>Optional callback supplying switchable agents and host-side provider/account backends for ACP snapshots.</summary>
+    public Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>? SwitchableAgentsProvider { get; set; }
+
     public int Count => _conversations.Count;
     public int ActiveCount => _conversations.Values.Count(static c => c.IsRunning);
     public bool HasActiveAgentTurns => _conversations.Values.Any(static c => c.IsTurnActive);
+
+    public void RefreshSwitchableAgents()
+    {
+        foreach (var conversation in _conversations.Values)
+        {
+            conversation.PushSwitchableAgents();
+        }
+    }
 
     public HeadlessAcpConversation? Find(string itemId) =>
         _conversations.TryGetValue(itemId, out var conv) ? conv : null;
@@ -113,7 +124,8 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
                 _botScheduleMcp?.Invoke(),
                 _pluginMcp?.Invoke(),
                 _collabMcp?.Invoke(),
-                _telemetry);
+                _telemetry,
+                () => SwitchableAgentsProvider);
 
             conversation.ActivityChanged += () => ActivityChanged?.Invoke(item.Id);
             conversation.TitleChanged += title => TitleChanged?.Invoke(item.Id, title);
@@ -206,6 +218,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private readonly PluginMcpServer? _pluginMcp;
     private readonly CollabMcpServer? _collabMcp;
     private readonly ISessionTelemetryService? _telemetry;
+    private readonly Func<Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>?>? _switchableAgentsProvider;
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _lifecycleCts = new();
@@ -282,7 +295,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         BotScheduleMcpServer? botScheduleMcp = null,
         PluginMcpServer? pluginMcp = null,
         CollabMcpServer? collabMcp = null,
-        ISessionTelemetryService? telemetry = null)
+        ISessionTelemetryService? telemetry = null,
+        Func<Func<Project, ProjectItem, string?, string?, List<AcpSwitchableAgentMessage>>?>? switchableAgentsProvider = null)
     {
         _project = project;
         _item = item;
@@ -293,6 +307,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         _mcpInjector = mcpInjector;
         _launchResolver = launchResolver;
         _sessionFactory = sessionFactory;
+        _switchableAgentsProvider = switchableAgentsProvider;
         _isAllowedAttachmentPath = isAllowedAttachmentPath;
         _teamConfig = teamConfig;
         _bots = bots;
@@ -2276,10 +2291,22 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         })];
         composer.Permission = _permissionMode;
 
-        // Modes (distinguish dedicated modes vs permission-backed modes)
+        var effortValues = effortOpt is { Options.Count: > 0 }
+            ? effortOpt.Options.Select(o => o.Value).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var effortNames = effortOpt is { Options.Count: > 0 }
+            ? effortOpt.Options.Select(o => o.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        bool IsEffortDuplicate(string id, string? name) =>
+            (effortValues is { Count: > 0 } && effortValues.Contains(id))
+            || (effortNames is { Count: > 0 } && !string.IsNullOrWhiteSpace(name) && effortNames.Contains(name));
+
+        // Modes (distinguish dedicated modes vs permission-backed or effort-mirrored modes)
         _hasSeparateModes = false;
         if (modeOpt is { Options.Count: > 1 }
-            && !(permValues is { Count: > 0 } && modeOpt.Options.All(m => permValues.Contains(m.Value))))
+            && !(permValues is { Count: > 0 } && modeOpt.Options.All(m => permValues.Contains(m.Value)))
+            && !(effortValues is { Count: > 0 } && modeOpt.Options.All(m => IsEffortDuplicate(m.Value, m.Name))))
         {
             _modeConfigId = modeOpt.Id;
             _hasSeparateModes = true;
@@ -2292,7 +2319,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             composer.Mode = Blank(modeOpt.CurrentValue) ?? _selectedModeId;
         }
         else if (_modesState is { AvailableModes.Count: > 1 }
-            && !(permValues is { Count: > 0 } && _modesState.AvailableModes.All(m => permValues.Contains(m.Id))))
+            && !(permValues is { Count: > 0 } && _modesState.AvailableModes.All(m => permValues.Contains(m.Id)))
+            && !(effortValues is { Count: > 0 } && _modesState.AvailableModes.All(m => IsEffortDuplicate(m.Id, m.Name))))
         {
             _hasSeparateModes = true;
             composer.Modes = [.. _modesState.AvailableModes.Select(static m => new AcpOptionMessage
@@ -2438,6 +2466,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             entries.Add(CloneEntry(_entries[i]));
         }
 
+        var switchable = BuildSwitchableAgentsLocked();
         return new AcpSnapshotMessage
         {
             ItemId = _item.Id,
@@ -2454,7 +2483,35 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             QueuedPrompts = BuildQueuedPromptsLocked(),
             Composer = CloneComposer(_composer),
             Tasks = _tasks is { Count: > 0 } ? [.. _tasks.Select(CloneWorkflowTask)] : null,
+            SwitchableAgents = switchable is { Count: > 0 } ? switchable : null,
         };
+    }
+
+    public void PushSwitchableAgents()
+    {
+        List<AcpSwitchableAgentMessage>? switchable;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            switchable = BuildSwitchableAgentsLocked();
+        }
+        if (switchable is { Count: > 0 })
+        {
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                SwitchableAgents = switchable,
+            });
+        }
+    }
+
+    private List<AcpSwitchableAgentMessage>? BuildSwitchableAgentsLocked()
+    {
+        var provider = _switchableAgentsProvider?.Invoke();
+        if (provider is null) return null;
+        var backendRef = _launchedEvidence?.BackendRef ?? _item.Launch?.BackendRef;
+        var backendLabel = _resolvedProvider?.Name;
+        return provider(_project, _item, backendRef, backendLabel);
     }
 
     private List<AcpQueuedPromptMessage> BuildQueuedPromptsLocked() =>

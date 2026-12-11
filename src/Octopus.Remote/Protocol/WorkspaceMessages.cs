@@ -833,6 +833,8 @@ public sealed class CreateItemMessage
     public string? OriginSessionId { get; set; }
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>Optional explicit host-local backend ref (e.g. <c>provider:&lt;id&gt;</c>) when selecting a model provider configured on the host itself; ignored by older hosts.</summary>
+    public string? BackendRef { get; set; }
     /// <summary>Optional per-delivery collaboration identifier for the initial delegated prompt; ignored by older hosts.</summary>
     public string? CollabDeliveryId { get; set; }
     /// <summary>
@@ -857,6 +859,8 @@ public sealed class RestartItemMessage
     public string ItemId { get; set; } = "";
     /// <summary>Optional non-secret tunnel provider descriptor when forwarding local controller API keys into this remote session.</summary>
     public LlmTunnelProviderMessage? TunnelProvider { get; set; }
+    /// <summary>Optional explicit host-local backend ref (e.g. <c>provider:&lt;id&gt;</c>) when selecting a model provider configured on the host itself; ignored by older hosts.</summary>
+    public string? BackendRef { get; set; }
 }
 
 public sealed class RenameItemMessage
@@ -891,6 +895,25 @@ public sealed class AgentMessage
     public bool SupportsAcp { get; set; }
     /// <summary>Effective default surface configured on the host (<see cref="ItemSurfaces.Gui"/> or <see cref="ItemSurfaces.Terminal"/>).</summary>
     public string? DefaultSurface { get; set; }
+    /// <summary>Configured host-side default backend ref (e.g. <c>provider:&lt;id&gt;</c>); null follows the agent default.</summary>
+    public string? DefaultBackend { get; set; }
+    /// <summary>Enabled managed model providers configured on the host that are compatible with this agent.</summary>
+    public List<AgentProviderChoiceMessage> Providers { get; set; } = [];
+}
+
+public sealed class AgentProviderModelChoiceMessage
+{
+    public string Id { get; set; } = "";
+    public string Label { get; set; } = "";
+    public string? Tier { get; set; }
+}
+
+public sealed class AgentProviderChoiceMessage
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Protocol { get; set; } = "";
+    public List<AgentProviderModelChoiceMessage> Models { get; set; } = [];
 }
 
 public sealed class AgentChoiceMessage

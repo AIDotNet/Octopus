@@ -1,8 +1,10 @@
+using Octopus.Agents.Engine;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
 
 namespace Octopus.Runtime.Headless;
 
@@ -649,6 +651,106 @@ public sealed partial class HeadlessHostWorkspace
         return Task.FromResult(new AcpMentionTargetsMessage { Targets = targets });
     }
 
+    private List<AcpSwitchableAgentMessage> BuildSwitchableAgentsForConversation(
+        Project project,
+        ProjectItem item,
+        string? currentBackendRef,
+        string? currentBackendLabel)
+    {
+        if (_providers is null)
+        {
+            return [];
+        }
+
+        var engines = new EngineCatalog(
+            _catalog,
+            _scanner,
+            () => _settings.Current.Agents,
+            _providers,
+            _compiler,
+            _modelDiscovery,
+            _accounts is null ? null : _accounts.GetAccounts,
+            isTeamProviderEnforced: proj =>
+                proj is not null
+                && !string.IsNullOrWhiteSpace(proj.TeamId)
+                && _teamConfig?.ResolveEnforcedPolicy(proj)?.EnforceTeamProvider == true);
+
+        var context = new EngineContext(EngineMode.Session, project, IsRemoteHost: false, CurrentAgentId: item.AgentId);
+        var currentAgentId = item.AgentId ?? "";
+        var listed = engines.ListAgents(context);
+        var result = new List<AcpSwitchableAgentMessage>(listed.Count);
+        foreach (var entry in listed)
+        {
+            var definition = _catalog.Find(entry.Id);
+            if (definition is null) continue;
+            var isCurrent = string.Equals(entry.Id, currentAgentId, StringComparison.OrdinalIgnoreCase);
+            var msg = new AcpSwitchableAgentMessage
+            {
+                Id = entry.Id,
+                Name = entry.Name,
+                IsCurrent = isCurrent,
+                Models = [.. engines.ListModels(definition, null, context).Select(static m => new AcpSwitchableModelMessage
+                {
+                    Id = m.Id,
+                    Label = m.Label,
+                    Note = m.Note,
+                    ProviderName = m.ProviderName,
+                })],
+                Efforts = [.. engines.ListEfforts(definition, null, null, context).Select(static e => new AcpSwitchableEffortMessage
+                {
+                    Id = e.Id,
+                    Label = e.Label,
+                })],
+            };
+            if (isCurrent)
+            {
+                msg.CurrentBackendRef = currentBackendRef;
+                msg.CurrentBackendLabel = currentBackendLabel;
+            }
+            switch (engines.GetBackendSwitch(definition, context))
+            {
+                case EngineBackendSwitch.LockedByTeam:
+                    msg.BackendSwitch = "locked";
+                    break;
+                case EngineBackendSwitch.Available:
+                    msg.BackendSwitch = "available";
+                    msg.Backends =
+                    [
+                        .. engines.ListBackends(definition, context).Select(b =>
+                        {
+                            var backendMsg = new AcpSwitchableBackendMessage
+                            {
+                                Ref = b.BackendRef,
+                                Label = b.Label,
+                                Meta = b.Meta,
+                                Kind = b.Kind == EngineBackendKind.Account ? AcpSwitchableBackendKinds.Account : AcpSwitchableBackendKinds.Provider,
+                                IsDefault = b.IsDefaultChoice,
+                            };
+                            if (b.Kind != EngineBackendKind.Account)
+                            {
+                                backendMsg.Models = [.. engines.ListModels(definition, b.BackendRef, context).Select(static m => new AcpSwitchableModelMessage
+                                {
+                                    Id = m.Id,
+                                    Label = m.Label,
+                                    Note = m.Note,
+                                    ProviderName = m.ProviderName,
+                                })];
+                                backendMsg.Efforts = [.. engines.ListEfforts(definition, b.BackendRef, null, context).Select(static e => new AcpSwitchableEffortMessage
+                                {
+                                    Id = e.Id,
+                                    Label = e.Label,
+                                })];
+                            }
+                            return backendMsg;
+                        }),
+                    ];
+                    break;
+            }
+            result.Add(msg);
+        }
+        return result;
+    }
+
     public async Task SwitchConversationAgentAsync(AcpSwitchAgentMessage request)
     {
         if (string.IsNullOrWhiteSpace(request.TargetAgentId))
@@ -671,6 +773,18 @@ public sealed partial class HeadlessHostWorkspace
 
         await _conversations.CloseAsync(request.ItemId).ConfigureAwait(false);
 
+        string? nextModel = null;
+        string? nextEffort = null;
+        string? nextBackendRef = null;
+        var hasModel = !string.IsNullOrWhiteSpace(request.TargetModelId);
+        var hasEffort = !string.IsNullOrWhiteSpace(request.TargetEffortId);
+        if (hasModel) nextModel = request.TargetModelId!.Trim();
+        if (hasEffort) nextEffort = request.TargetEffortId!.Trim();
+        if (request.ApplyBackend)
+        {
+            nextBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(request.TargetBackendRef) ?? "";
+        }
+
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(request.ItemId);
@@ -678,12 +792,37 @@ public sealed partial class HeadlessHostWorkspace
             item.AcpSessionId = null;
             item.Launch ??= new AgentLaunchOptions();
             item.Launch.SessionId = null;
+            if (request.ApplyBackend)
+            {
+                item.Launch.TunnelProvider = null;
+                item.Launch.TunnelLoopbackBaseUrl = null;
+                item.Launch.BackendRef = string.IsNullOrEmpty(nextBackendRef) ? null : nextBackendRef;
+                item.Launch.BackendPinned = true;
+            }
+            if (hasModel)
+            {
+                item.Launch.Model = nextModel;
+                item.Launch.ModelPinned = true;
+            }
+            if (hasEffort)
+            {
+                item.Launch.Effort = nextEffort;
+                item.Launch.EffortPinned = true;
+            }
             if (!string.IsNullOrWhiteSpace(handoffSummary))
             {
                 item.Launch.Prompt = $"[Context handoff from previous agent]\n{handoffSummary}";
             }
             ApplyEnforcedAgentLaunchPolicy(project, item);
         }
+
+        _bots?.UpdateChatLaunch(request.ItemId, chat =>
+        {
+            chat.AgentId = targetDef.Id;
+            if (hasModel) chat.Model = nextModel;
+            if (hasEffort) chat.Effort = nextEffort;
+            if (request.ApplyBackend) chat.BackendRef = nextBackendRef;
+        });
 
         await SaveProjectsAsync().ConfigureAwait(false);
         Changed?.Invoke();

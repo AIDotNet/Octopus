@@ -1950,6 +1950,8 @@
     <unit id="BackendProvidersGroup"><segment><source>Managed Model Providers</source><target state="translated">托管模型提供商</target></segment></unit>
     <unit id="BackendOtherProvidersGroup"><segment><source>From other providers</source><target state="translated">来自其他兼容提供商</target></segment></unit>
     <unit id="BotSettingsDefaultModel"><segment><source>Default model</source><target state="translated">默认模型</target></segment></unit>
+    <unit id="BotSettingsProvider"><segment><source>Model provider</source><target state="translated">模型供应商</target></segment></unit>
+    <unit id="BotSettingsProviderFollowAgent"><segment><source>Follow agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
     <unit id="BotSettingsModelFollowAgent"><segment><source>Agent default</source><target state="translated">跟随智能体默认</target></segment></unit>
     <unit id="AccountCloudSectionTitle"><segment><source>Octopus Cloud</source><target state="translated">Octopus Cloud 云主机</target></segment></unit>
     <unit id="AccountCloudSectionHint"><segment><source>Your managed remote cloud computer running headless Octopus.</source><target state="translated">由平台托管的无界面远程云主机，默认信任同账号设备。</target></segment></unit>

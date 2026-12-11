@@ -172,6 +172,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
         _conversations.TitleChanged += OnConversationTitleChanged;
+        _conversations.SwitchableAgentsProvider = BuildSwitchableAgentsForConversation;
         _scanner.Changed += OnScannerChanged;
         _bots?.Changed += OnBotsChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
@@ -181,6 +182,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     {
         _scannedAgents = _scanner.Current;
         AgentCatalogChanged?.Invoke();
+        _conversations.RefreshSwitchableAgents();
     }
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
@@ -420,6 +422,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     _ => null,
                 };
 
+                var requestedBackendRef = teamProxy is null
+                    ? HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)
+                    : null;
                 item = new ProjectItem
                 {
                     Id = Guid.NewGuid().ToString("N")[..12],
@@ -434,6 +439,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                         Permission = request.Permission,
                         Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
                         Surface = requestedSurface,
+                        BackendRef = requestedBackendRef,
+                        BackendPinned = requestedBackendRef is not null,
                     },
                 };
                 ApplyTeamSessionProxy(item, teamProxy);
@@ -543,6 +550,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 DefaultSurface = def.SupportsAcp && AgentSurfaceResolver.Resolve(def, agents) == AgentSurface.Gui
                     ? ItemSurfaces.Gui
                     : ItemSurfaces.Terminal,
+                DefaultBackend = profile.DefaultBackend,
+                Providers = HostProviderSettingsHelper.BuildAgentProviders(_providers, def),
             });
         }
 
@@ -1241,9 +1250,29 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 }
                 profile.Enabled = agentEnabled;
             }
+            if (!string.IsNullOrWhiteSpace(request.SetAgentModelId))
+            {
+                if (!model.Agents.Profiles.TryGetValue(request.SetAgentModelId, out var profile))
+                {
+                    model.Agents.Profiles[request.SetAgentModelId] = profile = new AgentProfile();
+                }
+                var nextModel = request.SetAgentModelValue?.Trim();
+                profile.Model = string.IsNullOrWhiteSpace(nextModel) ? null : nextModel;
+            }
+            if (!string.IsNullOrWhiteSpace(request.SetAgentBackendId))
+            {
+                if (!model.Agents.Profiles.TryGetValue(request.SetAgentBackendId, out var profile))
+                {
+                    model.Agents.Profiles[request.SetAgentBackendId] = profile = new AgentProfile();
+                }
+                profile.DefaultBackend = HostProviderSettingsHelper.NormalizeHostBackendRef(request.SetAgentBackendValue);
+            }
         });
         _settings.Flush();
 
+        var agentDefaultsChanged = !string.IsNullOrWhiteSpace(request.ToggleAgentId)
+            || !string.IsNullOrWhiteSpace(request.SetAgentModelId)
+            || !string.IsNullOrWhiteSpace(request.SetAgentBackendId);
         var providersChanged = await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(
             _providers,
             request,
@@ -1265,9 +1294,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             await _pluginManager.SetEnabledAsync(request.TogglePluginId, pluginEnabled).ConfigureAwait(false);
         }
 
-        if (providersChanged)
+        if (providersChanged || agentDefaultsChanged)
         {
             AgentCatalogChanged?.Invoke();
+            _conversations.RefreshSwitchableAgents();
         }
 
         return await GetHostSettingsAsync(cancellationToken).ConfigureAwait(false);
@@ -1446,6 +1476,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 Version = inst?.Version,
                 Enabled = profile.Enabled,
                 DefaultModel = profile.Model,
+                DefaultBackend = profile.DefaultBackend,
                 DefaultEffort = profile.Effort,
                 Surface = profile.Surface?.ToString().ToLowerInvariant(),
                 SupportsAcp = def.SupportsAcp,

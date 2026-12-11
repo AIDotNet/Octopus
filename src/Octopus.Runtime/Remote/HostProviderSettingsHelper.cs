@@ -235,6 +235,74 @@ internal static class HostProviderSettingsHelper
     public static string NormalizeProtocolConfigName(string? value) =>
         ProviderProtocolNames.ToConfigName(ParseProviderProtocol(value));
 
+    /// <summary>Normalizes a host-local backend reference (<c>provider:&lt;id&gt;</c> or <c>account:&lt;id&gt;</c>); rejects tunnel refs and blanks.</summary>
+    public static string? NormalizeHostBackendRef(string? value)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return null;
+        if (AgentBackendRefs.TryParseProvider(trimmed, out _) || AgentBackendRefs.TryParseAccount(trimmed, out _))
+        {
+            return trimmed;
+        }
+        return null;
+    }
+
+    public static List<AgentProviderChoiceMessage> BuildAgentProviders(
+        IModelProviderService? providers,
+        AgentDefinition definition)
+    {
+        if (providers is null || !definition.SupportsManagedProviders)
+        {
+            return [];
+        }
+
+        var compatible = providers.ListCompatibleProviders(definition);
+        var result = new List<AgentProviderChoiceMessage>(compatible.Count);
+        foreach (var provider in compatible)
+        {
+            if (!provider.Enabled) continue;
+            var models = new List<AgentProviderModelChoiceMessage>();
+            foreach (var model in provider.Models)
+            {
+                if (!model.Enabled || string.IsNullOrWhiteSpace(model.Id)) continue;
+                models.Add(new AgentProviderModelChoiceMessage
+                {
+                    Id = model.Id,
+                    Label = model.EffectiveLabel,
+                    Tier = model.Tier == ModelSlotTier.None ? null : model.Tier.ToString(),
+                });
+            }
+            result.Add(new AgentProviderChoiceMessage
+            {
+                Id = provider.Id,
+                Name = provider.Name,
+                Protocol = ProviderProtocolNames.ToConfigName(provider.Protocol),
+                Models = models,
+            });
+        }
+        return result;
+    }
+
+    public static ModelProviderRecord ToSyntheticRecord(AgentProviderChoiceMessage provider) => new()
+    {
+        Id = provider.Id,
+        Name = provider.Name,
+        Protocol = ParseProviderProtocol(provider.Protocol),
+        Enabled = true,
+        Models =
+        [
+            .. provider.Models
+                .Where(static m => !string.IsNullOrWhiteSpace(m.Id))
+                .Select(static m => new ManagedModelSpec
+                {
+                    Id = m.Id,
+                    DisplayName = string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
+                    Enabled = true,
+                    Tier = TryParseModelTier(m.Tier) ?? ModelSlotTier.None,
+                }),
+        ],
+    };
+
     private static ModelSlotTier? TryParseModelTier(string? value) =>
         !string.IsNullOrWhiteSpace(value) && Enum.TryParse<ModelSlotTier>(value.Trim(), ignoreCase: true, out var tier)
             ? tier

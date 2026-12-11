@@ -1949,6 +1949,8 @@
     <unit id="BackendProvidersGroup"><segment><source>Managed Model Providers</source></segment></unit>
     <unit id="BackendOtherProvidersGroup"><segment><source>From other providers</source></segment></unit>
     <unit id="BotSettingsDefaultModel"><segment><source>Default model</source></segment></unit>
+    <unit id="BotSettingsProvider"><segment><source>Model provider</source></segment></unit>
+    <unit id="BotSettingsProviderFollowAgent"><segment><source>Follow agent default</source></segment></unit>
     <unit id="BotSettingsModelFollowAgent"><segment><source>Agent default</source></segment></unit>
     <unit id="AccountCloudSectionTitle"><segment><source>Octopus Cloud</source></segment></unit>
     <unit id="AccountCloudSectionHint"><segment><source>Your managed remote cloud computer running headless Octopus.</source></segment></unit>

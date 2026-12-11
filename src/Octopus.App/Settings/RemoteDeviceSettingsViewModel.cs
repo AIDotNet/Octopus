@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.App.Common;
 using Octopus.App.Remote;
@@ -21,18 +22,28 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
 {
     private readonly Func<string, bool, Task> _onToggle;
     private readonly Func<string, string?, Task> _onModelSave;
+    private readonly Func<string, string?, Task>? _onBackendSave;
     private readonly bool _ready;
 
     public RemoteAgentRowViewModel(
         HostAgentSettingMessage model,
         Func<string, bool, Task> onToggle,
-        Func<string, string?, Task> onModelSave)
+        Func<string, string?, Task> onModelSave,
+        IReadOnlyList<SelectOption>? providerOptions = null,
+        Func<string, string?, Task>? onBackendSave = null)
     {
         Model = model;
         _onToggle = onToggle;
         _onModelSave = onModelSave;
+        _onBackendSave = onBackendSave;
         _isEnabled = model.Enabled;
         _defaultModelText = model.DefaultModel ?? "";
+        ProviderOptions = providerOptions is { Count: > 0 } ? providerOptions : [];
+        HasProviderOptions = ProviderOptions.Count > 1;
+        var initialBackend = model.DefaultBackend?.Trim() ?? "";
+        _selectedBackendRef = ProviderOptions.Any(o => string.Equals(o.Value?.ToString(), initialBackend, StringComparison.Ordinal))
+            ? initialBackend
+            : "";
         _ready = true;
     }
 
@@ -47,6 +58,9 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
     public BadgeTone VersionTone => Model.Installed ? BadgeTone.Neutral : BadgeTone.Warning;
     public string ModelPlaceholder => SettingsText.Get("跟随全局默认", "Follow global default");
     public string SaveModelLabel => SettingsText.Get("保存", "Save");
+    public string ProviderPlaceholder => SettingsText.Get("模型供应商", "Model provider");
+    public IReadOnlyList<SelectOption> ProviderOptions { get; }
+    public bool HasProviderOptions { get; }
 
     [ObservableProperty]
     private bool _isEnabled;
@@ -54,11 +68,22 @@ public sealed partial class RemoteAgentRowViewModel : ObservableObject
     [ObservableProperty]
     private string _defaultModelText = "";
 
+    [ObservableProperty]
+    private string _selectedBackendRef = "";
+
     partial void OnIsEnabledChanged(bool value)
     {
         if (_ready)
         {
             _ = _onToggle(Model.Id, value);
+        }
+    }
+
+    partial void OnSelectedBackendRefChanged(string value)
+    {
+        if (_ready && _onBackendSave is not null)
+        {
+            _ = _onBackendSave(Model.Id, value);
         }
     }
 
@@ -885,6 +910,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
     private readonly Action _openLocalTerminal;
     private readonly Action _openSyncFromLocal;
     private readonly Func<string, RemoteHostClient?>? _clientOverride;
+    private readonly IAgentCatalog? _agentCatalog;
 
     private HostSettingsSnapshotMessage? _lastSnapshot;
     private int _loadGeneration;
@@ -899,7 +925,8 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
         Action switchToLocal,
         Action openLocalTerminal,
         Action openSyncFromLocal,
-        Func<string, RemoteHostClient?>? clientOverride = null)
+        Func<string, RemoteHostClient?>? clientOverride = null,
+        IAgentCatalog? agentCatalog = null)
     {
         _remoteRuntime = remoteRuntime;
         _cloud = cloud;
@@ -909,6 +936,7 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
         _openLocalTerminal = openLocalTerminal;
         _openSyncFromLocal = openSyncFromLocal;
         _clientOverride = clientOverride;
+        _agentCatalog = agentCatalog;
 
         BuildOptions();
         ArcLanguage.Changed += OnLanguageChanged;
@@ -1844,10 +1872,13 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
             ClearCollections();
             foreach (var a in s.Agents)
             {
+                var providerOptions = BuildAgentProviderOptions(a, s.Providers);
                 Agents.Add(new RemoteAgentRowViewModel(
                     a,
                     (id, enabled) => ApplyUpdateAsync(new UpdateHostSettingsMessage { ToggleAgentId = id, ToggleAgentEnabled = enabled }),
-                    (id, model) => ApplyUpdateAsync(new UpdateHostSettingsMessage { SetAgentModelId = id, SetAgentModelValue = model ?? "" })));
+                    (id, model) => ApplyUpdateAsync(new UpdateHostSettingsMessage { SetAgentModelId = id, SetAgentModelValue = model ?? "" }),
+                    providerOptions,
+                    (id, backend) => ApplyUpdateAsync(new UpdateHostSettingsMessage { SetAgentBackendId = id, SetAgentBackendValue = backend ?? "" })));
             }
             foreach (var p in s.Providers)
             {
@@ -1887,6 +1918,48 @@ public sealed partial class RemoteDeviceSettingsViewModel : ObservableObject, ID
         OnPropertyChanged(nameof(HostLanStatusText));
         OnPropertyChanged(nameof(HostRelayStatusText));
         OnPropertyChanged(nameof(HostModeBadge));
+    }
+
+    private IReadOnlyList<SelectOption> BuildAgentProviderOptions(
+        HostAgentSettingMessage agent,
+        IReadOnlyList<HostProviderSummaryMessage> hostProviders)
+    {
+        var definition = _agentCatalog?.Find(agent.Id) ?? AgentCatalog.FindBuiltInDefinition(agent.Id);
+        if (definition is null || !definition.SupportsManagedProviders)
+        {
+            return [];
+        }
+
+        var options = new List<SelectOption>
+        {
+            new("", SettingsText.Get("默认供应商", "Default provider")),
+        };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var provider in hostProviders)
+        {
+            if (!provider.Enabled || string.IsNullOrWhiteSpace(provider.Id)) continue;
+            var protocol = HostProviderSettingsHelper.ParseProviderProtocol(provider.Protocol);
+            if (!definition.ProviderSupport!.SupportsProtocol(protocol)) continue;
+            var backendRef = AgentBackendRefs.Provider(provider.Id);
+            if (!seen.Add(backendRef)) continue;
+            options.Add(new SelectOption(backendRef, provider.Name)
+            {
+                Meta = ProviderProtocolNames.DisplayLabel(protocol),
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(agent.DefaultBackend)
+            && AgentBackendRefs.TryParseProvider(agent.DefaultBackend, out var savedId)
+            && seen.Add(agent.DefaultBackend))
+        {
+            var matched = hostProviders.FirstOrDefault(p => string.Equals(p.Id, savedId, StringComparison.Ordinal));
+            var label = matched is not null
+                ? $"{matched.Name} ({SettingsText.Get("已停用", "Disabled")})"
+                : savedId;
+            options.Add(new SelectOption(agent.DefaultBackend, label));
+        }
+
+        return options;
     }
 
     private async Task<SshHostTestResultMessage?> TestSshHostAsync(string alias)

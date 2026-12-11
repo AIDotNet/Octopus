@@ -158,7 +158,20 @@ public sealed class BotService : IBotService
         });
         foreach (var bot in _store.Current.Bots)
         {
-            if (ensureHomes) Home.EnsureHome(bot);
+            if (ensureHomes)
+            {
+                try
+                {
+                    Home.EnsureHome(bot);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A single inaccessible bot home directory (for example a stale root-owned
+                    // directory in a restored cloud volume) must not prevent host startup.
+                    Console.Error.WriteLine($"[octopus-bots] failed to ensure home for bot '{bot.Slug}': {e.Message}");
+                }
+            }
+
             var project = EnsureBackingProject(bot);
             if (replacedHomes.TryGetValue(bot.Id, out var oldHomeId) && project.ActiveItemId == oldHomeId)
                 project.ActiveItemId = bot.HomeChatId;
@@ -232,6 +245,7 @@ public sealed class BotService : IBotService
             Slug = JsonBotStore.SanitizeSlug(null, name),
             AgentId = agentId,
             Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
+            BackendRef = string.IsNullOrWhiteSpace(request.BackendRef) ? null : request.BackendRef.Trim(),
             HostDeviceKey = string.IsNullOrWhiteSpace(request.HostDeviceKey) ? "local" : request.HostDeviceKey.Trim(),
             WorkingDirectory = NormalizeWorkingDirectory(request.WorkingDirectory),
             Group = NormalizeGroup(request.Group),
@@ -472,13 +486,17 @@ public sealed class BotService : IBotService
             if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
             var previousAgent = target.AgentId;
             var previousModel = target.Model;
+            var previousBackend = target.BackendRef;
             mutate(target);
             target.WorkingDirectory = NormalizeWorkingDirectory(target.WorkingDirectory);
             target.Group = NormalizeGroup(target.Group);
             var agentChanged = !string.Equals(previousAgent, target.AgentId, StringComparison.OrdinalIgnoreCase);
             if (agentChanged && !modelExplicit && string.Equals(previousModel, target.Model, StringComparison.Ordinal))
                 target.Model = null;
+            if (agentChanged && string.Equals(previousBackend, target.BackendRef, StringComparison.Ordinal))
+                target.BackendRef = null;
             target.Model = string.IsNullOrWhiteSpace(target.Model) ? null : target.Model.Trim();
+            target.BackendRef = string.IsNullOrWhiteSpace(target.BackendRef) ? null : target.BackendRef.Trim();
 
             if (agentChanged)
             {
@@ -486,7 +504,7 @@ public sealed class BotService : IBotService
                 foreach (var chat in target.Chats.Where(c => string.IsNullOrWhiteSpace(c.AgentId)))
                     chat.AgentId = previousAgent;
             }
-            replacedHomeId = ReplaceMismatchedHome(d, target, previousAgent, previousModel);
+            replacedHomeId = ReplaceMismatchedHome(d, target, previousAgent, previousModel, previousBackend);
         });
         var updated = FindBot(botId)!;
         if (replacedHomeId is not null)
@@ -500,7 +518,7 @@ public sealed class BotService : IBotService
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, updated));
     }
 
-    private string? ReplaceMismatchedHome(BotsDocument document, BotDefinition bot, string? previousAgent = null, string? previousModel = null)
+    private string? ReplaceMismatchedHome(BotsDocument document, BotDefinition bot, string? previousAgent = null, string? previousModel = null, string? previousBackend = null)
     {
         var oldHome = bot.Chats.FirstOrDefault(c => c.Id == bot.HomeChatId);
         // A stored Home without an explicit agent already inherits the bot's default.
@@ -526,6 +544,12 @@ public sealed class BotService : IBotService
             && string.Equals(oldHome.AgentId, previousAgent, StringComparison.OrdinalIgnoreCase))
         {
             oldHome.Model = previousModel;
+        }
+        if (oldHome.BackendRef is null
+            && !string.IsNullOrWhiteSpace(previousBackend)
+            && string.Equals(oldHome.AgentId, previousAgent, StringComparison.OrdinalIgnoreCase))
+        {
+            oldHome.BackendRef = previousBackend;
         }
         oldHome.Kind = BotChatKind.Chat;
         bot.Chats.Insert(0, newHome);
@@ -2454,7 +2478,7 @@ public sealed class BotService : IBotService
         var sessionId = string.IsNullOrWhiteSpace(chat.SessionId) ? null : chat.SessionId;
         var effort = string.IsNullOrWhiteSpace(chat.Effort) ? null : chat.Effort.Trim();
         var accountId = string.IsNullOrWhiteSpace(chat.AccountId) ? null : chat.AccountId.Trim();
-        var backendRef = chat.BackendRef;
+        var backendRef = ResolveEffectiveBackendRef(bot, chat, agentId);
         var env = chat.Env is { Count: > 0 } ? new Dictionary<string, string>(chat.Env, StringComparer.Ordinal) : null;
 
         var hasPersistedFields = effectiveModel is not null
@@ -2542,6 +2566,21 @@ public sealed class BotService : IBotService
         return null;
     }
 
+    private static string? ResolveEffectiveBackendRef(BotDefinition bot, BotChat chat, string resolvedAgentId)
+    {
+        if (chat.BackendRef is not null)
+        {
+            return chat.BackendRef;
+        }
+        if (!string.IsNullOrWhiteSpace(bot.BackendRef)
+            && (string.IsNullOrWhiteSpace(chat.AgentId)
+                || string.Equals(resolvedAgentId, bot.AgentId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return bot.BackendRef.Trim();
+        }
+        return null;
+    }
+
     private void SyncBackingItemModels(BotDefinition bot)
     {
         if (_backingProjects.TryGetValue(bot.Id, out var backing))
@@ -2564,29 +2603,47 @@ public sealed class BotService : IBotService
     private static void SyncItemModel(BotDefinition bot, ProjectItem item, BotChat? knownChat = null)
     {
         var chat = knownChat ?? bot.Chats.FirstOrDefault(c => c.Id == item.Id);
-        if (chat is null || !string.IsNullOrWhiteSpace(chat.Model)) return;
+        if (chat is null) return;
         var resolvedAgentId = item.AgentId ?? chat.AgentId ?? bot.AgentId;
-        var effectiveModel = ResolveEffectiveModel(bot, chat, resolvedAgentId);
-        if (effectiveModel is not null)
+        if (string.IsNullOrWhiteSpace(chat.Model))
         {
-            item.Launch ??= new AgentLaunchOptions();
-            item.Launch.Model = effectiveModel;
-        }
-        else if (item.Launch is not null)
-        {
-            item.Launch.Model = null;
-            if (item.Launch.SessionId is null
-                && item.Launch.Effort is null
-                && item.Launch.Fast is null
-                && item.Launch.Permission is null
-                && item.Launch.AccountId is null
-                && item.Launch.BackendRef is null
-                && item.Launch.Surface is null
-                && item.Launch.Env is null
-                && item.Launch.TunnelProvider is null)
+            var effectiveModel = ResolveEffectiveModel(bot, chat, resolvedAgentId);
+            if (effectiveModel is not null)
             {
-                item.Launch = null;
+                item.Launch ??= new AgentLaunchOptions();
+                item.Launch.Model = effectiveModel;
             }
+            else
+            {
+                item.Launch?.Model = null;
+            }
+        }
+        if (chat.BackendRef is null)
+        {
+            var effectiveBackend = ResolveEffectiveBackendRef(bot, chat, resolvedAgentId);
+            if (effectiveBackend is not null)
+            {
+                item.Launch ??= new AgentLaunchOptions();
+                item.Launch.BackendRef = effectiveBackend;
+            }
+            else
+            {
+                item.Launch?.BackendRef = null;
+            }
+        }
+        if (item.Launch is not null
+            && item.Launch.Model is null
+            && item.Launch.SessionId is null
+            && item.Launch.Effort is null
+            && item.Launch.Fast is null
+            && item.Launch.Permission is null
+            && item.Launch.AccountId is null
+            && item.Launch.BackendRef is null
+            && item.Launch.Surface is null
+            && item.Launch.Env is null
+            && item.Launch.TunnelProvider is null)
+        {
+            item.Launch = null;
         }
     }
 

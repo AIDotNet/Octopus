@@ -251,6 +251,7 @@ public sealed class HostAgentSettingMessage
     public string? Version { get; set; }
     public bool Enabled { get; set; } = true;
     public string? DefaultModel { get; set; }
+    public string? DefaultBackend { get; set; }
     public string? DefaultEffort { get; set; }
     public string? Surface { get; set; }
     public bool SupportsAcp { get; set; }
@@ -384,6 +385,8 @@ public sealed class UpdateHostSettingsMessage
     public bool? ToggleAgentEnabled { get; set; }
     public string? SetAgentModelId { get; set; }
     public string? SetAgentModelValue { get; set; }
+    public string? SetAgentBackendId { get; set; }
+    public string? SetAgentBackendValue { get; set; }
     public string? ToggleProviderId { get; set; }
     public bool? ToggleProviderEnabled { get; set; }
     public string? ToggleProviderTunnelId { get; set; }

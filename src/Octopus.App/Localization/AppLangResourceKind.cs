@@ -1984,6 +1984,8 @@ public enum AppLangResourceKind
     BackendProvidersGroup,
     BackendOtherProvidersGroup,
     BotSettingsDefaultModel,
+    BotSettingsProvider,
+    BotSettingsProviderFollowAgent,
     BotSettingsModelFollowAgent,
     AccountCloudSectionTitle,
     AccountCloudSectionHint,
