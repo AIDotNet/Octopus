@@ -1515,5 +1515,13 @@
     <unit id="QuickDispatchOutboxDiscard"><segment><source>Discard</source></segment></unit>
     <unit id="QuickDispatchOutboxSavedToast"><segment><source>Saved to pending dispatch queue</source></segment></unit>
     <unit id="QuickDispatchOutboxHostOfflineHint"><segment><source>Target host is offline</source></segment></unit>
+    <unit id="LiveStatusRunningHeadline"><segment><source>{0} agents running</source></segment></unit>
+    <unit id="LiveStatusApprovalHeadline"><segment><source>{0} approval waiting</source></segment></unit>
+    <unit id="LiveStatusErrorHeadline"><segment><source>{0} task needs attention</source></segment></unit>
+    <unit id="LiveStatusCompletedHeadline"><segment><source>All tasks completed</source></segment></unit>
+    <unit id="LiveStatusShortRunning"><segment><source>Run {0}</source></segment></unit>
+    <unit id="LiveStatusShortApproval"><segment><source>Act {0}</source></segment></unit>
+    <unit id="LiveStatusShortError"><segment><source>Err {0}</source></segment></unit>
+    <unit id="LiveStatusShortCompleted"><segment><source>Done</source></segment></unit>
   </file>
 </xliff>

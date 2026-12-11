@@ -1563,4 +1563,13 @@ public enum MobileLangResourceKind
     QuickDispatchOutboxDiscard,
     QuickDispatchOutboxSavedToast,
     QuickDispatchOutboxHostOfflineHint,
+    // Phase 5 Step 5A: Cross-platform live status capsule (Android 16 Live Updates / Xiaomi Super Island / iOS Live Activities).
+    LiveStatusRunningHeadline,
+    LiveStatusApprovalHeadline,
+    LiveStatusErrorHeadline,
+    LiveStatusCompletedHeadline,
+    LiveStatusShortRunning,
+    LiveStatusShortApproval,
+    LiveStatusShortError,
+    LiveStatusShortCompleted,
 }

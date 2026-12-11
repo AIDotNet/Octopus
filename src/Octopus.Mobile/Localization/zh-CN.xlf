@@ -1515,5 +1515,13 @@
     <unit id="QuickDispatchOutboxDiscard"><segment><source>Discard</source><target state="translated">移除</target></segment></unit>
     <unit id="QuickDispatchOutboxSavedToast"><segment><source>Saved to pending dispatch queue</source><target state="translated">已暂存待发箱，主机在线后可一键补发</target></segment></unit>
     <unit id="QuickDispatchOutboxHostOfflineHint"><segment><source>Target host is offline</source><target state="translated">目标主机当前离线</target></segment></unit>
+    <unit id="LiveStatusRunningHeadline"><segment><source>{0} agents running</source><target state="translated">{0} 个智能体运行中</target></segment></unit>
+    <unit id="LiveStatusApprovalHeadline"><segment><source>{0} approval waiting</source><target state="translated">{0} 项待你审批</target></segment></unit>
+    <unit id="LiveStatusErrorHeadline"><segment><source>{0} task needs attention</source><target state="translated">{0} 个任务遇到异常</target></segment></unit>
+    <unit id="LiveStatusCompletedHeadline"><segment><source>All tasks completed</source><target state="translated">全部任务已完成</target></segment></unit>
+    <unit id="LiveStatusShortRunning"><segment><source>Run {0}</source><target state="translated">运行 {0}</target></segment></unit>
+    <unit id="LiveStatusShortApproval"><segment><source>Act {0}</source><target state="translated">待批 {0}</target></segment></unit>
+    <unit id="LiveStatusShortError"><segment><source>Err {0}</source><target state="translated">异常 {0}</target></segment></unit>
+    <unit id="LiveStatusShortCompleted"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
   </file>
 </xliff>

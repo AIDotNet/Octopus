@@ -2184,6 +2184,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
         MobileCollectionSync.SyncByReference(TodayFollowUps, nextFollowUps);
 
         SyncVisiblePendingApprovals();
+        MobileHost.LiveStatusCoordinator?.RefreshFromWorkspace(PendingApprovals.Count);
 
         OnPropertyChanged(nameof(HasPendingApprovals));
         OnPropertyChanged(nameof(HasAttentionOnlySessions));

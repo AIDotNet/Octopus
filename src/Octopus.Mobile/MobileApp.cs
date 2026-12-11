@@ -107,8 +107,17 @@ public static class MobileHost
     /// </summary>
     public static IMobileNotificationPlatform Notifications { get; set; } = NoOpMobileNotificationPlatform.Instance;
 
+    /// <summary>
+    /// Cross-platform live status capsule bridge (Android 16 Live Updates / Xiaomi Super Island Path A, iOS Live Activities).
+    /// Defaults to <see cref="NoOpMobileLiveStatusPlatform"/> so tests and desktop preview stay quiet.
+    /// </summary>
+    public static IMobileLiveStatusPlatform LiveStatus { get; set; } = NoOpMobileLiveStatusPlatform.Instance;
+
     /// <summary>Active background notification monitor bound to <see cref="Workspace"/>, if initialized.</summary>
     internal static BackgroundNotificationMonitor? NotificationMonitor { get; set; }
+
+    /// <summary>Active live status capsule coordinator bound to <see cref="Workspace"/>, if initialized.</summary>
+    internal static LiveStatusCoordinator? LiveStatusCoordinator { get; set; }
 
     private static readonly object DeepLinkGate = new();
     private static Uri? s_pendingDeepLink;
@@ -237,6 +246,7 @@ public class MobileApp : Application
     public const double PreviewHeight = 844;
 
     private BackgroundNotificationMonitor? _notificationMonitor;
+    private LiveStatusCoordinator? _liveStatusCoordinator;
 
     public MobileApp() => Name = "Octopus";
 
@@ -248,6 +258,9 @@ public class MobileApp : Application
         _notificationMonitor?.Dispose();
         _notificationMonitor = new BackgroundNotificationMonitor(MobileHost.Workspace, static () => MobileHost.Notifications);
         MobileHost.NotificationMonitor = _notificationMonitor;
+        _liveStatusCoordinator?.Dispose();
+        _liveStatusCoordinator = new LiveStatusCoordinator(MobileHost.Workspace, static () => MobileHost.LiveStatus);
+        MobileHost.LiveStatusCoordinator = _liveStatusCoordinator;
         switch (ApplicationLifetime)
         {
             case ISingleViewApplicationLifetime single:
