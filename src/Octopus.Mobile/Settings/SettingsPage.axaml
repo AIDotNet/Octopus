@@ -245,7 +245,84 @@
             </arcm:ListCell>
         </arcm:ListGroup>
 
-        <!-- 4. Background & Connection Recovery -->
+        <!-- 4. Widgets & Control Center (Android/Xiaomi home cards & tiles, iOS 18+ Control Center & WidgetKit) -->
+        <arcm:ListGroup Name="SystemToolsGroup"
+                        Header="{l:MobileLangResource SettingsSectionSystemTools}"
+                        IsVisible="{Binding ShowSystemToolsSection}">
+            <!-- Android / Xiaomi: 1-tap Pin Home Screen Widget cards -->
+            <arcm:ListItem Name="PinQuickToolsWidgetRow"
+                           Icon="{x:Static arc:ArcIcons.Sparkles}"
+                           Content="{l:MobileLangResource SettingsPinQuickToolsWidget}"
+                           Subtitle="{l:MobileLangResource WidgetCardQuickToolsSubtitle}"
+                           ShowChevron="True"
+                           Command="{Binding PinQuickToolsWidgetCommand}"
+                           IsVisible="{Binding CanPinWidgets}" />
+            <arcm:ListItem Name="PinDashboardWidgetRow"
+                           Icon="{x:Static arc:ArcIcons.Layers}"
+                           Content="{l:MobileLangResource SettingsPinDashboardWidget}"
+                           Subtitle="{l:MobileLangResource WidgetCardDashboardSubtitle}"
+                           ShowChevron="True"
+                           Command="{Binding PinDashboardWidgetCommand}"
+                           IsVisible="{Binding CanPinWidgets}" />
+            <arcm:ListItem Name="PinStatusWidgetRow"
+                           Icon="{x:Static arc:ArcIcons.Smartphone}"
+                           Content="{l:MobileLangResource SettingsPinStatusWidget}"
+                           Subtitle="{l:MobileLangResource WidgetCardStatusBarSubtitle}"
+                           ShowChevron="True"
+                           Command="{Binding PinStatusWidgetCommand}"
+                           IsVisible="{Binding CanPinWidgets}" />
+
+            <!-- Android / Xiaomi: 1-tap Add Control Center Quick Settings Tiles -->
+            <arcm:ListItem Name="AddDispatchTileRow"
+                           Icon="{x:Static arc:ArcIcons.Zap}"
+                           Content="{l:MobileLangResource SettingsAddDispatchTile}"
+                           ShowChevron="True"
+                           Command="{Binding AddDispatchTileCommand}"
+                           IsVisible="{Binding CanAddControlTiles}" />
+            <arcm:ListItem Name="AddStatusTileRow"
+                           Icon="{x:Static arc:ArcIcons.CircleDot}"
+                           Content="{l:MobileLangResource SettingsAddStatusTile}"
+                           ShowChevron="True"
+                           Command="{Binding AddStatusTileCommand}"
+                           IsVisible="{Binding CanAddControlTiles}" />
+            <arcm:ListItem Name="AddMuteTileRow"
+                           Icon="{x:Static arc:ArcIcons.SlidersHorizontal}"
+                           Content="{l:MobileLangResource SettingsAddMuteTile}"
+                           ShowChevron="True"
+                           Command="{Binding AddMuteTileCommand}"
+                           IsVisible="{Binding CanAddControlTiles}" />
+
+            <!-- iOS: Control Center & Home/Lock Screen Widget guide -->
+            <arcm:ListCell Name="IosControlCenterGuideRow" IsVisible="{Binding SupportsControlCenterGuide}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{l:MobileLangResource SettingsIosControlCenterTitle}"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="SemiBold" />
+                    <TextBlock Classes="secondary"
+                               Text="{l:MobileLangResource SettingsIosControlCenterHint}"
+                               TextWrapping="Wrap"
+                               TextTrimming="None" />
+                </StackPanel>
+            </arcm:ListCell>
+            <arcm:ListCell Name="IosHomeWidgetGuideRow" IsVisible="{Binding SupportsControlCenterGuide}">
+                <StackPanel Spacing="4">
+                    <TextBlock Text="{l:MobileLangResource SettingsIosHomeWidgetTitle}"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                               FontWeight="SemiBold" />
+                    <TextBlock Classes="secondary"
+                               Text="{l:MobileLangResource SettingsIosHomeWidgetHint}"
+                               TextWrapping="Wrap"
+                               TextTrimming="None" />
+                </StackPanel>
+            </arcm:ListCell>
+
+            <arcm:ListItem Name="RefreshSystemToolsRow"
+                           Icon="{x:Static arc:ArcIcons.RefreshCw}"
+                           Content="{l:MobileLangResource SettingsSystemToolsRefreshNow}"
+                           Command="{Binding RefreshSystemToolsCommand}" />
+        </arcm:ListGroup>
+
+        <!-- 5. Background & Connection Recovery -->
         <arcm:ListGroup Header="{l:MobileLangResource SettingsSectionPerformance}">
             <arcm:ListCell Name="BackgroundAntiFreezeRow">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">

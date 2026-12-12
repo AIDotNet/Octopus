@@ -101,7 +101,7 @@ public static class AndroidHeadlessPushDispatcher
 
         var liveStatus = new AndroidLiveStatusPlatform(context);
         var notifications = new AndroidNotificationPlatform(context);
-        var widgetStore = new JsonMobileWidgetSnapshotStore(directory, _ => AndroidStatusWidgetProvider.RequestUpdate(context));
+        var widgetStore = new JsonMobileWidgetSnapshotStore(directory, _ => AndroidWidgetRenderer.RequestUpdateAll(context));
         MobileHost.WidgetSnapshot = widgetStore;
 
         return RemotePushPayloadHandler.HandleDataMap(data, liveStatus, notifications);
@@ -114,7 +114,7 @@ public static class AndroidHeadlessPushDispatcher
 
         var liveStatus = new AndroidLiveStatusPlatform(context);
         var notifications = new AndroidNotificationPlatform(context);
-        var widgetStore = new JsonMobileWidgetSnapshotStore(directory, _ => AndroidStatusWidgetProvider.RequestUpdate(context));
+        var widgetStore = new JsonMobileWidgetSnapshotStore(directory, _ => AndroidWidgetRenderer.RequestUpdateAll(context));
         MobileHost.WidgetSnapshot = widgetStore;
 
         return RemotePushPayloadHandler.HandleJsonPayload(jsonPayload, liveStatus, notifications);

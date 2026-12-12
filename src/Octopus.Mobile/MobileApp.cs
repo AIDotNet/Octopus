@@ -119,6 +119,9 @@ public static class MobileHost
     /// <summary>Zero-plaintext Home Screen Widget status bridge (Android AppWidgetProvider / iOS WidgetKit) for Phase 5 Step 5D.</summary>
     public static IMobileWidgetSnapshotStore WidgetSnapshot { get; set; } = NoOpMobileWidgetSnapshotStore.Instance;
 
+    /// <summary>System-level widgets, Control Center / Quick Settings tiles, and dynamic shortcuts bridge.</summary>
+    public static IMobileSystemToolsPlatform SystemTools { get; set; } = NoOpMobileSystemToolsPlatform.Instance;
+
     /// <summary>Active background notification monitor bound to <see cref="Workspace"/>, if initialized.</summary>
     internal static BackgroundNotificationMonitor? NotificationMonitor { get; set; }
 
@@ -221,9 +224,12 @@ public static class MobileHost
         if (string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "relay", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "bots", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "devices", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase)
             || string.Equals(uri.Host, "activity", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(uri.Host, "dispatch", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(uri.Host, "dispatch", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "scan", StringComparison.OrdinalIgnoreCase))
         {
             Action<Uri>? handlers;
             lock (DeepLinkGate)

@@ -194,6 +194,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool CanLargerFont => TerminalFontSize < 19.95;
     public bool IsVoiceSupported => MobileHost.Voice.IsSupported;
     public string VoiceEngineName => VoiceService.NameOf(MobileHost.Voice.Settings.Engine);
+    public bool ShowSystemToolsSection => MobileHost.SystemTools.SupportsSettingsSection;
+    public bool CanPinWidgets => MobileHost.SystemTools.CanPinWidgets;
+    public bool CanAddControlTiles => MobileHost.SystemTools.CanAddControlTiles;
+    public bool SupportsControlCenterGuide => MobileHost.SystemTools.SupportsControlCenterGuide;
     public bool IsUpdateSupported => _updater.IsSupported;
     public bool HasUpdateDeferHint => !string.IsNullOrWhiteSpace(_updater.DeferredHintText);
     public string? UpdateDeferHintText => _updater.DeferredHintText;
@@ -384,6 +388,52 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenVoiceSettings() => _navigator.ShowVoiceSettings();
+
+    [RelayCommand]
+    private Task PinStatusWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.StatusBar4x1);
+
+    [RelayCommand]
+    private Task PinQuickToolsWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.QuickTools2x2);
+
+    [RelayCommand]
+    private Task PinDashboardWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.FleetDashboard4x2);
+
+    [RelayCommand]
+    private Task AddDispatchTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.QuickDispatch);
+
+    [RelayCommand]
+    private Task AddStatusTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.FleetStatus);
+
+    [RelayCommand]
+    private Task AddMuteTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.MuteToggle);
+
+    [RelayCommand]
+    private void RefreshSystemTools()
+    {
+        MobileHost.RefreshLiveStatus();
+        MobileHost.SystemTools.RefreshSystemTools();
+        ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.SettingsSystemToolsRefreshed));
+    }
+
+    private async Task PinWidgetCoreAsync(MobileWidgetKind kind)
+    {
+        MobileHost.RefreshLiveStatus();
+        var result = await MobileHost.SystemTools.RequestPinWidgetAsync(kind);
+        var messageKey = result == MobileSystemToolActionResult.Requested
+            ? MobileLangResourceKind.SettingsSystemToolsPinRequested
+            : MobileLangResourceKind.SettingsSystemToolsPinManualGuide;
+        ToastRequested?.Invoke(MobileLangResources.Get(messageKey));
+    }
+
+    private async Task AddControlTileCoreAsync(MobileControlTileKind kind)
+    {
+        MobileHost.RefreshLiveStatus();
+        var result = await MobileHost.SystemTools.RequestAddControlTileAsync(kind);
+        var messageKey = result == MobileSystemToolActionResult.Requested
+            ? MobileLangResourceKind.SettingsSystemToolsTileRequested
+            : MobileLangResourceKind.SettingsSystemToolsTileManualGuide;
+        ToastRequested?.Invoke(MobileLangResources.Get(messageKey));
+    }
 
     [RelayCommand]
     private async Task ProbeHostsNowAsync()

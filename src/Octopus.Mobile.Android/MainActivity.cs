@@ -191,7 +191,8 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         MobileHost.Notifications = new AndroidNotificationPlatform(context);
         MobileHost.LiveStatus = new AndroidLiveStatusPlatform(context);
         MobileHost.PushTokens = new AndroidPushTokenProvider(directory);
-        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory, _ => AndroidStatusWidgetProvider.RequestUpdate(context));
+        MobileHost.SystemTools = new AndroidSystemToolsPlatform(context);
+        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory, _ => MobileHost.SystemTools.RefreshSystemTools());
         MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
         MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>
             AndroidFileDownload.SaveAsync(context, topLevel, sourcePath, fileName, mimeType, ct);
@@ -224,6 +225,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
     WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable], DataScheme = "octopus")]
 [IntentFilter([Intent.ActionSend], Categories = [Intent.CategoryDefault], DataMimeType = "text/plain", Label = "Octopus")]
+[MetaData("android.app.shortcuts", Resource = "@xml/shortcuts")]
 public sealed class MainActivity : AvaloniaMainActivity
 {
     private bool _prefsSubscribed;

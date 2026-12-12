@@ -1539,5 +1539,34 @@
     <unit id="WidgetIdleSubtitle"><segment><source>No active tasks</source></segment></unit>
     <unit id="WidgetDispatchButton"><segment><source>+ Dispatch</source></segment></unit>
     <unit id="ShareDispatchReceived"><segment><source>Shared content loaded. Pick a target and confirm before sending.</source></segment></unit>
+    <unit id="WidgetVoiceButton"><segment><source>Voice</source></segment></unit>
+    <unit id="WidgetScanButton"><segment><source>Scan</source></segment></unit>
+    <unit id="WidgetActivityButton"><segment><source>Activity</source></segment></unit>
+    <unit id="WidgetOnlineHostsFormat"><segment><source>{0}/{1} online</source></segment></unit>
+    <unit id="WidgetMutedHeadline"><segment><source>Notifications muted</source></segment></unit>
+    <unit id="WidgetMutedSubtitle"><segment><source>Tap to open Activity or dispatch</source></segment></unit>
+    <unit id="WidgetCardQuickToolsTitle"><segment><source>Quick Tools (2×2)</source></segment></unit>
+    <unit id="WidgetCardQuickToolsSubtitle"><segment><source>Dispatch, voice, QR scan, and activity in one card</source></segment></unit>
+    <unit id="WidgetCardDashboardTitle"><segment><source>Fleet Dashboard (4×2)</source></segment></unit>
+    <unit id="WidgetCardDashboardSubtitle"><segment><source>Live counts, recent active sessions, and quick actions</source></segment></unit>
+    <unit id="WidgetCardStatusBarTitle"><segment><source>Status Bar (4×1)</source></segment></unit>
+    <unit id="WidgetCardStatusBarSubtitle"><segment><source>Compact fleet status strip with dispatch and voice</source></segment></unit>
+    <unit id="SettingsSectionSystemTools"><segment><source>Widgets &amp; Control Center</source></segment></unit>
+    <unit id="SettingsPinStatusWidget"><segment><source>Pin 4×1 Status Bar card</source></segment></unit>
+    <unit id="SettingsPinQuickToolsWidget"><segment><source>Pin 2×2 Quick Tools card</source></segment></unit>
+    <unit id="SettingsPinDashboardWidget"><segment><source>Pin 4×2 Fleet Dashboard card</source></segment></unit>
+    <unit id="SettingsAddDispatchTile"><segment><source>Add Quick Dispatch to Control Center</source></segment></unit>
+    <unit id="SettingsAddStatusTile"><segment><source>Add Live Activity to Control Center</source></segment></unit>
+    <unit id="SettingsAddMuteTile"><segment><source>Add Mute Toggle to Control Center</source></segment></unit>
+    <unit id="SettingsSystemToolsPinRequested"><segment><source>Requested home screen to add the card</source></segment></unit>
+    <unit id="SettingsSystemToolsPinManualGuide"><segment><source>Pinch the home screen → Widgets → search Octopus (on Xiaomi/HyperOS, enable Home screen shortcuts in App Info).</source></segment></unit>
+    <unit id="SettingsSystemToolsTileRequested"><segment><source>Requested Control Center to add the tile</source></segment></unit>
+    <unit id="SettingsSystemToolsTileManualGuide"><segment><source>Pull down Control Center → Edit tiles → add Octopus.</source></segment></unit>
+    <unit id="SettingsIosControlCenterTitle"><segment><source>Control Center tools (iOS 18+)</source></segment></unit>
+    <unit id="SettingsIosControlCenterHint"><segment><source>Swipe down Control Center → tap + → Add a Control → search Octopus for Dispatch, Voice, Activity, Scan, and Mute.</source></segment></unit>
+    <unit id="SettingsIosHomeWidgetTitle"><segment><source>Home &amp; Lock Screen widgets</source></segment></unit>
+    <unit id="SettingsIosHomeWidgetHint"><segment><source>Long-press the Home or Lock Screen → Edit → Add Widget → search Octopus.</source></segment></unit>
+    <unit id="SettingsSystemToolsRefreshNow"><segment><source>Refresh widget snapshot now</source></segment></unit>
+    <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source></segment></unit>
   </file>
 </xliff>

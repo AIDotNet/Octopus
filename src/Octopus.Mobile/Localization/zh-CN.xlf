@@ -1539,5 +1539,34 @@
     <unit id="WidgetIdleSubtitle"><segment><source>No active tasks</source><target state="translated">暂无待处理任务</target></segment></unit>
     <unit id="WidgetDispatchButton"><segment><source>+ Dispatch</source><target state="translated">+ 派活</target></segment></unit>
     <unit id="ShareDispatchReceived"><segment><source>Shared content loaded. Pick a target and confirm before sending.</source><target state="translated">已带入分享内容，请确认目标与文案后再发送。</target></segment></unit>
+    <unit id="WidgetVoiceButton"><segment><source>Voice</source><target state="translated">语音</target></segment></unit>
+    <unit id="WidgetScanButton"><segment><source>Scan</source><target state="translated">扫一扫</target></segment></unit>
+    <unit id="WidgetActivityButton"><segment><source>Activity</source><target state="translated">动态</target></segment></unit>
+    <unit id="WidgetOnlineHostsFormat"><segment><source>{0}/{1} online</source><target state="translated">{0}/{1} 台在线</target></segment></unit>
+    <unit id="WidgetMutedHeadline"><segment><source>Notifications muted</source><target state="translated">通知已静音</target></segment></unit>
+    <unit id="WidgetMutedSubtitle"><segment><source>Tap to open Activity or dispatch</source><target state="translated">点按查看动态或派活</target></segment></unit>
+    <unit id="WidgetCardQuickToolsTitle"><segment><source>Quick Tools (2×2)</source><target state="translated">快捷工具箱 (2×2)</target></segment></unit>
+    <unit id="WidgetCardQuickToolsSubtitle"><segment><source>Dispatch, voice, QR scan, and activity in one card</source><target state="translated">派活、语音、扫一扫与实时动态一卡直达</target></segment></unit>
+    <unit id="WidgetCardDashboardTitle"><segment><source>Fleet Dashboard (4×2)</source><target state="translated">舰队仪表盘 (4×2)</target></segment></unit>
+    <unit id="WidgetCardDashboardSubtitle"><segment><source>Live counts, recent active sessions, and quick actions</source><target state="translated">在线设备、待审批计数、活跃会话与快捷入口</target></segment></unit>
+    <unit id="WidgetCardStatusBarTitle"><segment><source>Status Bar (4×1)</source><target state="translated">紧凑状态条 (4×1)</target></segment></unit>
+    <unit id="WidgetCardStatusBarSubtitle"><segment><source>Compact fleet status strip with dispatch and voice</source><target state="translated">单行状态摘要 + 一键派活与语音</target></segment></unit>
+    <unit id="SettingsSectionSystemTools"><segment><source>Widgets &amp; Control Center</source><target state="translated">桌面卡片与控制中心</target></segment></unit>
+    <unit id="SettingsPinStatusWidget"><segment><source>Pin 4×1 Status Bar card</source><target state="translated">添加 4×1 状态条卡片到桌面</target></segment></unit>
+    <unit id="SettingsPinQuickToolsWidget"><segment><source>Pin 2×2 Quick Tools card</source><target state="translated">添加 2×2 快捷工具箱卡片</target></segment></unit>
+    <unit id="SettingsPinDashboardWidget"><segment><source>Pin 4×2 Fleet Dashboard card</source><target state="translated">添加 4×2 舰队仪表盘卡片</target></segment></unit>
+    <unit id="SettingsAddDispatchTile"><segment><source>Add Quick Dispatch to Control Center</source><target state="translated">添加「快速派活」到控制中心</target></segment></unit>
+    <unit id="SettingsAddStatusTile"><segment><source>Add Live Activity to Control Center</source><target state="translated">添加「实时动态」到控制中心</target></segment></unit>
+    <unit id="SettingsAddMuteTile"><segment><source>Add Mute Toggle to Control Center</source><target state="translated">添加「静音切换」到控制中心</target></segment></unit>
+    <unit id="SettingsSystemToolsPinRequested"><segment><source>Requested home screen to add the card</source><target state="translated">已向桌面请求添加卡片</target></segment></unit>
+    <unit id="SettingsSystemToolsPinManualGuide"><segment><source>Pinch the home screen → Widgets → search Octopus (on Xiaomi/HyperOS, enable Home screen shortcuts in App Info).</source><target state="translated">请在桌面双指捏合 → 添加小部件 → 搜索 Octopus（小米 HyperOS 请先在应用权限中开启「桌面快捷方式」）。</target></segment></unit>
+    <unit id="SettingsSystemToolsTileRequested"><segment><source>Requested Control Center to add the tile</source><target state="translated">已请求将快捷开关添加到控制中心</target></segment></unit>
+    <unit id="SettingsSystemToolsTileManualGuide"><segment><source>Pull down Control Center → Edit tiles → add Octopus.</source><target state="translated">请下拉控制中心 → 编辑快捷开关 → 添加 Octopus。</target></segment></unit>
+    <unit id="SettingsIosControlCenterTitle"><segment><source>Control Center tools (iOS 18+)</source><target state="translated">控制中心小工具（iOS 18+）</target></segment></unit>
+    <unit id="SettingsIosControlCenterHint"><segment><source>Swipe down Control Center → tap + → Add a Control → search Octopus for Dispatch, Voice, Activity, Scan, and Mute.</source><target state="translated">下滑打开控制中心 → 点左上角 + → 添加控制 → 搜索 Octopus，可添加派活、语音、动态、扫一扫与静音开关。</target></segment></unit>
+    <unit id="SettingsIosHomeWidgetTitle"><segment><source>Home &amp; Lock Screen widgets</source><target state="translated">桌面与锁屏小组件</target></segment></unit>
+    <unit id="SettingsIosHomeWidgetHint"><segment><source>Long-press the Home or Lock Screen → Edit → Add Widget → search Octopus.</source><target state="translated">长按桌面或锁屏空白处 → 编辑 → 添加小组件 → 搜索 Octopus。</target></segment></unit>
+    <unit id="SettingsSystemToolsRefreshNow"><segment><source>Refresh widget snapshot now</source><target state="translated">立即刷新小组件数据</target></segment></unit>
+    <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source><target state="translated">已刷新小组件与控制中心状态</target></segment></unit>
   </file>
 </xliff>
