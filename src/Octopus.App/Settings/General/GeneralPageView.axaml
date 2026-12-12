@@ -37,6 +37,12 @@
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsResumeAgentsHint}">
                 <arc:Switch x:Name="ResumeAgentsSwitch" IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" IsEnabled="{Binding RestoreItemsOnStartup}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsAutoResumeInterruptedTurns}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsAutoResumeInterruptedTurnsHint}">
+                <arc:Switch x:Name="AutoResumeInterruptedTurnsSwitch"
+                            IsChecked="{Binding AutoResumeInterruptedTurns, Mode=TwoWay}"
+                            IsEnabled="{Binding CanAutoResumeInterruptedTurns}" />
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsPreventSleep}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsPreventSleepHint}">
                 <arc:SegmentedControl x:Name="PreventSleepControl"

@@ -538,6 +538,8 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurns"><segment><source>Auto-continue interrupted turns</source></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurnsHint"><segment><source>When a restored agent was mid-turn before Octopus restarted, automatically continue it unless a tool call was still in flight or you already have input.</source></segment></unit>
     <unit id="SettingsPreventSleep"><segment><source>Prevent computer sleep</source></segment></unit>
     <unit id="SettingsPreventSleepHint"><segment><source>Choose "On", "Agent", or "Off". "Agent" prevents idle sleep while an agent is working so long tasks can finish; closing the lid or sleeping manually still puts the computer to sleep.</source></segment></unit>
     <unit id="SettingsPreventSleepOn"><segment><source>On</source></segment></unit>
@@ -1075,6 +1077,11 @@
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source></segment></unit>
     <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source></segment></unit>
+    <unit id="AgentGuiInterruptedTurnTitle"><segment><source>Previous turn was interrupted</source></segment></unit>
+    <unit id="AgentGuiInterruptedTurnMessage"><segment><source>Octopus restarted while this agent was still responding.</source></segment></unit>
+    <unit id="AgentGuiInterruptedTurnToolInFlightMessage"><segment><source>A tool call was still running when Octopus restarted. Review its state before continuing.</source></segment></unit>
+    <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source></segment></unit>
+    <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source></segment></unit>

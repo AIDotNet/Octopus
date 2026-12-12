@@ -216,6 +216,8 @@ public interface IProjectService
     void SetItemViewState(string itemId, string pluginId, string? state);
     /// <summary>Agents: records the live or resumed session id so restarts can continue the same session; saved after a pause, nothing is redrawn.</summary>
     void SetItemSessionId(string itemId, string? sessionId, bool isAcp = false);
+    /// <summary>Agents (GUI): records whether a prompt turn is currently in flight so restarts can recover interrupted turns; saved silently.</summary>
+    void SetItemPendingTurn(string itemId, bool pending) { }
     /// <summary>
     /// Agents (GUI): switches an existing session item in place to another agent while preserving its stable
     /// <see cref="ProjectItem.Id"/>, workspace, collaboration identity, and segment history.

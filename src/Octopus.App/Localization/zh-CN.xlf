@@ -538,6 +538,8 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source><target state="translated">恢复智能体时自动续接它之前的会话（若支持），而不是开启新会话。</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurns"><segment><source>Auto-continue interrupted turns</source><target state="translated">重启后自动继续被中断的轮次</target></segment></unit>
+    <unit id="SettingsAutoResumeInterruptedTurnsHint"><segment><source>When a restored agent was mid-turn before Octopus restarted, automatically continue it unless a tool call was still in flight or you already have input.</source><target state="translated">若恢复的智能体在重启前正处于执行中，自动发送续跑提示继续完成；当存在未完成的工具调用或输入框已有内容时，降级为手动确认条。</target></segment></unit>
     <unit id="SettingsPreventSleep"><segment><source>Prevent computer sleep</source><target state="translated">防止电脑休眠</target></segment></unit>
     <unit id="SettingsPreventSleepHint"><segment><source>Choose "On", "Agent", or "Off". "Agent" prevents idle sleep while an agent is working so long tasks can finish; closing the lid or sleeping manually still puts the computer to sleep.</source><target state="translated">选择“开启”、“智能体”或“关闭”。“智能体”模式会在智能体工作时防止空闲休眠，方便完成长时间任务；合上盖子或手动休眠仍会使电脑进入睡眠状态。</target></segment></unit>
     <unit id="SettingsPreventSleepOn"><segment><source>On</source><target state="translated">开启</target></segment></unit>
@@ -1076,6 +1078,11 @@
     <unit id="AgentGuiContinueInTerminal"><segment><source>Continue in Terminal</source><target state="translated">在终端继续</target></segment></unit>
     <unit id="AgentGuiReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
     <unit id="AgentGuiConnectionLost"><segment><source>Connection lost</source><target state="translated">连接已断开</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnTitle"><segment><source>Previous turn was interrupted</source><target state="translated">上一轮执行被中断</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnMessage"><segment><source>Octopus restarted while this agent was still responding.</source><target state="translated">客户端重启时，智能体仍在响应中。</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnToolInFlightMessage"><segment><source>A tool call was still running when Octopus restarted. Review its state before continuing.</source><target state="translated">重启时仍有工具调用在执行中，请确认状态后再手动继续。</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnContinue"><segment><source>Continue turn</source><target state="translated">继续执行</target></segment></unit>
+    <unit id="AgentGuiInterruptedTurnResumePrompt"><segment><source>The previous turn was interrupted by a client restart. Please continue from where you left off.</source><target state="translated">上一轮执行因客户端重启而中断，请从刚才中断的地方继续完成。</target></segment></unit>
     <unit id="AgentGuiEmptyTitle"><segment><source>Start a conversation with {0}</source><target state="translated">开始与 {0} 对话</target></segment></unit>
     <unit id="AgentGuiEmptyHint"><segment><source>Messages, tool runs, inline diffs and approvals stream directly over ACP.</source><target state="translated">消息、工具执行、代码 Diff 与权限审批将通过 ACP 协议实时呈现。</target></segment></unit>
     <unit id="AgentGuiThinkingLabel"><segment><source>Thinking</source><target state="translated">思考过程</target></segment></unit>

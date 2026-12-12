@@ -511,7 +511,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private OrchestrationSnapshot? _lastOrchestrationSnapshot;
     private bool _delayedFlushScheduled;
     private bool _immediateFlushPosted;
-    private bool _disposed;
+    private volatile bool _disposed;
+    private bool _interruptedTurnHandled;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
     private readonly Octopus.Agents.Memory.IProjectMemoryService? _projectMemory;
     private readonly Octopus.Platform.IAppPaths? _appPaths;
@@ -536,6 +537,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [ObservableProperty] public partial string? ChannelReceiptText { get; private set; }
     [ObservableProperty] public partial bool HasChannelReceipt { get; private set; }
     [ObservableProperty] public partial bool IsChannelReceiptFailed { get; private set; }
+    [ObservableProperty] public partial bool ShowInterruptedTurnBar { get; private set; }
+    [ObservableProperty] public partial bool InterruptedTurnHasInFlightTool { get; private set; }
+
+    public string InterruptedTurnMessage => AppLangResources.Get(InterruptedTurnHasInFlightTool
+        ? AppLangResourceKind.AgentGuiInterruptedTurnToolInFlightMessage
+        : AppLangResourceKind.AgentGuiInterruptedTurnMessage);
+
+    public bool CanContinueInterruptedTurn => ShowInterruptedTurnBar && State == AgentGuiState.Ready;
+
+    partial void OnShowInterruptedTurnBarChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanContinueInterruptedTurn));
+        ContinueInterruptedTurnCommand.NotifyCanExecuteChanged();
+    }
+
+    partial void OnInterruptedTurnHasInFlightToolChanged(bool value) =>
+        OnPropertyChanged(nameof(InterruptedTurnMessage));
 
     partial void OnSyncDesktopRepliesChanged(bool value)
     {
@@ -845,6 +863,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(SendNowTooltip));
         OnPropertyChanged(nameof(SendButtonTooltip));
+        OnPropertyChanged(nameof(InterruptedTurnMessage));
         NotifyPromptSuggestionPresentationChanged();
         NotifyPromptSuggestionSettingsChanged();
     });
@@ -1200,6 +1219,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 tcs.TrySetResult(false);
                 return;
+            }
+            if (ShowInterruptedTurnBar)
+            {
+                DismissInterruptedTurnState(clearPendingFlag: true);
             }
             if (!HasStarted)
             {
@@ -2415,9 +2438,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(CanLogout));
         OnPropertyChanged(nameof(CanForkSession));
         OnPropertyChanged(nameof(CanListSessions));
+        OnPropertyChanged(nameof(CanContinueInterruptedTurn));
         NotifyComposerActionStateChanged();
         NotifyPromptSuggestionPresentationChanged();
         CancelTurnCommand.NotifyCanExecuteChanged();
+        ContinueInterruptedTurnCommand.NotifyCanExecuteChanged();
         ResumeQueueCommand.NotifyCanExecuteChanged();
         ForkSessionCommand.NotifyCanExecuteChanged();
         SideQuestCommand.NotifyCanExecuteChanged();
@@ -3131,6 +3156,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (!_initialPromptSent && _item.Launch is { } launch && !string.IsNullOrWhiteSpace(launch.Prompt))
                     {
                         _initialPromptSent = true;
+                        _interruptedTurnHandled = true;
                         var firstPrompt = launch.Prompt.Trim();
                         var parsedInitialCollab = CollabEnvelope.TryExtractCorrelation(firstPrompt);
                         var initialThreadId = launch.CollabThreadId ?? parsedInitialCollab?.ThreadId;
@@ -3199,9 +3225,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Task? pump = null;
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
-                    if (IsCurrentConnect(generation, attempt.Cancellation)
-                        && ReferenceEquals(_session, session)
-                        && State == AgentGuiState.Ready
+                    if (!IsCurrentConnect(generation, attempt.Cancellation)
+                        || !ReferenceEquals(_session, session)
+                        || State != AgentGuiState.Ready)
+                    {
+                        return;
+                    }
+                    if (!_interruptedTurnHandled)
+                    {
+                        _interruptedTurnHandled = true;
+                        if (_projects.WasRestored(_item.Id) && _item.PendingTurn)
+                        {
+                            pump = HandleInterruptedTurnOnRestore(
+                                requestedResumeId,
+                                started.Kind,
+                                skipRestoredResume);
+                        }
+                    }
+                    if (pump is null
                         && HasAnyPendingPrompts
                         && !_isTurnActive
                         && !IsTurnActive)
@@ -3442,6 +3483,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var editTarget = _editingUserTurn;
         if (CaptureComposerPrompt() is not { } captured) return;
+        if (ShowInterruptedTurnBar)
+        {
+            DismissInterruptedTurnState(clearPendingFlag: true);
+        }
         if (editTarget is not null)
         {
             ClearEditingTurnState(restoreDraft: false);
@@ -3529,6 +3574,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_session is null || !IsCurrentSessionReady() || _permissionRestoreBlocked) return;
         var editTarget = _editingUserTurn;
         if (CaptureComposerPrompt() is not { } captured) return;
+        if (ShowInterruptedTurnBar)
+        {
+            DismissInterruptedTurnState(clearPendingFlag: true);
+        }
         if (editTarget is not null)
         {
             ClearEditingTurnState(restoreDraft: false);
@@ -3572,6 +3621,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
         if (!QueuedPrompts.Remove(item)) return;
+        if (ShowInterruptedTurnBar)
+        {
+            DismissInterruptedTurnState(clearPendingFlag: true);
+        }
         Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
         RefreshQueueState();
 
@@ -4216,6 +4269,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             State = AgentGuiState.Working;
+            if (ShowInterruptedTurnBar)
+            {
+                DismissInterruptedTurnState(clearPendingFlag: false);
+            }
+            _projects.SetItemPendingTurn(_item.Id, true);
 
             var keepOwnership = false;
             PendingSessionHandoff? deliveredHandoff = null;
@@ -4597,6 +4655,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
             finally
             {
+                // Preserve PendingTurn when aborted by tab/app disposal (graceful restart or shutdown),
+                // so the next startup can recover the interrupted turn without racing SaveDelay.
+                if (!_disposed)
+                {
+                    _projects.SetItemPendingTurn(_item.Id, false);
+                }
                 if (!keepOwnership && collabTurn is { DeliveryId: { Length: > 0 } delId })
                 {
                     ReleaseOwnedCollabDelivery(delId);
@@ -5657,6 +5721,101 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     [RelayCommand(CanExecute = nameof(IsTurnActive), AllowConcurrentExecutions = true)]
     public Task CancelTurnAsync() => RequestCancelActiveTurnAsync(isManualStop: true);
+
+    [RelayCommand(CanExecute = nameof(CanContinueInterruptedTurn))]
+    public async Task ContinueInterruptedTurnAsync()
+    {
+        if (_disposed || !ShowInterruptedTurnBar) return;
+        DismissInterruptedTurnState(clearPendingFlag: true);
+        _titledFromPrompt = true;
+        await SendTextOnlyPromptAsync(AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnResumePrompt));
+    }
+
+    [RelayCommand]
+    public void DismissInterruptedTurn() => DismissInterruptedTurnState(clearPendingFlag: true);
+
+    private void DismissInterruptedTurnState(bool clearPendingFlag)
+    {
+        if (ShowInterruptedTurnBar)
+        {
+            ShowInterruptedTurnBar = false;
+        }
+        if (InterruptedTurnHasInFlightTool)
+        {
+            InterruptedTurnHasInFlightTool = false;
+        }
+        if (clearPendingFlag && _item.PendingTurn)
+        {
+            _projects.SetItemPendingTurn(_item.Id, false);
+        }
+    }
+
+    private Task? HandleInterruptedTurnOnRestore(
+        string? requestedResumeId,
+        string startedKind,
+        bool skipRestoredResume)
+    {
+        var resumedExistingSession = !string.IsNullOrWhiteSpace(requestedResumeId)
+            && !string.Equals(startedKind, "new", StringComparison.OrdinalIgnoreCase);
+        var canRecover = !ProjectLocation.IsOnRemoteHost(_project)
+            && _item.ParentItemId is null
+            && !skipRestoredResume
+            && _settings.Current.Terminal.ResumeAgentsOnRestart
+            && (resumedExistingSession || Timeline.Count > 0);
+
+        if (!canRecover)
+        {
+            // Non-recoverable (remote/collab child), resume-on-restart disabled, or session/load fell back to a
+            // blank session/new: clear the stale flag and never send a resume prompt into an empty session.
+            _projects.SetItemPendingTurn(_item.Id, false);
+            return null;
+        }
+
+        var hasInFlightTool = Timeline.OfType<AssistantTurnItem>().LastOrDefault() is { } lastAssistant
+            && lastAssistant.ToolCalls.Any(static tc => tc.IsRunning);
+        var hasComposerInputOrQueue = !string.IsNullOrWhiteSpace(InputText)
+            || Attachments.Count > 0
+            || Quotes.Count > 0
+            || HasAnyPendingPrompts;
+        var autoResume = _settings.Current.Terminal.AutoResumeInterruptedTurns;
+
+        if (hasInFlightTool || !autoResume || hasComposerInputOrQueue || _isTurnActive || IsTurnActive)
+        {
+            InterruptedTurnHasInFlightTool = hasInFlightTool;
+            ShowInterruptedTurnBar = true;
+            return null;
+        }
+
+        DismissInterruptedTurnState(clearPendingFlag: true);
+        _titledFromPrompt = true;
+        return SendTextOnlyPromptAsync(AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnResumePrompt));
+    }
+
+    /// <summary>
+    /// Dispatches a system-generated text prompt without touching composer draft state (<see cref="InputText"/>,
+    /// <see cref="Attachments"/>, <see cref="Quotes"/>, or prompt history).
+    /// </summary>
+    private async Task SendTextOnlyPromptAsync(string text)
+    {
+        var trimmed = text.Trim();
+        if (_disposed || trimmed.Length == 0) return;
+
+        var prompt = CreateQueuedPrompt(trimmed, []);
+        if (_session is null
+            || _isTurnActive
+            || IsTurnActive
+            || Volatile.Read(ref _turnPermissionOverrideActive) != 0
+            || _permissionRestoreBlocked
+            || !IsCurrentSessionReady())
+        {
+            QueuedPrompts.Add(prompt);
+            Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
+            RefreshQueueState();
+            return;
+        }
+
+        await StartPumpAsync(prompt);
+    }
 
     CollabReportPublication ICollabSessionBridge.ReportStructuredResult(CollabTurnRef turn, Octopus.Remote.Protocol.AcpStructuredResultMessage result)
     {

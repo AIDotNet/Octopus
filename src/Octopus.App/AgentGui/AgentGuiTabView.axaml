@@ -2032,6 +2032,41 @@
                                             Content="{l:AppLangResource AgentGuiReconnect}" />
                             </Grid>
                         </Border>
+                        <!-- Interrupted turn recovery bar: shown when a previous turn was interrupted by a restart and
+                             auto-resume was downgraded (tool call in flight, setting off, or draft present) (#334). -->
+                        <Border x:Name="InterruptedTurnStrip"
+                                IsVisible="{Binding ShowInterruptedTurnBar}"
+                                Padding="8,6" CornerRadius="6"
+                                Background="{DynamicResource OctopusWarningTintBackground}"
+                                BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                                BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                <lucide:LucideIcon Grid.Column="0" Kind="RotateCcw" Size="13"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{l:AppLangResource AgentGuiInterruptedTurnTitle}"
+                                               FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                    <TextBlock Text="{Binding InterruptedTurnMessage}"
+                                               Classes="hint"
+                                               TextTrimming="CharacterEllipsis" MaxLines="2" />
+                                </StackPanel>
+                                <arc:Button x:Name="ContinueInterruptedTurnButton"
+                                            Grid.Column="2" Variant="Secondary" Size="Small"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding ContinueInterruptedTurnCommand}"
+                                            Content="{l:AppLangResource AgentGuiInterruptedTurnContinue}" />
+                                <Button x:Name="DismissInterruptedTurnButton"
+                                        Grid.Column="3" Classes="row" Width="20" Height="20"
+                                        VerticalAlignment="Center"
+                                        Command="{Binding DismissInterruptedTurnCommand}"
+                                        AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                                        arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
+                                    <lucide:LucideIcon Kind="X" Size="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
+                        </Border>
                         <!-- Active edit-and-resend indicator: sending replaces the original message and everything after it (#215) -->
                         <Border IsVisible="{Binding IsEditingTurn}"
                                 Padding="8,5,4,5" CornerRadius="6"

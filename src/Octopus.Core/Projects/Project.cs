@@ -141,6 +141,12 @@ public sealed class ProjectItem
     /// <summary>Agent (GUI): the ACP session id reported by <c>session/new</c> so the session can be resumed or continued in a terminal.</summary>
     public string? AcpSessionId { get; set; }
     /// <summary>
+    /// Agent (GUI): true while a prompt turn is actively in flight, persisted so a client restart can detect an
+    /// interrupted turn and either auto-resume it or offer a manual continue bar (Issue #334).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PendingTurn { get; set; }
+    /// <summary>
     /// Ordered history of agent segments recorded when the user switches agents within this GUI session.
     /// Null for ordinary single-agent sessions.
     /// </summary>

@@ -232,6 +232,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             }
             _settings.Update(s => s.Terminal.RestoreItemsOnStartup = value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         }
     }
 
@@ -246,8 +247,25 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             }
             _settings.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         }
     }
+
+    public bool AutoResumeInterruptedTurns
+    {
+        get => _settings.Current.Terminal.AutoResumeInterruptedTurns;
+        set
+        {
+            if (value == AutoResumeInterruptedTurns)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CanAutoResumeInterruptedTurns => RestoreItemsOnStartup && ResumeAgentsOnRestart;
 
     public string PreventSleep
     {
@@ -633,6 +651,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(StartInTray));
         OnPropertyChanged(nameof(RestoreItemsOnStartup));
         OnPropertyChanged(nameof(ResumeAgentsOnRestart));
+        OnPropertyChanged(nameof(AutoResumeInterruptedTurns));
+        OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         OnPropertyChanged(nameof(PreventSleep));
         OnPropertyChanged(nameof(TrayEnabled));
         OnPropertyChanged(nameof(CloseToTray));

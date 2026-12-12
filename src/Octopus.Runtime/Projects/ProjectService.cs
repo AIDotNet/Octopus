@@ -2247,6 +2247,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         ScheduleSave();
     }
 
+    public void SetItemPendingTurn(string itemId, bool pending)
+    {
+        var item = FindItem(itemId);
+        if (item is null || item.Kind != ProjectItemKind.Agent || item.PendingTurn == pending)
+        {
+            return;
+        }
+        item.PendingTurn = pending;
+        Raise(ProjectChangeKind.Layout, FindProjectOf(itemId), item);
+    }
+
     public void SwitchItemAgent(
         string itemId,
         string agentId,
