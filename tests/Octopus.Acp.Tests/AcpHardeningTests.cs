@@ -680,7 +680,9 @@ public class AcpHardeningTests
                 _ = ct.Register(() =>
                 {
                     Volatile.Write(ref callbackThreadId, Environment.CurrentManagedThreadId);
-                    Thread.Sleep(500);
+                    // Long enough that a blocked read loop (>= this sleep) can never pass for a loaded runner's
+                    // scheduling noise: correct closure takes tens of milliseconds, a blocked one full seconds.
+                    Thread.Sleep(2000);
                     throw new InvalidOperationException("throwing EOF cancellation callback");
                 });
                 return never.Task;
@@ -701,7 +703,7 @@ public class AcpHardeningTests
         }
         sw.Stop();
         var callbackWait = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(500))
+        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(1500))
         {
             await Task.Delay(3, cts.Token);
         }
