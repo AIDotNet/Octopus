@@ -293,6 +293,102 @@ public sealed class TeamSyncAndUiTests
         }
     }
 
+    [Fact]
+    public async Task TeamSyncService_BackgroundTimeout_StaysSilentInPersonalSpace_AndRecoversOnRetry()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var providers = new ModelProviderService(new InMemoryProviderStore(), new NoSecretStore());
+        var settings = new InMemorySettingsStore();
+        var teamConfig = new TeamConfigService(settings);
+
+        var attempts = 0;
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fakeApi = new FakeTeamApiClient
+        {
+            OnListTeams = () =>
+            {
+                var attempt = Interlocked.Increment(ref attempts);
+                if (attempt == 1)
+                {
+                    // Simulate a connect timeout under NativeAOT UseSystemResourceKeys where Message is "OperationCanceled".
+                    throw new TaskCanceledException("OperationCanceled");
+                }
+                return [new TeamSummary("tm_retry", "retry", "Retry Org", null, "UTC", 1, "r1", "member", "Member", "active", "pro", "active", 5)];
+            },
+        };
+
+        using var sync = new TeamSyncService(
+            relay: null,
+            providers: providers,
+            teamConfig: teamConfig,
+            settings: settings,
+            apiClient: fakeApi,
+            authSupplier: (_, _) => Task.FromResult<TeamAuthEndpoint?>(new TeamAuthEndpoint(new Uri("https://octo.example.com"), "oa1.tok")),
+            isSignedIn: () => true,
+            retryDelays: [TimeSpan.FromMilliseconds(25)]);
+
+        sync.Changed += (_, _) =>
+        {
+            if (sync.Teams.Count > 0)
+            {
+                recovered.TrySetResult();
+            }
+        };
+
+        using var spaceBar = new TeamSpaceBarViewModel(sync);
+
+        await sync.RefreshInBackgroundAsync(ct);
+
+        // Personal-only user with 0 teams must NOT see a stuck "OperationCanceled" banner on a startup timeout.
+        Assert.Null(sync.LastError);
+        Assert.False(spaceBar.HasError);
+        Assert.False(spaceBar.IsVisible);
+
+        // Scheduled background retry recovers automatically once the server responds.
+        await recovered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Single(sync.Teams);
+        Assert.Equal("tm_retry", sync.Teams[0].Id);
+        Assert.Null(sync.LastError);
+        Assert.True(attempts >= 2);
+    }
+
+    [Fact]
+    public async Task TeamSyncService_ExplicitRefreshTimeout_ShowsReadableError_AndDismissClearsBanner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var providers = new ModelProviderService(new InMemoryProviderStore(), new NoSecretStore());
+        var settings = new InMemorySettingsStore();
+        var teamConfig = new TeamConfigService(settings);
+
+        var fakeApi = new FakeTeamApiClient
+        {
+            OnListTeams = () => throw new TaskCanceledException("OperationCanceled"),
+        };
+
+        using var sync = new TeamSyncService(
+            relay: null,
+            providers: providers,
+            teamConfig: teamConfig,
+            settings: settings,
+            apiClient: fakeApi,
+            authSupplier: (_, _) => Task.FromResult<TeamAuthEndpoint?>(new TeamAuthEndpoint(new Uri("https://octo.example.com"), "oa1.tok")),
+            isSignedIn: () => true);
+
+        await sync.RefreshAsync(ct);
+
+        Assert.Equal("The server did not answer in time.", sync.LastError);
+
+        using var spaceBar = new TeamSpaceBarViewModel(sync);
+        Assert.True(spaceBar.HasError);
+        Assert.DoesNotContain("OperationCanceled", spaceBar.ErrorMessage ?? "", StringComparison.Ordinal);
+
+        spaceBar.DismissErrorCommand.Execute(null);
+        Assert.Null(sync.LastError);
+        spaceBar.Rebuild();
+        Assert.False(spaceBar.HasError);
+        Assert.False(spaceBar.IsVisible);
+    }
+
     private static string SignViewerTicket(ECDsa signingKey, string kid, string hostDeviceId, DevicePublicKey clientKey, string teamId)
     {
         var now = DateTimeOffset.UtcNow;
@@ -350,11 +446,12 @@ public sealed class TeamSyncAndUiTests
     private sealed class FakeTeamApiClient : ITeamApiClient
     {
         public IReadOnlyList<TeamSummary> Teams { get; set; } = [];
+        public Func<IReadOnlyList<TeamSummary>>? OnListTeams { get; set; }
         public Dictionary<string, TeamBootstrapInfo> Bootstraps { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, IReadOnlyList<TeamCloudMachineInfo>> Machines { get; } = new(StringComparer.Ordinal);
 
         public Task<IReadOnlyList<TeamSummary>> ListTeamsAsync(Uri serverBaseUrl, string bearerToken, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Teams);
+            Task.FromResult(OnListTeams is not null ? OnListTeams() : Teams);
 
         public Task<TeamBootstrapInfo> GetBootstrapAsync(Uri serverBaseUrl, string bearerToken, string teamId, CancellationToken cancellationToken = default) =>
             Task.FromResult(Bootstraps[teamId]);

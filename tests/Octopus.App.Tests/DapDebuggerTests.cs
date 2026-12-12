@@ -358,7 +358,8 @@ public class DapDebuggerTests
             Assert.Equal(BreakpointVerificationState.Verified, bps[0].State);
             Assert.Equal(BreakpointVerificationState.Unverified, bps[1].State);
 
-            // Auto-jumped editor to the stopped frame.
+            // Auto-jumped editor to the stopped frame (the navigation rides a continuation after the pause).
+            await WaitUntilAsync(() => opener.OpenedFiles.Any(f => f.Path == sourceFile && f.Line == 12), ct);
             Assert.Contains(opener.OpenedFiles, f => f.Path == sourceFile && f.Line == 12);
 
             // Selecting a different stack frame reloads locals and jumps editor to Helper.cs:44.
@@ -367,6 +368,7 @@ public class DapDebuggerTests
             Assert.Equal(11, snap.PausedFrameId);
             Assert.Equal(helperFile, snap.PausedSourcePath);
             Assert.Equal(44, snap.PausedLine);
+            await WaitUntilAsync(() => opener.OpenedFiles.Any(f => f.Path == helperFile && f.Line == 44), ct);
             Assert.Contains(opener.OpenedFiles, f => f.Path == helperFile && f.Line == 44);
             Assert.Contains(snap.SafeLocals, v => v.Name == "helperArg");
 
@@ -529,6 +531,7 @@ public class DapDebuggerTests
             // Clicking second frame selects it and reloads locals.
             await vm.SelectFrameCommand.ExecuteAsync(vm.CallStack[1]);
             await WaitUntilAsync(() => vm.Variables.Any(v => v.Name == "helperArg"), ct);
+            await WaitUntilAsync(() => opener.OpenedFiles.Any(f => f.Path == helperFile && f.Line == 44), ct);
             Assert.Contains(opener.OpenedFiles, f => f.Path == helperFile && f.Line == 44);
 
             // Step and stop commands work cleanly.

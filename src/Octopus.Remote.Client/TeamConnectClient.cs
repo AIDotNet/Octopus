@@ -738,9 +738,20 @@ public sealed class TeamConnectClient : ITeamApiClient, IDisposable
             request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         }
 
-        using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-        return (response.StatusCode, bytes);
+        try
+        {
+            using var response = await _http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            return (response.StatusCode, bytes);
+        }
+        catch (OperationCanceledException ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new RelayException(RelayFailure.Unreachable, "The server did not answer in time.", ex);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            throw new RelayException(RelayFailure.Unreachable, $"The server cannot be reached: {RelayHttp.DescribeError(ex)}", ex);
+        }
     }
 
     private static void ThrowOnFailure(HttpStatusCode status, byte[] bytes, string action)

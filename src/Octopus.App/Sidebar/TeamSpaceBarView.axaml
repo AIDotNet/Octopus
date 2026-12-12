@@ -144,8 +144,30 @@
 
             <!-- Revocation / sync error notice -->
             <arc:Alert Tone="Warning"
-                       IsVisible="{Binding HasError}"
-                       Content="{Binding ErrorMessage}" />
+                       IsVisible="{Binding HasError}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Classes="caption"
+                               Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                        <arc:Button Classes="icon" Variant="Ghost" Width="20" Height="20"
+                                    IsEnabled="{Binding !IsSyncing}"
+                                    Command="{Binding RefreshCommand}"
+                                    AutomationProperties.Name="{Binding RefreshLabel}"
+                                    arc:Tooltip.Tip="{Binding RefreshLabel}">
+                            <lucide:LucideIcon Kind="RefreshCw" Size="11" />
+                        </arc:Button>
+                        <arc:Button Classes="icon" Variant="Ghost" Width="20" Height="20"
+                                    Command="{Binding DismissErrorCommand}"
+                                    AutomationProperties.Name="{Binding DismissLabel}"
+                                    arc:Tooltip.Tip="{Binding DismissLabel}">
+                            <lucide:LucideIcon Kind="X" Size="11" />
+                        </arc:Button>
+                    </StackPanel>
+                </Grid>
+            </arc:Alert>
 
             <!-- Shared Team Cloud Machines (visible in Team Space) -->
             <StackPanel IsVisible="{Binding IsTeamSpace}" Spacing="4">

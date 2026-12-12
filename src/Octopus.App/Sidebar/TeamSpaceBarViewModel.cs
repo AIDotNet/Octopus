@@ -160,6 +160,7 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
     public string PersonalSpaceLabel => IsZh() ? "个人空间" : "Personal";
     public string TeamsSectionLabel => IsZh() ? "团队空间" : "Team Spaces";
     public string RefreshLabel => IsZh() ? "刷新" : "Refresh";
+    public string DismissLabel => IsZh() ? "关闭" : "Dismiss";
     public string NoMachinesHint => IsZh() ? "当前团队暂无共享云主机" : "No shared team cloud machines";
     public string SwitchSpaceTooltip => IsZh() ? "切换个人 / 团队空间" : "Switch Personal / Team Space";
 
@@ -168,6 +169,9 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
 
     [RelayCommand]
     private Task RefreshAsync() => _teamSync.RefreshAsync();
+
+    [RelayCommand]
+    private void DismissError() => _teamSync.ClearError();
 
     [RelayCommand]
     private Task RefreshMachinesAsync() => _teamSync.RefreshCloudMachinesAsync();
@@ -270,7 +274,7 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         HasSubscriptionBadge = !string.IsNullOrWhiteSpace(SubscriptionBadgeText);
         SubscriptionBadgeTone = ResolveSubscriptionTone(subStatus, bootstrap?.SubscriptionUsable);
 
-        ErrorMessage = _teamSync.LastError;
+        ErrorMessage = FormatErrorMessage(_teamSync.LastError);
         HasError = !string.IsNullOrWhiteSpace(ErrorMessage);
 
         TeamOptions.Clear();
@@ -311,8 +315,20 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(PersonalSpaceLabel));
         OnPropertyChanged(nameof(TeamsSectionLabel));
         OnPropertyChanged(nameof(RefreshLabel));
+        OnPropertyChanged(nameof(DismissLabel));
         OnPropertyChanged(nameof(NoMachinesHint));
         OnPropertyChanged(nameof(SwitchSpaceTooltip));
+    }
+
+    internal static string? FormatErrorMessage(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return null;
+        var trimmed = error.Trim();
+        if (IsZh() && string.Equals(trimmed, "The server did not answer in time.", StringComparison.Ordinal))
+        {
+            return "请求服务器超时，请重试";
+        }
+        return trimmed;
     }
 
     internal static bool IsZh() =>
