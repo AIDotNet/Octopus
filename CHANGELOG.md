@@ -2,6 +2,21 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3048 — 2026-12-12
+
+### 新功能与改进
+
+- **Bot 日历视图重构**：重写桌面端 Bot 日历（`BotCalendarView`），采用弧形标签布局与更丰富的排程模型，检查器面板与视图模型全面升级，移除旧的 `TimelineBarTrackPanel`。
+- **跨平台睡眠抑制**：新增 macOS / Windows / Linux 三平台 `ISleepInhibitor` 实现与 `SleepPreventionService`，设置页提供开关，防止宿主机器在 Bot 运行期间进入睡眠。
+- **权限分段面板重设计**：重做 `PermissionSegmentedPanel` 的交互与视觉效果，并补充单元测试。
+- **移动端推送端到端打通（Phase 5）**：iOS 原生 SwiftUI ActivityKit 灵动岛实时活动、APNs/ActivityKit token 桥接；Android 无头推送分发器、分享面板与桌面小部件、Android 16 ProgressStyle 超级岛支持；新增零明文云端推送桥与宿主上报器。
+- **移动端协作体验**：Bots 与 Groups 合并为紧凑 IM 列表并支持一键会话切换；审批高风险守卫、低风险批量放行、触觉反馈与 Agent 异常雷达；自定义免打扰时段、按宿主通知静音与 QuickDispatch 离线发件箱。
+
+### 修复
+
+- **移动端性能**：缓存不可变画刷、消除 Activity/chip 界面树抖动，并加固审批轮询。
+- **远程审批元数据**：宿主侧填充审批风险/摘要/创建时间与 Bot 工作项排程字段。
+
 ## 1.0.3047 — 2026-12-11
 
 ### 新功能与改进
