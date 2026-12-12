@@ -294,6 +294,69 @@ public sealed class ProvidersTests : IDisposable
         Assert.Contains("[projects.\"/work/demo\"]", toml);
         Assert.DoesNotContain("[model_providers.legacy]", toml);
         Assert.DoesNotContain("wire_api = \"chat\"", toml);
+        Assert.Contains("web_search = \"disabled\"", toml);
+    }
+
+    [Fact]
+    public void Materialize_codex_honors_native_web_search_and_defaults_disabled_for_third_party()
+    {
+        var codex = _catalog.Find("codex")!;
+        var thirdParty = new ModelProviderRecord
+        {
+            Id = "codex-third-party",
+            Name = "Third Party Relay",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://relay.example/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+        var official = new ModelProviderRecord
+        {
+            Id = "codex-official",
+            Name = "OpenAI Official",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://api.openai.com/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+
+        // 1. No native ~/.codex/config.toml: third-party defaults web_search = "disabled"; official leaves it unset.
+        var emptyHome = Path.Combine(_tempDir, "home-empty");
+        var emptyMat = new ProviderMaterializer(_paths, emptyHome);
+
+        var thirdPartyToml = File.ReadAllText(Path.Combine(emptyMat.Materialize(codex, thirdParty, "sk-1").Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("web_search = \"disabled\"", thirdPartyToml);
+
+        var officialToml = File.ReadAllText(Path.Combine(emptyMat.Materialize(codex, official, "sk-2").Environment["CODEX_HOME"], "config.toml"));
+        Assert.DoesNotContain("web_search", officialToml);
+
+        // 2. Native config explicitly disables web_search -> preserved even for official endpoint.
+        var disabledHome = Path.Combine(_tempDir, "home-disabled");
+        Directory.CreateDirectory(Path.Combine(disabledHome, ".codex"));
+        File.WriteAllText(Path.Combine(disabledHome, ".codex", "config.toml"), "web_search = \"disabled\"\n");
+        var disabledMat = new ProviderMaterializer(_paths, disabledHome);
+
+        var officialDisabledToml = File.ReadAllText(Path.Combine(disabledMat.Materialize(codex, official, "sk-3").Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("web_search = \"disabled\"", officialDisabledToml);
+
+        // 3. Native config explicitly opts into live web_search -> honored for third-party provider too.
+        var liveHome = Path.Combine(_tempDir, "home-live");
+        Directory.CreateDirectory(Path.Combine(liveHome, ".codex"));
+        File.WriteAllText(Path.Combine(liveHome, ".codex", "config.toml"), "web_search = \"live\"\n");
+        var liveMat = new ProviderMaterializer(_paths, liveHome);
+
+        var thirdPartyLiveToml = File.ReadAllText(Path.Combine(liveMat.Materialize(codex, thirdParty, "sk-4").Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("web_search = \"live\"", thirdPartyLiveToml);
+        Assert.DoesNotContain("web_search = \"disabled\"", thirdPartyLiveToml);
+
+        // 4. Remote tunnel (cloud host loopback) without native config -> defaults web_search = "disabled".
+        var tunnelSpec = new RemoteTunnelProviderSpec
+        {
+            GrantToken = "grant-web-search",
+            DisplayName = "Tunnel Relay",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", Enabled = true }],
+        };
+        var tunnelToml = File.ReadAllText(Path.Combine(emptyMat.MaterializeTunnel(codex, tunnelSpec, "http://127.0.0.1:43210/t/grant-web-search").Environment["CODEX_HOME"], "config.toml"));
+        Assert.Contains("web_search = \"disabled\"", tunnelToml);
     }
 
     [Fact]

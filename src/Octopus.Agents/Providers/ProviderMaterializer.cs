@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Octopus.Agents.Signals;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 
@@ -1180,6 +1181,12 @@ public sealed class ProviderMaterializer
         {
             sb.AppendLine($"model = \"{EscapeToml(defaultModel)}\"");
         }
+        var nativeConfig = Path.Combine(_home, ".codex", "config.toml");
+        var webSearchMode = ResolveCodexWebSearchMode(nativeConfig, baseUrl);
+        if (!string.IsNullOrWhiteSpace(webSearchMode))
+        {
+            sb.AppendLine($"web_search = \"{EscapeToml(webSearchMode)}\"");
+        }
         sb.AppendLine();
         sb.AppendLine("[model_providers.octopus]");
         sb.AppendLine($"name = \"{EscapeToml(provider.Name)}\"");
@@ -1201,7 +1208,6 @@ public sealed class ProviderMaterializer
         }
 
         // Preserve non-credential sections ([mcp_servers.*], [projects.*]) from the user's native ~/.codex/config.toml.
-        var nativeConfig = Path.Combine(_home, ".codex", "config.toml");
         var preserved = ExtractCodexSafeSections(nativeConfig);
         if (!string.IsNullOrWhiteSpace(preserved))
         {
@@ -1210,6 +1216,89 @@ public sealed class ProviderMaterializer
         }
 
         File.WriteAllText(configPath, sb.ToString(), Utf8NoBom);
+    }
+
+    private static string? ResolveCodexWebSearchMode(string nativeConfigPath, string baseUrl)
+    {
+        // Honor an explicit web_search setting in the user's native ~/.codex/config.toml first.
+        var explicitMode = TryReadNativeCodexWebSearchMode(nativeConfigPath);
+        if (explicitMode is not null)
+        {
+            return explicitMode;
+        }
+
+        // Most third-party OpenAI-compatible relays reject Codex's built-in Responses `web_search` tool
+        // (or fail with missing search pricing), so default it to "disabled" unless talking directly to
+        // official OpenAI endpoints (#336).
+        return IsOfficialOpenAiEndpoint(baseUrl) ? null : "disabled";
+    }
+
+    private static string? TryReadNativeCodexWebSearchMode(string nativeConfigPath)
+    {
+        if (!File.Exists(nativeConfigPath)) return null;
+        try
+        {
+            var values = MiniToml.Parse(File.ReadAllText(nativeConfigPath));
+            if (values.TryGetValue("web_search", out var topLevel)
+                && TryNormalizeCodexWebSearchValue(topLevel, out var mode))
+            {
+                return mode;
+            }
+            if (values.TryGetValue("features.web_search", out var featureMode)
+                && TryNormalizeCodexWebSearchValue(featureMode, out mode))
+            {
+                return mode;
+            }
+            if (values.TryGetValue("features.web_search_request", out var legacyFlag)
+                && TryNormalizeCodexWebSearchValue(legacyFlag, out mode))
+            {
+                return mode;
+            }
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static bool TryNormalizeCodexWebSearchValue(object? raw, out string mode)
+    {
+        if (raw is string str)
+        {
+            var normalized = str.Trim().ToLowerInvariant();
+            if (normalized is "disabled" or "cached" or "live")
+            {
+                mode = normalized;
+                return true;
+            }
+        }
+        else if (raw is MiniToml.Raw scalar)
+        {
+            if (string.Equals(scalar.Text, "false", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = "disabled";
+                return true;
+            }
+            if (string.Equals(scalar.Text, "true", StringComparison.OrdinalIgnoreCase))
+            {
+                mode = "live";
+                return true;
+            }
+        }
+
+        mode = "";
+        return false;
+    }
+
+    private static bool IsOfficialOpenAiEndpoint(string baseUrl)
+    {
+        if (!Uri.TryCreate(baseUrl?.Trim(), UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+        return string.Equals(uri.Host, "api.openai.com", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Host, "chatgpt.com", StringComparison.OrdinalIgnoreCase);
     }
 
     private static string? ResolveCodexDefaultModel(ModelProviderRecord provider, string? selectedModelId)
