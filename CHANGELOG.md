@@ -2,6 +2,18 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3050 — 2026-12-13
+
+### 新功能与改进
+
+- **移动端 iOS 控制中心与 Android / 小米桌面工具卡片**：新增 iOS 18+ 控制中心工具（快速派活、语音派活、实时动态/待审批、扫一扫、通知静音开关）以及桌面/锁屏小组件（基于 App Group 零明文快照与自动化 `Metadata.appintents` 构建）；Android 与小米 HyperOS 新增 4×1 紧凑状态条、2×2 快捷工具箱、4×2 舰队仪表盘三套自适应日夜主题与系统圆角的桌面卡片，并补齐下拉控制中心 `TileService`、静态/动态 App Shortcuts、语音/扫码深链及设置页一键添加到桌面/控制中心引导。
+- **多智能体子代理追踪与 Gemini 本地任务读取**：增强 ACP 方言与协议解析层的跨智能体子代理生命周期与工作流状态追踪，新增 `GeminiTrackerReader` 读取 Gemini CLI 本地任务追踪与计划文件并同步至桌面时间线与无头对话。
+- **Codex `gpt-6.3-astra` 与 `ultra` / `persistent` 推理强度**：Codex 模型目录、推理强度推断、提供商配置与用量计费目录新增 `gpt-6.3-astra` 模型及 `ultra`、`persistent` 两档推理强度选项。
+
+### 修复
+
+- **会话遥测 TPS 统计精度**：`SessionTelemetryService` 追踪活跃工具调用窗口并剔除工具等待耗时对生成速度（TPS）的稀释，同时在 `octopus.session-telemetry` 浮层中避免首轮未完成时展示失真的会话平均速率。
+
 ## 1.0.3049 — 2026-12-13
 
 ### 新功能与改进
