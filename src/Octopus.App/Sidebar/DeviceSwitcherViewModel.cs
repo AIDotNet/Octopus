@@ -839,9 +839,11 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             {
                 _ = _cloud.ConnectCloudHostAsync(cloudHostId);
             }
-            else if (_remoteProjects is not null && device.ProjectCount == 0)
+            else if (_remoteProjects is not null)
             {
-                _ = _remoteProjects.ImportHostProjectsAsync(cloudHostId);
+                _ = device.ProjectCount == 0
+                    ? _remoteProjects.ImportHostProjectsAsync(cloudHostId)
+                    : _remoteProjects.SyncHostAsync(cloudHostId);
             }
             return;
         }
@@ -851,7 +853,7 @@ public sealed partial class DeviceSwitcherViewModel : ObservableObject, IDisposa
             {
                 _ = _remoteProjects.ConnectQuietlyAsync(hostId);
             }
-            else if (device.ProjectCount == 0)
+            else
             {
                 _ = _remoteProjects.SyncHostAsync(hostId);
             }

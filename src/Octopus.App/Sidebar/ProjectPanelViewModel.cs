@@ -1049,7 +1049,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 ApplyWorkingDirectory(project, item, itemWs, row);
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
-                row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
+                row.Subagents = GetOrSyncSubagentList(item.Id);
                 rowsById[item.Id] = row;
                 orderedRows.Add(row);
             }
@@ -1088,6 +1088,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     }
                     ApplyWorkingDirectory(other, child, ghostWs, ghost);
                     ghost.Show(_activity.Of(child.Id));
+                    ghost.Subagents = GetOrSyncSubagentList(child.Id);
                     rowsById[parentId].AddSpawnedChild(ghost);
                 }
             }
@@ -1256,7 +1257,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var defaultTitle = string.IsNullOrWhiteSpace(DefaultBranchName)
             ? AppLangResources.Get(AppLangResourceKind.WorkspaceDefaultName)
             : AppLangResources.Format(AppLangResourceKind.WorkspaceDefaultWithBranch, DefaultBranchName);
-        var defaultItems = items.Where(r => string.IsNullOrEmpty(r.Item.WorkspaceId)).ToList();
+        var knownWorkspaceIds = project.Workspaces.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+        var defaultItems = items.Where(r => string.IsNullOrEmpty(r.Item.WorkspaceId) || !knownWorkspaceIds.Contains(r.Item.WorkspaceId)).ToList();
         var defaultExpanded = !_defaultCollapsed.GetValueOrDefault(project.Id, false);
         if (!hideEmptyGroups || defaultItems.Count > 0)
         {
@@ -1692,6 +1694,31 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             // Fall through as non-git if directory cannot be read.
         }
         return (Directory.Exists(projectPath), false, null);
+    }
+
+    private SubagentListViewModel? GetOrSyncSubagentList(string itemId)
+    {
+        if (_subagentLists.TryGetValue(itemId, out var existing))
+        {
+            if (_subagents is not null)
+            {
+                var runs = _subagents.Of(itemId);
+                if (runs.Count > 0 || existing.HasAny)
+                {
+                    existing.Sync(runs, DateTimeOffset.Now);
+                }
+            }
+            return existing;
+        }
+        if (_subagents is null) return null;
+        var initial = _subagents.Of(itemId);
+        if (initial.Count == 0) return null;
+        var created = new SubagentListViewModel(
+            () => ActivateOrFocusItem(itemId),
+            subId => WeakReferenceMessenger.Default.Send(new FocusSubagentRequested(itemId, subId)));
+        created.Sync(initial, DateTimeOffset.Now);
+        _subagentLists[itemId] = created;
+        return created;
     }
 
     /// <summary>Creates, updates or drops the subagent list of an item, and hands it to the item's row.</summary>

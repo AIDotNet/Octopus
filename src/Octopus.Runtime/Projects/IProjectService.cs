@@ -197,6 +197,8 @@ public interface IProjectService
     void RecordItemCompletion(string itemId, DateTimeOffset timestamp, SessionOutcome outcome) { }
     /// <summary>Aligns a mirrored remote project's session order to the host's authoritative item order.</summary>
     void ReconcileRemoteItemOrder(Project project, IReadOnlyList<string> orderedItemIds) { }
+    /// <summary>Notifies listeners when a mirrored remote item's structural metadata (parent, workspace, surface) changed.</summary>
+    void NotifyRemoteItemMetadataChanged(Project project, ProjectItem item) { }
     void RenameItem(string itemId, string? customTitle);
     /// <summary>Plugin tabs: the default title the plugin set (the user's own title still wins).</summary>
     void SetItemTitle(string itemId, string title);

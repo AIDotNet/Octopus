@@ -182,6 +182,8 @@ public sealed class AcpSnapshotMessage
     public AcpComposerMessage Composer { get; set; } = new();
     /// <summary>Session-level workflow task list (<c>TodoWrite</c>, <c>TaskCreate</c>/<c>TaskUpdate</c>, <c>update_steps</c>, or ACP <c>plan</c>).</summary>
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
+    /// <summary>Spawned subagents tracked by this conversation on the host; null when empty or from an older host.</summary>
+    public List<AcpSubagentMessage>? Subagents { get; set; }
 }
 
 /// <summary>What changed since the last update. Entries are sent whole whenever anything in them changed.</summary>
@@ -224,6 +226,8 @@ public sealed class AcpUpdateMessage
     public AcpComposerMessage? Composer { get; set; }
     /// <summary>Set when the session-level task list changed (empty list means cleared; null means unchanged).</summary>
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
+    /// <summary>Set when the conversation's subagent list or status changed (empty list means cleared; null means unchanged).</summary>
+    public List<AcpSubagentMessage>? Subagents { get; set; }
 }
 
 /// <summary>One entry of the timeline. Only the fields of its <see cref="Kind"/> are set.</summary>
@@ -425,6 +429,36 @@ public sealed class AcpWorkflowTaskMessage
     public string? Owner { get; set; }
     /// <summary>Optional prerequisite task ids blocking this task.</summary>
     public List<string>? BlockedBy { get; set; }
+}
+
+/// <summary>One tool step executed inside a subagent, mirrored to remote ACP GUI tabs and right-panel Subagent inspector.</summary>
+public sealed class AcpSubagentStepMessage
+{
+    public string Id { get; set; } = "";
+    public string ToolName { get; set; } = "";
+    public string Kind { get; set; } = "other";
+    public string? Target { get; set; }
+    /// <summary><c>in_progress</c>, <c>completed</c>, or <c>failed</c>.</summary>
+    public string Status { get; set; } = "in_progress";
+}
+
+/// <summary>One spawned subagent tracked by a hosted ACP GUI conversation.</summary>
+public sealed class AcpSubagentMessage
+{
+    public string Id { get; set; } = "";
+    public string AgentType { get; set; } = "general-purpose";
+    public string? Description { get; set; }
+    public string? Prompt { get; set; }
+    public string? Model { get; set; }
+    public string? WorktreeIsolation { get; set; }
+    public bool IsBackground { get; set; }
+    /// <summary><c>running</c>, <c>done</c>, <c>failed</c>, or <c>interrupted</c>.</summary>
+    public string Status { get; set; } = "running";
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public string? LastAction { get; set; }
+    public string? Summary { get; set; }
+    public List<AcpSubagentStepMessage>? Steps { get; set; }
 }
 
 /// <summary>A permission card.</summary>

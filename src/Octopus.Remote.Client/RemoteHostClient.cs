@@ -235,6 +235,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsAcpGui =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpGui);
 
+    /// <summary>The host reports spawned subagents on items and ACP conversations (<see cref="RemoteMethods.CapabilitySubagents"/>).</summary>
+    public bool SupportsSubagents =>
+        _sharedCapabilities.Contains(RemoteMethods.CapabilitySubagents);
+
     /// <summary>Both sides support host-checked collaboration turn cancellation (<see cref="RemoteMethods.CapabilityAcpCollabCancel"/>).</summary>
     public bool SupportsAcpCollabCancel =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpCollabCancel);

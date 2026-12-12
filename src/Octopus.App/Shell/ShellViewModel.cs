@@ -873,10 +873,14 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         if (_subagents is null) return;
         // Hook-tracked terminal subagents (Claude Code hooks) carry a local TranscriptPath and have no AgentGuiTabViewModel;
-        // ACP GUI subagents are enriched and dispatched by AgentGuiTabViewModel via OpenSubagentPanelRequested.
+        // mirrored remote terminal subagents also have no GUI tab model and render from fallback snapshot metadata.
+        // ACP GUI subagents (local and remote) are enriched and dispatched by AgentGuiTabViewModel / RemoteAgentGuiTabViewModel.
         var hookRun = _subagents.Of(message.ItemId)
             .FirstOrDefault(r => string.Equals(r.Id, message.SubagentId, StringComparison.Ordinal));
-        if (hookRun is null || string.IsNullOrWhiteSpace(hookRun.TranscriptPath)) return;
+        if (hookRun is null) return;
+        var item = _projects.FindItem(message.ItemId);
+        var isGuiItem = item is { Kind: Octopus.Core.Projects.ProjectItemKind.Agent, Surface: Octopus.Core.Agents.AgentSurface.Gui };
+        if (string.IsNullOrWhiteSpace(hookRun.TranscriptPath) && isGuiItem) return;
         UiContext.Run(() => OpenSubagentInRightPanel(
             new OpenSubagentPanelRequested(message.ItemId, message.SubagentId, CurrentProjectPath)));
     }

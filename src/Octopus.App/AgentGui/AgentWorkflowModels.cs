@@ -334,6 +334,7 @@ public sealed partial class SubagentRunViewModel : ObservableObject
     public bool IsDone => Status == "done";
     public bool IsFailed => Status == "failed";
     public bool IsInterrupted => Status == "interrupted";
+    public bool CanStop => IsRunning && _onStop is not null;
     public int ToolCount => Steps.Count;
     public string StepsHeaderText => AppLangResources.Format(AppLangResourceKind.AgentGuiSubagentStepsHeader, Steps.Count);
     public string ToolCountText => Steps.Count > 0 ? AppLangResources.Format(AppLangResourceKind.SubagentToolCount, Steps.Count) : "";
@@ -483,6 +484,59 @@ public sealed partial class SubagentRunViewModel : ObservableObject
         }
     }
 
+    public void SyncFromRemote(Octopus.Remote.Protocol.AcpSubagentMessage msg, DateTimeOffset now)
+    {
+        AgentType = string.IsNullOrWhiteSpace(msg.AgentType) ? "general-purpose" : msg.AgentType;
+        Description = msg.Description ?? "";
+        Prompt = string.IsNullOrWhiteSpace(msg.Prompt) ? null : msg.Prompt;
+        Model = string.IsNullOrWhiteSpace(msg.Model) ? null : msg.Model;
+        WorktreeIsolation = string.IsNullOrWhiteSpace(msg.WorktreeIsolation) ? null : msg.WorktreeIsolation;
+        IsBackground = msg.IsBackground;
+        Status = msg.Status is "done" or "failed" or "interrupted" ? msg.Status : "running";
+        EndedAt = msg.EndedAt ?? (IsRunning ? null : EndedAt ?? now);
+        Summary = string.IsNullOrWhiteSpace(msg.Summary) ? null : msg.Summary;
+
+        var incomingSteps = msg.Steps ?? [];
+        var incomingIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < incomingSteps.Count; i++)
+        {
+            var s = incomingSteps[i];
+            var stepId = string.IsNullOrWhiteSpace(s.Id) ? $"step-{i + 1}" : s.Id;
+            if (!incomingIds.Add(stepId)) continue;
+            if (!_stepsById.TryGetValue(stepId, out var step))
+            {
+                step = new SubagentStepViewModel(stepId);
+                _stepsById[stepId] = step;
+                Steps.Add(step);
+            }
+            step.Apply(new AcpToolCallUpdate
+            {
+                ToolCallId = stepId,
+                Name = s.ToolName,
+                Kind = string.IsNullOrWhiteSpace(s.Kind) ? "other" : s.Kind,
+                Description = s.Target,
+                Title = string.IsNullOrWhiteSpace(s.Target) ? s.ToolName : s.Target,
+                Status = string.IsNullOrWhiteSpace(s.Status) ? "in_progress" : s.Status,
+            });
+        }
+        for (var i = Steps.Count - 1; i >= 0; i--)
+        {
+            if (!incomingIds.Contains(Steps[i].ToolCallId))
+            {
+                _stepsById.Remove(Steps[i].ToolCallId);
+                Steps.RemoveAt(i);
+            }
+        }
+
+        LastAction = !string.IsNullOrWhiteSpace(msg.LastAction)
+            ? msg.LastAction!
+            : Steps.Count > 0
+                ? Steps[^1].ActionSummary
+                : "";
+        Tick(now);
+        NotifyDerived();
+    }
+
     public SubagentRun ToExternalRun()
     {
         var state = Status switch
@@ -517,6 +571,7 @@ public sealed partial class SubagentRunViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDone));
         OnPropertyChanged(nameof(IsFailed));
         OnPropertyChanged(nameof(IsInterrupted));
+        OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(ToolCount));
         OnPropertyChanged(nameof(StepsHeaderText));
         OnPropertyChanged(nameof(ToolCountText));

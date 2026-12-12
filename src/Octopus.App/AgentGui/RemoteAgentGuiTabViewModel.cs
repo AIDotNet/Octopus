@@ -6,15 +6,19 @@ using System.Windows.Input;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using CommunityToolkit.Mvvm.Messaging;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Engine;
+using Octopus.App.Activity;
 using Octopus.App.Collab;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
+using Octopus.App.Explorer.Subagent;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
@@ -32,7 +36,7 @@ namespace Octopus.App.AgentGui;
 /// (<c>acp/*</c>), projects snapshots &amp; sequence-ordered deltas directly into <see cref="AgentTimelineItem"/> instances
 /// rendered 1:1 by <see cref="AgentTimelineView"/>, and forwards prompts, approvals, option changes, and uploads back.
 /// </summary>
-public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisposable, IAgentConversationContext, IAgentQueuedPromptsContext, IEngineSessionHost
+public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IRecipient<FocusSubagentRequested>, IDisposable, IAgentConversationContext, IAgentQueuedPromptsContext, IEngineSessionHost
 {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(25);
     private static readonly ICommand NoOpCommand = new RelayCommand(() => { }, () => false);
@@ -45,6 +49,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly ICollabCoordinator? _collab;
     private readonly IProjectService? _projects;
     private readonly Services.Workspaces.IWorkspaceManager? _workspaces;
+    private readonly ISubagentService? _subagents;
     private readonly Func<RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private readonly string _hostId;
     private readonly bool _isCloudHost;
@@ -89,6 +94,9 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     private readonly List<(string RemotePath, AttachmentChipViewModel Chip)> _pendingAttachments = [];
     // Maps each mirrored QueuedPrompt to its host-side queue item id for acp/queueAction commands.
     private readonly Dictionary<QueuedPrompt, string> _queuedRemoteIds = [];
+    private readonly Dictionary<string, SubagentRunViewModel> _subagentsById = new(StringComparer.Ordinal);
+    private string? _pendingFocusSubagentId;
+    private DispatcherTimer? _subagentTickTimer;
     private readonly ISettingsStore? _settings;
 
     public RemoteAgentGuiTabViewModel(
@@ -103,7 +111,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         IProjectService? projects = null,
         Services.Workspaces.IWorkspaceManager? workspaces = null,
         Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
-        ISettingsStore? settings = null)
+        ISettingsStore? settings = null,
+        ISubagentService? subagents = null)
     {
         _project = project;
         _item = item;
@@ -113,6 +122,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _collab = collab;
         _projects = projects;
         _workspaces = workspaces;
+        _subagents = subagents;
         _tunnelProviderFactory = tunnelProviderFactory;
         _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
@@ -169,6 +179,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         _projects?.Changed += OnProjectsChanged;
         _settings?.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
+        WeakReferenceMessenger.Default.Register<FocusSubagentRequested>(this);
         IsTeamReadOnlyViewer = _runtime.IsTeamReadOnlyViewer(_hostId);
     }
 
@@ -367,6 +378,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
 
     public AgentTimelineCollection Timeline { get; } = [];
     public ObservableCollection<WorkflowTaskViewModel> WorkflowTasks { get; } = [];
+    public ObservableCollection<SubagentRunViewModel> Subagents { get; } = [];
     public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
@@ -515,30 +527,69 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     public bool HasRunningWorkflowTasks => WorkflowTasks.Any(t => t.IsInProgress);
     public bool HasFailedWorkflowTasks => !HasRunningWorkflowTasks && WorkflowTasks.Any(t => t.IsFailed);
     public bool HasCompletedWorkflowTasks => HasWorkflowTasks && !HasRunningWorkflowTasks && !HasFailedWorkflowTasks;
-    public string TasksTrayTitle => AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleTasks);
+    public bool HasSubagents => Subagents.Count > 0;
+    public bool HasRunningSubagents => Subagents.Any(s => s.IsRunning);
+    public bool HasFailedSubagents => !HasRunningSubagents && Subagents.Any(s => s.IsFailed);
+    public bool HasActivityTray => HasWorkflowTasks || HasSubagents;
+    public bool HasRunningActivity => HasRunningSubagents || HasRunningWorkflowTasks;
+    public bool HasFailedActivity => !HasRunningActivity && (HasFailedSubagents || HasFailedWorkflowTasks);
+    public bool HasCompletedActivity => HasActivityTray && !HasRunningActivity && !HasFailedActivity;
+    public bool ShowTasksSectionHeader => HasWorkflowTasks && HasSubagents;
+    public string TasksTrayTitle => HasSubagents && !HasWorkflowTasks
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleSubagents)
+        : HasSubagents && HasWorkflowTasks
+            ? $"{AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleTasks)} · {AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleSubagents)}"
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleTasks);
     public string WorkflowProgressRatioText
     {
         get
         {
-            if (WorkflowTasks.Count == 0) return "";
-            var done = WorkflowTasks.Count(t => t.IsCompleted);
-            return $"{done}/{WorkflowTasks.Count}";
+            if (WorkflowTasks.Count > 0)
+            {
+                var done = WorkflowTasks.Count(t => t.IsCompleted);
+                return $"{done}/{WorkflowTasks.Count}";
+            }
+            if (Subagents.Count > 0)
+            {
+                var done = Subagents.Count(s => s.IsDone);
+                return $"{done}/{Subagents.Count}";
+            }
+            return "";
         }
     }
-    public double WorkflowProgressPercent => WorkflowTasks.Count == 0
-        ? 0
-        : 100.0 * WorkflowTasks.Count(t => t.IsCompleted) / WorkflowTasks.Count;
-    public bool IsAllWorkflowTasksCompleted => WorkflowTasks.Count > 0 && WorkflowTasks.All(t => t.IsCompleted);
+    public double WorkflowProgressPercent
+    {
+        get
+        {
+            if (WorkflowTasks.Count > 0)
+            {
+                return 100.0 * WorkflowTasks.Count(t => t.IsCompleted) / WorkflowTasks.Count;
+            }
+            if (Subagents.Count > 0)
+            {
+                return 100.0 * Subagents.Count(s => s.IsDone) / Subagents.Count;
+            }
+            return 0;
+        }
+    }
+    public bool IsAllWorkflowTasksCompleted => WorkflowTasks.Count > 0
+        ? WorkflowTasks.All(t => t.IsCompleted) && (!HasSubagents || Subagents.All(s => s.IsDone))
+        : Subagents.Count > 0 && Subagents.All(s => s.IsDone);
     public string? ActiveWorkflowTaskTitle
     {
         get
         {
+            var activeSub = Subagents.FirstOrDefault(s => s.IsRunning);
+            if (activeSub is not null)
+            {
+                return activeSub.BarLabel;
+            }
             var active = WorkflowTasks.FirstOrDefault(t => t.IsInProgress);
             if (active is null) return null;
             return !string.IsNullOrWhiteSpace(active.ActiveForm) ? active.ActiveForm : active.Title;
         }
     }
-    public bool ShowCollapsedActiveTaskPreview => HasWorkflowTasks && !IsTasksExpanded && !string.IsNullOrWhiteSpace(ActiveWorkflowTaskTitle);
+    public bool ShowCollapsedActiveTaskPreview => HasActivityTray && !IsTasksExpanded && !string.IsNullOrWhiteSpace(ActiveWorkflowTaskTitle);
 
     public bool SupportsSlashCommands => Composer.SupportsSlashCommands;
     public bool SupportsUpload => _client?.SupportsUpload == true;
@@ -1771,6 +1822,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
             _hasExplicitTasks = false;
             SyncFallbackTasks();
         }
+        if (snapshot.Subagents is { } subagents)
+        {
+            ApplySubagents(subagents);
+        }
+        else if (_client?.SupportsSubagents == true)
+        {
+            ApplySubagents([]);
+        }
 
         OnPropertyChanged(nameof(IsEmptyTimeline));
         OnPropertyChanged(nameof(ShowJumpToBottom));
@@ -1933,6 +1992,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         else if (!_hasExplicitTasks && (update.Upserts.Count > 0 || update.Removed.Count > 0))
         {
             SyncFallbackTasks();
+        }
+        if (update.Subagents is { } subagents)
+        {
+            ApplySubagents(subagents);
         }
 
         OnPropertyChanged(nameof(IsEmptyTimeline));
@@ -2585,12 +2648,147 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
         ApplyTasks(list);
     }
 
+    public void Receive(FocusSubagentRequested message)
+    {
+        if (_disposed || !string.Equals(message.ItemId, _item.Id, StringComparison.Ordinal)) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            if (_subagentsById.TryGetValue(message.SubagentId, out var run))
+            {
+                _pendingFocusSubagentId = null;
+                OpenSubagentInRightPanel(run);
+            }
+            else
+            {
+                _pendingFocusSubagentId = message.SubagentId;
+            }
+        });
+    }
+
+    [RelayCommand]
+    private void SelectSubagent(SubagentRunViewModel? sub)
+    {
+        if (sub is null) return;
+        OpenSubagentInRightPanel(sub);
+    }
+
+    private void OpenSubagentInRightPanel(SubagentRunViewModel sub)
+    {
+        WeakReferenceMessenger.Default.Send(new OpenSubagentPanelRequested(
+            _item.Id,
+            sub.Id,
+            WorkingDirectory,
+            sub,
+            Subagents));
+    }
+
+    private void ApplySubagents(IReadOnlyList<AcpSubagentMessage> incoming)
+    {
+        var now = DateTimeOffset.Now;
+        if (incoming.Count == 0)
+        {
+            if (Subagents.Count > 0)
+            {
+                Subagents.Clear();
+                _subagentsById.Clear();
+            }
+            _subagents?.ReportExternal(_item.Id, []);
+            EnsureSubagentTickTimer();
+            NotifyTasksChanged();
+            return;
+        }
+
+        List<SubagentRunViewModel> next = [with(capacity: incoming.Count)];
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        foreach (var msg in incoming)
+        {
+            if (string.IsNullOrWhiteSpace(msg.Id) || !seen.Add(msg.Id)) continue;
+            if (!_subagentsById.TryGetValue(msg.Id, out var vm))
+            {
+                var startedAt = msg.StartedAt == default ? now : msg.StartedAt;
+                vm = new SubagentRunViewModel(
+                    msg.Id,
+                    msg.AgentType,
+                    msg.Description,
+                    startedAt,
+                    onSelect: OpenSubagentInRightPanel,
+                    onStop: null);
+                _subagentsById[msg.Id] = vm;
+            }
+            vm.SyncFromRemote(msg, now);
+            next.Add(vm);
+        }
+        foreach (var staleId in _subagentsById.Keys.Where(id => !seen.Contains(id)).ToList())
+        {
+            _subagentsById.Remove(staleId);
+        }
+        ReconcileObservable(Subagents, next);
+        _subagents?.ReportExternal(_item.Id, Subagents.Select(static s => s.ToExternalRun()).ToList());
+        EnsureSubagentTickTimer();
+        NotifyTasksChanged();
+
+        if (_pendingFocusSubagentId is { } pendingId && _subagentsById.TryGetValue(pendingId, out var pendingSub))
+        {
+            _pendingFocusSubagentId = null;
+            OpenSubagentInRightPanel(pendingSub);
+        }
+    }
+
+    private void EnsureSubagentTickTimer()
+    {
+        if (Avalonia.Application.Current is null || !Dispatcher.UIThread.CheckAccess()) return;
+        var need = !_disposed && HasRunningSubagents;
+        if (need && _subagentTickTimer is null)
+        {
+            _subagentTickTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _subagentTickTimer.Tick += OnSubagentTick;
+            _subagentTickTimer.Start();
+        }
+        else if (!need && _subagentTickTimer is not null)
+        {
+            StopSubagentTickTimer();
+        }
+    }
+
+    private void StopSubagentTickTimer()
+    {
+        if (_subagentTickTimer is null) return;
+        _subagentTickTimer.Stop();
+        _subagentTickTimer.Tick -= OnSubagentTick;
+        _subagentTickTimer = null;
+    }
+
+    private void OnSubagentTick(object? sender, EventArgs e)
+    {
+        if (_disposed || !HasRunningSubagents)
+        {
+            StopSubagentTickTimer();
+            return;
+        }
+        var now = DateTimeOffset.Now;
+        foreach (var sub in Subagents)
+        {
+            if (sub.IsRunning) sub.Tick(now);
+        }
+        OnPropertyChanged(nameof(ActiveWorkflowTaskTitle));
+    }
+
     private void NotifyTasksChanged()
     {
         OnPropertyChanged(nameof(HasWorkflowTasks));
         OnPropertyChanged(nameof(HasRunningWorkflowTasks));
         OnPropertyChanged(nameof(HasFailedWorkflowTasks));
         OnPropertyChanged(nameof(HasCompletedWorkflowTasks));
+        OnPropertyChanged(nameof(HasSubagents));
+        OnPropertyChanged(nameof(HasRunningSubagents));
+        OnPropertyChanged(nameof(HasFailedSubagents));
+        OnPropertyChanged(nameof(HasActivityTray));
+        OnPropertyChanged(nameof(HasRunningActivity));
+        OnPropertyChanged(nameof(HasFailedActivity));
+        OnPropertyChanged(nameof(HasCompletedActivity));
+        OnPropertyChanged(nameof(ShowTasksSectionHeader));
+        OnPropertyChanged(nameof(TasksTrayTitle));
         OnPropertyChanged(nameof(WorkflowProgressRatioText));
         OnPropertyChanged(nameof(WorkflowProgressPercent));
         OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
@@ -2663,6 +2861,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IDisp
     {
         if (_disposed) return;
         _disposed = true;
+        StopSubagentTickTimer();
+        WeakReferenceMessenger.Default.UnregisterAll(this);
         _enginePicker?.Dispose();
         _runtime.StateChanged -= OnHostStateChanged;
         _projects?.Changed -= OnProjectsChanged;

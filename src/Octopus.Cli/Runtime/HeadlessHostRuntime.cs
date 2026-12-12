@@ -61,6 +61,7 @@ internal sealed class HeadlessHostRuntime(
             RemoteMethods.CapabilityAcpV2,
             RemoteMethods.CapabilityAcpHistory,
             RemoteMethods.CapabilityAcpInbox,
+            RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityHostSettings,
             RemoteMethods.CapabilityHostConfigSync,
         ],

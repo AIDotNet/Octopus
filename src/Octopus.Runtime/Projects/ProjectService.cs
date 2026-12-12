@@ -2112,6 +2112,9 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Order, project, save: false);
     }
 
+    public void NotifyRemoteItemMetadataChanged(Project project, ProjectItem item) =>
+        Raise(ProjectChangeKind.Items, project, item, save: false);
+
     public void RenameItem(string itemId, string? customTitle)
     {
         var item = FindItem(itemId);

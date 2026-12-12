@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
+using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
@@ -72,6 +73,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly IBotGroupRemoteRuntime? _groupMemberRuntime;
     private readonly IHeadlessIconReader? _icons;
     private readonly IItemActivityService? _activity;
+    private readonly ISubagentService? _subagents;
     private readonly UsageRegistry? _usage;
     private readonly IAgentAccountService? _accounts;
     private readonly IPluginCatalog? _pluginCatalog;
@@ -131,7 +133,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         IAgentAccountService? accounts = null,
         IPluginCatalog? pluginCatalog = null,
         PluginManager? pluginManager = null,
-        IGitHubTaskProvider? taskProvider = null)
+        IGitHubTaskProvider? taskProvider = null,
+        ISubagentService? subagents = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -163,6 +166,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _groupMemberRuntime = groupMemberRuntime;
         _icons = icons;
         _activity = activity;
+        _subagents = subagents;
         _usage = usage;
         _accounts = accounts;
         _pluginCatalog = pluginCatalog;
@@ -176,6 +180,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _scanner.Changed += OnScannerChanged;
         _bots?.Changed += OnBotsChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
+        _subagents?.Changed += OnSubagentsChanged;
     }
 
     private void OnScannerChanged(object? sender, EventArgs e)
@@ -381,7 +386,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         {
             var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == projectId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {projectId}");
-            IReadOnlyList<ItemMessage> items = [.. project.Items.Select(ToItemMessage)];
+            IReadOnlyList<ItemMessage> items = [.. ProjectItemOrder.OrderSessionItems(project).Select(item => ToItemMessage(project, item))];
             return Task.FromResult(items);
         }
     }
@@ -403,10 +408,12 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         }
 
         ProjectItem item;
+        Project itemProject;
         lock (_projectsGate)
         {
             var project = ActiveProjectsLocked().FirstOrDefault(p => p.Id == request.ProjectId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Project not found: {request.ProjectId}");
+            itemProject = project;
             EnsureProjectTeamId(project, teamProxy?.TeamId);
 
             if (isAgent)
@@ -460,7 +467,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         }
 
         await SaveProjectsAsync().ConfigureAwait(false);
-        var message = ToItemMessage(item);
+        var message = ToItemMessage(itemProject, item);
         Changed?.Invoke();
         ItemChanged?.Invoke(message);
         return message;
@@ -498,9 +505,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         ItemMessage message;
         lock (_projectsGate)
         {
-            var (_, item) = FindItemLocked(itemId);
+            var (project, item) = FindItemLocked(itemId);
             item.Title = string.IsNullOrWhiteSpace(title) ? item.Title : title.Trim();
-            message = ToItemMessage(item);
+            message = ToItemMessage(project, item);
         }
 
         await SaveProjectsAsync().ConfigureAwait(false);
@@ -615,7 +622,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             rows);
 
         var attachment = session.Attach(columns, rows, claimSize, sink, resumeFrom);
-        ItemChanged?.Invoke(ToItemMessage(item));
+        ItemChanged?.Invoke(ToItemMessage(project, item));
         return Task.FromResult(attachment);
     }
 
@@ -1602,6 +1609,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _scanner.Changed -= OnScannerChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
+        _subagents?.Changed -= OnSubagentsChanged;
 
         foreach (var uploadId in _uploads.Keys)
         {
@@ -1875,8 +1883,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         GroupId = project.GroupId,
     };
 
-    private ItemMessage ToItemMessage(ProjectItem item)
+    private ItemMessage ToItemMessage(Project project, ProjectItem item, bool includeEmptySubagents = false)
     {
+        var workspace = item.WorkspaceId is null ? null : project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId);
         var isGui = IsGui(item);
         bool isRunning;
         string activity;
@@ -1892,17 +1901,64 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             activity = isRunning ? ItemActivities.Working : ItemActivities.Idle;
         }
 
+        List<ItemSubagentMessage>? subagents = null;
+        if (_subagents is not null)
+        {
+            var runs = _subagents.Of(item.Id);
+            if (runs.Count > 0 || includeEmptySubagents)
+            {
+                subagents = runs.Select(static r => new ItemSubagentMessage
+                {
+                    Id = r.Id,
+                    Type = r.Type,
+                    Description = r.Description,
+                    Status = r.State switch
+                    {
+                        SubagentState.Running => "running",
+                        SubagentState.Done => "done",
+                        SubagentState.Failed => "failed",
+                        _ => "interrupted",
+                    },
+                    StartedAt = r.StartedAt,
+                    EndedAt = r.EndedAt,
+                    ToolCount = r.ToolCount,
+                    LastAction = r.LastAction,
+                    IsBackground = r.Background,
+                }).ToList();
+            }
+        }
+
         return new ItemMessage
         {
             Id = item.Id,
+            ProjectId = project.Id,
             Kind = item.Kind == ProjectItemKind.Agent ? ItemKinds.Agent : ItemKinds.Terminal,
-            Title = item.Title,
+            Title = item.DisplayTitle,
             AgentId = item.AgentId,
             Model = item.Launch?.Model,
             Effort = item.Launch?.Effort,
+            WorkspaceId = item.WorkspaceId,
+            WorkspaceBranch = workspace?.DisplayName,
             Surface = isGui ? ItemSurfaces.Gui : ItemSurfaces.Terminal,
             IsRunning = isRunning,
             Activity = activity,
+            ParentItemId = item.ParentItemId,
+            OriginDevice = item.CollabOriginDevice,
+            OriginDeviceId = item.CollabOriginDeviceId,
+            OriginSession = item.CollabOriginSession,
+            OriginSessionId = item.CollabOriginSessionId,
+            IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
+            CreatedAt = item.CreatedAt,
+            LastActivityAt = item.LastActivityAt,
+            LastCompletedAt = item.LastCompletedAt,
+            LastOutcome = item.LastOutcome switch
+            {
+                SessionOutcome.Completed => ItemOutcomes.Completed,
+                SessionOutcome.Error => ItemOutcomes.Error,
+                SessionOutcome.Cancelled => ItemOutcomes.Cancelled,
+                _ => null,
+            },
+            Subagents = subagents,
         };
     }
 
@@ -1929,14 +1985,30 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             path => IsUnderDirectory(path, project.Path) || IsUnderDirectory(path, itemUploadDir));
     }
 
+    private void OnSubagentsChanged(object? sender, string itemId)
+    {
+        ItemMessage? message = null;
+        lock (_projectsGate)
+        {
+            if (TryFindItemLocked(itemId, out var project, out var item))
+            {
+                message = ToItemMessage(project, item, includeEmptySubagents: true);
+            }
+        }
+        if (message is not null)
+        {
+            ItemChanged?.Invoke(message);
+        }
+    }
+
     private void OnConversationActivityChanged(string itemId)
     {
         ItemMessage? message = null;
         lock (_projectsGate)
         {
-            if (TryFindItemLocked(itemId, out _, out var item))
+            if (TryFindItemLocked(itemId, out var project, out var item))
             {
-                message = ToItemMessage(item);
+                message = ToItemMessage(project, item);
             }
         }
         if (message is not null)
@@ -1951,10 +2023,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         var isProjectItem = false;
         lock (_projectsGate)
         {
-            if (TryFindItemLocked(itemId, out _, out var item))
+            if (TryFindItemLocked(itemId, out var project, out var item))
             {
                 item.Title = title;
-                message = ToItemMessage(item);
+                message = ToItemMessage(project, item);
                 isProjectItem = ActiveProjectsLocked().Any(p => p.Items.Contains(item));
             }
         }

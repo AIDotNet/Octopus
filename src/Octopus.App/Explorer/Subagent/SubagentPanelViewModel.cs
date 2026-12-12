@@ -147,7 +147,7 @@ public sealed partial class SubagentPanelViewModel : ObservableObject, IDisposab
     public bool IsDone => Status == "done";
     public bool IsFailed => Status == "failed";
     public bool IsInterrupted => Status == "interrupted";
-    public bool CanStop => IsRunning && _liveRun is not null;
+    public bool CanStop => IsRunning && _liveRun is { CanStop: true };
     public bool HasCopyableConclusion => !string.IsNullOrWhiteSpace(CopyableConclusion);
 
     public string StatusText => Status switch
@@ -844,7 +844,10 @@ public sealed partial class SubagentPanelViewModel : ObservableObject, IDisposab
             {
                 TriggerIncrementalPoll();
             }
-            else if (e.PropertyName is nameof(SubagentRunViewModel.Status) or nameof(SubagentRunViewModel.Summary) or nameof(SubagentRunViewModel.Prompt))
+            else if (e.PropertyName is nameof(SubagentRunViewModel.Status)
+                or nameof(SubagentRunViewModel.Summary)
+                or nameof(SubagentRunViewModel.Prompt)
+                or nameof(SubagentRunViewModel.LastAction))
             {
                 RebuildFromFallbackSnapshot();
             }

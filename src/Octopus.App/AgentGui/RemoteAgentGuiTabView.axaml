@@ -261,8 +261,8 @@
         <!-- Bottom Composer Area (unified with local AgentGuiTabView) -->
         <Border Grid.Row="4" Padding="{DynamicResource OctopusAgentGuiComposerMargin}" Background="{arc:ArcDesignTokenResource Background}">
             <StackPanel HorizontalAlignment="Stretch" Spacing="0">
-                <!-- Unified Docked Tasks Activity Tray (same header, progress bar, ratio pill & shared AgentTaskListView as local) -->
-                <common:SmoothCollapse IsExpanded="{Binding HasWorkflowTasks}">
+                <!-- Unified Docked Tasks & Subagents Activity Tray (aligned with local AgentGuiTabView) -->
+                <common:SmoothCollapse IsExpanded="{Binding HasActivityTray}">
                     <Border x:Name="ActivityTray" Classes="activityTray" Margin="0,5,0,0">
                         <StackPanel Spacing="0">
                             <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}" Padding="8,5">
@@ -275,11 +275,11 @@
                                             <Panel Grid.Column="0" Width="13" Height="13" VerticalAlignment="Center">
                                                 <arc:ArcSpinner Width="11" Height="11"
                                                                 Foreground="{arc:ArcDesignTokenResource AccentStrong}"
-                                                                IsVisible="{Binding HasRunningWorkflowTasks}" />
+                                                                IsVisible="{Binding HasRunningActivity}" />
                                                 <lucide:LucideIcon Kind="CircleAlert" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}"
-                                                                   IsVisible="{Binding HasFailedWorkflowTasks}" />
+                                                                   IsVisible="{Binding HasFailedActivity}" />
                                                 <lucide:LucideIcon Kind="CircleCheck" Size="12" Foreground="{arc:ArcDesignTokenResource Success}"
-                                                                   IsVisible="{Binding HasCompletedWorkflowTasks}" />
+                                                                   IsVisible="{Binding HasCompletedActivity}" />
                                             </Panel>
                                             <TextBlock Grid.Column="1"
                                                        FontSize="{arc:ArcDesignTokenResource TypeXS}"
@@ -323,7 +323,61 @@
                             <common:SmoothCollapse IsExpanded="{Binding IsTasksExpanded}">
                                 <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,1,0,0">
                                     <arc:ScrollArea MaxHeight="310" Orientation="Vertical" FadeLength="0">
-                                        <gui:AgentTaskListView ItemsSource="{Binding WorkflowTasks}" />
+                                        <StackPanel Spacing="0">
+                                            <!-- SubAgents -->
+                                            <ItemsControl ItemsSource="{Binding Subagents}" IsVisible="{Binding HasSubagents}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate><StackPanel Spacing="0" /></ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:SubagentRunViewModel">
+                                                        <Border Classes="activityRow" Padding="8,6">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                <Button Grid.Column="0" Classes="row" Padding="0" Command="{Binding SelectCommand}">
+                                                                    <Grid ColumnDefinitions="14,Auto,*,Auto" ColumnSpacing="7">
+                                                                        <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center">
+                                                                            <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsRunning}" />
+                                                                            <lucide:LucideIcon Kind="Check" Size="11" Foreground="{arc:ArcDesignTokenResource Success}" IsVisible="{Binding IsDone}" />
+                                                                            <lucide:LucideIcon Kind="X" Size="11" Foreground="{arc:ArcDesignTokenResource Danger}" IsVisible="{Binding IsFailed}" />
+                                                                            <lucide:LucideIcon Kind="Minus" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" IsVisible="{Binding IsInterrupted}" />
+                                                                        </Panel>
+                                                                        <Border Grid.Column="1" Padding="5,1" CornerRadius="4"
+                                                                                Background="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding AgentType}"
+                                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                                       FontSize="10" FontWeight="SemiBold"
+                                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                                                        </Border>
+                                                                        <StackPanel Grid.Column="2" Spacing="1" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding DisplayTitle}"
+                                                                                       FontSize="12" FontWeight="Medium"
+                                                                                       MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                            <TextBlock Classes="hint"
+                                                                                       IsVisible="{Binding HasSubtitle}"
+                                                                                       Text="{Binding SubtitleText}"
+                                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                                       FontSize="10.5"
+                                                                                       MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                        </StackPanel>
+                                                                        <TextBlock Grid.Column="3" Classes="hint"
+                                                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                                   Text="{Binding MetaText}"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                </Button>
+                                                                <Button Grid.Column="1" Classes="activityChip accent" Command="{Binding SelectCommand}">
+                                                                    <TextBlock FontSize="11" FontWeight="SemiBold" Text="{l:AppLangResource AgentGuiActivityTrayDetails}" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+
+                                            <!-- Workflow Tasks -->
+                                            <gui:AgentTaskListView ItemsSource="{Binding WorkflowTasks}" IsVisible="{Binding HasWorkflowTasks}" />
+                                        </StackPanel>
                                     </arc:ScrollArea>
                                 </Border>
                             </common:SmoothCollapse>

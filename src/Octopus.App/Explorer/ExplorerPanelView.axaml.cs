@@ -202,7 +202,7 @@ public partial class ExplorerPanelView : UserControl
                 _gitOption.Title = Model.GitTabTooltip;
                 wanted.Add(_gitOption);
             }
-            // Sessions are this computer's and tunnels an SSH host's: a project on a computer running Octopus has neither.
+            // Sessions, schedules and debug are local-only; Tunnels are SSH-only; Collab works for both local and remote-host projects.
             if (Model.IsSshProject)
             {
                 _tunnelsOption ??= TabOption("tunnels", LucideIconKind.Waypoints, AppLangResourceKind.ExplorerTabTunnels, m => m.IsTunnelsTab,
@@ -210,25 +210,31 @@ public partial class ExplorerPanelView : UserControl
                 _tunnelsOption.Title = Model.TunnelsTabTooltip;
                 wanted.Add(_tunnelsOption);
             }
-            else if (!Model.IsHostProject)
+            else
             {
-                _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
-                wanted.Add(_sessionsOption);
+                if (!Model.IsHostProject)
+                {
+                    _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
+                    wanted.Add(_sessionsOption);
+                }
                 _collabOption ??= TabOption("collab", LucideIconKind.Activity, AppLangResourceKind.ExplorerTabCollab, m => m.IsCollabTab,
                     m => m.CollabAttentionText, m => m.HasCollabAttention, ArcDesignTokenKind.Accent);
                 _collabOption.Title = Model.CollabTabTooltip;
                 wanted.Add(_collabOption);
-                if (Model.HasSchedulesTab)
+                if (!Model.IsHostProject)
                 {
-                    _schedulesOption ??= TabOption("schedules", LucideIconKind.CalendarClock, AppLangResourceKind.ExplorerTabSchedules, m => m.IsSchedulesTab,
-                        m => m.ActiveSchedulesText, m => m.HasActiveSchedules, ArcDesignTokenKind.Accent);
-                    _schedulesOption.Title = Model.SchedulesTabTooltip;
-                    wanted.Add(_schedulesOption);
-                }
-                if (Model.HasDebugTab)
-                {
-                    _debugOption ??= TabOption("debug", LucideIconKind.Bug, AppLangResourceKind.ExplorerTabDebug, m => m.IsDebugTab);
-                    wanted.Add(_debugOption);
+                    if (Model.HasSchedulesTab)
+                    {
+                        _schedulesOption ??= TabOption("schedules", LucideIconKind.CalendarClock, AppLangResourceKind.ExplorerTabSchedules, m => m.IsSchedulesTab,
+                            m => m.ActiveSchedulesText, m => m.HasActiveSchedules, ArcDesignTokenKind.Accent);
+                        _schedulesOption.Title = Model.SchedulesTabTooltip;
+                        wanted.Add(_schedulesOption);
+                    }
+                    if (Model.HasDebugTab)
+                    {
+                        _debugOption ??= TabOption("debug", LucideIconKind.Bug, AppLangResourceKind.ExplorerTabDebug, m => m.IsDebugTab);
+                        wanted.Add(_debugOption);
+                    }
                 }
             }
         }

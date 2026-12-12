@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace Octopus.Remote.Protocol;
 
 /// <summary>The methods and events of a host's workspace (design/12-远程操作.md §6.2). The device calls, the host answers; events go from the host.</summary>
@@ -281,6 +283,8 @@ public static class RemoteMethods
     public const string CapabilityTeamAuth = "team.auth";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
+    /// <summary>The host exposes spawned subagent runs on items (<see cref="ItemMessage.Subagents"/>) and ACP snapshots/updates (<see cref="AcpSnapshotMessage.Subagents"/>).</summary>
+    public const string CapabilitySubagents = "acp.subagents";
     /// <summary>The host accepts selective secret-free configuration snapshot uploads, previews, and applies (<c>host/config/*</c>).</summary>
     public const string CapabilityHostConfigSync = "host.configSync";
 
@@ -796,6 +800,24 @@ public sealed class ItemMessage
     public DateTimeOffset? LastCompletedAt { get; set; }
     /// <summary>One of <see cref="ItemOutcomes"/>; null when never finished or from older hosts.</summary>
     public string? LastOutcome { get; set; }
+    /// <summary>Subagents tracked for this session on the host (ACP GUI subagents or terminal hook subagents); null when empty or from older hosts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ItemSubagentMessage>? Subagents { get; set; }
+}
+
+/// <summary>Compact sidebar/status summary of one subagent running under a session item on the host.</summary>
+public sealed class ItemSubagentMessage
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = "general-purpose";
+    public string? Description { get; set; }
+    /// <summary><c>running</c>, <c>done</c>, <c>failed</c>, or <c>interrupted</c>.</summary>
+    public string Status { get; set; } = "running";
+    public DateTimeOffset StartedAt { get; set; }
+    public DateTimeOffset? EndedAt { get; set; }
+    public int ToolCount { get; set; }
+    public string? LastAction { get; set; }
+    public bool IsBackground { get; set; }
 }
 
 public sealed class ItemListMessage

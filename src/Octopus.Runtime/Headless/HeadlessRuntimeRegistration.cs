@@ -104,6 +104,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityBotGroups,
             RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox,
+            RemoteMethods.CapabilitySubagents,
             RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels,
             RemoteMethods.CapabilityHostSettings,

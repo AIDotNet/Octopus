@@ -519,6 +519,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         private readonly List<Attachment> _attachments = [];
         private readonly Dictionary<AgentTimelineItem, ItemWatcher> _watched = [];
         private readonly HashSet<WorkflowTaskViewModel> _watchedTasks = [];
+        private readonly Dictionary<SubagentRunViewModel, SubagentWatcher> _watchedSubagents = [];
         private readonly HashSet<CustomConfigOptionViewModel> _watchedCustomOptions = [];
         private readonly HashSet<AgentTimelineItem> _dirty = [];
         private readonly ToolPartsCache _toolParts = new();
@@ -538,6 +539,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         private int _sentComposerLength;
         private ulong _sentTasksHash;
         private int _sentTasksLength;
+        private ulong _sentSubagentsHash;
+        private int _sentSubagentsLength;
         private ulong _sentQueuedHash;
         private int _sentQueuedLength;
         private bool _structureChanged;
@@ -581,6 +584,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             Model.Timeline.CollectionChanged -= OnTimelineChanged;
             Model.WorkflowTasks.CollectionChanged -= OnWorkflowTasksChanged;
+            Model.Subagents.CollectionChanged -= OnSubagentsChanged;
             Model.QueuedPrompts.CollectionChanged -= OnQueuedPromptsChanged;
             Model.PropertyChanged -= OnModelChanged;
             DetachWatchedComposer();
@@ -588,6 +592,8 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             _watched.Clear();
             foreach (var task in _watchedTasks) task.PropertyChanged -= OnWorkflowTaskChanged;
             _watchedTasks.Clear();
+            foreach (var subWatcher in _watchedSubagents.Values) subWatcher.Dispose();
+            _watchedSubagents.Clear();
             foreach (var opt in _watchedCustomOptions) opt.PropertyChanged -= OnComposerChanged;
             _watchedCustomOptions.Clear();
             _dirty.Clear();
@@ -603,11 +609,13 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             Model.Timeline.CollectionChanged += OnTimelineChanged;
             Model.WorkflowTasks.CollectionChanged += OnWorkflowTasksChanged;
+            Model.Subagents.CollectionChanged += OnSubagentsChanged;
             Model.QueuedPrompts.CollectionChanged += OnQueuedPromptsChanged;
             Model.PropertyChanged += OnModelChanged;
             AttachWatchedComposer(Model.Composer);
             WatchItems();
             WatchWorkflowTasks();
+            WatchSubagents();
             WatchCustomOptions();
             // What is there now is what the first snapshot shows; updates are measured against it.
             _sent.Clear();
@@ -628,6 +636,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             (_sentSwitchableAgentsLength, _sentSwitchableAgentsHash) = FingerprintSwitchable(initialSwitchable);
             (_sentComposerLength, _sentComposerHash) = Fingerprint(ComposerNow());
             (_sentTasksLength, _sentTasksHash) = Fingerprint(TasksNow());
+            (_sentSubagentsLength, _sentSubagentsHash) = Fingerprint(SubagentsNow());
             (_sentQueuedLength, _sentQueuedHash) = Fingerprint(QueuedPromptsNow());
             _dirty.Clear();
             _structureChanged = false;
@@ -687,6 +696,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         {
             var (state, statusDetail, errorText, queued) = _sentHeader;
             var tasks = TasksNow();
+            var subagents = SubagentsNow();
             var queuedPrompts = QueuedPromptsNow();
             var switchable = SwitchableAgentsNow();
             var snapshot = new AcpSnapshotMessage
@@ -703,6 +713,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 QueuedPrompts = queuedPrompts,
                 Composer = ComposerNow(),
                 Tasks = tasks.Count > 0 ? tasks : null,
+                Subagents = subagents.Count > 0 ? subagents : null,
             };
             // The latest entries, as many as the limit and one message allow; older ones are only counted.
             var budget = MessageBudget;
@@ -841,6 +852,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
         private bool _composerDirty;
         private bool _tasksDirty;
+        private bool _subagentsDirty;
         private bool _queuedDirty;
 
         private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
@@ -919,6 +931,95 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             foreach (var task in current)
             {
                 if (_watchedTasks.Add(task)) task.PropertyChanged += OnWorkflowTaskChanged;
+            }
+        }
+
+        private void OnSubagentsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        {
+            _subagentsDirty = true;
+            WatchSubagents();
+            Schedule();
+        }
+
+        private void MarkSubagentsDirty()
+        {
+            _subagentsDirty = true;
+            Schedule();
+        }
+
+        private void WatchSubagents()
+        {
+            var current = Model.Subagents.ToHashSet();
+            foreach (var gone in _watchedSubagents.Keys.Where(s => !current.Contains(s)).ToList())
+            {
+                _watchedSubagents[gone].Dispose();
+                _watchedSubagents.Remove(gone);
+            }
+            foreach (var sub in current)
+            {
+                if (_watchedSubagents.ContainsKey(sub)) continue;
+                _watchedSubagents[sub] = new SubagentWatcher(sub, MarkSubagentsDirty);
+            }
+        }
+
+        private sealed class SubagentWatcher : IDisposable
+        {
+            private readonly SubagentRunViewModel _subagent;
+            private readonly Action _dirty;
+            private readonly HashSet<SubagentStepViewModel> _steps = [];
+
+            public SubagentWatcher(SubagentRunViewModel subagent, Action dirty)
+            {
+                _subagent = subagent;
+                _dirty = dirty;
+                subagent.PropertyChanged += OnPropertyChanged;
+                subagent.Steps.CollectionChanged += OnStepsChanged;
+                SyncSteps();
+            }
+
+            public void Dispose()
+            {
+                _subagent.PropertyChanged -= OnPropertyChanged;
+                _subagent.Steps.CollectionChanged -= OnStepsChanged;
+                foreach (var step in _steps) step.PropertyChanged -= OnStepPropertyChanged;
+                _steps.Clear();
+            }
+
+            private void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName is nameof(SubagentRunViewModel.ElapsedText)
+                    or nameof(SubagentRunViewModel.MetaText)
+                    or nameof(SubagentRunViewModel.BarLabel))
+                {
+                    return;
+                }
+                _dirty();
+            }
+
+            private void OnStepsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+            {
+                SyncSteps();
+                _dirty();
+            }
+
+            private void OnStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName == nameof(SubagentStepViewModel.DurationText)) return;
+                _dirty();
+            }
+
+            private void SyncSteps()
+            {
+                var current = _subagent.Steps.ToHashSet();
+                foreach (var gone in _steps.Where(s => !current.Contains(s)).ToList())
+                {
+                    gone.PropertyChanged -= OnStepPropertyChanged;
+                    _steps.Remove(gone);
+                }
+                foreach (var step in current)
+                {
+                    if (_steps.Add(step)) step.PropertyChanged += OnStepPropertyChanged;
+                }
             }
         }
 
@@ -1063,6 +1164,20 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 }
             }
 
+            if (_subagentsDirty)
+            {
+                _subagentsDirty = false;
+                var subagents = SubagentsNow();
+                var (subLen, subHash) = Fingerprint(subagents);
+                if (subLen != _sentSubagentsLength || subHash != _sentSubagentsHash)
+                {
+                    update.Subagents = subagents;
+                    changed = true;
+                    _sentSubagentsLength = subLen;
+                    _sentSubagentsHash = subHash;
+                }
+            }
+
             if (_queuedDirty)
             {
                 _queuedDirty = false;
@@ -1174,6 +1289,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             part.QueuedPrompts = whole.QueuedPrompts;
             part.Composer = whole.Composer;
             part.Tasks = whole.Tasks;
+            part.Subagents = whole.Subagents;
             return part;
         }
 
@@ -1269,6 +1385,33 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 ActiveForm = Blank(t.ActiveForm),
                 Owner = Blank(t.Owner),
                 BlockedBy = t.BlockedBy.Count > 0 ? [.. t.BlockedBy] : null,
+            })];
+
+        private List<AcpSubagentMessage> SubagentsNow() =>
+            [.. Model.Subagents.Select(s => new AcpSubagentMessage
+            {
+                Id = s.Id,
+                AgentType = s.AgentType,
+                Description = Blank(s.Description),
+                Prompt = Tail(Blank(s.Prompt), AcpLimits.TextChars),
+                Model = Blank(s.Model),
+                WorktreeIsolation = Blank(s.WorktreeIsolation),
+                IsBackground = s.IsBackground,
+                Status = s.Status,
+                StartedAt = s.StartedAt,
+                EndedAt = s.EndedAt,
+                LastAction = Blank(s.LastAction),
+                Summary = Tail(Blank(s.Summary), AcpLimits.TextChars),
+                Steps = s.Steps.Count > 0
+                    ? [.. s.Steps.TakeLast(64).Select(st => new AcpSubagentStepMessage
+                    {
+                        Id = st.ToolCallId,
+                        ToolName = st.ToolName,
+                        Kind = st.Kind,
+                        Target = Blank(st.Target),
+                        Status = st.Status,
+                    })]
+                    : null,
             })];
 
         private List<AcpQueuedPromptMessage> QueuedPromptsNow() =>
@@ -1379,6 +1522,9 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
 
     private static (int ByteLength, ulong Hash) Fingerprint(List<AcpWorkflowTaskMessage> tasks) =>
         Write(tasks, RemoteJsonContext.Default.ListAcpWorkflowTaskMessage, hash: true);
+
+    private static (int ByteLength, ulong Hash) Fingerprint(List<AcpSubagentMessage> subagents) =>
+        Write(subagents, RemoteJsonContext.Default.ListAcpSubagentMessage, hash: true);
 
     private static (int ByteLength, ulong Hash) Fingerprint(List<AcpQueuedPromptMessage> queuedPrompts) =>
         Write(queuedPrompts, RemoteJsonContext.Default.ListAcpQueuedPromptMessage, hash: true);

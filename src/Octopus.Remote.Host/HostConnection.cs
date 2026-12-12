@@ -915,6 +915,7 @@ internal sealed class HostConnection : IAsyncDisposable
             QueuedPrompts = raw.QueuedPrompts,
             Composer = raw.Composer,
             Tasks = raw.Tasks,
+            Subagents = raw.Subagents,
         };
 
         private static AcpUpdateMessage AdaptUpdateForPeer(AcpUpdateMessage update, string itemId, long sequence, bool supportsV2)
@@ -939,6 +940,7 @@ internal sealed class HostConnection : IAsyncDisposable
                     QueuedPrompts = update.QueuedPrompts,
                     Composer = update.Composer,
                     Tasks = update.Tasks,
+                    Subagents = update.Subagents,
                 };
             }
 
@@ -979,6 +981,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 QueuedPrompts = update.QueuedPrompts,
                 Composer = update.Composer,
                 Tasks = update.Tasks,
+                Subagents = update.Subagents,
             };
         }
 

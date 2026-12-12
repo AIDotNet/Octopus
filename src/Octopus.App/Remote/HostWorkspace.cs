@@ -80,6 +80,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     private readonly CoWorkIntegrationService? _cowork;
     private readonly IConfigBackupService? _configBackup;
     private readonly ITeamConfigService? _teamConfig;
+    private readonly ISubagentService? _subagents;
     private readonly HostConversations _conversations;
     private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
     private readonly Lock _agentsSignatureGate = new();
@@ -105,7 +106,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         RemoteClientRuntime? groupPeers = null, IBotGroupRemoteRuntime? groupMemberRuntime = null,
         IDeviceWorkspaceOperations? deviceWorkspaces = null,
         IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null,
-        IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null)
+        IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null,
+        ISubagentService? subagents = null)
     {
         _files = files;
         _git = git;
@@ -136,6 +138,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         _cowork = cowork;
         _configBackup = configBackup;
         _teamConfig = teamConfig;
+        _subagents = subagents;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -152,6 +155,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         _scanner.Changed += OnAgentScanChanged;
         projects.Changed += OnProjectsChanged;
         activity.Changed += OnActivityChanged;
+        subagents?.Changed += OnSubagentsChanged;
         bots?.Changed += OnBotsChanged;
         botGroups?.Changed += OnBotGroupsChanged;
         scanner.Changed += OnAgentsStateChanged;
@@ -1818,6 +1822,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         _scanner.Changed -= OnAgentScanChanged;
         _projects.Changed -= OnProjectsChanged;
         _activity.Changed -= OnActivityChanged;
+        _subagents?.Changed -= OnSubagentsChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
         _scanner.Changed -= OnAgentsStateChanged;
@@ -1974,6 +1979,14 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                     return;
                 }
             }
+        }
+    }
+
+    private void OnSubagentsChanged(object? sender, string itemId)
+    {
+        if (TryFindProjectSessionItem(itemId, out var project, out var item))
+        {
+            ItemChanged?.Invoke(ToMessage(project, item, includeEmptySubagents: true));
         }
     }
 
@@ -3194,11 +3207,12 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         }
     }
 
-    private ItemMessage ToMessage(Project project, ProjectItem item)
+    private ItemMessage ToMessage(Project project, ProjectItem item, bool includeEmptySubagents = false)
     {
         var workspace = item.WorkspaceId is null ? null : project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId);
         var device = workspace?.Device;
         var isCloud = device is not null && (device.IsCloud || _groupPeers?.IsCloudHost(device.HostId) == true);
+        var activity = _activity.Of(item.Id);
         return new ItemMessage
         {
             Id = item.Id,
@@ -3210,17 +3224,21 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             Effort = item.Launch?.Effort,
             WorkspaceId = item.WorkspaceId,
             WorkspaceBranch = workspace?.DisplayName,
-            Activity = _activity.Of(item.Id) switch
+            Activity = activity switch
             {
                 ItemActivity.Working => ItemActivities.Working,
                 ItemActivity.Waiting => ItemActivities.Waiting,
                 ItemActivity.Error => ItemActivities.Error,
                 _ => ItemActivities.Idle,
             },
-            IsRunning = _sessions.Find(item.Id)?.IsRunning == true,
+            IsRunning = _sessions.Find(item.Id)?.IsRunning == true || activity is ItemActivity.Working or ItemActivity.Waiting,
             Surface = IsGui(item) ? ItemSurfaces.Gui : item.Kind == ProjectItemKind.Agent ? ItemSurfaces.Terminal : null,
             // Only a parent of the same host means anything to a device; a cross-computer parent is told by OriginDevice.
-            ParentItemId = item.ParentItemId is { } parent && project.Items.Any(i => i.Id == parent) ? parent : null,
+            ParentItemId = item.ParentItemId is { } parent
+                && _projects.FindProjectOf(parent) is { } parentProject
+                && ProjectLocation.IsOnThisComputer(parentProject)
+                ? parent
+                : null,
             OriginDevice = item.CollabOriginDevice,
             OriginDeviceId = item.CollabOriginDeviceId,
             OriginSession = item.CollabOriginSession,
@@ -3239,7 +3257,36 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                 SessionOutcome.Cancelled => ItemOutcomes.Cancelled,
                 _ => null,
             },
+            Subagents = BuildSubagentMessages(item.Id, includeEmptySubagents),
         };
+    }
+
+    private List<ItemSubagentMessage>? BuildSubagentMessages(string itemId, bool includeEmpty)
+    {
+        if (_subagents is null) return null;
+        var runs = _subagents.Of(itemId);
+        if (runs.Count == 0) return includeEmpty ? [] : null;
+        return
+        [
+            .. runs.Select(static r => new ItemSubagentMessage
+            {
+                Id = r.Id,
+                Type = r.Type,
+                Description = r.Description,
+                Status = r.State switch
+                {
+                    Octopus.Agents.Subagents.SubagentState.Done => "done",
+                    Octopus.Agents.Subagents.SubagentState.Failed => "failed",
+                    Octopus.Agents.Subagents.SubagentState.Interrupted => "interrupted",
+                    _ => "running",
+                },
+                StartedAt = r.StartedAt,
+                EndedAt = r.EndedAt,
+                ToolCount = r.ToolCount,
+                LastAction = r.LastAction,
+                IsBackground = r.Background,
+            }),
+        ];
     }
 
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

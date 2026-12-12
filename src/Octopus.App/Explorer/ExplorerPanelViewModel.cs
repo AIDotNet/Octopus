@@ -223,7 +223,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     /// <summary>The project is on an SSH host: the panel then has a tunnels tab (and no git, no search).</summary>
     [ObservableProperty] public partial bool IsSshProject { get; private set; }
 
-    /// <summary>The project is on a computer that runs Octopus: files and git are that computer's; sessions and tunnels have no tab.</summary>
+    /// <summary>The project is on a computer that runs Octopus: files, git, collab and subagents are shown; local-only sessions, schedules and tunnels have no tab.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasWorkspaceBanner), nameof(IsRemoteWorkspaceBanner), nameof(RemoteBannerHeaderText), nameof(CanFetchBackWorkspace))]
     public partial bool IsHostProject { get; private set; }
@@ -273,8 +273,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public bool IsTunnelsTab => HasProject && IsSshProject && !IsPluginPanelTab && Tab == ExplorerTab.Tunnels;
     /// <summary>Sessions are read from this computer: a project on an SSH host has none here.</summary>
     public bool IsSessionsTab => HasProject && !IsSshProject && !IsHostProject && !IsPluginPanelTab && Tab == ExplorerTab.Sessions;
-    /// <summary>Collab runtime diagnostics for local projects.</summary>
-    public bool IsCollabTab => HasProject && !IsSshProject && !IsHostProject && !IsPluginPanelTab && Tab == ExplorerTab.Collab;
+    /// <summary>Collab runtime diagnostics for local and remote-host projects.</summary>
+    public bool IsCollabTab => HasProject && !IsSshProject && !IsPluginPanelTab && Tab == ExplorerTab.Collab;
     /// <summary>Project-level scheduled agent tasks for local projects.</summary>
     public bool IsSchedulesTab => HasSchedulesTab && !IsPluginPanelTab && Tab == ExplorerTab.Schedules;
     /// <summary>P0 local DAP debugging (excludes remote/SSH projects).</summary>
@@ -834,7 +834,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     public void ShowCollab()
     {
-        if (IsSshProject || IsHostProject) return;
+        if (IsSshProject) return;
         SelectTab(ExplorerTab.Collab);
     }
 
@@ -999,7 +999,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             : null;
         Sessions.SetProject(resolvedSessionsRoot);
         var localProjectId = sshHost is null && remoteHost is null ? _projectService?.Current?.Id : null;
-        Collab.SetProject(localProjectId);
+        var collabProjectId = sshHost is null ? ResolveProjectIdForContext(path, remoteHost, rootPath) : null;
+        Collab.SetProject(collabProjectId);
         Schedules?.SetProject(localProjectId);
         Debug?.SetProject(sshHost is null && remoteHost is null && path is not null ? ResolveExistingDirectoryFast(path) : null);
 
@@ -1146,6 +1147,25 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         var initialGitWatchTask = StartGitWatchesAsync(folder, directories, version);
         var initialRefreshTask = Git.RefreshAsync(includeLog: IsGitTab);
         await Task.WhenAll(initialGitWatchTask, initialRefreshTask);
+    }
+
+    private string? ResolveProjectIdForContext(string? path, string? remoteHost, string? rootPath)
+    {
+        if (_projectService is null) return null;
+        if (string.IsNullOrWhiteSpace(remoteHost))
+        {
+            return _projectService.Current?.Id;
+        }
+        var current = _projectService.Current;
+        if (current is not null && string.Equals(current.RemoteHost, remoteHost, StringComparison.Ordinal))
+        {
+            return current.Id;
+        }
+        var targetRoot = (rootPath ?? path)?.TrimEnd('/', '\\');
+        return _projectService.Projects.FirstOrDefault(p =>
+            string.Equals(p.RemoteHost, remoteHost, StringComparison.Ordinal)
+            && (targetRoot is null
+                || string.Equals(p.Path.TrimEnd('/', '\\'), targetRoot, StringComparison.OrdinalIgnoreCase)))?.Id;
     }
 
     private string? ResolveExistingDirectoryFast(string path)
