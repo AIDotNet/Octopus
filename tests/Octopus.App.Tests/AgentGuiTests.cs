@@ -5322,6 +5322,318 @@ public class AgentGuiTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task AgentGui_CodexSessionNotices_DisplayRetryOnActiveTurn_ClearOnOutput_AndSurfaceStandaloneErrors()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-codex-notices-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        FakeAcpSession? session = null;
+        var promptGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakeFactory.ConfigureNext = s =>
+        {
+            session = s;
+            s.PromptHandler = (_, _, _, _) => promptGate.Task;
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir, "codex-notice-proj");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("codex", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && session is not null);
+
+            // 1. Standalone session error outside an active turn must surface in ErrorBanner.
+            session!.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = "Codex encountered a system error.",
+                Code = "systemError",
+            }));
+            await WaitUntilAsync(() => vm.HasErrorBanner);
+            Assert.Equal("Codex encountered a system error.", vm.ErrorBanner);
+
+            // 2. Starting a new prompt clears stale ErrorBanner and shows retrying errors on the active turn.
+            vm.InputText = "Inspect repo";
+            var sendTask = vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Working && vm.Timeline.OfType<AssistantTurnItem>().Any());
+            Assert.False(vm.HasErrorBanner);
+
+            var activeTurn = vm.Timeline.OfType<AssistantTurnItem>().Last();
+            session.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "warning",
+                Title = "Reconnecting... 1/5 (stream disconnected)",
+                Description = "upstream reset",
+                WillRetry = true,
+            }));
+            await WaitUntilAsync(() => activeTurn.HasLiveNotice);
+            Assert.Equal("Reconnecting... 1/5 (stream disconnected) — upstream reset", activeTurn.LiveNoticeText);
+            Assert.Equal("Reconnecting... 1/5 (stream disconnected) — upstream reset", vm.StatusText);
+
+            // 3. Resumed assistant output clears the live retry notice and status detail.
+            session.Emit(new AcpTextDeltaEvent("assistant", "Recovered and continuing.", "msg-1"));
+            await WaitUntilAsync(() => !activeTurn.HasLiveNotice && activeTurn.HasMarkdown);
+            Assert.Null(activeTurn.LiveNoticeText);
+            Assert.Null(vm.StatusDetail);
+
+            // 4. Non-retrying warning notice remains attached to the turn.
+            session.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "warning",
+                Title = "Configuration warning",
+                Description = "Deprecated setting in config.toml",
+            }));
+            await WaitUntilAsync(() => activeTurn.HasSessionWarningNotice);
+            Assert.Equal("Configuration warning — Deprecated setting in config.toml", activeTurn.SessionNotice);
+
+            promptGate.SetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await PumpUntilAsync(sendTask);
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+            Assert.True(activeTurn.HasSessionWarningNotice);
+        }
+        finally
+        {
+            promptGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AgentGui_GeminiSubagentAndTrackerWorkflow_ShowLiveSubagentAndSyncTrackerTasks()
+    {
+        var tempRoot = Directory.CreateTempSubdirectory("octopus-gemini-ui-").FullName;
+        var projectDir = Path.Combine(tempRoot, "repo");
+        var geminiHome = Path.Combine(tempRoot, "gemini-home");
+        var geminiDir = Path.Combine(geminiHome, ".gemini");
+        Directory.CreateDirectory(projectDir);
+        Directory.CreateDirectory(geminiDir);
+
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        FakeAcpSession? session = null;
+        var promptGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakeFactory.ConfigureNext = s =>
+        {
+            session = s;
+            s.PromptHandler = (_, _, _, _) => promptGate.Task;
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(projectDir, "gemini-workflow-proj");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("gemini", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        vm.GeminiHomeOverride = geminiHome;
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && session is not null);
+            var sessionId = session!.SessionId!;
+            var trackerDir = Path.Combine(geminiDir, "tmp", "repo", sessionId, "tracker");
+            Directory.CreateDirectory(trackerDir);
+            File.WriteAllText(
+                Path.Combine(geminiDir, "projects.json"),
+                $$$"""{"projects":{"{{{projectDir.Replace("\\", "\\\\")}}}":"repo"}}""");
+
+            vm.InputText = "Analyze codebase and plan refactor";
+            var sendTask = vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Working);
+
+            var dialect = new GeminiAcpDialect();
+
+            // 1. Gemini enter_plan_mode sets workflow phase to PlanGate.
+            using (var enterDoc = System.Text.Json.JsonDocument.Parse("""
+                { "toolCallId": "enter_plan_mode__c1", "status": "in_progress", "title": "Explore before editing", "kind": "other" }
+                """))
+            {
+                session.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(enterDoc.RootElement, dialect)));
+            }
+            await WaitUntilAsync(() => vm.CurrentPhase == WorkflowPhase.PlanGate);
+
+            // 2. Gemini invoke_agent spawns a visible live subagent card while executing.
+            using (var subStartDoc = System.Text.Json.JsonDocument.Parse("""
+                { "toolCallId": "invoke_agent__c2", "status": "in_progress", "title": "Delegating to agent 'codebase_investigator'", "kind": "think" }
+                """))
+            {
+                session.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(subStartDoc.RootElement, dialect)));
+            }
+            await WaitUntilAsync(() => vm.Subagents.Count == 1 && vm.HasRunningSubagents);
+            var sub = vm.Subagents[0];
+            Assert.Equal("codebase_investigator", sub.AgentType);
+            Assert.True(sub.IsRunning);
+            Assert.True(vm.HasActivityTray);
+
+            using (var subDoneDoc = System.Text.Json.JsonDocument.Parse("""
+                { "toolCallId": "invoke_agent__c2", "status": "completed", "title": "Delegating to agent 'codebase_investigator'", "kind": "think" }
+                """))
+            {
+                session.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(subDoneDoc.RootElement, dialect)));
+            }
+            await WaitUntilAsync(() => sub.IsDone && !vm.HasRunningSubagents);
+
+            // 3. Gemini tracker_create_task shows immediately and syncs real on-disk statuses on completion.
+            using (var taskStartDoc = System.Text.Json.JsonDocument.Parse("""
+                { "toolCallId": "tracker_create_task__c3", "status": "in_progress", "title": "Creating task: Refactor parser", "kind": "edit" }
+                """))
+            {
+                session.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(taskStartDoc.RootElement, dialect)));
+            }
+            await WaitUntilAsync(() => vm.WorkflowTasks.Count == 1);
+            Assert.Equal("Refactor parser", vm.WorkflowTasks[0].Title);
+
+            File.WriteAllText(
+                Path.Combine(trackerDir, "aa11bb.json"),
+                """{"id":"aa11bb","title":"Refactor parser","description":"","type":"task","status":"in_progress","dependencies":[]}""");
+            using (var taskDoneDoc = System.Text.Json.JsonDocument.Parse("""
+                { "toolCallId": "tracker_create_task__c3", "status": "completed", "title": "Creating task: Refactor parser", "kind": "edit" }
+                """))
+            {
+                session.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(taskDoneDoc.RootElement, dialect)));
+            }
+            await WaitUntilAsync(() => vm.WorkflowTasks.Any(t => t.Id == "aa11bb" && t.IsInProgress));
+            Assert.True(vm.HasRunningWorkflowTasks);
+
+            promptGate.SetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await PumpUntilAsync(sendTask);
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+        }
+        finally
+        {
+            promptGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+            try { Directory.Delete(tempRoot, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task AgentGui_CursorAndMultiAgentWorkflows_RenderTodosSubagentsAndPlanMode()
+    {
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        FakeAcpSession? session = null;
+        var promptGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fakeFactory.ConfigureNext = s =>
+        {
+            session = s;
+            s.PromptHandler = (_, _, _, _) => promptGate.Task;
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(Path.GetTempPath(), "multi-agent-workflow-proj");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("cursor", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && session is not null);
+
+            vm.InputText = "Run multi-agent workflow checks";
+            var sendTask = vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Working);
+
+            var cursorDialect = new CursorAcpDialect();
+
+            // 1. Cursor cursor/update_todos notification populates live WorkflowTasks.
+            using (var todosDoc = System.Text.Json.JsonDocument.Parse("""
+                {
+                  "todos": [
+                    { "id": "1", "text": "Inspect protocols", "status": "completed" },
+                    { "id": "2", "text": "Wire all dialects", "status": "in_progress" }
+                  ]
+                }
+                """))
+            {
+                var evt = Assert.IsType<AcpPlanEvent>(cursorDialect.TryTranslateNotification("cursor/update_todos", todosDoc.RootElement));
+                session!.Emit(evt);
+            }
+            await WaitUntilAsync(() => vm.WorkflowTasks.Count == 2 && vm.HasRunningWorkflowTasks);
+
+            // 2. Cursor cursor/task notification spawns a visible running subagent card and settles on completion.
+            using (var taskStartDoc = System.Text.Json.JsonDocument.Parse("""
+                {
+                  "taskId": "cursor-sub-1",
+                  "status": "running",
+                  "description": "Search references across dialects",
+                  "metadata": { "agentType": "explore" }
+                }
+                """))
+            {
+                var evt = Assert.IsType<AcpToolCallEvent>(cursorDialect.TryTranslateNotification("cursor/task", taskStartDoc.RootElement));
+                session!.Emit(evt);
+            }
+            await WaitUntilAsync(() => vm.Subagents.Count == 1 && vm.HasRunningSubagents);
+            Assert.Equal("explore", vm.Subagents[0].AgentType);
+
+            using (var taskDoneDoc = System.Text.Json.JsonDocument.Parse("""
+                {
+                  "taskId": "cursor-sub-1",
+                  "status": "completed",
+                  "description": "Search references across dialects",
+                  "metadata": { "agentType": "explore" }
+                }
+                """))
+            {
+                var evt = Assert.IsType<AcpToolCallEvent>(cursorDialect.TryTranslateNotification("cursor/task", taskDoneDoc.RootElement));
+                session!.Emit(evt);
+            }
+            await WaitUntilAsync(() => vm.Subagents[0].IsDone && !vm.HasRunningSubagents);
+
+            // 3. Cline plan_mode_respond keeps PlanGate phase and displays plan markdown + checklist progress.
+            var clineDialect = new ClineAcpDialect();
+            using (var clinePlanDoc = System.Text.Json.JsonDocument.Parse("""
+                {
+                  "toolCallId": "cl-plan-1",
+                  "title": "plan_mode_respond",
+                  "status": "completed",
+                  "rawInput": {
+                    "response": "## Plan\n- Support all ACP agents",
+                    "task_progress": "- [x] Audit\n- [-] Implement\n- [ ] Verify"
+                  }
+                }
+                """))
+            {
+                session!.Emit(new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(clinePlanDoc.RootElement, clineDialect)));
+            }
+            await WaitUntilAsync(() => vm.CurrentPhase == WorkflowPhase.PlanGate && vm.WorkflowTasks.Count == 3);
+
+            promptGate.SetResult(new AcpPromptResult { StopReason = "end_turn" });
+            await PumpUntilAsync(sendTask);
+            Assert.Equal(AgentGuiState.Ready, vm.State);
+        }
+        finally
+        {
+            promptGate.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+        }
+    }
+
     private static async Task PumpUntilAsync(Task task, int timeoutMs = 10000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);

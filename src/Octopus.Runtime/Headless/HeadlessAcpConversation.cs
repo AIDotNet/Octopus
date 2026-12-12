@@ -1553,6 +1553,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 }
                 break;
 
+            case AcpSessionNoticeEvent noticeEvt:
+                HandleSessionNotice(noticeEvt.Notice);
+                break;
+
             case AcpClosedEvent closedEvt:
                 HandleTransportClosed(closedEvt.Reason);
                 break;
@@ -1575,6 +1579,58 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             ItemId = _item.Id,
             Removed = removed,
         });
+    }
+
+    private void HandleSessionNotice(AcpSessionNotice notice)
+    {
+        var text = notice.FormatDisplayText();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var isError = string.Equals(notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+        AcpUpdateMessage? update = null;
+        lock (_gate)
+        {
+            if (notice.WillRetry || !isError)
+            {
+                _statusDetail = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        StatusDetail = text,
+                    };
+                }
+            }
+            else if (_activeAssistant is { IsStreaming: true } active)
+            {
+                active.ErrorText = text;
+                _statusDetail = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        Upserts = [CloneEntry(active)],
+                        StatusDetail = text,
+                    };
+                }
+            }
+            else
+            {
+                _errorText = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        ErrorText = text,
+                    };
+                }
+            }
+        }
+
+        if (update is not null) Broadcast(update);
     }
 
     private void HandleReplayedUserMessage(string text)

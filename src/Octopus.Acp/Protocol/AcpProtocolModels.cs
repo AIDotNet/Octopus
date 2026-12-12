@@ -230,6 +230,36 @@ public sealed class AcpSessionInfoUpdate
     public JsonElement? Meta { get; set; }
 }
 
+/// <summary>
+/// A user-facing session notice, warning, or transient/session-scoped error reported by an ACP agent
+/// (for example ACP v2 <c>notice</c>, Codex <c>_meta.codex.error</c>, <c>threadStatus=systemError</c>,
+/// or an unowned <c>state_update</c> with <c>stopReason="error"</c>).
+/// </summary>
+public sealed class AcpSessionNotice
+{
+    /// <summary><c>info</c>, <c>warning</c>, or <c>error</c>.</summary>
+    public string Severity { get; set; } = "warning";
+    public string Title { get; set; } = "";
+    public string? Description { get; set; }
+    /// <summary>True when the agent indicates it is automatically retrying (e.g. Codex <c>willRetry: true</c>).</summary>
+    public bool WillRetry { get; set; }
+    /// <summary>Optional machine-readable error code or kind (e.g. <c>usageLimitExceeded</c>, <c>rateLimitExceeded</c>).</summary>
+    public string? Code { get; set; }
+    public JsonElement? Meta { get; set; }
+
+    public string FormatDisplayText()
+    {
+        var title = Title.Trim();
+        var description = string.IsNullOrWhiteSpace(Description) ? null : Description.Trim();
+        if (string.IsNullOrEmpty(title)) return description ?? "";
+        if (string.IsNullOrEmpty(description) || title.Contains(description, StringComparison.OrdinalIgnoreCase))
+        {
+            return title;
+        }
+        return $"{title} — {description}";
+    }
+}
+
 public sealed class AcpCompactionUpdate
 {
     public string CompactionId { get; set; } = "";

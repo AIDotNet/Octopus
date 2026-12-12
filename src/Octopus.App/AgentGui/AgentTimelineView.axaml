@@ -1090,6 +1090,17 @@
                                                 AgentName="{Binding AgentName}"
                                                 IsTurnComplete="{Binding CanCopyReply}" />
 
+                <!-- Live transient retry / warning notice while streaming (e.g. Codex reconnecting) -->
+                <Border IsVisible="{Binding HasLiveNotice}"
+                        BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                        BorderThickness="2,0,0,0"
+                        Padding="10,2,0,2">
+                    <SelectableTextBlock Text="{Binding LiveNoticeText}"
+                                         FontSize="12"
+                                         TextWrapping="Wrap"
+                                         Foreground="{arc:ArcDesignTokenResource Warning}" />
+                </Border>
+
                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working -->
                 <Border Classes="liveStatusBar"
                         IsVisible="{Binding ShowLiveStatus}"
@@ -1113,7 +1124,7 @@
                     </StackPanel>
                 </Border>
 
-                <!-- Lightweight compaction & non-normal stopReason notices -->
+                <!-- Lightweight compaction, session & non-normal stopReason notices -->
                 <Border IsVisible="{Binding HasCompactionNotice}"
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                         BorderThickness="2,0,0,0"
@@ -1122,6 +1133,24 @@
                                FontSize="11.5"
                                TextWrapping="Wrap"
                                Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                </Border>
+                <Border IsVisible="{Binding HasSessionWarningNotice}"
+                        BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                        BorderThickness="2,0,0,0"
+                        Padding="10,2,0,2">
+                    <SelectableTextBlock Text="{Binding SessionNotice}"
+                                         FontSize="12"
+                                         TextWrapping="Wrap"
+                                         Foreground="{arc:ArcDesignTokenResource Warning}" />
+                </Border>
+                <Border IsVisible="{Binding HasSessionErrorNotice}"
+                        BorderBrush="{arc:ArcDesignTokenResource Danger}"
+                        BorderThickness="2,0,0,0"
+                        Padding="10,2,0,2">
+                    <SelectableTextBlock Text="{Binding SessionNotice}"
+                                         FontSize="12.5"
+                                         TextWrapping="Wrap"
+                                         Foreground="{arc:ArcDesignTokenResource Danger}" />
                 </Border>
                 <Border IsVisible="{Binding HasStopReasonNotice}"
                         BorderBrush="{arc:ArcDesignTokenResource Warning}"

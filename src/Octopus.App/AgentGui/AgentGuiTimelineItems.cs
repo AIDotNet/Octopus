@@ -4416,6 +4416,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     [ObservableProperty] public partial bool IsWorkExpanded { get; set; }
     [ObservableProperty] public partial string? ErrorText { get; set; }
     [ObservableProperty] public partial string? StopReasonNotice { get; set; }
+    [ObservableProperty] public partial string? LiveNoticeText { get; set; }
+    [ObservableProperty] public partial string? SessionNotice { get; set; }
+    [ObservableProperty] public partial bool IsSessionNoticeError { get; set; }
     public string? StopReason { get; private set; }
     /// <summary>Typed stop kind for remote mirrors (<see cref="Octopus.Remote.Protocol.AcpStopKinds"/>); null when unclassified.</summary>
     public string? StopKind { get; private set; }
@@ -4522,6 +4525,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasStopReasonNotice => !string.IsNullOrWhiteSpace(StopReasonNotice);
     public bool HasCompactionNotice => !string.IsNullOrWhiteSpace(CompactionNotice);
+    public bool HasLiveNotice => IsStreaming && !string.IsNullOrWhiteSpace(LiveNoticeText);
+    public bool HasSessionNotice => !string.IsNullOrWhiteSpace(SessionNotice);
+    public bool HasSessionWarningNotice => HasSessionNotice && !IsSessionNoticeError;
+    public bool HasSessionErrorNotice => HasSessionNotice && IsSessionNoticeError;
     public bool HasDuration => !string.IsNullOrEmpty(DurationText);
     public bool HasLiveElapsed => !string.IsNullOrEmpty(LiveElapsedText);
     public bool CanCopyReply => !IsStreaming && _hasMarkdownContent;
@@ -4637,6 +4644,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public void AppendThought(string delta, string? messageId = null)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        ClearLiveNotice();
 
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
@@ -4715,6 +4723,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public void AppendMessage(string delta, string? messageId = null)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        ClearLiveNotice();
 
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
@@ -4778,6 +4787,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
 
     public void UpsertToolCall(AcpToolCallUpdate update)
     {
+        ClearLiveNotice();
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
 
@@ -4969,6 +4979,50 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(HasCompactionNotice));
     }
 
+    public void SetLiveNotice(string? text)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        if (string.Equals(LiveNoticeText, trimmed, StringComparison.Ordinal)) return;
+        LiveNoticeText = trimmed;
+        OnPropertyChanged(nameof(HasLiveNotice));
+    }
+
+    public void ClearLiveNotice()
+    {
+        if (LiveNoticeText is null) return;
+        LiveNoticeText = null;
+        OnPropertyChanged(nameof(HasLiveNotice));
+    }
+
+    public void SetSessionNotice(string text, bool isError = false)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        if (!string.IsNullOrEmpty(SessionNotice))
+        {
+            if (string.Equals(SessionNotice, trimmed, StringComparison.Ordinal)
+                || SessionNotice.Contains(trimmed, StringComparison.Ordinal))
+            {
+                if (isError && !IsSessionNoticeError)
+                {
+                    IsSessionNoticeError = true;
+                    OnPropertyChanged(nameof(HasSessionWarningNotice));
+                    OnPropertyChanged(nameof(HasSessionErrorNotice));
+                }
+                return;
+            }
+            SessionNotice = $"{SessionNotice}\n{trimmed}";
+        }
+        else
+        {
+            SessionNotice = trimmed;
+        }
+        if (isError) IsSessionNoticeError = true;
+        OnPropertyChanged(nameof(HasSessionNotice));
+        OnPropertyChanged(nameof(HasSessionWarningNotice));
+        OnPropertyChanged(nameof(HasSessionErrorNotice));
+    }
+
     public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null, string? stopKind = null)
     {
         StopReason = string.IsNullOrWhiteSpace(stopReason) ? null : stopReason.Trim();
@@ -5020,6 +5074,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         IsStreaming = false;
         IsWaitingForInput = false;
         _isWritingReply = false;
+        ClearLiveNotice();
 
         if (IsWorkExpanded)
         {
@@ -5031,6 +5086,17 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             ErrorText = error;
             OnPropertyChanged(nameof(HasError));
+            if (IsSessionNoticeError
+                && !string.IsNullOrWhiteSpace(SessionNotice)
+                && (string.Equals(SessionNotice.Trim(), error.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || error.Contains(SessionNotice.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                SessionNotice = null;
+                IsSessionNoticeError = false;
+                OnPropertyChanged(nameof(HasSessionNotice));
+                OnPropertyChanged(nameof(HasSessionWarningNotice));
+                OnPropertyChanged(nameof(HasSessionErrorNotice));
+            }
         }
         if (!string.IsNullOrWhiteSpace(stopReasonNotice))
         {

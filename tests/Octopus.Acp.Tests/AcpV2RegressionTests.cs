@@ -705,6 +705,169 @@ public class AcpV2RegressionTests
         return AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, new CodexAdapterDialect()).Diffs;
     }
 
+    [Fact]
+    public async Task V2_codex_initialize_advertises_session_notices_and_parses_notice_updates()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        Assert.True(harness.InitializeParams.HasValue);
+        var caps = harness.InitializeParams.Value.GetProperty("capabilities");
+        Assert.Equal(JsonValueKind.Object, caps.GetProperty("session").GetProperty("notices").ValueKind);
+
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "notice",
+              "severity": "warning",
+              "title": "Configuration warning",
+              "description": "Deprecated model alias in config.toml"
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Any(), ct);
+        var noticeEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeEvent>());
+        Assert.Equal("warning", noticeEvt.Notice.Severity);
+        Assert.Equal("Configuration warning", noticeEvt.Notice.Title);
+        Assert.Equal("Deprecated model alias in config.toml", noticeEvt.Notice.Description);
+        Assert.False(noticeEvt.Notice.WillRetry);
+    }
+
+    [Fact]
+    public async Task V2_codex_session_info_update_surfaces_retry_and_system_errors_without_reemitting_merged_snapshots()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        // 1. Codex emits a retrying error via session_info_update._meta.codex.error.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 1/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  }
+                }
+              }
+            }
+            """);
+
+        // 2. Subsequent merged patch (e.g. threadStatus active) carries the exact same error object — must NOT duplicate.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 1/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  },
+                  "threadStatus": { "type": "active" }
+                }
+              }
+            }
+            """);
+
+        // 3. Retry attempt 2 changes the message — MUST emit a new notice.
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "session_info_update",
+              "_meta": {
+                "codex": {
+                  "error": {
+                    "message": "Reconnecting... 2/5 (stream disconnected)",
+                    "codexErrorInfo": "other",
+                    "additionalDetails": "upstream closed connection",
+                    "turnId": "turn-1",
+                    "willRetry": true
+                  },
+                  "threadStatus": { "type": "systemError" }
+                }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Count() >= 3, ct);
+        var notices = harness.Events.OfType<AcpSessionNoticeEvent>().Select(e => e.Notice).ToList();
+        Assert.Equal(3, notices.Count);
+
+        Assert.Equal("warning", notices[0].Severity);
+        Assert.True(notices[0].WillRetry);
+        Assert.Equal("Reconnecting... 1/5 (stream disconnected)", notices[0].Title);
+        Assert.Equal("upstream closed connection", notices[0].Description);
+
+        Assert.Equal("warning", notices[1].Severity);
+        Assert.True(notices[1].WillRetry);
+        Assert.Equal("Reconnecting... 2/5 (stream disconnected)", notices[1].Title);
+
+        Assert.Equal("error", notices[2].Severity);
+        Assert.Equal("systemError", notices[2].Code);
+        Assert.Contains("system error", notices[2].Title, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task V2_unowned_state_update_error_emits_session_error_notice()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "state_update",
+              "state": "idle",
+              "stopReason": "error",
+              "error": {
+                "code": -32603,
+                "message": "Internal error",
+                "data": { "message": "Usage limit exceeded for this workspace." }
+              }
+            }
+            """);
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionNoticeEvent>().Any(), ct);
+        var noticeEvt = Assert.Single(harness.Events.OfType<AcpSessionNoticeEvent>());
+        Assert.Equal("error", noticeEvt.Notice.Severity);
+        Assert.Equal("Usage limit exceeded for this workspace.", noticeEvt.Notice.Title);
+    }
+
+    [Fact]
+    public async Task V2_prompt_error_enriches_internal_error_from_error_data()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        var promptTask = harness.Runtime.PromptAsync("hello", cancellationToken: ct);
+        var request = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(request.Id, new JsonObject { ["messageId"] = "message-1" });
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await harness.EmitUpdateAsync("""
+            {
+              "sessionUpdate": "state_update",
+              "state": "idle",
+              "stopReason": "error",
+              "error": {
+                "code": -32603,
+                "message": "Internal error",
+                "data": {
+                  "additionalDetails": "You've hit your usage limit. Try again later.",
+                  "codexErrorInfo": "usageLimitExceeded"
+                }
+              }
+            }
+            """);
+
+        var ex = await Assert.ThrowsAsync<Octopus.Acp.Transport.AcpRpcException>(() => promptTask);
+        Assert.Equal(-32603, ex.Code);
+        Assert.Equal("You've hit your usage limit. Try again later.", ex.Message);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
@@ -756,6 +919,7 @@ public class AcpV2RegressionTests
 
         public AcpSessionRuntime Runtime { get; }
         public ConcurrentQueue<AcpRuntimeEvent> Events { get; } = new();
+        public JsonElement? InitializeParams { get; private set; }
 
         public static async Task<V2RuntimeHarness> StartAsync(CancellationToken ct)
         {
@@ -838,6 +1002,10 @@ public class AcpV2RegressionTests
                     var id = idElement.GetInt64();
                     if (method == "initialize")
                     {
+                        if (root.TryGetProperty("params", out var initParams))
+                        {
+                            InitializeParams = initParams.Clone();
+                        }
                         await WriteJsonAsync(new JsonObject
                         {
                             ["jsonrpc"] = "2.0",

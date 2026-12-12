@@ -426,6 +426,8 @@ public static partial class AcpProtocolParser
             }
             tc.SubagentType ??= TryStr(rawIn, "subagent_type")
                 ?? TryStr(rawIn, "subagentType")
+                ?? TryStr(rawIn, "subagent_name")
+                ?? TryStr(rawIn, "subagentName")
                 ?? TryStr(rawIn, "agent_type")
                 ?? TryStr(rawIn, "agentType")
                 ?? TryStr(rawIn, "agent_role")
@@ -993,11 +995,61 @@ public static partial class AcpProtocolParser
         "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "EnterPlanMode", "ExitPlanMode",
         "TaskOutput", "BashOutput", "TaskStop", "KillShell", "Bash",
         "invoke_subagent", "update_steps", "manage_subagents", "manage_task",
+        "invoke_agent", "delegate_to_agent", "write_todos",
+        "tracker_create_task", "tracker_update_task", "tracker_get_task",
+        "tracker_list_tasks", "tracker_add_dependency", "tracker_visualize",
+        "enter_plan_mode", "exit_plan_mode",
+        "plan_enter", "plan_exit", "EnterSpecMode", "ExitSpecMode", "enter_spec_mode", "exit_spec_mode", "plan_mode_respond",
+        "todo", "todo_write", "update_todo", "update_todos", "update_todo_list", "todo_list", "manage_todo_list",
+        "SetTodoList", "set_todo_list", "todo__write", "todo__todo_write", "focus_chain", "task_tracker", "update_plan",
+        "create_task", "add_task", "update_task", "complete_task", "delete_task",
+        "subagent", "use_subagent", "spawn_subagent", "create_subagent", "run_subagent", "call_subagent",
+        "launch_subagent", "start_subagent", "subagent_run", "delegate", "summon__delegate",
+        "delegate_task", "delegate_task_async", "subagent__execute_task", "dynamic_task__create_task",
+        "new_task", "sessions_spawn", "read_agent",
         "spawnAgent", "spawn_agent", "wait_agent", "waitAgent", "sendInput", "send_input",
         "followupTask", "followup_task", "closeAgent", "close_agent",
         "interruptAgent", "interrupt_agent", "resumeAgent", "resume_agent",
         "collab_agent_tool_call", "collabAgentToolCall", "listAgents", "list_agents",
         "image_generation", "image_gen", "generate_image", "create_image", "text_to_image",
+    };
+
+    private static readonly HashSet<string> DelegatedSubagentToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "invoke_agent", "delegate_to_agent",
+        "subagent", "use_subagent", "spawn_subagent", "create_subagent", "run_subagent", "call_subagent",
+        "launch_subagent", "start_subagent", "subagent_run",
+        "delegate", "summon__delegate", "delegate_task", "delegate_task_async",
+        "subagent__execute_task", "dynamic_task__create_task",
+        "new_task", "sessions_spawn",
+    };
+
+    private static readonly HashSet<string> TodoWorkflowToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TodoWrite", "write_todos", "todo_write", "todo", "update_todo", "update_todos",
+        "update_todo_list", "todo_list", "manage_todo_list",
+        "SetTodoList", "set_todo_list", "todo__write", "todo__todo_write",
+        "focus_chain", "task_tracker", "update_plan", "update_steps",
+    };
+
+    private static readonly HashSet<string> EnterPlanToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "EnterPlanMode", "enter_plan_mode", "plan_enter", "EnterSpecMode", "enter_spec_mode",
+    };
+
+    private static readonly HashSet<string> ExitPlanToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ExitPlanMode", "exit_plan_mode", "plan_exit", "ExitSpecMode", "exit_spec_mode",
+    };
+
+    private static readonly HashSet<string> TaskCreateToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TaskCreate", "tracker_create_task", "create_task", "add_task",
+    };
+
+    private static readonly HashSet<string> TaskUpdateToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "TaskUpdate", "tracker_update_task", "update_task", "complete_task", "delete_task",
     };
 
     internal static void ClassifyToolSemantics(AcpToolCallUpdate tc, string? inheritedName = null)
@@ -1132,39 +1184,104 @@ public static partial class AcpProtocolParser
         {
             tc.WorkflowAction = "subagent_list";
         }
+        else if (string.Equals(toolName, "read_agent", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.WorkflowAction = "subagent_wait";
+            ExtractCodexTargetIdsFromInput(tc);
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+            {
+                AddUniqueTargetSubagentId(tc, TryId(ri, "agent_id") ?? TryId(ri, "agentId") ?? TryId(ri, "id"));
+            }
+        }
+        else if ((toolName is not null && DelegatedSubagentToolNames.Contains(toolName))
+            || string.Equals(tc.Kind, "subagent", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.IsSubagentLaunch = true;
+            if (string.Equals(toolName, "delegate_task_async", StringComparison.OrdinalIgnoreCase))
+            {
+                tc.IsBackground = true;
+                tc.SubagentRunsAsynchronously = true;
+            }
+            ApplySubagentInputMetadata(tc, defaultType: "subagent");
+        }
         else if (string.Equals(toolName, "Agent", StringComparison.OrdinalIgnoreCase)
             || string.Equals(toolName, "Task", StringComparison.OrdinalIgnoreCase)
             || !string.IsNullOrWhiteSpace(tc.SubagentType))
         {
             tc.IsSubagentLaunch = true;
-            tc.SubagentType ??= "general-purpose";
-            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
-            {
-                tc.SubagentPrompt ??= TryStr(ri, "prompt") ?? TryStr(ri, "Prompt");
-            }
+            ApplySubagentInputMetadata(tc, defaultType: "general-purpose");
         }
-        else if (string.Equals(toolName, "EnterPlanMode", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && EnterPlanToolNames.Contains(toolName))
         {
             tc.WorkflowAction = "enter_plan";
         }
-        else if (string.Equals(toolName, "ExitPlanMode", StringComparison.OrdinalIgnoreCase))
+        else if (string.Equals(toolName, "plan_mode_respond", StringComparison.OrdinalIgnoreCase))
         {
-            tc.WorkflowAction = "exit_plan";
-        }
-        else if (string.Equals(toolName, "TodoWrite", StringComparison.OrdinalIgnoreCase))
-        {
-            tc.WorkflowAction = "todo_write";
-            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri && TryArr(ri, "todos") is { } todos)
+            tc.WorkflowAction = "enter_plan";
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
             {
-                tc.WorkflowTasks = ParsePlanEntries(todos);
+                tc.PlanMarkdown ??= TryStr(ri, "response") ?? TryStr(ri, "plan") ?? TryStr(ri, "markdown");
+                if (tc.WorkflowTasks.Count == 0 && TryStr(ri, "task_progress") is { Length: > 0 } progress)
+                {
+                    tc.WorkflowTasks = ParseMarkdownChecklistEntries(progress);
+                }
             }
         }
-        else if (string.Equals(toolName, "update_steps", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && ExitPlanToolNames.Contains(toolName))
         {
-            tc.WorkflowAction = "todo_write";
-            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri && TryArr(ri, "steps") is { } steps)
+            tc.WorkflowAction = "exit_plan";
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
             {
-                tc.WorkflowTasks = ParsePlanEntries(steps);
+                tc.PlanMarkdown ??= TryStr(ri, "plan")
+                    ?? TryStr(ri, "spec")
+                    ?? TryStr(ri, "markdown")
+                    ?? TryStr(ri, "content");
+                var planPath = TryStr(ri, "plan_file")
+                    ?? TryStr(ri, "planPath")
+                    ?? TryStr(ri, "spec_file")
+                    ?? TryStr(ri, "specPath")
+                    ?? TryStr(ri, "file_path")
+                    ?? TryStr(ri, "path");
+                if (!string.IsNullOrWhiteSpace(planPath)
+                    && !tc.Locations.Any(l => string.Equals(l.Path, planPath, StringComparison.Ordinal)))
+                {
+                    tc.Locations.Add(new AcpToolLocation { Path = planPath });
+                }
+            }
+        }
+        else if (toolName is not null && TodoWorkflowToolNames.Contains(toolName))
+        {
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+            {
+                if (TryExtractTodoWorkflowEntries(ri, out var entries, out var isExplicitClear, out var isReadOnly))
+                {
+                    if (isExplicitClear)
+                    {
+                        tc.WorkflowAction = "todo_clear";
+                    }
+                    else if (!isReadOnly)
+                    {
+                        tc.WorkflowAction = "todo_write";
+                        tc.WorkflowTasks = entries;
+                    }
+                }
+                else
+                {
+                    // Query-only call (e.g. Kimi SetTodoList without `todos`, or todo_list load/view):
+                    // keep WorkflowAction unset so existing tasks aren't wiped.
+                    if (string.Equals(toolName, "TodoWrite", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(toolName, "write_todos", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(toolName, "update_steps", StringComparison.OrdinalIgnoreCase))
+                    {
+                        tc.WorkflowAction = "todo_write";
+                    }
+                }
+            }
+            else if (string.Equals(toolName, "TodoWrite", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(toolName, "write_todos", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(toolName, "update_steps", StringComparison.OrdinalIgnoreCase))
+            {
+                tc.WorkflowAction = "todo_write";
             }
         }
         else if (string.Equals(toolName, "manage_subagents", StringComparison.OrdinalIgnoreCase))
@@ -1207,7 +1324,7 @@ public static partial class AcpProtocolParser
                 }
             }
         }
-        else if (string.Equals(toolName, "TaskCreate", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && TaskCreateToolNames.Contains(toolName))
         {
             tc.WorkflowAction = "task_create";
             var ri = tc.RawInput is { ValueKind: JsonValueKind.Object } rawInObj ? rawInObj : (JsonElement?)null;
@@ -1219,7 +1336,7 @@ public static partial class AcpProtocolParser
                 : TryExtractCreatedTaskInfo(tc);
             var resolvedId = outputInfo?.Id ?? inputId;
             var subject = ri is not null
-                ? TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? TryStr(ri, "description")
+                ? TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? TryStr(ri, "text") ?? TryStr(ri, "description")
                 : null;
             subject ??= outputInfo?.Subject;
             var status = ri is not null
@@ -1240,20 +1357,26 @@ public static partial class AcpProtocolParser
                 ];
             }
         }
-        else if (string.Equals(toolName, "TaskUpdate", StringComparison.OrdinalIgnoreCase))
+        else if (toolName is not null && TaskUpdateToolNames.Contains(toolName))
         {
             tc.WorkflowAction = "task_update";
             if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
             {
+                var defaultStatus = string.Equals(toolName, "complete_task", StringComparison.OrdinalIgnoreCase)
+                    ? "completed"
+                    : string.Equals(toolName, "delete_task", StringComparison.OrdinalIgnoreCase)
+                        ? "deleted"
+                        : "";
                 var entry = new AcpPlanEntry
                 {
                     Id = TryId(ri, "taskId") ?? TryId(ri, "task_id") ?? TryId(ri, "id"),
-                    Content = TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? "",
+                    Content = TryStr(ri, "subject") ?? TryStr(ri, "content") ?? TryStr(ri, "title") ?? TryStr(ri, "text") ?? "",
                     ActiveForm = TryStr(ri, "activeForm"),
-                    Status = NormalizeTaskStatus(TryStr(ri, "status")) ?? "",
+                    Status = NormalizeTaskStatus(TryStr(ri, "status"))
+                        ?? (TryBool(ri, "completed") == true ? "completed" : defaultStatus),
                     Owner = TryStr(ri, "owner"),
                 };
-                if (TryArr(ri, "addBlockedBy") is { } deps)
+                if ((TryArr(ri, "addBlockedBy") ?? TryArr(ri, "dependencies")) is { } deps)
                 {
                     foreach (var d in deps.EnumerateArray())
                     {
@@ -1266,6 +1389,13 @@ public static partial class AcpProtocolParser
                     tc.WorkflowTasks = [entry];
                 }
             }
+        }
+        else if (string.Equals(toolName, "tracker_get_task", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_list_tasks", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_add_dependency", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "tracker_visualize", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.WorkflowAction = "tracker_sync";
         }
         else if (string.Equals(toolName, "TaskOutput", StringComparison.OrdinalIgnoreCase)
             || string.Equals(toolName, "BashOutput", StringComparison.OrdinalIgnoreCase))
@@ -2033,6 +2163,32 @@ public static partial class AcpProtocolParser
         };
     }
 
+    public static AcpSessionNotice? ParseSessionNotice(JsonElement obj)
+    {
+        var title = TryStr(obj, "title")?.Trim() ?? "";
+        var description = TryStr(obj, "description")?.Trim() ?? TryStr(obj, "message")?.Trim();
+        if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(description))
+        {
+            return null;
+        }
+        var severity = TryStr(obj, "severity")?.Trim().ToLowerInvariant() switch
+        {
+            "info" => "info",
+            "error" or "danger" or "fatal" => "error",
+            _ => "warning",
+        };
+        return new AcpSessionNotice
+        {
+            Severity = severity,
+            Title = AcpSignInUrlRedactor.Redact(string.IsNullOrEmpty(title) ? description! : title),
+            Description = !string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(description)
+                ? AcpSignInUrlRedactor.Redact(description)
+                : null,
+            Code = TryStr(obj, "code"),
+            Meta = TryClone(obj, "_meta"),
+        };
+    }
+
     public static AcpCompactionUpdate ParseCompactionUpdate(string sessionUpdateKind, JsonElement obj)
     {
         var status = TryStr(obj, "status") ?? (sessionUpdateKind == "compaction_summary_chunk" ? "in_progress" : "started");
@@ -2127,9 +2283,20 @@ public static partial class AcpProtocolParser
         foreach (var item in arr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
-            var content = TryStr(item, "content") ?? TryStr(item, "subject") ?? TryStr(item, "title");
+            var content = TryStr(item, "content")
+                ?? TryStr(item, "subject")
+                ?? TryStr(item, "title")
+                ?? TryStr(item, "text")
+                ?? TryStr(item, "step")
+                ?? TryStr(item, "name")
+                ?? TryStr(item, "description");
             if (string.IsNullOrWhiteSpace(content)) continue;
-            var normalizedStatus = NormalizeTaskStatus(TryStr(item, "status")) ?? "pending";
+            var normalizedStatus = NormalizeTaskStatus(TryStr(item, "status") ?? TryStr(item, "state"));
+            if (normalizedStatus is null)
+            {
+                var doneBool = TryBool(item, "completed") ?? TryBool(item, "done");
+                normalizedStatus = doneBool == true ? "completed" : "pending";
+            }
             var entry = new AcpPlanEntry
             {
                 Id = TryId(item, "id") ?? TryId(item, "taskId") ?? TryId(item, "task_id"),
@@ -2139,7 +2306,7 @@ public static partial class AcpProtocolParser
                 Status = normalizedStatus,
                 Owner = TryStr(item, "owner"),
             };
-            if (TryArr(item, "blockedBy") is { } deps)
+            if ((TryArr(item, "blockedBy") ?? TryArr(item, "dependencies")) is { } deps)
             {
                 foreach (var d in deps.EnumerateArray())
                 {
@@ -2151,6 +2318,202 @@ public static partial class AcpProtocolParser
         }
         return list;
     }
+
+    /// <summary>
+    /// Parses Markdown checklists (e.g. Copilot <c>update_todo</c>, Cline <c>update_todo_list</c>/<c>focus_chain</c>,
+    /// Goose <c>todo__write</c>) into structured <see cref="AcpPlanEntry"/> items.
+    /// </summary>
+    public static List<AcpPlanEntry> ParseMarkdownChecklistEntries(string? markdown)
+    {
+        if (string.IsNullOrWhiteSpace(markdown)) return [];
+        List<AcpPlanEntry> entries = [];
+        foreach (var rawLine in markdown.Replace("\r\n", "\n").Split('\n'))
+        {
+            var match = MarkdownCheckboxLineRegex().Match(rawLine);
+            if (!match.Success) continue;
+            var marker = match.Groups[1].Value;
+            var text = match.Groups[2].Value.Trim();
+            if (string.IsNullOrEmpty(text)) continue;
+            var status = marker switch
+            {
+                "x" or "X" => "completed",
+                "-" or "~" or ">" or "/" => "in_progress",
+                _ => "pending",
+            };
+            entries.Add(new AcpPlanEntry
+            {
+                Content = text,
+                Status = status,
+            });
+        }
+        return entries;
+    }
+
+    private static void ApplySubagentInputMetadata(AcpToolCallUpdate tc, string defaultType)
+    {
+        if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+        {
+            var mode = TryStr(ri, "mode");
+            if (string.Equals(mode, "background", StringComparison.OrdinalIgnoreCase)
+                || TryBool(ri, "async") == true
+                || TryBool(ri, "is_async") == true)
+            {
+                tc.IsBackground = true;
+                tc.SubagentRunsAsynchronously = true;
+            }
+
+            tc.SubagentType ??= TryStr(ri, "agent_name")
+                ?? TryStr(ri, "agentName")
+                ?? TryStr(ri, "subagent_name")
+                ?? TryStr(ri, "subagentName")
+                ?? TryStr(ri, "agent")
+                ?? TryStr(ri, "role")
+                ?? TryStr(ri, "mode_slug")
+                ?? (mode is not null
+                    && !string.Equals(mode, "background", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(mode, "sync", StringComparison.OrdinalIgnoreCase)
+                    && !string.Equals(mode, "foreground", StringComparison.OrdinalIgnoreCase)
+                    ? mode
+                    : null)
+                ?? TryStr(ri, "recipe")
+                ?? TryStr(ri, "source")
+                ?? TryStr(ri, "name");
+
+            tc.SubagentPrompt ??= TryStr(ri, "prompt")
+                ?? TryStr(ri, "Prompt")
+                ?? TryStr(ri, "objective")
+                ?? TryStr(ri, "goal")
+                ?? TryStr(ri, "instructions")
+                ?? TryStr(ri, "query")
+                ?? TryStr(ri, "task")
+                ?? TryStr(ri, "message")
+                ?? TryStr(ri, "context")
+                ?? TryStr(ri, "input");
+
+            // Hermes batch delegation (`delegate_task({ tasks: [{ goal, role, context }] })`) or multi-task spawns.
+            if (string.IsNullOrWhiteSpace(tc.SubagentPrompt) && TryArr(ri, "tasks") is { } batchTasks && batchTasks.GetArrayLength() > 0)
+            {
+                List<string> goals = [];
+                string? firstRole = null;
+                foreach (var taskEl in batchTasks.EnumerateArray())
+                {
+                    if (taskEl.ValueKind != JsonValueKind.Object) continue;
+                    firstRole ??= TryStr(taskEl, "role") ?? TryStr(taskEl, "agent") ?? TryStr(taskEl, "agent_name");
+                    var g = TryStr(taskEl, "goal") ?? TryStr(taskEl, "prompt") ?? TryStr(taskEl, "task") ?? TryStr(taskEl, "description");
+                    if (!string.IsNullOrWhiteSpace(g)) goals.Add(g.Trim());
+                }
+                if (firstRole is not null)
+                {
+                    tc.SubagentType ??= firstRole;
+                }
+                else if (goals.Count > 1)
+                {
+                    tc.SubagentType ??= $"batch ({goals.Count})";
+                }
+                if (goals.Count > 0)
+                {
+                    tc.SubagentPrompt = string.Join("\n", goals.Select((g, i) => $"{i + 1}. {g}"));
+                    tc.Description ??= goals.Count == 1
+                        ? FirstLineTruncated(goals[0], 100)
+                        : $"{goals.Count} tasks: {FirstLineTruncated(goals[0], 80)}";
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(tc.Description) && tc.SubagentPrompt is { Length: > 0 } prompt)
+            {
+                tc.Description = FirstLineTruncated(prompt, 100);
+            }
+        }
+        tc.SubagentType ??= defaultType;
+    }
+
+    internal static bool TryExtractTodoWorkflowEntries(
+        JsonElement ri,
+        out List<AcpPlanEntry> entries,
+        out bool isExplicitClear,
+        out bool isReadOnly)
+    {
+        entries = [];
+        isExplicitClear = false;
+        isReadOnly = false;
+
+        var cmd = TryStr(ri, "command") ?? TryStr(ri, "action") ?? TryStr(ri, "op");
+        if (cmd is not null)
+        {
+            if (cmd.Equals("view", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("read", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("load", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("get", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("list", StringComparison.OrdinalIgnoreCase))
+            {
+                isReadOnly = true;
+                return true;
+            }
+            if (cmd.Equals("clear", StringComparison.OrdinalIgnoreCase)
+                || cmd.Equals("reset", StringComparison.OrdinalIgnoreCase))
+            {
+                isExplicitClear = true;
+                return true;
+            }
+        }
+
+        foreach (var arrKey in (ReadOnlySpan<string>)["todos", "tasks", "task_list", "items", "steps", "plan", "entries"])
+        {
+            if (TryArr(ri, arrKey) is { } arr)
+            {
+                if (arr.GetArrayLength() == 0)
+                {
+                    isExplicitClear = true;
+                }
+                else
+                {
+                    entries = ParsePlanEntries(arr);
+                }
+                return true;
+            }
+        }
+
+        // Oh-My-Pi phased todo format: `{ phases: [{ name, tasks: [{ content, status }] }] }`.
+        if (TryArr(ri, "phases") is { } phases)
+        {
+            if (phases.GetArrayLength() == 0)
+            {
+                isExplicitClear = true;
+                return true;
+            }
+            foreach (var phase in phases.EnumerateArray())
+            {
+                if (phase.ValueKind != JsonValueKind.Object) continue;
+                var phaseTasks = TryArr(phase, "tasks") ?? TryArr(phase, "todos") ?? TryArr(phase, "items");
+                if (phaseTasks is { } pt)
+                {
+                    entries.AddRange(ParsePlanEntries(pt));
+                }
+            }
+            return entries.Count > 0;
+        }
+
+        // Markdown checklist string (Copilot `update_todo`, Cline `update_todo_list`/`focus_chain`, Goose `todo__write`).
+        foreach (var strKey in (ReadOnlySpan<string>)["todos", "todo", "todo_list", "task_progress", "checklist", "markdown", "content"])
+        {
+            if (ri.TryGetProperty(strKey, out var strEl) && strEl.ValueKind == JsonValueKind.String)
+            {
+                var raw = strEl.GetString();
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    isExplicitClear = true;
+                    return true;
+                }
+                entries = ParseMarkdownChecklistEntries(raw);
+                return entries.Count > 0;
+            }
+        }
+
+        return false;
+    }
+
+    [GeneratedRegex(@"^\s*(?:[-*+]|\d+[.)])\s+\[([ xX\-~>/])\]\s+(.+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex MarkdownCheckboxLineRegex();
 
     public static List<AcpAvailableCommand> ParseAvailableCommands(JsonElement arr, IAcpDialect dialect)
     {
@@ -3343,11 +3706,11 @@ public static partial class AcpProtocolParser
         if (string.IsNullOrWhiteSpace(rawStatus)) return null;
         return rawStatus.Trim().ToLowerInvariant() switch
         {
-            "done" or "skipped" or "complete" or "completed" => "completed",
-            "in_progress" or "in-progress" or "inprogress" or "running" or "active" => "in_progress",
+            "done" or "skipped" or "complete" or "completed" or "closed" or "finished" or "resolved" => "completed",
+            "in_progress" or "in-progress" or "inprogress" or "running" or "active" or "doing" or "working" or "started" => "in_progress",
             "failed" or "error" => "failed",
-            "deleted" or "removed" => "deleted",
-            "pending" or "todo" or "open" => "pending",
+            "deleted" or "removed" or "cancelled" or "canceled" or "abandoned" => "deleted",
+            "pending" or "todo" or "open" or "blocked" or "not_started" or "queued" => "pending",
             var other => other,
         };
     }

@@ -161,7 +161,8 @@ function renderTelemetryPopover() {
   }
 
   const curTps = fmtTps(s.currentTps, s.isTpsEstimated) ?? '--';
-  const avgTps = fmtTps(s.averageTps, false) ?? '--';
+  const showAvgTps = s.turnCount > 1 || (s.isStreaming && s.turnCount >= 1 && s.totalOutputTokens > 0);
+  const avgTps = showAvgTps ? (fmtTps(s.averageTps, false) ?? '--') : '--';
   const cachePct = fmtPercent(s.cacheHitRate) ?? '--';
   const sessCachePct = fmtPercent(s.sessionCacheHitRate) ?? '--';
 
@@ -176,7 +177,7 @@ function renderTelemetryPopover() {
     ui.text(s.modelId ? `${s.agentName} · ${s.modelId}` : s.agentName, { variant: 'caption', color: 'muted' }),
     ui.divider(),
     metricRow(t('当前 / 上轮速度 (TPS)', 'Current / Last TPS'), curTps, s.isStreaming ? 'accent' : 'default'),
-    metricRow(t('会话平均速度', 'Session Average TPS'), avgTps),
+    ...(showAvgTps ? [metricRow(t('会话平均速度', 'Session Average TPS'), avgTps)] : []),
     metricRow(
       t('本轮缓存命中率', 'Last Turn Cache Hit'),
       cachePct,

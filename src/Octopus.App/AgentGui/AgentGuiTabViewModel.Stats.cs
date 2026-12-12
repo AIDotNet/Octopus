@@ -331,6 +331,11 @@ public sealed partial class AgentGuiTabViewModel
         var key = !string.IsNullOrWhiteSpace(update.ToolCallId)
             ? update.ToolCallId
             : string.Create(CultureInfo.InvariantCulture, $"__tool_{++_statsSyntheticToolSeq}");
+        var isToolTerminal = string.Equals(update.Status, "completed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(update.Status, "failed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(update.Status, "cancelled", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(update.Status, "error", StringComparison.OrdinalIgnoreCase);
+        _telemetry?.RecordToolCallState(_item.Id, key, isRunning: !isToolTerminal);
         var category = NormalizeToolCategory(update);
         var isFailed = string.Equals(update.Status, "failed", StringComparison.OrdinalIgnoreCase);
 

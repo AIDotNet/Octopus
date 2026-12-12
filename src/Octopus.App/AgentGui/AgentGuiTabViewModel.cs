@@ -2383,7 +2383,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             ? StatusDetail!
             : AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting),
         AgentGuiState.Ready => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady),
-        AgentGuiState.Working => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking),
+        AgentGuiState.Working => !string.IsNullOrWhiteSpace(StatusDetail)
+            ? StatusDetail!
+            : AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking),
         AgentGuiState.Waiting => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusWaiting),
         AgentGuiState.Disconnected => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected),
         _ => AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError),
@@ -4268,6 +4270,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 }
             }
 
+            if (HasErrorBanner)
+            {
+                ErrorBanner = null;
+                OnPropertyChanged(nameof(HasErrorBanner));
+                OnPropertyChanged(nameof(ShowEmptyState));
+            }
+            if (!string.IsNullOrEmpty(StatusDetail))
+            {
+                StatusDetail = null;
+            }
             State = AgentGuiState.Working;
             if (ShowInterruptedTurnBar)
             {
@@ -4383,6 +4395,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var isCancelledStop = promptResult.StopReason == "cancelled";
                     if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
                     {
+                        StatusDetail = null;
                         if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                         {
                             if (isCancelledStop) _pendingStateCancelledOverride = true;
@@ -4468,6 +4481,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ResetInteractiveWaitOnUi();
                     if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
                     {
+                        StatusDetail = null;
                         if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                         {
                             _pendingStateCancelledOverride = true;
@@ -4518,6 +4532,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ResetInteractiveWaitOnUi();
                     if (ReferenceEquals(_session, session) && IsCurrentSessionReady())
                     {
+                        StatusDetail = null;
                         if (State is AgentGuiState.Working or AgentGuiState.Waiting)
                         {
                             _pendingStateCancelledOverride = true;
@@ -4568,6 +4583,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ResetInteractiveWaitOnUi();
                     if (ReferenceEquals(_session, session))
                     {
+                        StatusDetail = null;
                         Volatile.Write(ref _readySessionGeneration, 0);
                     }
                     IsAuthRequired = true;
@@ -4614,6 +4630,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     ResetInteractiveWaitOnUi();
                     if (ReferenceEquals(_session, session))
                     {
+                        StatusDetail = null;
                         if (transportLost)
                         {
                             // The agent's transport is gone: stay disconnected so the reconnect entry (header and composer strip)
@@ -4649,6 +4666,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     RefreshDiagnostics();
                     SettleRunningBackgroundShells(sessionEnded: State == AgentGuiState.Disconnected);
                     EnsureLiveTickTimer();
+                    RequestAutoScrollIfPinned();
                 });
                 _collab?.NotifyTurnAborted(_item.Id, errMsg, failed: true, collabTurn ?? new CollabTurnRef(), CollabExitReasons.ProcessExited);
                 TurnFinished?.Invoke(_item.Id, operationId, null, false, errMsg);
@@ -7527,6 +7545,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         var text = item.TextBuffer?.ToString();
                         if (string.IsNullOrEmpty(text)) break;
+                        if (State == AgentGuiState.Working && !string.IsNullOrEmpty(StatusDetail))
+                        {
+                            StatusDetail = null;
+                        }
                         var turn = EnsureActiveTurn();
                         var isThought = item.Channel == "reasoning";
                         if (isThought)
@@ -7606,6 +7628,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpToolCallEvent tc:
                 var routedToSubagent = HandleToolCallUpdate(tc.Update, tc.SessionId);
                 if (tc.IsTerminalOutput || routedToSubagent) return true;
+                if (State == AgentGuiState.Working && !string.IsNullOrEmpty(StatusDetail))
+                {
+                    StatusDetail = null;
+                }
                 var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
                 var activityKind = tc.Update.Kind ?? "tool";
                 TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);
@@ -7629,6 +7655,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             case AcpCompactionEvent comp:
                 EnsureActiveTurn().SetCompactionNotice(comp.Update.Summary);
                 return true;
+
+            case AcpSessionNoticeEvent noticeEvt:
+                return HandleSessionNoticeOnUi(noticeEvt.Notice);
 
             case AcpCursorUpdatedEvent cursor:
                 if (!string.IsNullOrWhiteSpace(cursor.Cursor.CursorId))
@@ -7765,6 +7794,58 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             default:
                 return false;
         }
+    }
+
+    private bool HandleSessionNoticeOnUi(AcpSessionNotice notice)
+    {
+        var text = notice.FormatDisplayText();
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        var isError = string.Equals(notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+        var isWarning = string.Equals(notice.Severity, "warning", StringComparison.OrdinalIgnoreCase);
+        if (isError || isWarning)
+        {
+            RefreshDiagnostics();
+        }
+
+        if (notice.WillRetry)
+        {
+            StatusDetail = text;
+            if (_activeTurn is { IsStreaming: true } activeRetryTurn)
+            {
+                activeRetryTurn.SetLiveNotice(text);
+                return true;
+            }
+            return false;
+        }
+
+        if (isError)
+        {
+            if (_activeTurn is { IsStreaming: true } activeErrorTurn)
+            {
+                activeErrorTurn.ClearLiveNotice();
+                activeErrorTurn.SetSessionNotice(text, isError: true);
+                return true;
+            }
+            ErrorBanner = text;
+            OnPropertyChanged(nameof(HasErrorBanner));
+            OnPropertyChanged(nameof(ShowEmptyState));
+            _activity?.ReportStatus(_item.Id, ItemActivity.Error);
+            return false;
+        }
+
+        if (_activeTurn is { IsStreaming: true } activeNoticeTurn)
+        {
+            activeNoticeTurn.SetSessionNotice(text, isError: false);
+            return true;
+        }
+        if (Timeline.OfType<AssistantTurnItem>().LastOrDefault() is { } lastTurn)
+        {
+            lastTurn.SetSessionNotice(text, isError: false);
+            return true;
+        }
+        StatusDetail = text;
+        return false;
     }
 
     private void ClearPendingTextDeltas()
@@ -7929,7 +8010,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var update = tc.Update;
                     // Sub-agent internals and background-shell/task bookkeeping only make sense live.
                     if (!string.IsNullOrWhiteSpace(update.ParentToolCallId)) break;
-                    if (update.WorkflowAction is "task_create" or "task_update" or "background_output" or "background_stop"
+                    if (update.WorkflowAction is "task_create" or "task_update" or "tracker_sync" or "todo_clear"
+                        or "background_output" or "background_stop"
                         or "subagent_stop" or "subagent_stop_all" or "subagent_wait" or "subagent_interact"
                         or "subagent_resume" or "subagent_complete" or "subagent_list")
                     {
@@ -7940,9 +8022,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         EnsureReplayAssistant().SetPlan(update.WorkflowTasks, null);
                         break;
                     }
-                    if (update.WorkflowAction == "exit_plan" && !string.IsNullOrWhiteSpace(update.PlanMarkdown))
+                    if (update.WorkflowAction is "enter_plan" or "exit_plan")
                     {
-                        EnsureReplayAssistant().SetPlan([], update.PlanMarkdown);
+                        if (update.WorkflowTasks.Count > 0 || !string.IsNullOrWhiteSpace(update.PlanMarkdown))
+                        {
+                            EnsureReplayAssistant().SetPlan(update.WorkflowTasks, update.PlanMarkdown);
+                        }
                     }
                     RecordToolCallFileImpacts(update, AgentName, AgentId, refreshImmediately: false);
                     EnsureReplayAssistant().UpsertToolCall(update);
@@ -8445,21 +8530,44 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return true;
         }
 
-        // 3. Claude Code Workflow tools (TodoWrite / TaskCreate / TaskUpdate / EnterPlanMode / ExitPlanMode)
+        // 3. Workflow tools (Claude Code TodoWrite/TaskCreate/TaskUpdate, Antigravity update_steps, Gemini tracker_*/write_todos/enter_plan_mode/exit_plan_mode)
+        if (update.WorkflowAction == "todo_clear")
+        {
+            ClearWorkflowTasksState();
+            _activeTurn?.ClearPlan();
+            NotifyOrchestrationProperties();
+            return false;
+        }
         if (update.WorkflowAction == "todo_write" && update.WorkflowTasks.Count > 0)
         {
             SyncWorkflowTasksFromEntries(update.WorkflowTasks);
             EnsureActiveTurn().SetPlan(update.WorkflowTasks, null);
             return false;
         }
+        if (update.WorkflowAction == "tracker_sync")
+        {
+            if (IsGeminiAgent())
+            {
+                TrySyncGeminiTrackerTasks();
+            }
+            return false;
+        }
         if (update.WorkflowAction == "task_create")
         {
             ApplyTaskCreateUpdate(update);
+            if (IsGeminiAgent() && string.Equals(update.Status, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                TrySyncGeminiTrackerTasks();
+            }
             return false;
         }
         if (update.WorkflowAction == "task_update")
         {
             ApplyTaskUpdate(update);
+            if (IsGeminiAgent() && string.Equals(update.Status, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                TrySyncGeminiTrackerTasks();
+            }
             return false;
         }
         // Fallback: if a follow-up tool_call_update for a tracked TaskCreate arrives without WorkflowAction
@@ -8473,14 +8581,27 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (update.WorkflowAction == "enter_plan")
         {
+            if (update.WorkflowTasks.Count > 0)
+            {
+                SyncWorkflowTasksFromEntries(update.WorkflowTasks);
+            }
+            if (!string.IsNullOrWhiteSpace(update.PlanMarkdown))
+            {
+                EnsureActiveTurn().SetPlan(update.WorkflowTasks, update.PlanMarkdown);
+            }
             CurrentPhase = WorkflowPhase.PlanGate;
             NotifyOrchestrationProperties();
         }
         else if (update.WorkflowAction == "exit_plan")
         {
-            if (!string.IsNullOrWhiteSpace(update.PlanMarkdown))
+            var planMarkdown = update.PlanMarkdown;
+            if (string.IsNullOrWhiteSpace(planMarkdown) && update.Locations.Count > 0)
             {
-                EnsureActiveTurn().SetPlan([], update.PlanMarkdown);
+                planMarkdown = GeminiTrackerReader.TryReadPlanMarkdown(update.Locations[0].Path);
+            }
+            if (!string.IsNullOrWhiteSpace(planMarkdown))
+            {
+                EnsureActiveTurn().SetPlan([], planMarkdown);
             }
             CurrentPhase = update.Status == "completed" ? WorkflowPhase.Executing : WorkflowPhase.PlanGate;
             NotifyOrchestrationProperties();
@@ -9927,6 +10048,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string.Equals(_definition.Acp?.Dialect, "antigravity", StringComparison.OrdinalIgnoreCase)
         || string.Equals(_definition.Id, "agy", StringComparison.OrdinalIgnoreCase);
 
+    internal string? GeminiHomeOverride { get; set; }
+
+    private bool IsGeminiAgent() =>
+        string.Equals(_definition.Acp?.Dialect, "gemini", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_definition.Id, "gemini", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_session?.Dialect.Id, "gemini", StringComparison.OrdinalIgnoreCase);
+
+    private void TrySyncGeminiTrackerTasks()
+    {
+        var sessionId = _session?.SessionId ?? _item.AcpSessionId;
+        var entries = GeminiTrackerReader.ReadTrackerTasks(WorkingDirectory, sessionId, GeminiHomeOverride);
+        if (entries.Count == 0) return;
+        SyncWorkflowTasksFromEntries(entries);
+        EnsureActiveTurn().SetPlan(entries, null);
+    }
+
     private void InitAgyTranscriptMonitor(string? sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId) || !IsAntigravityAgent()) return;
@@ -10238,6 +10375,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (request.IsPlanApproval)
         {
+            if (string.IsNullOrWhiteSpace(request.PlanMarkdown) && request.ToolCall.Locations.Count > 0)
+            {
+                request.PlanMarkdown = GeminiTrackerReader.TryReadPlanMarkdown(request.ToolCall.Locations[0].Path);
+            }
             PlanApprovalCardItem? planCard = null;
             var waitEntered = false;
             var waitExited = false;

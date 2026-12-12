@@ -40,6 +40,7 @@ public sealed record AcpConfigOptionsUpdatedEvent(IReadOnlyList<AcpSessionConfig
 public sealed record AcpModelsUpdatedEvent(AcpSessionModelState Models) : AcpRuntimeEvent;
 public sealed record AcpTitleUpdatedEvent(string Title) : AcpRuntimeEvent;
 public sealed record AcpSessionInfoUpdatedEvent(AcpSessionInfoUpdate Info) : AcpRuntimeEvent;
+public sealed record AcpSessionNoticeEvent(AcpSessionNotice Notice) : AcpRuntimeEvent;
 public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Suggestions) : AcpRuntimeEvent
 {
     public bool AfterV2Idle { get; init; }
@@ -130,6 +131,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private readonly HashSet<int> _cancelledTurnEpochs = [];
     private readonly HashSet<string> _terminalCancelRequests = [];
     private readonly Dictionary<string, (string? Kind, string? Name)> _knownToolCalls = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _sessionInfoNoticeFingerprints = new(StringComparer.Ordinal);
     private int _nextTurnEpoch;
     private int _cancelScope;
     private Task? _previousPromptServerSettled;
@@ -294,6 +296,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 var sessionCaps = capabilities["session"] as JsonObject ?? new JsonObject();
                 sessionCaps["promptSuggestions"] = new JsonObject();
+                capabilities["session"] = sessionCaps;
+            }
+            if (v2 && _options.Dialect.AdvertiseSessionNotices)
+            {
+                var sessionCaps = capabilities["session"] as JsonObject ?? new JsonObject();
+                sessionCaps["notices"] = new JsonObject();
                 capabilities["session"] = sessionCaps;
             }
             if (_options.Dialect.ExtraClientCapabilitiesMeta is { Count: > 0 } extraMeta)
@@ -820,7 +828,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     {
                         throw new AcpRpcException(rpcError.Code, formatted, rpcError.ErrorData);
                     }
-                    throw rpcError;
+                    throw EnrichRpcError(rpcError);
                 }
 
                 if (parsed!.StopReason == "cancelled" || turnWasCancelled)
@@ -881,8 +889,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             if (AcpProtocolParser.TryStr(idle, "stopReason") == "error")
             {
                 var error = AcpProtocolParser.TryObj(idle, "error");
-                throw new AcpRpcException(AcpProtocolParser.TryInt(error, "code") ?? -32603,
-                    AcpProtocolParser.TryStr(error, "message") ?? "ACP v2 turn failed.");
+                JsonElement? errorData = error is { } errObj && errObj.TryGetProperty("data", out var dataEl)
+                    ? dataEl.Clone()
+                    : null;
+                throw new AcpRpcException(
+                    AcpProtocolParser.TryInt(error, "code") ?? -32603,
+                    AcpProtocolParser.TryStr(error, "message") ?? "ACP v2 turn failed.",
+                    errorData);
             }
             return AcpProtocolParser.ParsePromptResult(idle);
         }
@@ -1571,6 +1584,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private void ApplyStartedState(AcpSessionStartResult started)
     {
         _started = started;
+        lock (_stateRevisionGate)
+        {
+            _sessionInfoNoticeFingerprints.Clear();
+        }
         Volatile.Write(ref _v1SettledSessionId, null);
         Volatile.Write(ref _v1SettledSeq, 0);
         CancelPendingPullPromptSuggestion();
@@ -1648,12 +1665,20 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             if (dialectHandled.ImmediateReply is not null)
             {
-                if (!string.IsNullOrWhiteSpace(dialectHandled.PlanMarkdown))
+                if (dialectHandled.ClearPlan)
                 {
                     if (!_suppressingPriorTurnEvents)
                     {
                         Interlocked.Increment(ref _activeTurnOutputCount);
-                        Emit(new AcpPlanEvent([], dialectHandled.PlanMarkdown) { SessionId = _started?.SessionId });
+                        Emit(new AcpPlanRemovedEvent { SessionId = _started?.SessionId });
+                    }
+                }
+                else if (dialectHandled.PlanEntries is { Count: > 0 } || !string.IsNullOrWhiteSpace(dialectHandled.PlanMarkdown))
+                {
+                    if (!_suppressingPriorTurnEvents)
+                    {
+                        Interlocked.Increment(ref _activeTurnOutputCount);
+                        Emit(new AcpPlanEvent(dialectHandled.PlanEntries ?? [], dialectHandled.PlanMarkdown) { SessionId = _started?.SessionId });
                     }
                 }
                 if (dialectHandled.ToolCallUpdate is not null)
@@ -1740,7 +1765,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             else if (string.Equals(req.ToolCall.WorkflowAction, "exit_plan", StringComparison.Ordinal))
             {
                 req.IsPlanApproval = true;
-                req.PlanMarkdown ??= req.ToolCall.PlanMarkdown;
+                req.PlanMarkdown ??= req.ToolCall.PlanMarkdown
+                    ?? (req.ToolCall.TextOutputs.Count > 0 ? string.Join("\n\n", req.ToolCall.TextOutputs) : null);
             }
             // First-party tools (the host's own MCP servers) never depend on the active permission mode: they are
             // the client's own IPC, and gating them behind interactive or remote-reviewed approval would break
@@ -1983,6 +2009,40 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         Volatile.Write(ref _v2IdleSeq, turn.Seq);
                         turn.Idle.TrySetResult(upd.Clone());
                     }
+                }
+                else if (!isReplay
+                    && string.Equals(AcpProtocolParser.TryStr(upd, "state"), "idle", StringComparison.Ordinal)
+                    && string.Equals(AcpProtocolParser.TryStr(upd, "stopReason"), "error", StringComparison.Ordinal))
+                {
+                    // Unowned / background / resumed turn failed outside an active session/prompt wait.
+                    var errObj = AcpProtocolParser.TryObj(upd, "error");
+                    var errCode = AcpProtocolParser.TryInt(errObj, "code") ?? -32603;
+                    JsonElement? errData = errObj is { } eo && eo.TryGetProperty("data", out var dataEl)
+                        ? dataEl.Clone()
+                        : null;
+                    var rawMsg = AcpProtocolParser.TryStr(errObj, "message") ?? "ACP turn failed.";
+                    var enriched = EnrichRpcError(new AcpRpcException(errCode, rawMsg, errData));
+                    var notice = new AcpSessionNotice
+                    {
+                        Severity = "error",
+                        Title = enriched.Message,
+                        Code = errCode.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        Meta = upd.Clone(),
+                    };
+                    Emit(new AcpDiagnosticEvent($"ACP state_update error ({errCode}): {notice.Title}"));
+                    Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+                }
+                break;
+            }
+            case "notice":
+            {
+                if (!isReplay && !isChildSession && AcpProtocolParser.ParseSessionNotice(upd) is { } notice)
+                {
+                    if (notice.Severity is "warning" or "error")
+                    {
+                        Emit(new AcpDiagnosticEvent($"ACP {notice.Severity} notice: {notice.FormatDisplayText()}"));
+                    }
+                    Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
                 }
                 break;
             }
@@ -2252,6 +2312,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 {
                     EmitPromptSuggestions(metaSuggestions, sessionId, isReplay);
                 }
+                if (!isReplay && !isChildSession)
+                {
+                    EmitSessionInfoNotices(info, sessionId);
+                }
                 break;
             }
             case "compaction_update":
@@ -2288,6 +2352,44 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         TimeSpan.FromMilliseconds(800),
         TimeSpan.FromMilliseconds(1200),
     ];
+
+    private void EmitSessionInfoNotices(AcpSessionInfoUpdate info, string? sessionId)
+    {
+        var candidates = _options.Dialect.ExtractSessionInfoNotices(info);
+        if (candidates.Count == 0) return;
+
+        List<AcpSessionNotice>? toEmit = null;
+        lock (_stateRevisionGate)
+        {
+            for (var i = 0; i < candidates.Count; i++)
+            {
+                var candidate = candidates[i];
+                if (candidate.Notice is null || string.IsNullOrEmpty(candidate.Fingerprint))
+                {
+                    _sessionInfoNoticeFingerprints.Remove(candidate.Key);
+                    continue;
+                }
+                if (_sessionInfoNoticeFingerprints.TryGetValue(candidate.Key, out var previous)
+                    && string.Equals(previous, candidate.Fingerprint, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                _sessionInfoNoticeFingerprints[candidate.Key] = candidate.Fingerprint;
+                (toEmit ??= []).Add(candidate.Notice);
+            }
+        }
+
+        if (toEmit is null) return;
+        for (var i = 0; i < toEmit.Count; i++)
+        {
+            var notice = toEmit[i];
+            if (notice.Severity is "warning" or "error")
+            {
+                Emit(new AcpDiagnosticEvent($"ACP session {notice.Severity}: {notice.FormatDisplayText()}"));
+            }
+            Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+        }
+    }
 
     private void EmitPromptSuggestions(IReadOnlyList<string> suggestions, string? sessionId, bool isReplay)
     {
@@ -2824,6 +2926,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             return null;
         }
         var direct = AcpProtocolParser.TryStr(data, "details")
+            ?? AcpProtocolParser.TryStr(data, "additionalDetails")
             ?? AcpProtocolParser.TryStr(data, "message")
             ?? AcpProtocolParser.TryStr(data, "error")
             ?? AcpProtocolParser.TryStr(data, "cause");
