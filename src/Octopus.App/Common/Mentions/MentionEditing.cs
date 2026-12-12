@@ -100,7 +100,21 @@ public static class MentionEditing
         {
             // The binding can publish the new draft before this control receives its text change.
             // Preserve the old spans until the edit has been checked against them.
-            if (_text == (_box.Text ?? "")) UpdateSpans();
+            var text = _box.Text ?? "";
+            if (_text != text) return;
+            if (_box.GetValue(DraftSpansProperty) is { } draft && !MatchesCurrentText(text, draft)) return;
+            UpdateSpans();
+
+            static bool MatchesCurrentText(string text, IReadOnlyList<MentionSpan> spans)
+            {
+                foreach (var span in spans)
+                {
+                    if (span.Start < 0 || span.Length < 0 || span.Start > text.Length) return false;
+                    if (span.Length > text.Length - span.Start) return false;
+                    if (!text.AsSpan(span.Start, span.Length).SequenceEqual(span.Token.Text.AsSpan())) return false;
+                }
+                return true;
+            }
         }
 
         private void UpdateSpans()

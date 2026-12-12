@@ -1,8 +1,15 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
+using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -13,6 +20,82 @@ namespace Octopus.App.Tests;
 
 public sealed class AgentGuiInlineSkillTests
 {
+    [AvaloniaTheory]
+    [InlineData("/review-sk", false)]
+    [InlineData("/review-sk", true)]
+    [InlineData("$skill", false)]
+    [InlineData("$skill", true)]
+    [InlineData("$Rev", false)]
+    [InlineData("$rev", false)]
+    public async Task Codex_skill_selection_stays_visible_and_editable_in_the_composer(string query, bool click)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-skill-picker-").FullName;
+        var factory = AppHost.Get<FakeAcpSessionFactory>();
+        factory.ConfigureNext = session =>
+            session.MutableCommands = [new AcpAvailableCommand { Name = "review-skill", Description = "Review", IsSkill = true }];
+        Window? window = null;
+        AgentGuiTabViewModel? vm = null;
+        try
+        {
+            var project = AppHost.Get<IProjectService>().AddProject(tempDir, "skill-picker");
+            var item = AppHost.Get<IItemOpener>().OpenAgent("codex", new AgentLaunchOptions { Surface = AgentSurface.Gui })!;
+            var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+            vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            window = new Window { Width = 900, Height = 620, Content = view };
+            window.Show();
+            await Until(() => vm.State == AgentGuiState.Ready);
+
+            var box = Assert.IsType<TextBox>(view.FindControl<TextBox>("ComposerInput"));
+            Assert.True(box.Focus());
+            window.KeyTextInput(query);
+            await Until(() => vm.IsCommandPopupOpen && vm.FilteredCommands.Any(c => c is { Name: "review-skill", IsSelected: true }));
+            if (click)
+            {
+                var point = default(Point);
+                Assert.True(Frames.Until(() =>
+                {
+                    var row = view.GetVisualDescendants().OfType<Button>()
+                        .FirstOrDefault(b => b.CommandParameter is SlashCommandSuggestion { Name: "review-skill" });
+                    if (row?.TranslatePoint(new Point(12, row.Bounds.Height / 2), window) is not { } target) return false;
+                    if (row.GetVisualAncestors().OfType<SmoothCollapse>().FirstOrDefault() is not { Progress: >= 0.999 }) return false;
+                    point = target;
+                    return window.InputHitTest(target) is Visual hit && (hit == row || row.IsVisualAncestorOf(hit));
+                }));
+                window.MouseMove(point);
+                Frames.Pump();
+                window.MouseDown(point, MouseButton.Left);
+                Frames.Pump();
+                window.MouseUp(point, MouseButton.Left);
+            }
+            else
+            {
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            }
+            Frames.Pump();
+
+            Assert.False(vm.IsCommandPopupOpen);
+            Assert.Equal("$review-skill ", box.Text);
+            var presenter = box.GetVisualDescendants().OfType<TextPresenter>().Single(p => p.Name == "PART_TextPresenter");
+            Assert.Equal(box.Text, presenter.Text);
+            Assert.Equal("$review-skill ".Length, box.CaretIndex);
+            Assert.Equal("$review-skill", Assert.Single(MentionEditing.GetSpans(box)).Token.Text);
+            window.KeyTextInput("continue");
+            Dispatcher.UIThread.RunJobs();
+            Assert.Equal("$review-skill continue", box.Text);
+            Assert.Equal(box.Text, vm.InputText);
+            Assert.Empty(factory.Created[^1].SentPrompts);
+        }
+        finally
+        {
+            factory.ConfigureNext = null;
+            vm?.Dispose();
+            window?.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
     [AvaloniaFact]
     public async Task Codex_composer_inserts_multiple_dollar_skills_inline_and_keeps_commands_outside_mid_prompt()
     {
