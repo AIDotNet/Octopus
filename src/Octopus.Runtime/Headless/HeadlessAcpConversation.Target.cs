@@ -68,6 +68,20 @@ public sealed partial class HeadlessAcpConversation
     public string? LaunchedAccountId => LaunchedEvidence?.AccountId;
     public string? LaunchedBackendRef => LaunchedEvidence?.BackendRef;
     public string? LaunchedAccountDirectory => LaunchedEvidence?.AccountDirectory;
+    public string? ActiveModelId
+    {
+        get
+        {
+            lock (_gate) { return Blank(_composer.Model) ?? _selectedModelId; }
+        }
+    }
+    public string? ActiveEffortId
+    {
+        get
+        {
+            lock (_gate) { return Blank(_composer.Effort) ?? _selectedEffortId; }
+        }
+    }
     public long? CurrentSessionGeneration => Volatile.Read(ref _sessionGeneration);
     public bool TracksActiveTurn => true;
     public bool HasActiveTurn => IsTurnActive;

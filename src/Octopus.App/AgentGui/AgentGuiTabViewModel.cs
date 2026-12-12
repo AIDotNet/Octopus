@@ -1115,6 +1115,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     string? ICollabSessionBridge.LaunchedWorkingDirectory => ReadLaunchedEvidence()?.WorkingDirectory;
     string? ICollabSessionBridge.LaunchedAccountId => ReadLaunchedEvidence()?.AccountId;
     string? ICollabSessionBridge.LaunchedBackendRef => ReadLaunchedEvidence()?.BackendRef;
+    string? ICollabSessionBridge.ActiveModelId => Composer.SelectedModelId ?? _confirmedModelId ?? _desiredModelId;
+    string? ICollabSessionBridge.ActiveEffortId => Composer.SelectedEffortId ?? _desiredEffortId;
     CollabLaunchEvidence? ICollabSessionBridge.LaunchedEvidence => ReadLaunchedEvidence();
     long? ICollabSessionBridge.CurrentSessionGeneration => Volatile.Read(ref _credentialSessionGeneration);
     bool ICollabSessionBridge.TracksActiveTurn => true;

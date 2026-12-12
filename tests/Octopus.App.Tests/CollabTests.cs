@@ -38,6 +38,11 @@ public sealed class CollabTests
         public bool SupportsExactDeliveryWithdrawal => true;
         public bool TracksActiveDelivery { get; set; }
         public string? ActiveTurnDeliveryId { get; set; }
+        public string? LaunchedAccountId { get; set; }
+        public string? LaunchedBackendRef { get; set; }
+        public CollabLaunchEvidence? LaunchedEvidence { get; set; }
+        public string? ActiveModelId { get; set; }
+        public string? ActiveEffortId { get; set; }
 
         public Task<bool> DeliverCollabPromptAsync(string promptText, string? threadId = null, string? taskId = null, CancellationToken cancellationToken = default)
         {
@@ -3258,6 +3263,488 @@ public sealed class CollabTests
             {
                 ledger.Waiters.Remove(cancelledWaiter);
             }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Same_agent_delegation_inherits_live_parent_provider_model_and_effort_over_target_defaults()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-collab-inherit-live-").FullName;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var savedProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Codex Relay Channel",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://relay.example.invalid/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.3-codex", DisplayName = "GPT-5.3 Codex", Enabled = true },
+            ],
+        }, "sk-codex-relay-test", ct);
+        var providerRef = AgentBackendRefs.Provider(savedProvider.Id);
+
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s =>
+        {
+            s.Agents.DefaultSurface = AgentSurface.Gui;
+            s.Agents.Profiles["codex"] = new AgentProfile
+            {
+                Model = "gpt-5.3-codex",
+                Effort = "low",
+                DefaultBackend = AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            };
+        });
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var parent = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "codex",
+            Title = "Parent Codex",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions
+            {
+                BackendRef = providerRef,
+                Model = "gpt-5.3-codex",
+                Effort = "medium",
+            },
+        };
+        projects.AddItem(project, parent);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.Server.Start();
+
+        var fakeFactory = (FakeAcpSessionFactory)AppHost.Get<Octopus.Acp.Process.IAcpSessionFactory>();
+        var createdSessions = new List<FakeAcpSession>();
+        fakeFactory.ConfigureNext = session =>
+        {
+            createdSessions.Add(session);
+            session.EmitConfigOptionsOnSet = true;
+            session.MutableConfigOptions =
+            [
+                new Octopus.Acp.Protocol.AcpSessionConfigOption
+                {
+                    Id = "model",
+                    Category = "model",
+                    Name = "Model",
+                    Type = "select",
+                    CurrentValue = "gpt-5.3-codex",
+                    Options =
+                    [
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "gpt-5.3-codex", Name = "GPT-5.3 Codex" },
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "gpt-5.4", Name = "GPT-5.4" },
+                    ],
+                },
+                new Octopus.Acp.Protocol.AcpSessionConfigOption
+                {
+                    Id = "reasoning_effort",
+                    Category = "thought_level",
+                    Name = "Reasoning effort",
+                    Type = "select",
+                    CurrentValue = "medium",
+                    Options =
+                    [
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "low", Name = "Low" },
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "medium", Name = "Medium" },
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "high", Name = "High" },
+                        new Octopus.Acp.Protocol.AcpConfigSelectOption { Value = "xhigh", Name = "Extra High" },
+                    ],
+                },
+            ];
+            session.PromptHandler = (_, _, _, _) => Task.FromResult(new Octopus.Acp.Protocol.AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        try
+        {
+            var tabRegistry = AppHost.Get<Octopus.App.Workspace.ITabContentRegistry>();
+            var parentControl = tabRegistry.GetOrCreate(project, parent);
+            var parentVm = Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(parentControl.DataContext);
+            await parentVm.ConnectAsync();
+            Frames.Pump();
+
+            // Simulate user switching model and effort live in the parent session composer after initial launch.
+            parentVm.Composer.SelectedModelId = "gpt-5.4";
+            parentVm.Composer.SelectedEffortId = "xhigh";
+            Frames.Pump();
+
+            var res = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Child Codex",
+                    ["goal"] = "Audit same-agent inheritance.",
+                    ["surface"] = "gui",
+                },
+                ct);
+            Assert.True(res["isError"] is null, MessageText(res));
+            var receipt = Body(res);
+
+            Assert.Equal(providerRef, receipt["backend_ref"]?.GetValue<string>());
+            Assert.Equal("Codex Relay Channel", receipt["backend_label"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", receipt["backend_source"]?.GetValue<string>());
+            Assert.Equal("gpt-5.4", receipt["model"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", receipt["model_source"]?.GetValue<string>());
+            Assert.Equal("xhigh", receipt["effort"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", receipt["effort_source"]?.GetValue<string>());
+            Assert.Null(receipt["account_id"]);
+
+            var childId = receipt["session_id"]!.GetValue<string>();
+            var child = Assert.Single(project.Items, i => i.Id == childId);
+            Assert.Equal(providerRef, child.Launch?.BackendRef);
+            Assert.Null(child.Launch?.AccountId);
+            Assert.Equal("gpt-5.4", child.Launch?.Model);
+            Assert.Equal("xhigh", child.Launch?.Effort);
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+            while (DateTime.UtcNow < deadline && (createdSessions.Count < 2 || createdSessions[1].SentPrompts.Count == 0))
+            {
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                await Task.Delay(15, ct);
+            }
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            Assert.Equal(2, createdSessions.Count);
+
+            var childSession = createdSessions[1];
+            Assert.True(childSession.Plan.Environment.TryGetValue("CODEX_CONFIG", out var codexCfg));
+            using (var doc = System.Text.Json.JsonDocument.Parse(codexCfg!))
+            {
+                Assert.Equal("gpt-5.4", doc.RootElement.GetProperty("model").GetString());
+                Assert.Equal("xhigh", doc.RootElement.GetProperty("model_reasoning_effort").GetString());
+            }
+            Assert.True(childSession.Plan.Environment.TryGetValue("CODEX_HOME", out var codexHome));
+            var configToml = await File.ReadAllTextAsync(Path.Combine(codexHome!, "config.toml"), ct);
+            Assert.Contains("relay.example.invalid", configToml, StringComparison.Ordinal);
+            Assert.Contains(("model", "gpt-5.4"), childSession.SetConfigs);
+            Assert.Contains(("reasoning_effort", "xhigh"), childSession.SetConfigs);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            await providers.RemoveAsync(savedProvider.Id, ct);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Same_agent_delegation_explicit_model_effort_and_account_override_inherited_parent_values()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-collab-inherit-override-").FullName;
+        var workDir = Directory.CreateDirectory(Path.Combine(dir, "codex-work")).FullName;
+        var defaultDir = Directory.CreateDirectory(Path.Combine(dir, "codex-default")).FullName;
+
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var savedProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Parent Codex Proxy",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://parent-proxy.example.invalid/v1",
+            Models = [new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true }],
+        }, "sk-parent-proxy", ct);
+        var providerRef = AgentBackendRefs.Provider(savedProvider.Id);
+
+        AppHost.Get<IAccountStore>().Update(doc =>
+        {
+            doc.Accounts.RemoveAll(a => string.Equals(a.AgentId, "codex", StringComparison.OrdinalIgnoreCase));
+            doc.Accounts.Add(new AgentAccountRecord
+            {
+                Id = AgentAccountRecord.DefaultId,
+                AgentId = "codex",
+                Label = "Default",
+                Origin = AccountOrigin.Default,
+                Directory = defaultDir,
+                CreatedAt = DateTimeOffset.MinValue,
+            });
+            doc.Accounts.Add(new AgentAccountRecord
+            {
+                Id = "work",
+                AgentId = "codex",
+                Label = "Work Codex",
+                Origin = AccountOrigin.Managed,
+                Directory = workDir,
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+        });
+
+        AppHost.Get<ISettingsStore>().Update(s =>
+        {
+            s.Agents.DefaultSurface = AgentSurface.Gui;
+            s.Agents.Profiles["codex"] = new AgentProfile
+            {
+                Model = "gpt-5.3-codex",
+                Effort = "low",
+                DefaultBackend = AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            };
+        });
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var parent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Parent Codex", Surface = AgentSurface.Gui };
+        projects.AddItem(project, parent);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.Server.Start();
+        coordinator.RegisterGuiSession(new FakeGuiBridge(parent.Id, "codex", parent.Title, dir)
+        {
+            LaunchedBackendRef = providerRef,
+            LaunchedEvidence = new CollabLaunchEvidence(null, dir, null, providerRef),
+            ActiveModelId = "gpt-5.4",
+            ActiveEffortId = "xhigh",
+        });
+
+        try
+        {
+            // 1. Explicit model & effort override parent while omitted backend still inherits parent's provider.
+            HoldDelegatedGuiTurnsInFlight();
+            var modelOverrideRes = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Override model",
+                    ["goal"] = "Run with explicit model and effort.",
+                    ["surface"] = "gui",
+                    ["model"] = "o3",
+                    ["effort"] = "low",
+                },
+                ct);
+            Assert.True(modelOverrideRes["isError"] is null, MessageText(modelOverrideRes));
+            var modelOverride = Body(modelOverrideRes);
+            Assert.Equal(providerRef, modelOverride["backend_ref"]?.GetValue<string>());
+            Assert.Equal("Parent Codex Proxy", modelOverride["backend_label"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", modelOverride["backend_source"]?.GetValue<string>());
+            Assert.Equal("o3", modelOverride["model"]?.GetValue<string>());
+            Assert.Equal("explicit", modelOverride["model_source"]?.GetValue<string>());
+            Assert.Equal("low", modelOverride["effort"]?.GetValue<string>());
+            Assert.Equal("explicit", modelOverride["effort_source"]?.GetValue<string>());
+
+            var modelChild = Assert.Single(project.Items, i => i.Id == modelOverride["session_id"]!.GetValue<string>());
+            Assert.Equal(providerRef, modelChild.Launch?.BackendRef);
+            Assert.Null(modelChild.Launch?.AccountId);
+            Assert.Equal("o3", modelChild.Launch?.Model);
+            Assert.Equal("low", modelChild.Launch?.Effort);
+
+            // 2. Explicit account overrides parent's provider while omitted model & effort still inherit from parent.
+            HoldDelegatedGuiTurnsInFlight();
+            var accountOverrideRes = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Override account",
+                    ["goal"] = "Run with explicit account.",
+                    ["surface"] = "gui",
+                    ["account"] = "work",
+                },
+                ct);
+            Assert.True(accountOverrideRes["isError"] is null, MessageText(accountOverrideRes));
+            var accountOverride = Body(accountOverrideRes);
+            Assert.Equal("work", accountOverride["account_id"]?.GetValue<string>());
+            Assert.Equal("Work Codex", accountOverride["account_label"]?.GetValue<string>());
+            Assert.Equal("account:work", accountOverride["backend_ref"]?.GetValue<string>());
+            Assert.Equal("Work Codex", accountOverride["backend_label"]?.GetValue<string>());
+            Assert.Equal("explicit", accountOverride["backend_source"]?.GetValue<string>());
+            Assert.Equal("gpt-5.4", accountOverride["model"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", accountOverride["model_source"]?.GetValue<string>());
+            Assert.Equal("xhigh", accountOverride["effort"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", accountOverride["effort_source"]?.GetValue<string>());
+
+            var accountChild = Assert.Single(project.Items, i => i.Id == accountOverride["session_id"]!.GetValue<string>());
+            Assert.Null(accountChild.Launch?.BackendRef);
+            Assert.Equal("work", accountChild.Launch?.AccountId);
+            Assert.Equal("gpt-5.4", accountChild.Launch?.Model);
+            Assert.Equal("xhigh", accountChild.Launch?.Effort);
+        }
+        finally
+        {
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = null;
+            await providers.RemoveAsync(savedProvider.Id, ct);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Cross_agent_delegation_does_not_inherit_parent_backend_model_or_effort_and_uses_target_defaults()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-collab-cross-agent-").FullName;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var anthropicProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Anthropic Relay",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://anthropic-relay.example.invalid",
+            Models = [new ManagedModelSpec { Id = "claude-opus-4-6", DisplayName = "Claude Opus 4.6", Enabled = true }],
+        }, "sk-anthropic-test", ct);
+        var claudeBackendRef = AgentBackendRefs.Provider(anthropicProvider.Id);
+
+        AppHost.Get<ISettingsStore>().Update(s =>
+        {
+            s.Agents.DefaultSurface = AgentSurface.Gui;
+            s.Agents.Profiles["codex"] = new AgentProfile
+            {
+                Model = "gpt-5.4",
+                Effort = "medium",
+                DefaultBackend = AgentBackendRefs.Account(AgentAccountRecord.DefaultId),
+            };
+        });
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var parent = new ProjectItem
+        {
+            Kind = ProjectItemKind.Agent,
+            AgentId = "claude",
+            Title = "Claude Lead",
+            Surface = AgentSurface.Gui,
+            Launch = new AgentLaunchOptions
+            {
+                BackendRef = claudeBackendRef,
+                Model = "claude-opus-4-6",
+                Effort = "max",
+            },
+        };
+        projects.AddItem(project, parent);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.Server.Start();
+        coordinator.RegisterGuiSession(new FakeGuiBridge(parent.Id, "claude", parent.Title, dir)
+        {
+            LaunchedBackendRef = claudeBackendRef,
+            LaunchedEvidence = new CollabLaunchEvidence(null, dir, null, claudeBackendRef),
+            ActiveModelId = "claude-opus-4-6",
+            ActiveEffortId = "max",
+        });
+
+        try
+        {
+            HoldDelegatedGuiTurnsInFlight();
+            var res = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Cross-agent Codex",
+                    ["goal"] = "Verify cross-agent defaults stay isolated.",
+                    ["surface"] = "gui",
+                },
+                ct);
+            Assert.True(res["isError"] is null, MessageText(res));
+            var receipt = Body(res);
+
+            Assert.Equal("account:default", receipt["backend_ref"]?.GetValue<string>());
+            Assert.Equal("target_default", receipt["backend_source"]?.GetValue<string>());
+            Assert.Equal("gpt-5.4", receipt["model"]?.GetValue<string>());
+            Assert.Equal("target_default", receipt["model_source"]?.GetValue<string>());
+            Assert.Equal("medium", receipt["effort"]?.GetValue<string>());
+            Assert.Equal("target_default", receipt["effort_source"]?.GetValue<string>());
+
+            var child = Assert.Single(project.Items, i => i.Id == receipt["session_id"]!.GetValue<string>());
+            Assert.Null(child.Launch?.BackendRef);
+            Assert.Null(child.Launch?.AccountId);
+            Assert.Null(child.Launch?.Model);
+            Assert.Null(child.Launch?.Effort);
+        }
+        finally
+        {
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = null;
+            await providers.RemoveAsync(anthropicProvider.Id, ct);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Same_agent_keyed_dedup_matches_inherited_launch_and_splits_on_explicit_override()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-collab-inherit-dedup-").FullName;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var parent = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Parent Codex", Surface = AgentSurface.Gui };
+        projects.AddItem(project, parent);
+
+        var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+        coordinator.Server.Start();
+        coordinator.RegisterGuiSession(new FakeGuiBridge(parent.Id, "codex", parent.Title, dir)
+        {
+            LaunchedBackendRef = "provider:relay-1",
+            LaunchedEvidence = new CollabLaunchEvidence(null, dir, null, "provider:relay-1"),
+            ActiveModelId = "gpt-5.4",
+            ActiveEffortId = "high",
+        });
+
+        try
+        {
+            HoldDelegatedGuiTurnsInFlight();
+            var firstRes = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Same-agent keyed",
+                    ["goal"] = "Check keyed dedup with inherited config.",
+                    ["surface"] = "gui",
+                    ["dedup_key"] = "same-agent-k1",
+                },
+                ct);
+            Assert.True(firstRes["isError"] is null, MessageText(firstRes));
+            var first = Body(firstRes);
+            Assert.Equal("inherited_from_parent", first["model_source"]?.GetValue<string>());
+            Assert.Equal("inherited_from_parent", first["backend_source"]?.GetValue<string>());
+
+            var retryRes = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Same-agent keyed",
+                    ["goal"] = "Check keyed dedup with inherited config.",
+                    ["surface"] = "gui",
+                    ["dedup_key"] = "same-agent-k1",
+                },
+                ct);
+            Assert.True(retryRes["isError"] is null, MessageText(retryRes));
+            var retry = Body(retryRes);
+            Assert.True(retry["deduplicated"]?.GetValue<bool>());
+            Assert.Equal(first["task_id"]!.GetValue<string>(), retry["task_id"]!.GetValue<string>());
+            Assert.Equal(first["session_id"]!.GetValue<string>(), retry["session_id"]!.GetValue<string>());
+
+            // Overriding the model on the same dedup_key produces a distinct seat instead of reusing the inherited one.
+            HoldDelegatedGuiTurnsInFlight();
+            var overrideRes = await coordinator.CallToolAsync(
+                parent.Id,
+                "delegate_task",
+                new JsonObject
+                {
+                    ["target"] = "codex",
+                    ["title"] = "Same-agent keyed",
+                    ["goal"] = "Check keyed dedup with inherited config.",
+                    ["surface"] = "gui",
+                    ["dedup_key"] = "same-agent-k1",
+                    ["model"] = "o3",
+                },
+                ct);
+            Assert.True(overrideRes["isError"] is null, MessageText(overrideRes));
+            var overridden = Body(overrideRes);
+            Assert.Null(overridden["deduplicated"]);
+            Assert.NotEqual(first["task_id"]!.GetValue<string>(), overridden["task_id"]!.GetValue<string>());
+            Assert.Equal("o3", overridden["model"]?.GetValue<string>());
+            Assert.Equal("explicit", overridden["model_source"]?.GetValue<string>());
+        }
+        finally
+        {
+            AppHost.Get<FakeAcpSessionFactory>().ConfigureNext = null;
+            try { Directory.Delete(dir, true); } catch (IOException) { }
         }
     }
 }

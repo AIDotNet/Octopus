@@ -479,6 +479,12 @@ public interface ICollabSessionBridge
     /// <summary>The backend reference the live connection actually resolved at start. Null when unknown.</summary>
     string? LaunchedBackendRef => null;
 
+    /// <summary>The model id currently active on this live session (composer selection or confirmed/desired model). Null when unknown.</summary>
+    string? ActiveModelId => null;
+
+    /// <summary>The reasoning effort id currently active on this live session. Null when unknown.</summary>
+    string? ActiveEffortId => null;
+
     /// <summary>
     /// All launch facts of the live connection as one snapshot, or null when the connection is not live or its
     /// evidence belongs to an older generation. Preferred over reading the four properties separately.
