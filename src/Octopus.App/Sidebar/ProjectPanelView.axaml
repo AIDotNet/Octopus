@@ -5,7 +5,8 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectPanelView"
-             x:DataType="vm:ProjectPanelViewModel">
+             x:DataType="vm:ProjectPanelViewModel"
+             UseLayoutRounding="True">
     <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
@@ -246,7 +247,7 @@
                     </Button>
                 </Grid>
             </Border>
-            <arc:ScrollArea Grid.Row="5">
+            <arc:ScrollArea Grid.Row="5" FadeLength="0">
                 <StackPanel Margin="{DynamicResource OctopusPanelListMargin}" Spacing="1">
                     <!-- Header: single list when no worktrees exist; workspace tree with "+ New branch" (Scheme C) once a git project has worktrees. -->
                     <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="2" Margin="{DynamicResource OctopusPanelHeaderMargin}">

@@ -53,7 +53,7 @@ public sealed record UiTypographyScale(
         var heightScale = Math.Max(1.0, scale);
 
         return new UiTypographyScale(
-            TypeXS: Round(Math.Max(6.5, metrics.TypeXS * scale)),
+            TypeXS: Round(Math.Max(7.0, metrics.TypeXS * scale)),
             TypeSM: Round(Math.Max(7.0, metrics.TypeSM * scale)),
             TypeBase: clamped,
             TypeLG: Round(Math.Max(clamped + 1.0, metrics.TypeLG * scale)),
@@ -71,7 +71,8 @@ public sealed record UiTypographyScale(
             SidebarSectionHeaderHeight: Round(metrics.SidebarSectionHeaderHeight * heightScale));
     }
 
-    private static double Round(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero);
+    // Round to whole pixels so 100% DPI (96 DPI) glyph rasterization and row heights stay on integer pixel boundaries.
+    private static double Round(double value) => Math.Round(value, 0, MidpointRounding.AwayFromZero);
 }
 
 /// <summary>Builds the Arc theme preset and dynamic resources for user-configured interface font and font size.</summary>
@@ -194,7 +195,8 @@ public static class UiTypography
         resources["OctopusAgentGuiComposerLineHeight"] = Round(metrics.AgentGuiComposerLineHeight * heightScale);
     }
 
-    private static double Round(double value) => Math.Round(value, 1, MidpointRounding.AwayFromZero);
+    // Keep scaled row heights on integer pixels so 100% DPI lists never accumulate sub-pixel vertical drift.
+    private static double Round(double value) => Math.Round(value, 0, MidpointRounding.AwayFromZero);
 
     private static string Num(double value) => value.ToString("0.##", CultureInfo.InvariantCulture);
 }

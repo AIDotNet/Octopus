@@ -85,7 +85,7 @@ public sealed class SidebarItemCloseTests
                 .Single(b => b.Name == "PART_CloseBackground");
             var closeIcon = Assert.Single(closeButton.GetVisualDescendants().OfType<LucideIcon>());
             Assert.Equal(LucideIconKind.X, closeIcon.Kind);
-            Assert.Equal(11.5, closeIcon.Size);
+            Assert.Equal(12, closeIcon.Size);
             Assert.Empty(closeButton.GetVisualDescendants().OfType<TextBlock>());
 
             ((IPseudoClasses)closeButton.Classes).Set(":pointerover", true);

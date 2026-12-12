@@ -197,7 +197,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         LeftInset = _baseLeftInset;
         ShowsCaptionButtons = chrome.ShowsCaptionButtons;
         IsSidebarCollapsed = settings.Current.Sidebar.IsCollapsed;
-        PanelWidth = Math.Clamp(settings.Current.Sidebar.Width, MinPanelWidth, MaxPanelWidth);
+        PanelWidth = Math.Clamp(Math.Round(settings.Current.Sidebar.Width, MidpointRounding.AwayFromZero), MinPanelWidth, MaxPanelWidth);
         WeakReferenceMessenger.Default.Register<OpenSubagentPanelRequested>(this);
         WeakReferenceMessenger.Default.Register<FocusSubagentRequested>(this);
         WeakReferenceMessenger.Default.Register<OpenBotSettingsRequested>(this);
@@ -1062,7 +1062,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     /// <summary>Stores the width the user dragged the panel to.</summary>
     public void CommitPanelWidth(double width)
     {
-        PanelWidth = Math.Clamp(width, MinPanelWidth, MaxPanelWidth);
+        PanelWidth = Math.Clamp(Math.Round(width, MidpointRounding.AwayFromZero), MinPanelWidth, MaxPanelWidth);
         _settings.UpdateQuiet(s => s.Sidebar.Width = PanelWidth);
     }
 

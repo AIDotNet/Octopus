@@ -5,7 +5,8 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.WorkspaceGroupView"
-             x:DataType="vm:WorkspaceGroupViewModel">
+             x:DataType="vm:WorkspaceGroupViewModel"
+             UseLayoutRounding="True">
     <UserControl.Styles>
         <Style Selector="Button#HeaderButton.twoline">
             <Setter Property="Height" Value="NaN" />

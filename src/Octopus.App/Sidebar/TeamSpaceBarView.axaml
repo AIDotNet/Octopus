@@ -4,7 +4,8 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.TeamSpaceBarView"
-             x:DataType="vm:TeamSpaceBarViewModel">
+             x:DataType="vm:TeamSpaceBarViewModel"
+             UseLayoutRounding="True">
     <Border Margin="8,2,8,4"
             Padding="6,5"
             CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"

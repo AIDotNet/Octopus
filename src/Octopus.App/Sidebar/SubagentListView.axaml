@@ -6,7 +6,8 @@
              xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.SubagentListView"
-             x:DataType="vm:SubagentListViewModel">
+             x:DataType="vm:SubagentListViewModel"
+             UseLayoutRounding="True">
     <UserControl.Resources>
         <!-- One subagent: status, type and task; then what it is doing (or how it ended), tool calls and time. -->
         <DataTemplate x:Key="SubagentCard" x:DataType="vm:SubagentCardViewModel">

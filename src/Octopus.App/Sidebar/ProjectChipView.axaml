@@ -5,7 +5,8 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              xmlns:common="using:Octopus.App.Common"
              x:Class="Octopus.App.Sidebar.ProjectChipView"
-             x:DataType="vm:ProjectChipViewModel">
+             x:DataType="vm:ProjectChipViewModel"
+             UseLayoutRounding="True">
     <Grid Width="{DynamicResource OctopusProjectSlotSize}" Height="{DynamicResource OctopusProjectSlotSize}" HorizontalAlignment="Center">
         <!-- While a dragged square is over this one: the middle makes a group of the two; the edges place it before or after. -->
         <Border x:Name="IntoMark" IsVisible="False" Background="{arc:ArcDesignTokenResource Accent}" Opacity="0.22"

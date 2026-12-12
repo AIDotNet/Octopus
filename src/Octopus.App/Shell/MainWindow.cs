@@ -181,6 +181,7 @@ public class MainWindow : ArcWindow
             }
 
             var actualNative = wantsNativeBackdrop && ActualTransparencyLevel != WindowTransparencyLevel.None;
+            WindowTextRendering.Apply(this, actualNative);
             if (glass is not null)
             {
                 // Cross-platform safety invariant: only make the window surface transparent when the OS compositor

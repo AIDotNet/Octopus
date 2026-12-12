@@ -75,7 +75,6 @@ public partial class ProjectRailView : UserControl
         _drawerScale = new ScaleTransform(1, 1);
         _drawerTranslate = new TranslateTransform(0, 0);
         _drawerTransform = new TransformGroup { Children = [_drawerScale, _drawerTranslate] };
-        OverflowDrawerContent.RenderTransform = _drawerTransform;
         _overflowCloseTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
         _overflowCloseTimer.Tick += OnOverflowCloseTick;
         OverflowDockHost.PointerEntered += OnOverflowPointerEntered;
@@ -207,7 +206,7 @@ public partial class ProjectRailView : UserControl
             return;
         }
 
-        var targetY = origin.Y + (control.Bounds.Height - ActiveProjectPill.Height) / 2.0;
+        var targetY = Math.Round(origin.Y + (control.Bounds.Height - ActiveProjectPill.Height) / 2.0);
         var keyChanged = !string.Equals(_lastActiveSelectionKey, key, StringComparison.Ordinal);
         _lastActiveSelectionKey = key;
         ActiveProjectPill.IsVisible = true;
@@ -404,6 +403,7 @@ public partial class ProjectRailView : UserControl
             RestOverflow(open);
             return;
         }
+        OverflowDrawerContent.RenderTransform = _drawerTransform;
         ApplyOverflowFrame(openness.Value);
         var generation = ++_overflowGeneration;
         var spec = open ? MotionSpec.Spring(ArcSpring.Settle) : MotionSpec.Spring(ArcSpring.Smooth);
@@ -432,6 +432,7 @@ public partial class ProjectRailView : UserControl
         OverflowDrawerClip.IsVisible = open;
         OverflowDrawerClip.Height = open ? double.NaN : 0;
         OverflowDrawerContent.Opacity = open ? 1 : 0;
+        OverflowDrawerContent.RenderTransform = null;
         _drawerScale.ScaleX = 1;
         _drawerScale.ScaleY = 1;
         _drawerTranslate.Y = 0;

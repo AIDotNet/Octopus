@@ -61,6 +61,7 @@ public partial class ItemRowView : UserControl
             _dragScaleMotion?.Jump(targetScale);
             _dragScale!.ScaleX = targetScale;
             _dragScale.ScaleY = targetScale;
+            ClearTransformsIfIdle();
             return;
         }
 
@@ -160,6 +161,17 @@ public partial class ItemRowView : UserControl
         {
             _dragScale.ScaleX = targetScale;
             _dragScale.ScaleY = targetScale;
+            ClearTransformsIfIdle();
+        }
+    }
+
+    private void ClearTransformsIfIdle()
+    {
+        if (!IsDragging && Math.Abs(_dragTranslate?.Y ?? 0) < 0.001)
+        {
+            _dragTranslate = null;
+            _dragScale = null;
+            RowRoot.RenderTransform = null;
         }
     }
 

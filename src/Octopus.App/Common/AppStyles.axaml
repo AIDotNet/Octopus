@@ -139,6 +139,7 @@
     <Style Selector=":is(Window)">
         <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource BodyFontFamily}" />
         <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
 
     <!-- Keep read-only code and fallback diff views isolated from custom interface font/size overrides. -->
@@ -188,7 +189,7 @@
     <Style Selector="Button.chip">
         <Setter Property="Padding" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="RenderTransform" Value="scale(1)" />
+        <Setter Property="RenderTransform" Value="none" />
         <Setter Property="RenderTransformOrigin" Value="50%,50%" />
         <Setter Property="Transitions">
             <Transitions>
@@ -961,7 +962,7 @@
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusAdorner" Value="{x:Null}" />
-        <Setter Property="RenderTransform" Value="scale(1)" />
+        <Setter Property="RenderTransform" Value="none" />
         <Setter Property="RenderTransformOrigin" Value="50%,50%" />
         <Setter Property="Transitions">
             <Transitions>
@@ -992,7 +993,7 @@
 
     <!-- Left-edge magnetic hover bar visible only when sidebar is collapsed -->
     <Style Selector="Border.left-edge-hint-bar">
-        <Setter Property="Width" Value="3.5" />
+        <Setter Property="Width" Value="4" />
         <Setter Property="Height" Value="42" />
         <Setter Property="Margin" Value="3,0,0,0" />
         <Setter Property="CornerRadius" Value="99" />
@@ -1153,7 +1154,7 @@
     </Style>
     <Style Selector="TextBlock.status-filter-count">
         <Setter Property="FontSize" Value="10" />
-        <Setter Property="Opacity" Value="0.72" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
     </Style>
 
     <!-- Arc ships no GridSplitter template, and a splitter without one draws nothing and takes no pointer input: no

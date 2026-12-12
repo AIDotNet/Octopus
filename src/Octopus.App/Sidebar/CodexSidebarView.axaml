@@ -5,7 +5,8 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:sidebar="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.CodexSidebarView"
-             x:DataType="sidebar:CodexSidebarViewModel">
+             x:DataType="sidebar:CodexSidebarViewModel"
+             UseLayoutRounding="True">
     <UserControl.Styles>
         <Style Selector="Border.codex-project-row">
             <Setter Property="Background" Value="Transparent" />
@@ -217,7 +218,7 @@
                                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                                     <lucide:LucideIcon Kind="EyeOff" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                                     <TextBlock Text="{Binding $parent[UserControl].((sidebar:CodexSidebarViewModel)DataContext).HiddenProjectsLabel}"
-                                                               FontSize="11.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                               FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                                                 </StackPanel>
                                             </Button>
                                             <ItemsControl IsVisible="{Binding $parent[UserControl].((sidebar:CodexSidebarViewModel)DataContext).IsHiddenProjectsExpanded}"
@@ -279,7 +280,7 @@
                                                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                                                                 <lucide:LucideIcon Kind="{Binding IconKind}" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                                                                 <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                <TextBlock Grid.Column="2" Text="{Binding ProjectName}" FontSize="10.5" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="2" Text="{Binding ProjectName}" FontSize="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                                                             </Grid>
                                                         </Button>
                                                         <TextBox Classes="chat-rename-input"
@@ -330,7 +331,7 @@
                                     <Button Classes="codex-session-row" Padding="6,4"
                                             Command="{Binding PluginSection.ToggleCommand}">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
-                                            <lucide:LucideIcon Kind="Puzzle" Size="11.5" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
+                                            <lucide:LucideIcon Kind="Puzzle" Size="12" Foreground="{arc:ArcDesignTokenResource AccentStrong}" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12" FontWeight="Medium"
                                                        Foreground="{arc:ArcDesignTokenResource TextMuted}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <Border Grid.Column="2" Background="{arc:ArcDesignTokenResource AccentSubtle}" CornerRadius="4" Padding="5,1">
@@ -361,7 +362,7 @@
                                 Command="{Binding OpenMarketplaceCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                             <lucide:LucideIcon Kind="Blocks" Size="13" />
-                            <TextBlock Text="{Binding MarketplaceLabel}" FontSize="11.5" />
+                            <TextBlock Text="{Binding MarketplaceLabel}" FontSize="12" />
                         </StackPanel>
                     </arc:Button>
                     <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Size="Small"
@@ -382,12 +383,12 @@
                     <StackPanel Spacing="6" Margin="10,6,10,8">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" VerticalAlignment="Center">
                             <lucide:LucideIcon Grid.Column="0" Kind="Folder" Size="15" Foreground="{arc:ArcDesignTokenResource Foreground}" VerticalAlignment="Center" />
-                            <TextBlock Grid.Column="1" Text="{Binding PopoverProject.Name}" FontSize="13.5" FontWeight="SemiBold"
+                            <TextBlock Grid.Column="1" Text="{Binding PopoverProject.Name}" FontSize="14" FontWeight="SemiBold"
                                        Foreground="{arc:ArcDesignTokenResource Foreground}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <lucide:LucideIcon Kind="MessageCircle" Size="14" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                            <TextBlock Text="{Binding PopoverProject.ChatCountText}" FontSize="12.5"
+                            <TextBlock Text="{Binding PopoverProject.ChatCountText}" FontSize="12"
                                        Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                         </StackPanel>
                     </StackPanel>
@@ -412,7 +413,7 @@
                                     <Button Classes="codex-popover-item" Command="{Binding Command}">
                                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                             <lucide:LucideIcon Kind="{Binding Icon}" Size="14" VerticalAlignment="Center" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                             <Border Grid.Column="2" IsVisible="{Binding IsPlugin}"
                                                     Background="{arc:ArcDesignTokenResource AccentSubtle}" CornerRadius="4" Padding="5,1">
                                                 <TextBlock Text="{Binding PluginBadge}" FontSize="10" Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
