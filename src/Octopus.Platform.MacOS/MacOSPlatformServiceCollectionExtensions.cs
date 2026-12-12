@@ -21,6 +21,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();
         services.AddSingleton<IMemoryTrimmer, MacMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new MacAutoStartService());
+        services.AddSingleton<ISleepInhibitor>(_ => new MacSleepInhibitor());
         services.AddSingleton<ISecretStore>(_ => new MacSecretStore());
         services.AddSingleton<ITrashService>(_ => new MacTrashService());
         services.AddSingleton<Updates.IUpdateInstaller>(sp => new MacUpdateInstaller(sp.GetRequiredService<IProcessRunner>()));

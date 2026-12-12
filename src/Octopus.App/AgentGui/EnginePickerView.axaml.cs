@@ -45,7 +45,9 @@ public partial class EnginePickerView : UserControl
     {
         if (DataContext is not EnginePickerViewModel picker) return;
         e.Handled = true;
-        picker.SelectPermissionFromOverlay(e.PermissionId);
+        // Keep the floating permission slider open after dragging or clicking so the thumb's spring snap settles in view.
+        picker.Composer.SelectedPermissionId = e.PermissionId;
+        picker.Composer.HoveredPermissionId = null;
     }
 
     private void OnOverlayModeClicked(object? sender, RoutedEventArgs e)

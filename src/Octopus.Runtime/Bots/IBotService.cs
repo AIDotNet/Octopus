@@ -140,7 +140,8 @@ public interface IBotService
         DateTimeOffset? dueAt = null,
         bool isAllDay = false,
         BotWorkItemPriority priority = BotWorkItemPriority.Normal,
-        int? progress = null);
+        int? progress = null,
+        IReadOnlyList<string>? dependsOn = null);
     BotWorkItem? UpdateWorkItem(
         string botId,
         string itemId,
@@ -159,7 +160,9 @@ public interface IBotService
         bool? isAllDay = null,
         BotWorkItemPriority? priority = null,
         int? progress = null,
-        bool updateProgress = false);
+        bool updateProgress = false,
+        IReadOnlyList<string>? dependsOn = null,
+        bool updateDependsOn = false);
     BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status, string? meta = null, bool updateMeta = false);
     bool DeleteWorkItem(string botId, string itemId);
     void ResolveWorkItem(string botId, string itemId, string? chosenOption = null);

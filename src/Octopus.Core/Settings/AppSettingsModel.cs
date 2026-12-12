@@ -18,6 +18,7 @@ public sealed class AppSettingsModel
     public UpdateSettings Updates { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
     public StartupSettings Startup { get; set; } = new();
+    public PowerSettings Power { get; set; } = new();
     public RemoteSettings Remote { get; set; } = new();
     public WorkspaceSettings Workspaces { get; set; } = new();
     public WorkspaceCleanupSettings WorkspaceCleanup { get; set; } = new();
@@ -325,6 +326,41 @@ public sealed class StartupSettings
     /// tray/Dock icon, a second launch, or a deep link. Requires <see cref="TraySettings.Enabled"/>.
     /// </summary>
     public bool StartInTray { get; set; }
+}
+
+/// <summary>Supported idle-sleep prevention modes.</summary>
+public static class PreventSleepModes
+{
+    /// <summary>Do not prevent the computer from entering idle sleep (default).</summary>
+    public const string Off = "off";
+
+    /// <summary>Prevent idle sleep while any local agent is actively working.</summary>
+    public const string Agent = "agent";
+
+    /// <summary>Always prevent idle sleep while Octopus is running.</summary>
+    public const string On = "on";
+
+    public static bool IsKnown(string? value) => value is Off or Agent or On;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        On => On,
+        Agent => Agent,
+        _ => Off,
+    };
+}
+
+/// <summary>Power and idle-sleep preferences.</summary>
+public sealed class PowerSettings
+{
+    /// <summary>
+    /// Controls whether Octopus prevents idle system sleep: <see cref="PreventSleepModes.Off"/> (default),
+    /// <see cref="PreventSleepModes.Agent"/> (only while a local agent is actively working), or
+    /// <see cref="PreventSleepModes.On"/> (always while Octopus is running).
+    /// </summary>
+    public string PreventSleep { get; set; } = PreventSleepModes.Off;
+
+    public string EffectivePreventSleep() => PreventSleepModes.Normalize(PreventSleep);
 }
 
 /// <summary>Automatic updates (design/10-自动更新.md §9).</summary>

@@ -535,6 +535,11 @@
     <unit id="SettingsRestoreAgentsHint"><segment><source>Keep open agent tabs in the sidebar across restarts. Background tabs start when you switch to them.</source><target state="translated">重启后保留侧边栏中打开的智能体列表；后台标签仅在切到时启动。</target></segment></unit>
     <unit id="SettingsResumeAgents"><segment><source>Continue agent sessions on restart</source><target state="translated">重启时继续智能体会话</target></segment></unit>
     <unit id="SettingsResumeAgentsHint"><segment><source>Resume each restored agent from its previous session when supported, instead of starting fresh.</source><target state="translated">恢复智能体时自动续接它之前的会话（若支持），而不是开启新会话。</target></segment></unit>
+    <unit id="SettingsPreventSleep"><segment><source>Prevent computer sleep</source><target state="translated">防止电脑休眠</target></segment></unit>
+    <unit id="SettingsPreventSleepHint"><segment><source>Choose "On", "Agent", or "Off". "Agent" prevents idle sleep while an agent is working so long tasks can finish; closing the lid or sleeping manually still puts the computer to sleep.</source><target state="translated">选择“开启”、“智能体”或“关闭”。“智能体”模式会在智能体工作时防止空闲休眠，方便完成长时间任务；合上盖子或手动休眠仍会使电脑进入睡眠状态。</target></segment></unit>
+    <unit id="SettingsPreventSleepOn"><segment><source>On</source><target state="translated">开启</target></segment></unit>
+    <unit id="SettingsPreventSleepAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="SettingsPreventSleepOff"><segment><source>Off</source><target state="translated">关闭</target></segment></unit>
     <unit id="SettingsTrayShow"><segment><source>Show the tray icon</source><target state="translated">显示托盘图标</target></segment></unit>
     <unit id="SettingsTrayShowHint"><segment><source>An Octopus icon in the notification area (the menu bar on macOS) brings the window back and has a Quit command.</source><target state="translated">在通知区域（macOS 为菜单栏）显示 Octopus 图标，点击可以唤回窗口，右键菜单里有退出。</target></segment></unit>
     <unit id="SettingsTrayClose"><segment><source>Keep running in the tray when the window is closed</source><target state="translated">关闭窗口时保留在托盘</target></segment></unit>
@@ -2867,6 +2872,16 @@
     <unit id="BotCalendarRemainingDays"><segment><source>{0}d left</source><target state="translated">剩 {0} 天</target></segment></unit>
     <unit id="BotCalendarUnscheduledBadge"><segment><source>Unscheduled</source><target state="translated">未排期</target></segment></unit>
     <unit id="BotCalendarOpenInCalendar"><segment><source>View in Calendar</source><target state="translated">在日历中查看</target></segment></unit>
+    <unit id="BotCalendarViewTasks"><segment><source>Tasks</source><target state="translated">任务看板</target></segment></unit>
+    <unit id="BotCalendarViewRoutines"><segment><source>Routines</source><target state="translated">周期例程</target></segment></unit>
+    <unit id="BotCalendarMoreMenu"><segment><source>More</source><target state="translated">更多</target></segment></unit>
+    <unit id="BotCalendarShowCompleted"><segment><source>Show completed</source><target state="translated">显示已完成</target></segment></unit>
+    <unit id="BotCalendarRoutinesEmptyTitle"><segment><source>No scheduled routines</source><target state="translated">暂无周期例程</target></segment></unit>
+    <unit id="BotCalendarRoutinesEmptyDescription"><segment><source>Ask a Bot to create a recurring schedule, or attach an auto follow-up to a work item.</source><target state="translated">在对话中让 Bot 创建定时任务，或给工作项绑定自动跟进后，会集中显示在这里。</target></segment></unit>
+    <unit id="BotCalendarInspectorDependenciesLabel"><segment><source>Dependencies</source><target state="translated">前置依赖</target></segment></unit>
+    <unit id="BotCalendarInspectorAddDependency"><segment><source>Add dependency</source><target state="translated">添加依赖</target></segment></unit>
+    <unit id="BotCalendarInspectorQuickPickHeading"><segment><source>Scheduled tasks</source><target state="translated">当前排期任务</target></segment></unit>
+    <unit id="BotCalendarInspectorOpenRoutines"><segment><source>Manage in Routines</source><target state="translated">在周期例程中管理</target></segment></unit>
     <unit id="BotWorkItemDialogStartLabel"><segment><source>Start date / time</source><target state="translated">开始日期 / 时间</target></segment></unit>
     <unit id="BotWorkItemDialogStartPlaceholder"><segment><source>e.g. 2026-12-10 or 2026-12-10 09:00</source><target state="translated">如 2026-12-10 或 2026-12-10 09:00</target></segment></unit>
     <unit id="BotWorkItemDialogDueLabel"><segment><source>Due / end date / time</source><target state="translated">截止 / 结束日期 / 时间</target></segment></unit>

@@ -22,6 +22,8 @@
         <PackageVersion Include="TKCode.Arc.Markdown" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.RichTextEditor" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Blocks.App" Version="$(ArcVersion)" />
+        <PackageVersion Include="TKCode.Arc.Blocks.Screens" Version="$(ArcVersion)" />
+        <PackageVersion Include="TKCode.Arc.Blocks.Ai" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Special" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Special.Ai" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Dock" Version="$(ArcVersion)" />

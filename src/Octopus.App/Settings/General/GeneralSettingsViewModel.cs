@@ -249,6 +249,20 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         }
     }
 
+    public string PreventSleep
+    {
+        get => _settings.Current.Power.EffectivePreventSleep();
+        set
+        {
+            if (!PreventSleepModes.IsKnown(value) || string.Equals(value, PreventSleep, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _settings.Update(s => s.Power.PreventSleep = value);
+            OnPropertyChanged();
+        }
+    }
+
     public bool TrayEnabled
     {
         get => _settings.Current.Tray.Enabled;
@@ -619,6 +633,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(StartInTray));
         OnPropertyChanged(nameof(RestoreItemsOnStartup));
         OnPropertyChanged(nameof(ResumeAgentsOnRestart));
+        OnPropertyChanged(nameof(PreventSleep));
         OnPropertyChanged(nameof(TrayEnabled));
         OnPropertyChanged(nameof(CloseToTray));
         OnPropertyChanged(nameof(CloseAction));

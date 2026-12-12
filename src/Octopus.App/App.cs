@@ -193,6 +193,8 @@ public class App : Application
             StartupTrace.Log("app:initialize:tray");
             AppHost.Get<Activity.AgentAttentionNotifier>().Start();
             StartupTrace.Log("app:initialize:attention-notifier");
+            AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Start();
+            StartupTrace.Log("app:initialize:sleep-prevention");
             // Projects on other computers: kept in line with their hosts from now on; the host of the one on screen is
             // connected in the background.
             var remoteProjects = AppHost.Get<Remote.RemoteProjects>();
@@ -253,6 +255,7 @@ public class App : Application
             desktop.Exit += (_, _) =>
             {
                 StartupTrace.Log("desktop:exit");
+                AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Dispose();
                 protocolServer.Dispose();
                 // No ssh process of a tunnel outlives the app (an installer that starts now may replace the files they run from).
                 AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();

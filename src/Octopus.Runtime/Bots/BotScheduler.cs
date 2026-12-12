@@ -580,6 +580,15 @@ public sealed class BotScheduler : IDisposable
                 record.Summary = summary;
                 changed = true;
             }
+            if (record.DurationMs is null)
+            {
+                var elapsed = (_time.GetUtcNow() - record.ExecutedAt).TotalMilliseconds;
+                if (elapsed >= 0)
+                {
+                    record.DurationMs = (int)Math.Min(elapsed, int.MaxValue);
+                    changed = true;
+                }
+            }
             if (!string.IsNullOrWhiteSpace(error))
             {
                 record.Status = BotScheduleRunStatus.Failed;

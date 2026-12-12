@@ -42,6 +42,13 @@ public static class AppSetup
                    .UseArcMarkdown()                                                   // Markdown rendering for AgentTimelineView, MarkdownViewerView and UpdateNotesView
                    .UseArcRichTextEditor(static rte => rte.UseRichTextEditor())        // RichTextEditor for Markdown document editing
                    .UseArcBlocksApp(static blocks => blocks.UseSettings().UseSidebar()) // trim-safe selective Blocks.App (Settings + Sidebar only)
+                   .UseArcBlocksScreens(static screens => screens
+                       .UseGanttTimeline()
+                       .UseWeekCalendar()
+                       .UseMonthCalendar())                                             // trim-safe selective Blocks.Screens (Bot calendar surfaces)
+                   .UseArcBlocksAi(static ai => ai
+                       .UseAgentTasks()
+                       .UseAgentRoutines())                                             // trim-safe selective Blocks.Ai (Bot tasks board + routines)
                    .UseArcSpecial(static special => special
                        .UseBranchGraph()
                        .UseInkFluid()

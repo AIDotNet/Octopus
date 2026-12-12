@@ -59,6 +59,8 @@
         <PackageReference Include="TKCode.Arc" />
         <PackageReference Include="TKCode.Arc.RichTextEditor" />
         <PackageReference Include="TKCode.Arc.Blocks.App" />
+        <PackageReference Include="TKCode.Arc.Blocks.Screens" />
+        <PackageReference Include="TKCode.Arc.Blocks.Ai" />
         <PackageReference Include="TKCode.Arc.Special" />
         <PackageReference Include="TKCode.Arc.Special.Ai" />
         <PackageReference Include="TKCode.Arc.Dock" />

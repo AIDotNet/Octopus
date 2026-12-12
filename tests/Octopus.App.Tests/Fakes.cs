@@ -543,3 +543,30 @@ public sealed class FakeAutoStartService : IAutoStartService
         return true;
     }
 }
+
+/// <summary>In-memory sleep inhibitor: tests never hold real OS power assertions.</summary>
+public sealed class FakeSleepInhibitor : ISleepInhibitor
+{
+    public bool IsSupported { get; set; } = true;
+    public bool IsActive { get; private set; }
+    public string? LastReason { get; private set; }
+    public List<(bool Active, string? Reason)> Calls { get; } = [];
+
+    public bool SetActive(bool active, string? reason = null)
+    {
+        if (!IsSupported)
+        {
+            return !active;
+        }
+        IsActive = active;
+        LastReason = active ? reason : null;
+        Calls.Add((active, reason));
+        return true;
+    }
+
+    public void Dispose()
+    {
+        IsActive = false;
+        LastReason = null;
+    }
+}

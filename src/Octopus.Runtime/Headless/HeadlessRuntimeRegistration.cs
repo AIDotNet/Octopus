@@ -178,6 +178,13 @@ public static class HeadlessRuntimeRegistration
             () => sp.GetService<IBotService>()));
         services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
         services.AddSingleton<ISubagentService, SubagentService>();
+        services.AddSingleton(sp => new SleepPreventionService(
+            sp.GetService<ISleepInhibitor>() ?? new NoSleepInhibitor(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IItemActivityService>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetService<ISubagentService>(),
+            () => sp.GetService<IBotService>()));
 
         // System metrics & multi-device services
         services.AddSingleton<ILocalSystemMetricsCollector, LocalSystemMetricsCollector>();

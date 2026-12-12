@@ -140,6 +140,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         BotRightPanel = botRightPanel;
         BotGroupRightPanel = botGroupRightPanel;
         BotCalendar = botCalendar;
+        BotCalendar?.PropertyChanged += OnBotCalendarPropertyChanged;
         SharedBots = sharedBots;
         if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
         SharedBots?.PropertyChanged += (_, e) =>
@@ -378,7 +379,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public partial bool IsBotGroupActive { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
+    [NotifyPropertyChangedFor(nameof(ShowSingleBotRightPanel), nameof(ShowGroupRightPanel), nameof(ShowCalendarRightPanel), nameof(EffectiveRightPanelOpen), nameof(RightColumnWidth), nameof(StatusContextName), nameof(HasStatusContext), nameof(StatusModeText))]
     public partial bool IsBotCalendarActive { get; private set; }
 
     public bool ShowPrimarySidebar => _layout?.ShowPrimarySidebar ?? true;
@@ -433,7 +434,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public string RunConfigsButtonTip => RunConfigText.Get("运行 / 测试配置", "Run / Test Configurations");
     public bool ShowSingleBotRightPanel => IsBotMode && !IsBotGroupActive && !IsBotCalendarActive;
     public bool ShowGroupRightPanel => IsBotMode && IsBotGroupActive && !IsBotCalendarActive;
-    public bool ShowCalendarRightPanel => IsBotMode && IsBotCalendarActive && BotCalendar is not null;
+    public bool ShowCalendarRightPanel => IsBotMode && IsBotCalendarActive && BotCalendar is not null && !BotCalendar.AutoHideHostInspector;
+    public bool EffectiveRightPanelOpen => IsRightPanelOpen && !(IsBotCalendarActive && BotCalendar?.AutoHideHostInspector == true);
     public BotGroupRightPanelViewModel? ActiveGroupRightPanel => IsSharedBotMode ? SharedBots?.NativeGroupRightPanel : BotGroupRightPanel;
 
     private void SyncLayoutState()
@@ -785,12 +787,26 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         HideTeamConfigBanner();
     }
 
-    public GridLength RightColumnWidth => IsRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
+    public GridLength RightColumnWidth => EffectiveRightPanelOpen ? new GridLength(RightPanelWidth) : new GridLength(0);
     public string ToggleRightPanelHint => _keymap.Hint(AppCommand.ToggleRightPanel);
+
+    private void OnBotCalendarPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(Bots.Calendar.BotCalendarViewModel.AutoHideHostInspector))
+        {
+            UiContext.Run(() =>
+            {
+                OnPropertyChanged(nameof(ShowCalendarRightPanel));
+                OnPropertyChanged(nameof(EffectiveRightPanelOpen));
+                OnPropertyChanged(nameof(RightColumnWidth));
+            });
+        }
+    }
 
     partial void OnIsRightPanelOpenChanged(bool value)
     {
         if (!value && SharedBots is { IsSettingsOpen: true }) SharedBots.IsSettingsOpen = false;
+        OnPropertyChanged(nameof(EffectiveRightPanelOpen));
         OnPropertyChanged(nameof(RightColumnWidth));
         // The constructor sets the saved value: that is no change to write (or to announce) before the first frame.
         if (_settings.Current.RightPanel.IsOpen != value) _settings.UpdateQuiet(s => s.RightPanel.IsOpen = value);

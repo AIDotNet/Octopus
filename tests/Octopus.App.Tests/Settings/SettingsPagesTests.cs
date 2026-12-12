@@ -438,6 +438,31 @@ public class SettingsPagesTests
     }
 
     [AvaloniaFact]
+    public void Prevent_sleep_defaults_to_off_and_saves_valid_modes()
+    {
+        var general = AppHost.Get<GeneralSettingsViewModel>();
+        var settings = AppHost.Get<ISettingsStore>();
+
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Off, general.PreventSleep);
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Off, settings.Current.Power.EffectivePreventSleep());
+
+        general.PreventSleep = Octopus.Core.Settings.PreventSleepModes.Agent;
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Agent, general.PreventSleep);
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Agent, settings.Current.Power.PreventSleep);
+
+        general.PreventSleep = Octopus.Core.Settings.PreventSleepModes.On;
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.On, general.PreventSleep);
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.On, settings.Current.Power.PreventSleep);
+
+        // Unknown values are ignored cleanly.
+        general.PreventSleep = "bogus";
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.On, general.PreventSleep);
+
+        general.PreventSleep = Octopus.Core.Settings.PreventSleepModes.Off;
+        Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Off, general.PreventSleep);
+    }
+
+    [AvaloniaFact]
     public void Tray_settings_are_saved()
     {
         var general = AppHost.Get<GeneralSettingsViewModel>();

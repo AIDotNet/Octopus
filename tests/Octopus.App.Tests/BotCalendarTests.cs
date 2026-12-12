@@ -7,6 +7,7 @@ using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Bots;
 using Octopus.Storage;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -296,16 +297,109 @@ public sealed class BotCalendarTests
         Assert.Null(calRes["isError"]);
         Assert.Contains("Date-only task", calRes["content"]![0]!["text"]!.GetValue<string>());
 
-        // 3. Six-week month (August 2027 starts on Sunday, 31 days -> 6 Monday-start rows = 42 cells).
+        // 3. Auto-hide host right panel in Month & Routines views without mutating IsRightPanelOpen.
         var calendar = AppHost.Get<BotCalendarViewModel>();
-        calendar.AnchorDate = new DateOnly(2027, 8, 1);
+        var shell = AppHost.Get<ShellViewModel>();
+        bots.OpenCalendar(null);
+        shell.IsRightPanelOpen = true;
+        Frames.Pump();
+
+        calendar.ViewMode = BotCalendarViewMode.Timeline;
+        Assert.False(calendar.AutoHideHostInspector);
+        Assert.True(shell.EffectiveRightPanelOpen);
+        Assert.True(shell.ShowCalendarRightPanel);
+
         calendar.ViewMode = BotCalendarViewMode.Month;
-        Assert.Equal(42, calendar.MonthCells.Count);
-        Assert.Contains(calendar.MonthCells, c => c.Date == new DateOnly(2027, 8, 31));
+        Frames.Pump();
+        Assert.True(calendar.AutoHideHostInspector);
+        Assert.True(shell.IsRightPanelOpen); // user preference untouched
+        Assert.False(shell.EffectiveRightPanelOpen);
+        Assert.False(shell.ShowCalendarRightPanel);
+
+        calendar.ViewMode = BotCalendarViewMode.Routines;
+        Frames.Pump();
+        Assert.True(calendar.AutoHideHostInspector);
+        Assert.False(shell.EffectiveRightPanelOpen);
+
+        calendar.ViewMode = BotCalendarViewMode.Tasks;
+        Frames.Pump();
+        Assert.False(calendar.AutoHideHostInspector);
+        Assert.True(shell.EffectiveRightPanelOpen);
     }
 
     [AvaloniaFact, FreshApp]
-    public void CalendarView_AndInspector_RenderTimelineMonthAndWeekCleanly()
+    public async Task WorkItemDependencies_McpDependsOn_CycleGuard_AndGanttBidirectionalSync()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var calendar = AppHost.Get<BotCalendarViewModel>();
+        var bot = bots.CreateBot(new NewBotRequest("GanttBot", "claude", "#5b5bd6", "blank", null));
+        var clock = new TestClock(LocalAt(2026, 12, 10, 8, 0));
+        using var scheduler = new BotScheduler(bots, () => null, clock);
+        using var mcp = new BotScheduleMcpServer(bots, scheduler, clock);
+
+        var t1 = bots.AddWorkItem(
+            bot.Id,
+            "Phase 1: Core API",
+            BotWorkItemStatus.Working,
+            startAt: LocalAt(2026, 12, 10, 9, 0),
+            dueAt: LocalAt(2026, 12, 12, 18, 0),
+            progress: 50)!;
+
+        // Create t2 via MCP referencing #1 in depends_on.
+        var res = await mcp.CallOnUiAsync(bot.HomeChatId!, "work_item_create", new JsonObject
+        {
+            ["title"] = "Phase 2: UI Integration",
+            ["status"] = "planned",
+            ["start_at"] = "2026-12-13",
+            ["due_at"] = "2026-12-15",
+            ["depends_on"] = new JsonArray($"#{t1.Number}"),
+        });
+        Assert.Null(res["isError"]);
+
+        var t2 = bots.Bots.Single(b => b.Id == bot.Id).Items.Single(i => i.Title == "Phase 2: UI Integration");
+        Assert.Equal([t1.Id], t2.DependsOn);
+
+        // Cycle prevention: attempting t1 -> t2 must be rejected silently.
+        bots.UpdateWorkItem(bot.Id, t1.Id, dependsOn: [t2.Id], updateDependsOn: true);
+        var t1After = bots.Bots.Single(b => b.Id == bot.Id).Items.Single(i => i.Id == t1.Id);
+        Assert.Empty(t1After.DependsOn);
+
+        // Refresh calendar and verify GanttTasks carries the dependency link.
+        calendar.Refresh();
+        var ganttT2 = Assert.Single(calendar.GanttTasks, gt => gt.Name.Contains("Phase 2: UI Integration", StringComparison.Ordinal));
+        Assert.NotNull(ganttT2.DependsOn);
+        Assert.Single(ganttT2.DependsOn!);
+
+        // Simulate dragging t2 forward by 2 days on GanttTimeline.
+        var movedStart = ganttT2.Start.AddDays(2);
+        var movedEnd = ganttT2.End.AddDays(2);
+        var movedTask = new GanttTask
+        {
+            Id = ganttT2.Id,
+            Name = ganttT2.Name,
+            GroupId = ganttT2.GroupId,
+            Start = movedStart,
+            End = movedEnd,
+            Progress = ganttT2.Progress,
+            Assignee = ganttT2.Assignee,
+            DependsOn = ganttT2.DependsOn,
+            IsMilestone = ganttT2.IsMilestone,
+        };
+        var change = new GanttChange(ganttT2.Id, movedStart, movedEnd, GanttChangeKind.Move);
+        calendar.ApplyGanttTasksChanged(new GanttTasksChangedEventArgs([movedTask], change));
+
+        var t2Moved = bots.Bots.Single(b => b.Id == bot.Id).Items.Single(i => i.Id == t2.Id);
+        Assert.Equal(movedStart, DateOnly.FromDateTime(t2Moved.StartAt!.Value.ToLocalTime().DateTime));
+        Assert.Equal(movedEnd, DateOnly.FromDateTime(t2Moved.DueAt!.Value.ToLocalTime().DateTime));
+
+        // Deleting prerequisite t1 cleans up dangling DependsOn from t2.
+        Assert.True(bots.DeleteWorkItem(bot.Id, t1.Id));
+        var t2Cleaned = bots.Bots.Single(b => b.Id == bot.Id).Items.Single(i => i.Id == t2.Id);
+        Assert.Empty(t2Cleaned.DependsOn);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void CalendarView_AndInspector_RenderAllFiveArcBlocksCleanly()
     {
         var bots = AppHost.Get<IBotService>();
         var calendar = AppHost.Get<BotCalendarViewModel>();
@@ -318,6 +412,7 @@ public sealed class BotCalendarTests
             startAt: now.AddDays(-1),
             dueAt: now.AddDays(3),
             progress: 50)!;
+        var unscheduled = bots.AddWorkItem(bot.Id, "Unscheduled triage", BotWorkItemStatus.NeedsYou, question: "Pick one?", options: ["A", "B"])!;
         calendar.SelectTask(bot.Id, wi.Id);
 
         var grid = new Avalonia.Controls.Grid
@@ -332,22 +427,36 @@ public sealed class BotCalendarTests
         Avalonia.Controls.Grid.SetColumn(inspector, 1);
         grid.Children.Add(inspector);
 
-        var window = new Avalonia.Controls.Window { Width = 1100, Height = 700, Content = grid };
+        var window = new Avalonia.Controls.Window { Width = 1180, Height = 760, Content = grid };
         window.Show();
         try
         {
             Frames.Pump();
-            calendar.SetViewMonthCommand.Execute(null);
-            Frames.Pump();
-            Assert.NotEmpty(calendar.MonthCells);
+            Assert.NotEmpty(calendar.GanttGroups);
+            Assert.NotEmpty(calendar.GanttTasks);
 
             calendar.SetViewWeekCommand.Execute(null);
             Frames.Pump();
-            Assert.Equal(7, calendar.WeekDays.Count);
+            Assert.NotEmpty(calendar.WeekCalendars);
+            Assert.NotEmpty(calendar.WeekEvents);
+
+            calendar.SetViewMonthCommand.Execute(null);
+            Frames.Pump();
+            Assert.NotEmpty(calendar.MonthCalendars);
+            Assert.NotEmpty(calendar.MonthEvents);
+
+            calendar.SetViewTasksCommand.Execute(null);
+            Frames.Pump();
+            Assert.Equal(2, calendar.BoardTasks.Count);
+            var boardUnscheduled = calendar.BoardTasks.Single(t => t.Title.Contains(unscheduled.Title, StringComparison.Ordinal));
+            calendar.OnBoardTaskOpened(boardUnscheduled);
+            Assert.Equal(unscheduled.Title, calendar.SelectedTitle);
+
+            calendar.SetViewRoutinesCommand.Execute(null);
+            Frames.Pump();
 
             calendar.SetViewTimelineCommand.Execute(null);
             Frames.Pump();
-            Assert.Equal(14, calendar.TimelineDays.Count);
         }
         finally
         {

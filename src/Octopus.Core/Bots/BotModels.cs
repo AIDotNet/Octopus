@@ -205,6 +205,8 @@ public sealed class BotWorkItem
     public BotWorkItemPriority Priority { get; set; } = BotWorkItemPriority.Normal;
     /// <summary>Optional completion percentage (0..100) rendered inside timeline bars.</summary>
     public int? Progress { get; set; }
+    /// <summary>Ids of prerequisite work items owned by the same bot (drawn as dependency links in GanttTimeline).</summary>
+    public List<string> DependsOn { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -245,6 +247,8 @@ public sealed class BotScheduleRunRecord
     /// <summary>Concise summary captured from the bot's reply (max 200 chars).</summary>
     public string? Summary { get; set; }
     public string? Error { get; set; }
+    /// <summary>Optional elapsed execution time in milliseconds, shown in AgentRoutines run history.</summary>
+    public int? DurationMs { get; set; }
 }
 
 /// <summary>

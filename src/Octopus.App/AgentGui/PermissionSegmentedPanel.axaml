@@ -7,53 +7,29 @@
              x:Class="Octopus.App.AgentGui.PermissionSegmentedPanel"
              x:DataType="gui:AgentComposerCapabilities">
     <UserControl.Styles>
-        <Style Selector="Button.permSegBtn">
-            <Setter Property="Height" Value="36" />
-            <Setter Property="MinWidth" Value="36" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="999" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Name="PART_Hit"
-                            Background="Transparent"
-                            CornerRadius="999">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            </Style>
+        <Style Selector="Border#TrackOuter:focus-visible">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Accent}" />
         </Style>
 
-        <Style Selector="Border.permSegCircle">
+        <Style Selector="Border.permStopSlot">
             <Setter Property="Width" Value="34" />
             <Setter Property="Height" Value="34" />
             <Setter Property="CornerRadius" Value="999" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="1.5" />
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.14" />
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.permSegBtn:pointerover Border.permSegCircle">
+        <Style Selector="Border.permStopSlot lucide|LucideIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        </Style>
+        <Style Selector="Border.permStopSlot.hovered">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
         </Style>
-        <Style Selector="Button.permSegBtn.selected Border.permSegCircle">
-            <Setter Property="Background" Value="#FFFFFF" />
+        <Style Selector="Border.permStopSlot.hovered lucide|LucideIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
         </Style>
     </UserControl.Styles>
 
@@ -64,49 +40,54 @@
                    Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                    Margin="2,0,0,0" />
 
-        <Border CornerRadius="999"
+        <Border x:Name="TrackOuter"
+                CornerRadius="999"
                 Padding="3"
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                BorderThickness="1">
-            <ItemsControl ItemsSource="{Binding PermissionChoices}">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate>
-                        <UniformGrid Rows="1" />
-                    </ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="gui:ComposerChoiceItem">
-                        <Button Classes="permSegBtn"
-                                Classes.selected="{Binding IsSelected}"
-                                Click="OnSegmentClicked"
-                                PointerEntered="OnSegmentPointerEntered"
-                                PointerExited="OnSegmentPointerExited"
-                                AutomationProperties.Name="{Binding Label}"
-                                arc:Tooltip.Tip="{Binding Label}">
-                            <Panel Width="34" Height="34">
-                                <Border Classes="permSegCircle"
-                                        BorderBrush="Transparent"
-                                        IsVisible="{Binding !IsSelected}">
-                                    <lucide:LucideIcon Kind="{Binding DisplayIcon}"
-                                                       Size="15"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                </Border>
-                                <Border Classes="permSegCircle"
-                                        BorderBrush="{Binding AccentBrush}"
-                                        IsVisible="{Binding IsSelected}">
-                                    <lucide:LucideIcon Kind="{Binding DisplayIcon}"
-                                                       Size="15"
-                                                       Foreground="{Binding AccentBrush}"
-                                                       HorizontalAlignment="Center"
-                                                       VerticalAlignment="Center" />
-                                </Border>
-                            </Panel>
-                        </Button>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
+                BorderThickness="1"
+                Cursor="Hand"
+                Focusable="True"
+                FocusAdorner="{x:Null}"
+                ClipToBounds="False"
+                AutomationProperties.Name="{l:AppLangResource AgentGuiPermissionLabel}"
+                PointerPressed="OnTrackPointerPressed"
+                PointerMoved="OnTrackPointerMoved"
+                PointerReleased="OnTrackPointerReleased"
+                PointerCaptureLost="OnTrackPointerCaptureLost"
+                PointerEntered="OnTrackPointerEntered"
+                PointerExited="OnTrackPointerExited"
+                KeyDown="OnTrackKeyDown">
+            <Panel x:Name="TrackHost"
+                   Height="36"
+                   Background="Transparent"
+                   ClipToBounds="False">
+                <Border x:Name="TrackFill"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Stretch"
+                        CornerRadius="999"
+                        IsHitTestVisible="False" />
+
+                <Canvas x:Name="StopIconsCanvas"
+                        IsHitTestVisible="False" />
+
+                <Border x:Name="ThumbBorder"
+                        Width="34"
+                        Height="34"
+                        HorizontalAlignment="Left"
+                        VerticalAlignment="Center"
+                        CornerRadius="999"
+                        Background="#FFFFFF"
+                        BorderThickness="1.75"
+                        BoxShadow="0 2 6 0 #26000000, 0 1 2 0 #1A000000"
+                        IsHitTestVisible="False"
+                        RenderTransformOrigin="50%,50%">
+                    <lucide:LucideIcon x:Name="ThumbIcon"
+                                       Size="15"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center" />
+                </Border>
+            </Panel>
         </Border>
 
         <StackPanel Spacing="3" Margin="2,2,2,0">

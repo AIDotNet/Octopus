@@ -39,6 +39,13 @@ internal static class ShellModule
             () => sp.GetService<Octopus.App.Bots.IBotService>()));
         services.AddSingleton<Octopus.App.Activity.ISessionTelemetryService, Octopus.App.Activity.SessionTelemetryService>();
         services.AddSingleton<Octopus.App.Activity.ISubagentService, Octopus.App.Activity.SubagentService>();
+        services.AddSingleton(sp => new Octopus.Runtime.Services.SleepPreventionService(
+            sp.GetRequiredService<Octopus.Platform.ISleepInhibitor>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<Octopus.App.Activity.IItemActivityService>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetService<Octopus.App.Activity.ISubagentService>(),
+            () => sp.GetService<Octopus.App.Bots.IBotService>()));
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<IRunConfigurationService, RunConfigurationService>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();

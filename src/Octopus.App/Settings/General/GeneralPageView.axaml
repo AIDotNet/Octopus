@@ -37,6 +37,17 @@
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsResumeAgentsHint}">
                 <arc:Switch x:Name="ResumeAgentsSwitch" IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" IsEnabled="{Binding RestoreItemsOnStartup}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsPreventSleep}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsPreventSleepHint}">
+                <arc:SegmentedControl x:Name="PreventSleepControl"
+                                      AutoScrollToSelectedItem="False"
+                                      AutomationProperties.Name="{l:AppLangResource SettingsPreventSleep}"
+                                      SelectedValue="{Binding PreventSleep, Mode=TwoWay}">
+                    <arc:SegmentedOption Value="on" Label="{l:AppLangResource SettingsPreventSleepOn}" />
+                    <arc:SegmentedOption Value="agent" Label="{l:AppLangResource SettingsPreventSleepAgent}" />
+                    <arc:SegmentedOption Value="off" Label="{l:AppLangResource SettingsPreventSleepOff}" />
+                </arc:SegmentedControl>
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsTrayShow}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsTrayShowHint}">
                 <arc:Switch x:Name="TrayEnabledSwitch" IsChecked="{Binding TrayEnabled, Mode=TwoWay}" />

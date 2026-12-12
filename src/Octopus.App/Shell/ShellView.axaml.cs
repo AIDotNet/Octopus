@@ -202,7 +202,7 @@ public partial class ShellView : UserControl
             _model.Workspace.PropertyChanged += OnWorkspacePropertyChanged;
             // The saved state is shown as it is, without a slide.
             _leftCollapsed = _model.IsSidebarCollapsed;
-            _rightOpen = _model.IsRightPanelOpen;
+            _rightOpen = _model.EffectiveRightPanelOpen;
             _left.Jump(_model.LeftColumnWidth.Value);
             _right.Jump(_model.RightColumnWidth.Value);
             if (_model.RunConfigs is { } runConfigs)
@@ -251,7 +251,7 @@ public partial class ShellView : UserControl
             SyncLeft();
             SyncActiveSidebars();
         }
-        if (e.PropertyName is nameof(ShellViewModel.IsRightPanelOpen) or nameof(ShellViewModel.RightColumnWidth))
+        if (e.PropertyName is nameof(ShellViewModel.IsRightPanelOpen) or nameof(ShellViewModel.EffectiveRightPanelOpen) or nameof(ShellViewModel.RightColumnWidth))
         {
             SyncRight();
         }
@@ -306,7 +306,7 @@ public partial class ShellView : UserControl
 
     private void SyncRight()
     {
-        var open = _model!.IsRightPanelOpen;
+        var open = _model!.EffectiveRightPanelOpen;
         var target = _model.RightColumnWidth.Value;
         if (open != _rightOpen)
         {
@@ -708,7 +708,7 @@ public partial class ShellView : UserControl
 
     private void OnRightSplitterDragCompleted(object? sender, Avalonia.Input.VectorEventArgs e)
     {
-        if (_model is { IsRightPanelOpen: true })
+        if (_model is { EffectiveRightPanelOpen: true })
         {
             var width = Main.ColumnDefinitions[4].ActualWidth;
             if (width > 0)

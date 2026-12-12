@@ -20,6 +20,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<IWebViewFactory>(sp => new WindowsWebViewFactory(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
+        services.AddSingleton<ISleepInhibitor>(_ => new WindowsSleepInhibitor());
         services.AddSingleton<ISecretStore>(_ => new WindowsSecretStore());
         services.AddSingleton<ITrashService, WindowsTrashService>();
         services.AddSingleton<Updates.IUpdateInstaller>(_ => new WindowsUpdateInstaller());

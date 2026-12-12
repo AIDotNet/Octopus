@@ -14,6 +14,8 @@ internal static class SettingsNormalizer
         settings.Updates ??= new();
         settings.Tray ??= new();
         settings.Startup ??= new();
+        settings.Power ??= new();
+        settings.Power.PreventSleep = PreventSleepModes.Normalize(settings.Power.PreventSleep);
         settings.Remote ??= new();
         settings.Workspaces ??= new();
         settings.Workspaces.RootDirectory = string.IsNullOrWhiteSpace(settings.Workspaces.RootDirectory)

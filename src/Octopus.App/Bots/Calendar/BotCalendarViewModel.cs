@@ -16,219 +16,72 @@ namespace Octopus.App.Bots.Calendar;
 public enum BotCalendarViewMode
 {
     Timeline,
+    Week,
     Month,
-    Week
+    Tasks,
+    Routines
 }
 
-public sealed class BotCalendarDayHeaderVm
-{
-    public required DateOnly Date { get; init; }
-    public required string WeekdayText { get; init; }
-    public required string DayNumberText { get; init; }
-    public required bool IsToday { get; init; }
-    public required bool IsWeekend { get; init; }
-}
+/// <summary>Identifies the backing Octopus entity attached to a TKCode.Arc calendar event via <c>Tag</c>.</summary>
+internal sealed record BotCalendarEntityRef(
+    string BotId,
+    string? WorkItemId,
+    string? ScheduleId,
+    bool IsRecurringOccurrence = false);
 
-public sealed partial class BotCalendarCheckpointMarkerVm(
-    BotCalendarCheckpoint cp,
-    double centerFraction,
-    string timeText,
-    string tooltip,
-    Action select) : ObservableObject
-{
-    public string ScheduleId => cp.ScheduleId;
-    public string? WorkItemId => cp.WorkItemId;
-    public string Title => cp.Title;
-    public double CenterFraction { get; } = centerFraction;
-    public string TimeText { get; } = timeText;
-    public string Tooltip { get; } = tooltip;
-    public bool IsPast => cp.IsPast;
-    public bool IsSent => cp.IsPast && string.Equals(cp.RunStatus, BotScheduleRunStatus.Sent, StringComparison.Ordinal);
-    public bool IsFailedOrMissed => cp.IsPast && (string.Equals(cp.RunStatus, BotScheduleRunStatus.Failed, StringComparison.Ordinal)
-        || string.Equals(cp.RunStatus, BotScheduleRunStatus.Missed, StringComparison.Ordinal));
-    public bool IsFuture => !cp.IsPast;
-
-    [RelayCommand]
-    private void Select() => select();
-}
-
-public sealed partial class BotCalendarTimelineRowVm(
-    BotCalendarTaskBar bar,
-    bool isSelected,
-    string dateRangeText,
-    string followUpText,
-    string barLabel,
-    bool hasVisibleBar,
-    double startFraction,
-    double widthFraction,
-    double progressWidthFraction,
-    bool hasOverdueTail,
-    double overdueTailStart,
-    double overdueTailWidth,
-    IReadOnlyList<BotCalendarCheckpointMarkerVm> checkpoints,
-    Action select) : ObservableObject
-{
-    public string BotId => bar.BotId;
-    public string BotName => bar.BotName;
-    public string WorkItemId => bar.Item.Id;
-    public string NumberText => $"#{bar.Item.Number}";
-    public string Title => bar.Item.Title;
-    public string DateRangeText { get; } = dateRangeText;
-    public string FollowUpText { get; } = followUpText;
-    public string BarLabel { get; } = barLabel;
-    public bool IsSelected { get; } = isSelected;
-    public bool IsClosed => bar.Item.IsClosed;
-    public bool IsOverdue => bar.IsOverdue;
-    public bool IsWorking => !bar.IsOverdue && bar.Item.Status == BotWorkItemStatus.Working;
-    public bool IsNeedsYou => !bar.IsOverdue && bar.Item.Status == BotWorkItemStatus.NeedsYou;
-    public bool IsDone => bar.Item.Status == BotWorkItemStatus.Done;
-    public bool IsPlanned => !bar.IsOverdue && bar.Item.Status is BotWorkItemStatus.Planned or BotWorkItemStatus.Canceled;
-    public bool HasProgress => bar.Item.Progress is > 0;
-    public string ProgressText => bar.Item.Progress is { } p ? $"{p}%" : "";
-    public bool HasVisibleBar { get; } = hasVisibleBar;
-    public double StartFraction { get; } = startFraction;
-    public double WidthFraction { get; } = widthFraction;
-    public double ProgressWidthFraction { get; } = progressWidthFraction;
-    public bool HasOverdueTail { get; } = hasOverdueTail;
-    public double OverdueTailStart { get; } = overdueTailStart;
-    public double OverdueTailWidth { get; } = overdueTailWidth;
-    public IReadOnlyList<BotCalendarCheckpointMarkerVm> Checkpoints { get; } = checkpoints;
-
-    [RelayCommand]
-    private void Select() => select();
-}
-
-public sealed class BotCalendarBotGroupVm
-{
-    public required string BotId { get; init; }
-    public required string BotName { get; init; }
-    public required string Initial { get; init; }
-    public required IBrush AvatarBrush { get; init; }
-    public required IReadOnlyList<BotCalendarTimelineRowVm> Rows { get; init; }
-}
-
-public sealed partial class BotCalendarStandaloneRowVm(
+public sealed partial class BotCalendarUrgentItemVm(
     string botId,
     string botName,
     string initial,
     IBrush avatarBrush,
-    string scheduleId,
+    string workItemId,
+    int number,
     string title,
-    string scheduleText,
-    bool isSelected,
-    IReadOnlyList<BotCalendarCheckpointMarkerVm> markers,
+    bool isOverdue,
+    string badgeText,
     Action select) : ObservableObject
 {
     public string BotId { get; } = botId;
     public string BotName { get; } = botName;
     public string Initial { get; } = initial;
     public IBrush AvatarBrush { get; } = avatarBrush;
-    public string ScheduleId { get; } = scheduleId;
+    public string WorkItemId { get; } = workItemId;
+    public string NumberText => $"#{number}";
     public string Title { get; } = title;
-    public string ScheduleText { get; } = scheduleText;
-    public bool IsSelected { get; } = isSelected;
-    public IReadOnlyList<BotCalendarCheckpointMarkerVm> Markers { get; } = markers;
+    public bool IsOverdue { get; } = isOverdue;
+    public string BadgeText { get; } = badgeText;
 
     [RelayCommand]
     private void Select() => select();
 }
 
-public sealed partial class BotCalendarUnscheduledVm(
-    BotCalendarUnscheduledTask item,
-    IBrush avatarBrush,
-    Action select,
-    Action scheduleThisWeek) : ObservableObject
-{
-    public string BotId => item.BotId;
-    public string BotName => item.BotName;
-    public string Initial => string.IsNullOrWhiteSpace(item.BotName) ? "B" : item.BotName[..1].ToUpperInvariant();
-    public IBrush AvatarBrush { get; } = avatarBrush;
-    public string WorkItemId => item.Item.Id;
-    public string NumberText => $"#{item.Item.Number}";
-    public string Title => item.Item.Title;
-    public string StatusLabel => BotWorkItemStatusFormatter.Label(item.Item.Status);
-
-    [RelayCommand]
-    private void Select() => select();
-
-    [RelayCommand]
-    private void ScheduleThisWeek() => scheduleThisWeek();
-}
-
-public sealed partial class BotCalendarCellEntryVm(
-    string label,
-    string tone,
-    bool isCheckpoint,
-    Action select) : ObservableObject
-{
-    public string Label { get; } = label;
-    public bool IsCheckpoint { get; } = isCheckpoint;
-    public bool IsOverdue => tone == "overdue";
-    public bool IsWorking => tone == "working";
-    public bool IsNeedsYou => tone == "needsYou";
-    public bool IsDone => tone == "done";
-    public bool IsPlanned => tone == "planned";
-    public bool IsFolded => tone == "folded";
-
-    [RelayCommand]
-    private void Select() => select();
-}
-
-public sealed class BotCalendarMonthCellVm
-{
-    public required DateOnly Date { get; init; }
-    public required string DayText { get; init; }
-    public required bool IsCurrentMonth { get; init; }
-    public required bool IsToday { get; init; }
-    public required IReadOnlyList<BotCalendarCellEntryVm> Entries { get; init; }
-    public string? OverflowText { get; init; }
-    public bool HasOverflow => !string.IsNullOrEmpty(OverflowText);
-}
-
-public sealed class BotCalendarWeekDayVm
-{
-    public required DateOnly Date { get; init; }
-    public required string WeekdayText { get; init; }
-    public required string DateText { get; init; }
-    public required bool IsToday { get; init; }
-    public required IReadOnlyList<BotCalendarCellEntryVm> Tasks { get; init; }
-    public required IReadOnlyList<BotCalendarCellEntryVm> Checkpoints { get; init; }
-}
-
-public sealed class BotCalendarRunHistoryVm
-{
-    public required string TimeText { get; init; }
-    public required string StatusText { get; init; }
-    public required bool IsSent { get; init; }
-    public required bool IsFailed { get; init; }
-    public required bool IsMissed { get; init; }
-    public string? Summary { get; init; }
-    public bool HasSummary => !string.IsNullOrWhiteSpace(Summary);
-}
-
-public sealed partial class BotCalendarUrgentItemVm(
+public sealed partial class BotCalendarQuickPickVm(
     string botName,
-    IBrush avatarBrush,
     string initial,
-    string numberText,
+    IBrush avatarBrush,
+    int number,
     string title,
-    string badgeText,
+    string rangeText,
     bool isOverdue,
+    bool isNeedsYou,
+    bool isDone,
     Action select) : ObservableObject
 {
     public string BotName { get; } = botName;
-    public IBrush AvatarBrush { get; } = avatarBrush;
     public string Initial { get; } = initial;
-    public string NumberText { get; } = numberText;
+    public IBrush AvatarBrush { get; } = avatarBrush;
+    public string NumberText => $"#{number}";
     public string Title { get; } = title;
-    public string BadgeText { get; } = badgeText;
+    public string RangeText { get; } = rangeText;
     public bool IsOverdue { get; } = isOverdue;
+    public bool IsNeedsYou { get; } = isNeedsYou;
+    public bool IsDone { get; } = isDone;
 
     [RelayCommand]
     private void Select() => select();
 }
 
-public sealed partial class BotCalendarInspectorOptionVm(string label, Action choose)
+public sealed partial class BotCalendarInspectorOptionVm(string label, Action choose) : ObservableObject
 {
     public string Label { get; } = label;
 
@@ -236,21 +89,44 @@ public sealed partial class BotCalendarInspectorOptionVm(string label, Action ch
     private void Choose() => choose();
 }
 
+public sealed partial class BotCalendarDependencyChipVm(string itemId, int number, string title, Action remove) : ObservableObject
+{
+    public string ItemId { get; } = itemId;
+    public string Label { get; } = $"#{number} {title}";
+
+    [RelayCommand]
+    private void Remove() => remove();
+}
+
+public sealed partial class BotCalendarDependencyChoiceVm(string itemId, int number, string title, Action add) : ObservableObject
+{
+    public string ItemId { get; } = itemId;
+    public string Label { get; } = $"#{number} {title}";
+
+    [RelayCommand]
+    private void Add() => add();
+}
+
 /// <summary>
-/// ViewModel for the Bot Task Calendar center workspace view and its companion right-panel Inspector.
-/// Projects <see cref="BotWorkItem"/> spans and <see cref="BotSchedule"/> checkpoints through <see cref="BotCalendarProjector"/>.
+/// ViewModel and bidirectional TKCode.Arc block adapter for the Bot Calendar &amp; Scheduling hub
+/// (<see cref="GanttTimeline"/>, <see cref="WeekCalendar"/>, <see cref="MonthCalendar"/>,
+/// <see cref="AgentTasks"/>, <see cref="AgentRoutines"/>, and the companion Inspector with <see cref="Timeline"/>).
 /// </summary>
 public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
 {
-    private const int TimelineDayCount = 14;
     private const int HighFrequencyFoldThreshold = 3;
 
     private readonly IBotService _bots;
     private readonly BotScheduler _scheduler;
     private readonly IDialogService _dialogs;
     private readonly TimeProvider _time;
+    private readonly Dictionary<string, (string BotId, string WorkItemId)> _ganttTaskIndex = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string BotId, string WorkItemId)> _boardTaskIndex = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string BotId, string ScheduleId)> _routineIndex = new(StringComparer.Ordinal);
+
     private bool _disposed;
     private bool _hydrating;
+    private bool _applyingBlockMutation;
 
     private string? _selectedBotId;
     private string? _selectedWorkItemId;
@@ -267,44 +143,124 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         _dialogs = dialogs;
         _time = time ?? TimeProvider.System;
 
-        AnchorDate = ComputeStartOfWeek(LocalToday);
+        var today = LocalToday;
+        GanttToday = today;
+        WeekDate = today;
+        MonthDate = new DateOnly(today.Year, today.Month, 1);
+        MonthSelectedDate = today;
+
+        ApplyLocalizedLabels();
         _bots.Changed += OnBotsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         Refresh();
     }
 
+    /// <summary>Raised when Gantt groups or tasks should be pushed to <see cref="GanttTimeline"/>.</summary>
+    public event EventHandler? GanttDataUpdated;
+
+    /// <summary>Raised when Week calendars or events should be pushed to <see cref="WeekCalendar"/>.</summary>
+    public event EventHandler? WeekDataUpdated;
+
+    /// <summary>Raised when Month calendars or events should be pushed to <see cref="MonthCalendar"/>.</summary>
+    public event EventHandler? MonthDataUpdated;
+
     private DateOnly LocalToday => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_time.GetUtcNow(), _time.LocalTimeZone).DateTime);
-    private static bool IsZh => ArcLanguage.Current.ToString().StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+    private static bool IsZh => BotCalendarArcLabels.IsZh;
 
     public ObservableCollection<SelectOption> ScopeOptions { get; } = [];
-    public ObservableCollection<BotCalendarDayHeaderVm> TimelineDays { get; } = [];
-    public ObservableCollection<BotCalendarBotGroupVm> TimelineGroups { get; } = [];
-    public ObservableCollection<BotCalendarStandaloneRowVm> StandaloneRows { get; } = [];
-    public ObservableCollection<BotCalendarUnscheduledVm> UnscheduledTasks { get; } = [];
-    public ObservableCollection<BotCalendarMonthCellVm> MonthCells { get; } = [];
-    public ObservableCollection<BotCalendarWeekDayVm> WeekDays { get; } = [];
-    public ObservableCollection<BotCalendarRunHistoryVm> SelectedRunHistory { get; } = [];
+    public ObservableCollection<AgentTaskItem> BoardTasks { get; } = [];
+    public ObservableCollection<AgentRoutine> RoutineItems { get; } = [];
+    public ObservableCollection<TimelineEvent> SelectedRunTimeline { get; } = [];
     public ObservableCollection<BotCalendarInspectorOptionVm> SelectedOptions { get; } = [];
     public ObservableCollection<BotCalendarUrgentItemVm> UrgentOverviewItems { get; } = [];
+    public ObservableCollection<BotCalendarQuickPickVm> QuickPickTasks { get; } = [];
+    public ObservableCollection<BotCalendarDependencyChipVm> SelectedDependencies { get; } = [];
+    public ObservableCollection<BotCalendarDependencyChoiceVm> AvailableDependencies { get; } = [];
+
+    public IReadOnlyList<GanttGroup> GanttGroups { get; private set; } = [];
+    public IReadOnlyList<GanttTask> GanttTasks { get; private set; } = [];
+    public IReadOnlyList<WeekCalendarSource> WeekCalendars { get; private set; } = [];
+    public IReadOnlyList<WeekCalendarEvent> WeekEvents { get; private set; } = [];
+    public IReadOnlyList<MonthCalendarSource> MonthCalendars { get; private set; } = [];
+    public IReadOnlyList<MonthCalendarEvent> MonthEvents { get; private set; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsTimelineView), nameof(IsMonthView), nameof(IsWeekView))]
+    [NotifyPropertyChangedFor(
+        nameof(IsTimelineView),
+        nameof(IsWeekView),
+        nameof(IsMonthView),
+        nameof(IsTasksView),
+        nameof(IsRoutinesView),
+        nameof(SelectedViewKey),
+        nameof(AutoHideHostInspector))]
     public partial BotCalendarViewMode ViewMode { get; set; } = BotCalendarViewMode.Timeline;
 
-    [ObservableProperty] public partial DateOnly AnchorDate { get; set; }
-    [ObservableProperty] public partial string SelectedScopeBotId { get; set; } = "";
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsFilterAll), nameof(IsFilterActive), nameof(IsFilterNeedsYou), nameof(IsFilterOverdue), nameof(IsFilterDone))]
-    public partial string StatusFilter { get; set; } = "all";
-    [ObservableProperty] public partial bool ShowBuiltIn { get; set; }
+    /// <summary>Two-way string key bound to the top-bar <see cref="SegmentedControl"/>.</summary>
+    public string SelectedViewKey
+    {
+        get => ViewMode switch
+        {
+            BotCalendarViewMode.Week => "week",
+            BotCalendarViewMode.Month => "month",
+            BotCalendarViewMode.Tasks => "tasks",
+            BotCalendarViewMode.Routines => "routines",
+            _ => "timeline",
+        };
+        set
+        {
+            var next = value switch
+            {
+                "week" => BotCalendarViewMode.Week,
+                "month" => BotCalendarViewMode.Month,
+                "tasks" => BotCalendarViewMode.Tasks,
+                "routines" => BotCalendarViewMode.Routines,
+                _ => BotCalendarViewMode.Timeline,
+            };
+            if (ViewMode != next)
+            {
+                ViewMode = next;
+            }
+        }
+    }
 
-    [ObservableProperty] public partial string RangeTitle { get; private set; } = "";
-    [ObservableProperty] public partial bool ShowTodayMarker { get; private set; }
-    [ObservableProperty] public partial double TodayMarkerFraction { get; private set; }
+    public bool IsTimelineView => ViewMode == BotCalendarViewMode.Timeline;
+    public bool IsWeekView => ViewMode == BotCalendarViewMode.Week;
+    public bool IsMonthView => ViewMode == BotCalendarViewMode.Month;
+    public bool IsTasksView => ViewMode == BotCalendarViewMode.Tasks;
+    public bool IsRoutinesView => ViewMode == BotCalendarViewMode.Routines;
+
+    /// <summary>
+    /// True when the active TKCode.Arc block owns its own detail surface (<see cref="MonthCalendar"/> docked day panel
+    /// or <see cref="AgentRoutines"/> inline expansion), so the host right inspector collapses automatically.
+    /// </summary>
+    public bool AutoHideHostInspector => ViewMode is BotCalendarViewMode.Month or BotCalendarViewMode.Routines;
+
+    [ObservableProperty] public partial string SelectedScopeBotId { get; set; } = "";
+    [ObservableProperty] public partial bool ShowBuiltIn { get; set; }
+    [ObservableProperty] public partial bool ShowCompleted { get; set; } = true;
+
+    [ObservableProperty] public partial string GanttTitle { get; private set; } = "";
+    [ObservableProperty] public partial DateOnly GanttToday { get; private set; }
+    [ObservableProperty] public partial GanttZoom GanttZoom { get; set; } = GanttZoom.Week;
+    [ObservableProperty] public partial DateOnly WeekDate { get; set; }
+    [ObservableProperty] public partial DateOnly MonthDate { get; set; }
+    [ObservableProperty] public partial DateOnly MonthSelectedDate { get; set; }
+    [ObservableProperty] public partial string MonthWorkspaceName { get; private set; } = "Octopus";
+
+    [ObservableProperty] public partial CultureInfo CalendarCulture { get; private set; } = CultureInfo.CurrentUICulture;
+    [ObservableProperty] public partial WeekCalendarLabels WeekLabels { get; private set; } = new();
+    [ObservableProperty] public partial MonthCalendarLabels MonthLabels { get; private set; } = new();
+    [ObservableProperty] public partial AgentTasksLabels TasksLabels { get; private set; } = new();
+    [ObservableProperty] public partial AgentRoutinesLabels RoutinesLabels { get; private set; } = new();
+    [ObservableProperty] public partial string? BoardAgentFilter { get; set; }
+
     [ObservableProperty] public partial bool HasScheduledTasks { get; private set; }
-    [ObservableProperty] public partial bool HasStandaloneRows { get; private set; }
     [ObservableProperty] public partial bool HasUnscheduledTasks { get; private set; }
-    [ObservableProperty] public partial bool IsCalendarEmpty { get; private set; }
+    [ObservableProperty] public partial bool HasBoardTasks { get; private set; }
+    [ObservableProperty] public partial bool HasRoutineItems { get; private set; }
+    [ObservableProperty] public partial bool IsGanttEmpty { get; private set; }
+    [ObservableProperty] public partial string? TasksUrgentBadge { get; private set; }
+    [ObservableProperty] public partial string? RoutinesActiveBadge { get; private set; }
     [ObservableProperty] public partial string? ExportNotice { get; private set; }
     [ObservableProperty] public partial bool HasExportNotice { get; private set; }
 
@@ -327,16 +283,19 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string SelectedStatusLabel { get; private set; } = "";
     [ObservableProperty] public partial bool SelectedIsOverdue { get; private set; }
     [ObservableProperty] public partial bool SelectedIsClosed { get; private set; }
+    [ObservableProperty] public partial bool SelectedIsUnscheduled { get; private set; }
     [ObservableProperty] public partial string? SelectedQuestion { get; private set; }
     [ObservableProperty] public partial bool HasSelectedQuestion { get; private set; }
     [ObservableProperty] public partial string? SelectedMeta { get; private set; }
     [ObservableProperty] public partial bool HasSelectedMeta { get; private set; }
     [ObservableProperty] public partial bool ShowSelectedOptions { get; private set; }
-    [ObservableProperty] public partial string SelectedStartText { get; private set; } = "—";
-    [ObservableProperty] public partial string SelectedDueText { get; private set; } = "—";
+    [ObservableProperty] public partial DateOnly? SelectedStartDate { get; set; }
+    [ObservableProperty] public partial DateOnly? SelectedDueDate { get; set; }
     [ObservableProperty] public partial bool CanExtendSelected { get; private set; }
     [ObservableProperty] public partial double SelectedProgress { get; set; }
     [ObservableProperty] public partial string SelectedProgressText { get; private set; } = "0%";
+    [ObservableProperty] public partial bool HasSelectedDependencies { get; private set; }
+    [ObservableProperty] public partial bool HasAvailableDependencies { get; private set; }
 
     [ObservableProperty] public partial bool HasLinkedSchedule { get; private set; }
     [ObservableProperty] public partial string LinkedScheduleTitle { get; private set; } = "";
@@ -346,23 +305,12 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial bool LinkedScheduleEnabled { get; set; }
     [ObservableProperty] public partial bool HasRunHistory { get; private set; }
     [ObservableProperty] public partial bool HasUrgentOverviewItems { get; private set; }
+    [ObservableProperty] public partial bool HasQuickPickTasks { get; private set; }
     [ObservableProperty] public partial int SummaryTodayCount { get; private set; }
     [ObservableProperty] public partial int SummaryOverdueCount { get; private set; }
     [ObservableProperty] public partial int SummaryNeedsYouCount { get; private set; }
 
-    public bool IsTimelineView => ViewMode == BotCalendarViewMode.Timeline;
-    public bool IsMonthView => ViewMode == BotCalendarViewMode.Month;
-    public bool IsWeekView => ViewMode == BotCalendarViewMode.Week;
-
-    public bool IsFilterAll => StatusFilter == "all";
-    public bool IsFilterActive => StatusFilter == "active";
-    public bool IsFilterNeedsYou => StatusFilter == "needsYou";
-    public bool IsFilterOverdue => StatusFilter == "overdue";
-    public bool IsFilterDone => StatusFilter == "done";
-
-    public IReadOnlyList<string> WeekdayHeaders => IsZh
-        ? ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
-        : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    public TimeZoneInfo LocalTimeZone => _time.LocalTimeZone;
 
     partial void OnViewModeChanged(BotCalendarViewMode value)
     {
@@ -371,12 +319,30 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
 
     partial void OnSelectedScopeBotIdChanged(string value)
     {
-        if (!_hydrating) Refresh();
+        if (_hydrating) return;
+        var scopedBot = string.IsNullOrWhiteSpace(value)
+            ? null
+            : _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, value, StringComparison.Ordinal));
+        _hydrating = true;
+        BoardAgentFilter = scopedBot?.Name;
+        _hydrating = false;
+        Refresh();
     }
 
-    partial void OnStatusFilterChanged(string value)
+    partial void OnBoardAgentFilterChanged(string? value)
     {
-        if (!_hydrating) Refresh();
+        if (_hydrating) return;
+        var match = string.IsNullOrWhiteSpace(value)
+            ? null
+            : _bots.Bots.FirstOrDefault(b => string.Equals(b.Name, value, StringComparison.Ordinal));
+        var nextScope = match?.Id ?? "";
+        if (!string.Equals(SelectedScopeBotId, nextScope, StringComparison.Ordinal))
+        {
+            _hydrating = true;
+            SelectedScopeBotId = nextScope;
+            _hydrating = false;
+            Refresh();
+        }
     }
 
     partial void OnShowBuiltInChanged(bool value)
@@ -384,12 +350,58 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         if (!_hydrating) Refresh();
     }
 
+    partial void OnShowCompletedChanged(bool value)
+    {
+        if (!_hydrating) Refresh();
+    }
+
+    partial void OnWeekDateChanged(DateOnly value)
+    {
+        if (!_hydrating && ViewMode == BotCalendarViewMode.Week) Refresh();
+    }
+
+    partial void OnMonthDateChanged(DateOnly value)
+    {
+        if (!_hydrating && ViewMode == BotCalendarViewMode.Month) Refresh();
+    }
+
+    partial void OnSelectedStartDateChanged(DateOnly? value)
+    {
+        if (_hydrating || _selectedBotId is null || _selectedWorkItemId is null) return;
+        var existing = FindSelectedWorkItem();
+        if (existing is null) return;
+        var tz = _time.LocalTimeZone;
+        DateTimeOffset? nextStart = value is { } d
+            ? PreserveOrDefaultTime(d, existing.StartAt, new TimeOnly(9, 0), tz)
+            : null;
+        if (existing.StartAt == nextStart) return;
+        _bots.UpdateWorkItem(_selectedBotId, _selectedWorkItemId, startAt: nextStart, updateStartAt: true);
+    }
+
+    partial void OnSelectedDueDateChanged(DateOnly? value)
+    {
+        if (_hydrating || _selectedBotId is null || _selectedWorkItemId is null) return;
+        var existing = FindSelectedWorkItem();
+        if (existing is null) return;
+        var tz = _time.LocalTimeZone;
+        var oldDue = existing.DueAt;
+        DateTimeOffset? nextDue = value is { } d
+            ? PreserveOrDefaultTime(d, existing.DueAt, new TimeOnly(18, 0), tz)
+            : null;
+        if (existing.DueAt == nextDue) return;
+        _bots.UpdateWorkItem(_selectedBotId, _selectedWorkItemId, dueAt: nextDue, updateDueAt: true);
+        if (oldDue is { } prev && nextDue is { } updated)
+        {
+            SyncLinkedScheduleEndsAt(_selectedBotId, _selectedWorkItemId, prev, updated);
+        }
+    }
+
     partial void OnSelectedProgressChanged(double value)
     {
         var pct = Math.Clamp((int)Math.Round(value), 0, 100);
         SelectedProgressText = $"{pct}%";
         if (_hydrating || _selectedBotId is null || _selectedWorkItemId is null) return;
-        var existing = _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId)?.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId);
+        var existing = FindSelectedWorkItem();
         if (existing is null || existing.Progress == pct) return;
         _bots.UpdateWorkItem(_selectedBotId, _selectedWorkItemId, progress: pct, updateProgress: true);
     }
@@ -404,43 +416,22 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     private void SetViewTimeline() => ViewMode = BotCalendarViewMode.Timeline;
 
     [RelayCommand]
-    private void SetViewMonth() => ViewMode = BotCalendarViewMode.Month;
-
-    [RelayCommand]
     private void SetViewWeek() => ViewMode = BotCalendarViewMode.Week;
 
     [RelayCommand]
-    private void PrevRange()
-    {
-        AnchorDate = ViewMode == BotCalendarViewMode.Month
-            ? new DateOnly(AnchorDate.Year, AnchorDate.Month, 1).AddMonths(-1)
-            : AnchorDate.AddDays(-7);
-        Refresh();
-    }
+    private void SetViewMonth() => ViewMode = BotCalendarViewMode.Month;
 
     [RelayCommand]
-    private void NextRange()
-    {
-        AnchorDate = ViewMode == BotCalendarViewMode.Month
-            ? new DateOnly(AnchorDate.Year, AnchorDate.Month, 1).AddMonths(1)
-            : AnchorDate.AddDays(7);
-        Refresh();
-    }
+    private void SetViewTasks() => ViewMode = BotCalendarViewMode.Tasks;
 
     [RelayCommand]
-    private void GoToday()
-    {
-        AnchorDate = ViewMode == BotCalendarViewMode.Month
-            ? new DateOnly(LocalToday.Year, LocalToday.Month, 1)
-            : ComputeStartOfWeek(LocalToday);
-        Refresh();
-    }
-
-    [RelayCommand]
-    private void SetFilter(string filter) => StatusFilter = string.IsNullOrWhiteSpace(filter) ? "all" : filter;
+    private void SetViewRoutines() => ViewMode = BotCalendarViewMode.Routines;
 
     [RelayCommand]
     private void ToggleBuiltIn() => ShowBuiltIn = !ShowBuiltIn;
+
+    [RelayCommand]
+    private void ToggleShowCompleted() => ShowCompleted = !ShowCompleted;
 
     [RelayCommand]
     private void DismissExportNotice()
@@ -456,6 +447,12 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         _selectedWorkItemId = null;
         _selectedScheduleId = null;
         RefreshInspector();
+    }
+
+    [RelayCommand]
+    private void OpenLinkedRoutineInRoutines()
+    {
+        ViewMode = BotCalendarViewMode.Routines;
     }
 
     [RelayCommand]
@@ -512,7 +509,7 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
             }
             catch (ArgumentException)
             {
-                // Work item is still kept even if follow-up bounds were in the past.
+                // Keep the created work item even if the follow-up boundary was in the past.
             }
         }
 
@@ -523,7 +520,7 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     private async Task EditSelectedTaskAsync()
     {
         if (_selectedBotId is null || _selectedWorkItemId is null) return;
-        var item = _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId)?.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId);
+        var item = FindSelectedWorkItem();
         if (item is null) return;
 
         var draft = await _dialogs.AskWorkItemAsync(item).ConfigureAwait(true);
@@ -543,6 +540,17 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
             dueAt: draft.DueAt,
             updateDueAt: true,
             isAllDay: draft.IsAllDay);
+    }
+
+    [RelayCommand]
+    private void ScheduleSelectedThisWeek()
+    {
+        if (_selectedBotId is null || _selectedWorkItemId is null) return;
+        var tz = _time.LocalTimeZone;
+        var today = LocalToday;
+        var start = ToLocalStartOfDay(today, tz).AddHours(9);
+        var due = ToLocalStartOfDay(today.AddDays(3), tz).AddHours(18);
+        _bots.UpdateWorkItem(_selectedBotId, _selectedWorkItemId, status: BotWorkItemStatus.Working, startAt: start, updateStartAt: true, dueAt: due, updateDueAt: true);
     }
 
     [RelayCommand]
@@ -592,25 +600,12 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     private void ExtendSelectedTwoDays()
     {
         if (_selectedBotId is null || _selectedWorkItemId is null) return;
-        var bot = _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId);
-        var item = bot?.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId);
-        if (bot is null || item?.DueAt is not { } due) return;
+        var item = FindSelectedWorkItem();
+        if (item?.DueAt is not { } due) return;
 
         var nextDue = due.AddDays(2);
-        _bots.UpdateWorkItem(bot.Id, item.Id, dueAt: nextDue, updateDueAt: true);
-        foreach (var sch in bot.Schedules.Where(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal)).ToList())
-        {
-            if (sch.EndsAt is { } end)
-            {
-                try
-                {
-                    _scheduler.Update(bot.Id, sch.Id, endsAt: end.AddDays(2), updateEndsAt: true);
-                }
-                catch (ArgumentException)
-                {
-                }
-            }
-        }
+        _bots.UpdateWorkItem(_selectedBotId, item.Id, dueAt: nextDue, updateDueAt: true);
+        SyncLinkedScheduleEndsAt(_selectedBotId, item.Id, due, nextDue);
     }
 
     [RelayCommand]
@@ -696,472 +691,904 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
     {
         _selectedBotId = botId;
         _selectedWorkItemId = workItemId;
-        _selectedScheduleId = _bots.Bots.FirstOrDefault(b => b.Id == botId)?.Schedules
-            .FirstOrDefault(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal))?.Id;
-        Refresh();
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
+        _selectedScheduleId = bot?.Schedules.FirstOrDefault(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal))?.Id;
+        RefreshInspector();
     }
 
-    public void SelectStandaloneSchedule(string botId, string scheduleId)
+    public void SelectSchedule(string botId, string scheduleId, string? linkedWorkItemId = null)
     {
+        if (!string.IsNullOrWhiteSpace(linkedWorkItemId))
+        {
+            SelectTask(botId, linkedWorkItemId);
+            return;
+        }
         _selectedBotId = botId;
         _selectedWorkItemId = null;
         _selectedScheduleId = scheduleId;
-        Refresh();
+        RefreshInspector();
     }
 
-    public void Refresh()
+    // =========================================================================
+    // Bidirectional Block Event Handlers (invoked from BotCalendarView.axaml.cs)
+    // =========================================================================
+
+    public void ApplyGanttTasksChanged(GanttTasksChangedEventArgs e)
     {
-        if (_disposed) return;
-        _hydrating = true;
+        if (_applyingBlockMutation || e.Tasks.Count == 0) return;
+        var tz = _time.LocalTimeZone;
+
+        _applyingBlockMutation = true;
         try
         {
-            SyncScopeOptions();
-            var tz = _time.LocalTimeZone;
-            var now = _time.GetUtcNow();
-            var (rangeStartDay, rangeEndDay) = ComputeVisibleDayRange();
-            var rangeStart = ToLocalStartOfDay(rangeStartDay, tz);
-            var rangeEnd = ToLocalStartOfDay(rangeEndDay.AddDays(1), tz).AddTicks(-1);
-
-            RangeTitle = FormatRangeTitle(rangeStartDay, rangeEndDay);
-
-            var query = new BotCalendarQuery(
-                rangeStart,
-                rangeEnd,
-                tz,
-                ScopeBotId: string.IsNullOrWhiteSpace(SelectedScopeBotId) ? null : SelectedScopeBotId,
-                IncludeCompleted: StatusFilter is "all" or "done",
-                IncludeBuiltIn: ShowBuiltIn,
-                StatusFilter: StatusFilter switch
+            if (e.Change is { Id: { Length: > 0 } changedId } change
+                && change.Kind is GanttChangeKind.Move or GanttChangeKind.Resize
+                && _ganttTaskIndex.TryGetValue(changedId, out var target))
+            {
+                PersistGanttDates(target.BotId, target.WorkItemId, change.Start, change.End, tz);
+                SelectTask(target.BotId, target.WorkItemId);
+            }
+            else
+            {
+                // Undo / Reset: reconcile every task in the reported snapshot.
+                foreach (var gt in e.Tasks)
                 {
-                    "needsYou" => BotWorkItemStatus.NeedsYou,
-                    "done" => BotWorkItemStatus.Done,
-                    _ => null,
-                },
-                OverdueOnly: StatusFilter == "overdue");
-
-            var snapshot = BotCalendarProjector.Project(_bots.Bots, query, now);
-            SummaryTodayCount = snapshot.TotalActiveToday;
-            SummaryOverdueCount = snapshot.TotalOverdue;
-            SummaryNeedsYouCount = snapshot.TotalNeedsYou;
-
-            var tasks = StatusFilter == "active"
-                ? snapshot.ScheduledTasks.Where(t => !t.Item.IsClosed).ToList()
-                : snapshot.ScheduledTasks;
-
-            BuildTimeline(rangeStartDay, rangeStart, rangeEnd, tasks, snapshot, now, tz);
-            BuildMonth(rangeStartDay, rangeEndDay, tasks, snapshot.StandaloneCheckpoints, tz);
-            BuildWeek(rangeStartDay, tasks, snapshot.StandaloneCheckpoints, tz);
-            BuildUrgentOverview(now, tz);
-
-            HasScheduledTasks = tasks.Count > 0;
-            HasStandaloneRows = StandaloneRows.Count > 0;
-            HasUnscheduledTasks = UnscheduledTasks.Count > 0;
-            IsCalendarEmpty = !HasScheduledTasks && !HasStandaloneRows && !HasUnscheduledTasks;
-
-            RefreshInspector();
+                    if (_ganttTaskIndex.TryGetValue(gt.Id, out var pair))
+                    {
+                        PersistGanttDates(pair.BotId, pair.WorkItemId, gt.Start, gt.End, tz);
+                    }
+                }
+            }
         }
         finally
         {
-            _hydrating = false;
+            _applyingBlockMutation = false;
+        }
+
+        // Refresh companion surfaces & inspector without pushing back into GanttTimeline (keeps its undo stack).
+        Refresh(pushGantt: false);
+    }
+
+    public void OnWeekEventInvoked(WeekCalendarEvent ev)
+    {
+        if (ev.Tag is BotCalendarEntityRef entity)
+        {
+            SelectEntity(entity);
         }
     }
 
-    private void SyncScopeOptions()
+    public void OnWeekEventCreated(WeekCalendarEvent ev)
     {
-        ScopeOptions.Clear();
-        ScopeOptions.Add(new("", AppLangResources.Get(AppLangResourceKind.BotCalendarScopeAllBots)));
-        foreach (var bot in _bots.Bots)
-        {
-            ScopeOptions.Add(new(bot.Id, bot.Name));
-        }
-        if (!string.IsNullOrEmpty(SelectedScopeBotId) && _bots.Bots.All(b => b.Id != SelectedScopeBotId))
-        {
-            SelectedScopeBotId = "";
-        }
-    }
+        if (_applyingBlockMutation) return;
+        var bot = ResolveBotByIdOrDefault(ev.CalendarId);
+        if (bot is null) return;
 
-    private (DateOnly Start, DateOnly End) ComputeVisibleDayRange()
-    {
-        if (ViewMode == BotCalendarViewMode.Month)
+        _applyingBlockMutation = true;
+        try
         {
-            var firstOfMonth = new DateOnly(AnchorDate.Year, AnchorDate.Month, 1);
-            var lastOfMonth = new DateOnly(AnchorDate.Year, AnchorDate.Month, DateTime.DaysInMonth(AnchorDate.Year, AnchorDate.Month));
-            var start = ComputeStartOfWeek(firstOfMonth);
-            var end = ComputeStartOfWeek(lastOfMonth).AddDays(6);
-            return (start, end);
-        }
-        if (ViewMode == BotCalendarViewMode.Week)
-        {
-            var start = ComputeStartOfWeek(AnchorDate);
-            return (start, start.AddDays(6));
-        }
-        var tlStart = ComputeStartOfWeek(AnchorDate);
-        return (tlStart, tlStart.AddDays(TimelineDayCount - 1));
-    }
-
-    private void BuildTimeline(
-        DateOnly startDay,
-        DateTimeOffset rangeStart,
-        DateTimeOffset rangeEnd,
-        IReadOnlyList<BotCalendarTaskBar> tasks,
-        BotCalendarSnapshot snapshot,
-        DateTimeOffset now,
-        TimeZoneInfo tz)
-    {
-        TimelineDays.Clear();
-        var today = LocalToday;
-        string[] wdNames = IsZh ? ["日", "一", "二", "三", "四", "五", "六"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-        for (var i = 0; i < TimelineDayCount; i++)
-        {
-            var d = startDay.AddDays(i);
-            TimelineDays.Add(new BotCalendarDayHeaderVm
+            if (ev.IsAllDay)
             {
-                Date = d,
-                WeekdayText = wdNames[(int)d.DayOfWeek],
-                DayNumberText = d.Day.ToString(CultureInfo.InvariantCulture),
-                IsToday = d == today,
-                IsWeekend = d.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday,
-            });
-        }
-
-        var totalSeconds = Math.Max(1d, (rangeEnd - rangeStart).TotalSeconds);
-        if (now >= rangeStart && now <= rangeEnd)
-        {
-            ShowTodayMarker = true;
-            TodayMarkerFraction = Math.Clamp((now - rangeStart).TotalSeconds / totalSeconds, 0d, 1d);
-        }
-        else
-        {
-            ShowTodayMarker = false;
-            TodayMarkerFraction = 0d;
-        }
-
-        TimelineGroups.Clear();
-        var byBot = tasks.GroupBy(t => t.BotId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.ToList(), StringComparer.Ordinal);
-        foreach (var bot in _bots.Bots)
-        {
-            if (!byBot.TryGetValue(bot.Id, out var botTasks) || botTasks.Count == 0) continue;
-            var rows = new List<BotCalendarTimelineRowVm>(botTasks.Count);
-            foreach (var bar in botTasks)
-            {
-                var clampedStart = bar.EffectiveStart < rangeStart ? rangeStart : bar.EffectiveStart;
-                var clampedEnd = bar.EffectiveEnd > rangeEnd ? rangeEnd : bar.EffectiveEnd;
-                var visible = bar.EffectiveEnd >= rangeStart && bar.EffectiveStart <= rangeEnd;
-                var sf = visible ? Math.Clamp((clampedStart - rangeStart).TotalSeconds / totalSeconds, 0d, 1d) : 0d;
-                var ef = visible ? Math.Clamp((clampedEnd - rangeStart).TotalSeconds / totalSeconds, sf, 1d) : 0d;
-                var wf = visible ? Math.Max(1d / TimelineDayCount * 0.45, ef - sf) : 0d;
-                if (sf + wf > 1d) wf = Math.Max(0.02, 1d - sf);
-
-                var progFraction = bar.Item.Progress is > 0 ? wf * (bar.Item.Progress.Value / 100d) : 0d;
-
-                var hasOvTail = false;
-                var ovStart = 0d;
-                var ovWidth = 0d;
-                if (bar.IsOverdue && now > bar.EffectiveEnd && bar.EffectiveEnd < rangeEnd && now >= rangeStart)
+                var startDay = DateOnly.FromDateTime(ev.Start.DateTime);
+                var endExclusive = DateOnly.FromDateTime(ev.End.DateTime);
+                var endInclusive = endExclusive > startDay ? endExclusive.AddDays(-1) : startDay;
+                var tz = _time.LocalTimeZone;
+                var created = _bots.AddWorkItem(
+                    bot.Id,
+                    string.IsNullOrWhiteSpace(ev.Title) ? AppLangResources.Get(AppLangResourceKind.BotCalendarNewSchedule) : ev.Title,
+                    BotWorkItemStatus.Planned,
+                    chatId: bot.HomeChatId,
+                    meta: ev.Location,
+                    startAt: ToLocalStartOfDay(startDay, tz).AddHours(9),
+                    dueAt: ToLocalStartOfDay(endInclusive, tz).AddHours(18),
+                    isAllDay: true);
+                if (created is not null)
                 {
-                    var tailStartTs = bar.EffectiveEnd < rangeStart ? rangeStart : bar.EffectiveEnd;
-                    var tailEndTs = now > rangeEnd ? rangeEnd : now;
-                    if (tailEndTs > tailStartTs)
+                    ev.Tag = new BotCalendarEntityRef(bot.Id, created.Id, null);
+                    SelectTask(bot.Id, created.Id);
+                }
+            }
+            else
+            {
+                var title = string.IsNullOrWhiteSpace(ev.Title) ? AppLangResources.Get(AppLangResourceKind.BotCalendarNewSchedule) : ev.Title;
+                var prompt = string.IsNullOrWhiteSpace(ev.Location) ? title : $"{title}\n{ev.Location}";
+                try
+                {
+                    var sch = _scheduler.Create(
+                        bot.Id,
+                        prompt,
+                        cron: null,
+                        runAt: ev.Start,
+                        title: title,
+                        chatId: bot.HomeChatId,
+                        createdBy: "user");
+                    ev.Tag = new BotCalendarEntityRef(bot.Id, null, sch.Id);
+                    SelectSchedule(bot.Id, sch.Id);
+                }
+                catch (ArgumentException)
+                {
+                    // If user dragged in the past, create a scheduled work item instead.
+                    var created = _bots.AddWorkItem(
+                        bot.Id,
+                        title,
+                        BotWorkItemStatus.Planned,
+                        chatId: bot.HomeChatId,
+                        meta: ev.Location,
+                        startAt: ev.Start,
+                        dueAt: ev.End > ev.Start ? ev.End : ev.Start.AddHours(1));
+                    if (created is not null)
                     {
-                        hasOvTail = true;
-                        ovStart = Math.Clamp((tailStartTs - rangeStart).TotalSeconds / totalSeconds, 0d, 1d);
-                        ovWidth = Math.Clamp((tailEndTs - tailStartTs).TotalSeconds / totalSeconds, 0.01, 1d - ovStart);
+                        ev.Tag = new BotCalendarEntityRef(bot.Id, created.Id, null);
+                        SelectTask(bot.Id, created.Id);
                     }
                 }
-
-                var markers = new List<BotCalendarCheckpointMarkerVm>();
-                foreach (var cp in bar.Checkpoints)
-                {
-                    if (cp.At < rangeStart || cp.At > rangeEnd) continue;
-                    var frac = Math.Clamp((cp.At - rangeStart).TotalSeconds / totalSeconds, 0d, 1d);
-                    var localAt = TimeZoneInfo.ConvertTime(cp.At, tz);
-                    var tip = $"{localAt:MM/dd HH:mm} · {cp.Title}";
-                    if (!string.IsNullOrWhiteSpace(cp.Summary)) tip += $"\n{cp.Summary}";
-                    else if (!string.IsNullOrWhiteSpace(cp.Error)) tip += $"\n{cp.Error}";
-                    var bId = bar.BotId;
-                    var wId = bar.Item.Id;
-                    markers.Add(new BotCalendarCheckpointMarkerVm(cp, frac, localAt.ToString("HH:mm", CultureInfo.InvariantCulture), tip, () => SelectTask(bId, wId)));
-                }
-
-                var sLocal = TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz);
-                var eLocal = TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz);
-                var rangeText = $"{sLocal:MM/dd} → {eLocal:MM/dd}";
-                var primarySch = bar.LinkedSchedules.FirstOrDefault(s => !s.IsBuiltIn);
-                var followText = primarySch is not null
-                    ? BotScheduleFormatter.Describe(primarySch, now)
-                    : AppLangResources.Get(AppLangResourceKind.BotCalendarInspectorNoLinkedSchedule);
-                var barLabel = bar.IsOverdue
-                    ? $"! {bar.Item.Title}"
-                    : bar.Item.Title;
-                var isSelected = string.Equals(_selectedWorkItemId, bar.Item.Id, StringComparison.Ordinal);
-                var capturedBotId = bar.BotId;
-                var capturedItemId = bar.Item.Id;
-
-                rows.Add(new BotCalendarTimelineRowVm(
-                    bar,
-                    isSelected,
-                    rangeText,
-                    followText,
-                    barLabel,
-                    visible,
-                    sf,
-                    wf,
-                    progFraction,
-                    hasOvTail,
-                    ovStart,
-                    ovWidth,
-                    markers,
-                    () => SelectTask(capturedBotId, capturedItemId)));
             }
-
-            TimelineGroups.Add(new BotCalendarBotGroupVm
-            {
-                BotId = bot.Id,
-                BotName = bot.Name,
-                Initial = string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant(),
-                AvatarBrush = ParseBrush(bot.Color),
-                Rows = rows,
-            });
         }
-
-        // Standalone schedules
-        StandaloneRows.Clear();
-        var standaloneBySch = snapshot.StandaloneCheckpoints
-            .GroupBy(c => (c.BotId, c.ScheduleId))
-            .ToList();
-        foreach (var group in standaloneBySch)
+        finally
         {
-            var bot = _bots.Bots.FirstOrDefault(b => b.Id == group.Key.BotId);
-            var sch = bot?.Schedules.FirstOrDefault(s => s.Id == group.Key.ScheduleId);
-            if (bot is null || sch is null) continue;
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushWeek: false);
+    }
 
-            // Fold high-frequency per-day checkpoints so a 4h automation doesn't overlap dots.
-            var markers = new List<BotCalendarCheckpointMarkerVm>();
-            foreach (var dayGroup in group.GroupBy(c => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(c.At, tz).DateTime)))
+    public void OnWeekEventUpdated(WeekCalendarEvent ev)
+    {
+        if (_applyingBlockMutation || ev.Tag is not BotCalendarEntityRef entity) return;
+
+        _applyingBlockMutation = true;
+        try
+        {
+            if (entity.WorkItemId is { } wiId)
             {
-                var dayList = dayGroup.ToList();
-                if (dayList.Count > HighFrequencyFoldThreshold)
+                var tz = _time.LocalTimeZone;
+                DateTimeOffset startAt;
+                DateTimeOffset dueAt;
+                if (ev.IsAllDay)
                 {
-                    var mid = ToLocalStartOfDay(dayGroup.Key, tz).AddHours(12);
-                    var frac = Math.Clamp((mid - rangeStart).TotalSeconds / totalSeconds, 0d, 1d);
-                    var first = dayList[0];
-                    var bId = bot.Id;
-                    var sId = sch.Id;
-                    markers.Add(new BotCalendarCheckpointMarkerVm(
-                        first,
-                        frac,
-                        $"×{dayList.Count}",
-                        $"{dayGroup.Key:MM/dd} · {first.Title} ({dayList.Count} runs)",
-                        () => SelectStandaloneSchedule(bId, sId)));
+                    var sDay = DateOnly.FromDateTime(ev.Start.DateTime);
+                    var eExcl = DateOnly.FromDateTime(ev.End.DateTime);
+                    var eIncl = eExcl > sDay ? eExcl.AddDays(-1) : sDay;
+                    startAt = ToLocalStartOfDay(sDay, tz).AddHours(9);
+                    dueAt = ToLocalStartOfDay(eIncl, tz).AddHours(18);
                 }
                 else
                 {
-                    foreach (var cp in dayList)
-                    {
-                        var frac = Math.Clamp((cp.At - rangeStart).TotalSeconds / totalSeconds, 0d, 1d);
-                        var localAt = TimeZoneInfo.ConvertTime(cp.At, tz);
-                        var bId = bot.Id;
-                        var sId = sch.Id;
-                        markers.Add(new BotCalendarCheckpointMarkerVm(
-                            cp,
-                            frac,
-                            localAt.ToString("HH:mm", CultureInfo.InvariantCulture),
-                            $"{localAt:MM/dd HH:mm} · {cp.Title}",
-                            () => SelectStandaloneSchedule(bId, sId)));
-                    }
+                    startAt = ev.Start;
+                    dueAt = ev.End > ev.Start ? ev.End : ev.Start.AddMinutes(30);
+                }
+                var existing = _bots.Bots.FirstOrDefault(b => b.Id == entity.BotId)?.Items.FirstOrDefault(i => i.Id == wiId);
+                var oldDue = existing?.DueAt;
+                _bots.UpdateWorkItem(
+                    entity.BotId,
+                    wiId,
+                    title: StripNumberPrefix(ev.Title),
+                    startAt: startAt,
+                    updateStartAt: true,
+                    dueAt: dueAt,
+                    updateDueAt: true,
+                    isAllDay: ev.IsAllDay);
+                if (oldDue is { } prev)
+                {
+                    SyncLinkedScheduleEndsAt(entity.BotId, wiId, prev, dueAt);
                 }
             }
+            else if (entity.ScheduleId is { } schId && !entity.IsRecurringOccurrence)
+            {
+                try
+                {
+                    _scheduler.Update(entity.BotId, schId, title: ev.Title, runAt: ev.Start);
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushWeek: false);
+    }
 
-            var rowBotId = bot.Id;
-            var rowSchId = sch.Id;
-            StandaloneRows.Add(new BotCalendarStandaloneRowVm(
+    public void OnWeekEventDeleted(WeekCalendarEvent ev)
+    {
+        if (_applyingBlockMutation || ev.Tag is not BotCalendarEntityRef entity) return;
+        _applyingBlockMutation = true;
+        try
+        {
+            if (entity.WorkItemId is { } wiId)
+            {
+                _bots.DeleteWorkItem(entity.BotId, wiId);
+            }
+            else if (entity.ScheduleId is { } schId && !entity.IsRecurringOccurrence)
+            {
+                _scheduler.Delete(entity.BotId, schId);
+            }
+        }
+        finally
+        {
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushWeek: false);
+    }
+
+    public void OnMonthEventInvoked(MonthCalendarEvent ev)
+    {
+        if (ev.Tag is BotCalendarEntityRef entity)
+        {
+            SelectEntity(entity);
+        }
+    }
+
+    public void OnMonthEventCreated(MonthCalendarEvent ev)
+    {
+        if (_applyingBlockMutation) return;
+        var bot = ResolveBotByIdOrDefault(ev.CalendarId);
+        if (bot is null) return;
+
+        var tz = _time.LocalTimeZone;
+        var startAt = ToLocalDateTime(ev.StartDate, ev.StartTime ?? new TimeOnly(9, 0), tz);
+        var endDate = ev.EndDate ?? ev.StartDate;
+        var dueAt = ToLocalDateTime(endDate, ev.EndTime ?? (ev.StartTime is { } st ? st.AddHours(1) : new TimeOnly(18, 0)), tz);
+
+        _applyingBlockMutation = true;
+        try
+        {
+            var created = _bots.AddWorkItem(
                 bot.Id,
-                bot.Name,
-                string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant(),
-                ParseBrush(bot.Color),
-                sch.Id,
-                !string.IsNullOrWhiteSpace(sch.Title) ? sch.Title! : sch.Prompt,
-                BotScheduleFormatter.Describe(sch, now),
-                _selectedWorkItemId is null && string.Equals(_selectedScheduleId, sch.Id, StringComparison.Ordinal),
-                markers,
-                () => SelectStandaloneSchedule(rowBotId, rowSchId)));
+                string.IsNullOrWhiteSpace(ev.Title) ? AppLangResources.Get(AppLangResourceKind.BotCalendarNewSchedule) : ev.Title,
+                BotWorkItemStatus.Planned,
+                chatId: bot.HomeChatId,
+                meta: ev.Notes ?? ev.Location,
+                startAt: startAt,
+                dueAt: dueAt,
+                isAllDay: ev.IsAllDay);
+            if (created is not null)
+            {
+                ev.Tag = new BotCalendarEntityRef(bot.Id, created.Id, null);
+                SelectTask(bot.Id, created.Id);
+            }
         }
-
-        // Unscheduled tasks
-        UnscheduledTasks.Clear();
-        foreach (var u in snapshot.UnscheduledTasks)
+        finally
         {
-            var bId = u.BotId;
-            var wId = u.Item.Id;
-            UnscheduledTasks.Add(new BotCalendarUnscheduledVm(
-                u,
-                ParseBrush(u.BotColor),
-                () => SelectTask(bId, wId),
-                () => ScheduleTaskForThisWeek(bId, wId)));
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushMonth: false);
+    }
+
+    public void OnMonthEventChanged(MonthCalendarEvent ev)
+    {
+        if (_applyingBlockMutation || ev.Tag is not BotCalendarEntityRef entity) return;
+        var tz = _time.LocalTimeZone;
+        var startAt = ToLocalDateTime(ev.StartDate, ev.StartTime ?? new TimeOnly(9, 0), tz);
+        var endDate = ev.EndDate ?? ev.StartDate;
+        var dueAt = ToLocalDateTime(endDate, ev.EndTime ?? (ev.StartTime is { } st ? st.AddHours(1) : new TimeOnly(18, 0)), tz);
+
+        _applyingBlockMutation = true;
+        try
+        {
+            if (entity.WorkItemId is { } wiId)
+            {
+                var existing = _bots.Bots.FirstOrDefault(b => b.Id == entity.BotId)?.Items.FirstOrDefault(i => i.Id == wiId);
+                var oldDue = existing?.DueAt;
+                _bots.UpdateWorkItem(
+                    entity.BotId,
+                    wiId,
+                    title: StripNumberPrefix(ev.Title),
+                    startAt: startAt,
+                    updateStartAt: true,
+                    dueAt: dueAt,
+                    updateDueAt: true,
+                    isAllDay: ev.IsAllDay);
+                if (oldDue is { } prev)
+                {
+                    SyncLinkedScheduleEndsAt(entity.BotId, wiId, prev, dueAt);
+                }
+            }
+            else if (entity.ScheduleId is { } schId && !entity.IsRecurringOccurrence)
+            {
+                try
+                {
+                    _scheduler.Update(entity.BotId, schId, title: ev.Title, runAt: startAt);
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+        }
+        finally
+        {
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushMonth: false);
+    }
+
+    public void OnMonthEventDeleted(MonthCalendarEvent ev)
+    {
+        if (_applyingBlockMutation || ev.Tag is not BotCalendarEntityRef entity) return;
+        _applyingBlockMutation = true;
+        try
+        {
+            if (entity.WorkItemId is { } wiId)
+            {
+                _bots.DeleteWorkItem(entity.BotId, wiId);
+            }
+            else if (entity.ScheduleId is { } schId && !entity.IsRecurringOccurrence)
+            {
+                _scheduler.Delete(entity.BotId, schId);
+            }
+        }
+        finally
+        {
+            _applyingBlockMutation = false;
+        }
+        Refresh(pushMonth: false);
+    }
+
+    public void OnBoardTaskOpened(AgentTaskItem item)
+    {
+        if (item.Id is { Length: > 0 } id && _boardTaskIndex.TryGetValue(id, out var pair))
+        {
+            SelectTask(pair.BotId, pair.WorkItemId);
         }
     }
 
-    private void BuildMonth(
-        DateOnly gridStart,
-        DateOnly gridEnd,
-        IReadOnlyList<BotCalendarTaskBar> tasks,
-        IReadOnlyList<BotCalendarCheckpoint> standalone,
-        TimeZoneInfo tz)
+    public void OnRoutineEnabledChanged(AgentRoutine routine)
     {
-        MonthCells.Clear();
-        if (ViewMode != BotCalendarViewMode.Month) return;
-
-        var targetMonth = AnchorDate.Month;
-        var today = LocalToday;
-
-        for (var d = gridStart; d <= gridEnd; d = d.AddDays(1))
+        if (_applyingBlockMutation) return;
+        if (routine.Id is { Length: > 0 } id && _routineIndex.TryGetValue(id, out var pair))
         {
-            var entries = new List<BotCalendarCellEntryVm>();
-            foreach (var bar in tasks)
+            _applyingBlockMutation = true;
+            try
             {
-                var s = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz).DateTime);
-                var e = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz).DateTime);
-                if (d < s || d > e) continue;
-                var bId = bar.BotId;
-                var wId = bar.Item.Id;
-                entries.Add(new BotCalendarCellEntryVm(
-                    $"#{bar.Item.Number} {bar.Item.Title}",
-                    ResolveTone(bar.Item.Status, bar.IsOverdue),
-                    isCheckpoint: false,
-                    () => SelectTask(bId, wId)));
+                _scheduler.SetEnabled(pair.BotId, pair.ScheduleId, routine.IsEnabled);
+            }
+            finally
+            {
+                _applyingBlockMutation = false;
+            }
+            Refresh();
+        }
+    }
+
+    public async Task<AgentRoutineRun> RunRoutineNowAsync(AgentRoutine routine, CancellationToken cancellationToken)
+    {
+        var started = _time.GetUtcNow();
+        if (routine.Id is not { Length: > 0 } id || !_routineIndex.TryGetValue(id, out var pair))
+        {
+            return new AgentRoutineRun(started, AgentRoutineOutcome.Failed, TimeSpan.Zero, "Unknown schedule.");
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var ok = await _scheduler.RunNowAsync(pair.BotId, pair.ScheduleId).ConfigureAwait(true);
+        var elapsed = _time.GetUtcNow() - started;
+        if (elapsed < TimeSpan.Zero) elapsed = TimeSpan.Zero;
+
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == pair.BotId);
+        var sch = bot?.Schedules.FirstOrDefault(s => s.Id == pair.ScheduleId);
+        var latest = sch?.RecentRuns.LastOrDefault();
+        var summary = !string.IsNullOrWhiteSpace(latest?.Summary)
+            ? latest.Summary!
+            : !string.IsNullOrWhiteSpace(latest?.Error)
+                ? latest.Error!
+                : (ok
+                    ? (IsZh ? "已投递至 Bot 对话开始执行" : "Delivered to bot chat")
+                    : (IsZh ? "投递失败，请检查 Bot 会话状态" : "Delivery failed"));
+        return new AgentRoutineRun(
+            started,
+            ok ? AgentRoutineOutcome.Succeeded : AgentRoutineOutcome.Failed,
+            elapsed,
+            summary);
+    }
+
+    // =========================================================================
+    // Projection & Refresh Pipeline
+    // =========================================================================
+
+    public void Refresh() => Refresh(pushGantt: true, pushWeek: true, pushMonth: true);
+
+    private void Refresh(bool pushGantt = true, bool pushWeek = true, bool pushMonth = true)
+    {
+        if (_disposed) return;
+
+        var now = _time.GetUtcNow();
+        var tz = _time.LocalTimeZone;
+        var today = LocalToday;
+        GanttToday = today;
+
+        RefreshScopeOptions();
+
+        var scopeBotId = string.IsNullOrWhiteSpace(SelectedScopeBotId) ? null : SelectedScopeBotId;
+        var scopedBot = scopeBotId is not null ? _bots.Bots.FirstOrDefault(b => b.Id == scopeBotId) : null;
+        GanttTitle = scopedBot is not null
+            ? scopedBot.Name
+            : AppLangResources.Get(AppLangResourceKind.BotCalendarTitle);
+        MonthWorkspaceName = GanttTitle;
+
+        // Wide window covering +/- 60 days around active month/week so Gantt, Week, and Month stay rich and responsive.
+        var anchor = ViewMode == BotCalendarViewMode.Month ? MonthDate : WeekDate;
+        var windowStart = ToLocalStartOfDay(anchor.AddDays(-45), tz);
+        var windowEnd = ToLocalStartOfDay(anchor.AddDays(60), tz).AddTicks(-1);
+
+        var snapshot = BotCalendarProjector.Project(
+            _bots.Bots,
+            new BotCalendarQuery(
+                windowStart,
+                windowEnd,
+                tz,
+                ScopeBotId: scopeBotId,
+                IncludeCompleted: ShowCompleted,
+                IncludeBuiltIn: ShowBuiltIn),
+            now);
+
+        HasScheduledTasks = snapshot.ScheduledTasks.Count > 0;
+        HasUnscheduledTasks = snapshot.UnscheduledTasks.Count > 0;
+        SummaryTodayCount = snapshot.TotalActiveToday;
+        SummaryOverdueCount = snapshot.TotalOverdue;
+        SummaryNeedsYouCount = snapshot.TotalNeedsYou;
+
+        var urgentTotal = snapshot.TotalNeedsYou + snapshot.TotalOverdue;
+        TasksUrgentBadge = urgentTotal > 0 ? urgentTotal.ToString(CultureInfo.InvariantCulture) : null;
+
+        if (pushGantt)
+        {
+            BuildGanttData(snapshot, tz);
+            GanttDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        if (pushWeek)
+        {
+            BuildWeekData(snapshot, tz);
+            WeekDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
+        if (pushMonth)
+        {
+            BuildMonthData(snapshot, tz);
+            MonthDataUpdated?.Invoke(this, EventArgs.Empty);
+        }
+
+        BuildTasksBoard(scopeBotId, now, tz);
+        BuildRoutines(scopeBotId);
+        RefreshOverviewLists(snapshot, now, tz);
+        RefreshInspector();
+    }
+
+    private void BuildGanttData(BotCalendarSnapshot snapshot, TimeZoneInfo tz)
+    {
+        _ganttTaskIndex.Clear();
+        var groups = new List<GanttGroup>();
+        var tasks = new List<GanttTask>();
+
+        var grouped = snapshot.ScheduledTasks.GroupBy(t => t.BotId, StringComparer.Ordinal).ToList();
+        foreach (var group in grouped)
+        {
+            var first = group.First();
+            groups.Add(new GanttGroup(first.BotId, first.BotName));
+            var botInitial = string.IsNullOrWhiteSpace(first.BotName) ? "B" : first.BotName[..1].ToUpperInvariant();
+            var person = new ProjectPerson(first.BotId, first.BotName)
+            {
+                Initials = botInitial,
+            };
+
+            var visibleIdsInBot = group.Select(b => b.Item.Id).ToHashSet(StringComparer.Ordinal);
+            foreach (var bar in group)
+            {
+                var key = MakeCompositeKey(bar.BotId, bar.Item.Id);
+                _ganttTaskIndex[key] = (bar.BotId, bar.Item.Id);
+
+                var startDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz).DateTime);
+                var endDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz).DateTime);
+                if (endDay < startDay) endDay = startDay;
+
+                var isMilestone = bar.HasExplicitDue && !bar.HasExplicitStart;
+                var prefix = bar.IsOverdue
+                    ? "! "
+                    : bar.Item.Status == BotWorkItemStatus.NeedsYou
+                        ? "⚠ "
+                        : "";
+                var progress = bar.Item.Progress is { } p
+                    ? Math.Clamp(p / 100.0, 0.0, 1.0)
+                    : (bar.Item.Status == BotWorkItemStatus.Done ? 1.0 : 0.0);
+
+                var deps = bar.Item.DependsOn
+                    .Where(visibleIdsInBot.Contains)
+                    .Select(depId => MakeCompositeKey(bar.BotId, depId))
+                    .ToArray();
+
+                tasks.Add(new GanttTask
+                {
+                    Id = key,
+                    Name = $"{prefix}#{bar.Item.Number} {bar.Item.Title}",
+                    GroupId = bar.BotId,
+                    Start = isMilestone ? endDay : startDay,
+                    End = endDay,
+                    Progress = progress,
+                    Assignee = person,
+                    DependsOn = deps,
+                    IsMilestone = isMilestone,
+                });
+            }
+        }
+
+        GanttGroups = groups;
+        GanttTasks = tasks;
+        IsGanttEmpty = tasks.Count == 0;
+    }
+
+    private void BuildWeekData(BotCalendarSnapshot snapshot, TimeZoneInfo tz)
+    {
+        var bots = GetScopedBots();
+        var calendars = new List<WeekCalendarSource>(bots.Count);
+        foreach (var bot in bots)
+        {
+            calendars.Add(new WeekCalendarSource
+            {
+                Id = bot.Id,
+                Name = bot.Name,
+                Color = WeekCalendarColor.Custom,
+                CustomColor = ParseColor(bot.Color),
+                IsVisible = true,
+            });
+        }
+
+        var events = new List<WeekCalendarEvent>();
+
+        // 1. Scheduled work items -> All-day spanning bars (or timed block when single-day non-all-day).
+        foreach (var bar in snapshot.ScheduledTasks)
+        {
+            var startLocal = TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz);
+            var endLocal = TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz);
+            var isSpan = bar.Item.IsAllDay || DateOnly.FromDateTime(endLocal.DateTime) > DateOnly.FromDateTime(startLocal.DateTime);
+
+            DateTimeOffset evStart;
+            DateTimeOffset evEnd;
+            if (isSpan)
+            {
+                var sDay = DateOnly.FromDateTime(startLocal.DateTime);
+                var eDay = DateOnly.FromDateTime(endLocal.DateTime);
+                evStart = ToLocalStartOfDay(sDay, tz);
+                evEnd = ToLocalStartOfDay(eDay.AddDays(1), tz); // Exclusive end midnight for WeekCalendar all-day bars.
+            }
+            else
+            {
+                evStart = bar.EffectiveStart;
+                evEnd = bar.EffectiveEnd > bar.EffectiveStart.AddMinutes(15)
+                    ? bar.EffectiveEnd
+                    : bar.EffectiveStart.AddMinutes(45);
             }
 
-            var allDayCps = tasks.SelectMany(t => t.Checkpoints)
-                .Concat(standalone)
-                .Where(cp => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cp.At, tz).DateTime) == d)
-                .GroupBy(cp => (cp.BotId, cp.ScheduleId));
-
-            foreach (var g in allDayCps)
+            events.Add(new WeekCalendarEvent
             {
-                var list = g.ToList();
+                Id = $"wi:{bar.BotId}:{bar.Item.Id}",
+                Title = $"#{bar.Item.Number} {bar.Item.Title}",
+                Start = evStart,
+                End = evEnd,
+                CalendarId = bar.BotId,
+                IsAllDay = isSpan,
+                Location = bar.Item.Meta,
+                Tag = new BotCalendarEntityRef(bar.BotId, bar.Item.Id, null),
+            });
+
+            // Linked follow-up checkpoints (folded if high-frequency > 3/day).
+            AddCheckpointsAsWeekEvents(bar.Checkpoints, tz, events, $"#{bar.Item.Number}");
+        }
+
+        // 2. Standalone checkpoints.
+        AddCheckpointsAsWeekEvents(snapshot.StandaloneCheckpoints, tz, events, linkedPrefix: null);
+
+        WeekCalendars = calendars;
+        WeekEvents = events;
+    }
+
+    private static void AddCheckpointsAsWeekEvents(
+        IReadOnlyList<BotCalendarCheckpoint> checkpoints,
+        TimeZoneInfo tz,
+        List<WeekCalendarEvent> target,
+        string? linkedPrefix)
+    {
+        var grouped = checkpoints.GroupBy(cp => (
+            cp.BotId,
+            cp.ScheduleId,
+            Day: DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cp.At, tz).DateTime)));
+
+        foreach (var g in grouped)
+        {
+            var list = g.ToList();
+            if (list.Count > HighFrequencyFoldThreshold)
+            {
                 var first = list[0];
-                var bId = first.BotId;
-                var wId = first.WorkItemId;
-                var sId = first.ScheduleId;
-                Action onClick = !string.IsNullOrWhiteSpace(wId)
-                    ? () => SelectTask(bId, wId)
-                    : () => SelectStandaloneSchedule(bId, sId);
-                if (list.Count > HighFrequencyFoldThreshold)
+                target.Add(new WeekCalendarEvent
                 {
-                    entries.Add(new BotCalendarCellEntryVm($"{first.Title} ×{list.Count}", "folded", isCheckpoint: true, onClick));
-                }
-                else
-                {
-                    var local = TimeZoneInfo.ConvertTime(first.At, tz);
-                    entries.Add(new BotCalendarCellEntryVm($"{local:HH:mm} {first.Title}", "planned", isCheckpoint: true, onClick));
-                }
+                    Id = $"cp-fold:{first.BotId}:{first.ScheduleId}:{g.Key:yyyyMMdd}",
+                    Title = $"{first.Title} (×{list.Count})",
+                    Start = first.At,
+                    End = first.At.AddMinutes(30),
+                    CalendarId = first.BotId,
+                    IsAllDay = false,
+                    Location = linkedPrefix,
+                    Tag = new BotCalendarEntityRef(first.BotId, first.WorkItemId, first.ScheduleId, IsRecurringOccurrence: true),
+                });
+                continue;
             }
 
-            var visible = entries.Take(4).ToList();
-            var overflow = entries.Count > 4 ? $"+{entries.Count - 4}" : null;
-
-            MonthCells.Add(new BotCalendarMonthCellVm
+            foreach (var cp in list)
             {
-                Date = d,
-                DayText = d.Day == 1 ? d.ToString("M/d", CultureInfo.InvariantCulture) : d.Day.ToString(CultureInfo.InvariantCulture),
-                IsCurrentMonth = d.Month == targetMonth,
-                IsToday = d == today,
-                Entries = visible,
-                OverflowText = overflow,
-            });
+                var loc = !string.IsNullOrWhiteSpace(cp.Summary)
+                    ? cp.Summary
+                    : linkedPrefix;
+                target.Add(new WeekCalendarEvent
+                {
+                    Id = $"cp:{cp.BotId}:{cp.ScheduleId}:{cp.At.ToUnixTimeSeconds()}",
+                    Title = cp.Title,
+                    Start = cp.At,
+                    End = cp.At.AddMinutes(30),
+                    CalendarId = cp.BotId,
+                    IsAllDay = false,
+                    Location = loc,
+                    Tag = new BotCalendarEntityRef(cp.BotId, cp.WorkItemId, cp.ScheduleId, IsRecurringOccurrence: true),
+                });
+            }
         }
     }
 
-    private void BuildWeek(
-        DateOnly weekStart,
-        IReadOnlyList<BotCalendarTaskBar> tasks,
-        IReadOnlyList<BotCalendarCheckpoint> standalone,
-        TimeZoneInfo tz)
+    private void BuildMonthData(BotCalendarSnapshot snapshot, TimeZoneInfo tz)
     {
-        WeekDays.Clear();
-        if (ViewMode != BotCalendarViewMode.Week) return;
-
-        var today = LocalToday;
-        string[] wdNames = IsZh ? ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-
-        for (var i = 0; i < 7; i++)
+        var bots = GetScopedBots();
+        var calendars = new List<MonthCalendarSource>(bots.Count);
+        foreach (var bot in bots)
         {
-            var d = weekStart.AddDays(i);
-            var dayTasks = new List<BotCalendarCellEntryVm>();
-            foreach (var bar in tasks)
+            calendars.Add(new MonthCalendarSource
             {
-                var s = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz).DateTime);
-                var e = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz).DateTime);
-                if (d < s || d > e) continue;
-                var bId = bar.BotId;
-                var wId = bar.Item.Id;
-                dayTasks.Add(new BotCalendarCellEntryVm(
-                    $"#{bar.Item.Number} {bar.Item.Title}",
-                    ResolveTone(bar.Item.Status, bar.IsOverdue),
-                    isCheckpoint: false,
-                    () => SelectTask(bId, wId)));
-            }
-
-            var dayCps = tasks.SelectMany(t => t.Checkpoints)
-                .Concat(standalone)
-                .Where(cp => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cp.At, tz).DateTime) == d)
-                .OrderBy(cp => cp.At)
-                .Select(cp =>
-                {
-                    var local = TimeZoneInfo.ConvertTime(cp.At, tz);
-                    var bId = cp.BotId;
-                    var wId = cp.WorkItemId;
-                    var sId = cp.ScheduleId;
-                    Action onClick = !string.IsNullOrWhiteSpace(wId)
-                        ? () => SelectTask(bId, wId)
-                        : () => SelectStandaloneSchedule(bId, sId);
-                    var tone = cp.IsPast
-                        ? (cp.RunStatus == BotScheduleRunStatus.Sent ? "done" : "overdue")
-                        : "working";
-                    return new BotCalendarCellEntryVm($"{local:HH:mm} {cp.Title}", tone, isCheckpoint: true, onClick);
-                })
-                .ToList();
-
-            WeekDays.Add(new BotCalendarWeekDayVm
-            {
-                Date = d,
-                WeekdayText = wdNames[(int)d.DayOfWeek],
-                DateText = d.ToString("MM/dd", CultureInfo.InvariantCulture),
-                IsToday = d == today,
-                Tasks = dayTasks,
-                Checkpoints = dayCps,
+                Id = bot.Id,
+                Name = bot.Name,
+                Tone = MonthCalendarTone.Custom,
+                CustomColor = ParseColor(bot.Color),
+                IsShown = true,
             });
         }
+
+        var events = new List<MonthCalendarEvent>();
+        foreach (var bar in snapshot.ScheduledTasks)
+        {
+            var startLocal = TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz);
+            var endLocal = TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz);
+            var sDay = DateOnly.FromDateTime(startLocal.DateTime);
+            var eDay = DateOnly.FromDateTime(endLocal.DateTime);
+            var isAllDay = bar.Item.IsAllDay || eDay > sDay;
+
+            events.Add(new MonthCalendarEvent
+            {
+                Id = $"mwi:{bar.BotId}:{bar.Item.Id}",
+                Title = $"#{bar.Item.Number} {bar.Item.Title}",
+                CalendarId = bar.BotId,
+                StartDate = sDay,
+                EndDate = eDay > sDay ? eDay : null,
+                StartTime = isAllDay ? null : TimeOnly.FromDateTime(startLocal.DateTime),
+                EndTime = isAllDay ? null : TimeOnly.FromDateTime(endLocal.DateTime),
+                Notes = bar.Item.Question ?? bar.Item.Meta,
+                Tag = new BotCalendarEntityRef(bar.BotId, bar.Item.Id, null),
+            });
+        }
+
+        var standaloneGrouped = snapshot.StandaloneCheckpoints.GroupBy(cp => (
+            cp.BotId,
+            cp.ScheduleId,
+            Day: DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(cp.At, tz).DateTime)));
+
+        foreach (var g in standaloneGrouped)
+        {
+            var list = g.ToList();
+            if (list.Count > HighFrequencyFoldThreshold)
+            {
+                var first = list[0];
+                var t = TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(first.At, tz).DateTime);
+                events.Add(new MonthCalendarEvent
+                {
+                    Id = $"mcp-fold:{first.BotId}:{first.ScheduleId}:{g.Key.Day:yyyyMMdd}",
+                    Title = $"{first.Title} (×{list.Count})",
+                    CalendarId = first.BotId,
+                    StartDate = g.Key.Day,
+                    StartTime = t,
+                    EndTime = t.AddMinutes(30),
+                    Tag = new BotCalendarEntityRef(first.BotId, first.WorkItemId, first.ScheduleId, IsRecurringOccurrence: true),
+                });
+                continue;
+            }
+
+            foreach (var cp in list)
+            {
+                var local = TimeZoneInfo.ConvertTime(cp.At, tz);
+                var t = TimeOnly.FromDateTime(local.DateTime);
+                events.Add(new MonthCalendarEvent
+                {
+                    Id = $"mcp:{cp.BotId}:{cp.ScheduleId}:{cp.At.ToUnixTimeSeconds()}",
+                    Title = cp.Title,
+                    CalendarId = cp.BotId,
+                    StartDate = DateOnly.FromDateTime(local.DateTime),
+                    StartTime = t,
+                    EndTime = t.AddMinutes(30),
+                    Notes = cp.Summary ?? cp.Error,
+                    Tag = new BotCalendarEntityRef(cp.BotId, cp.WorkItemId, cp.ScheduleId, IsRecurringOccurrence: true),
+                });
+            }
+        }
+
+        MonthCalendars = calendars;
+        MonthEvents = events;
     }
 
-    private void BuildUrgentOverview(DateTimeOffset now, TimeZoneInfo tz)
+    private void BuildTasksBoard(string? scopeBotId, DateTimeOffset now, TimeZoneInfo tz)
     {
-        UrgentOverviewItems.Clear();
+        _boardTaskIndex.Clear();
+        BoardTasks.Clear();
+
         foreach (var bot in _bots.Bots)
         {
-            if (!string.IsNullOrWhiteSpace(SelectedScopeBotId) && bot.Id != SelectedScopeBotId) continue;
+            if (scopeBotId is not null && !string.Equals(bot.Id, scopeBotId, StringComparison.Ordinal))
+            {
+                continue;
+            }
             foreach (var item in bot.Items)
             {
-                if (item.IsClosed) continue;
+                if (!ShowCompleted && item.IsClosed) continue;
                 var overdue = BotCalendarProjector.IsOverdue(item, now);
-                if (!overdue && item.Status != BotWorkItemStatus.NeedsYou) continue;
-                var badge = overdue
-                    ? AppLangResources.Get(AppLangResourceKind.BotCalendarOverdueBadge)
-                    : BotWorkItemStatusFormatter.Label(item.Status);
-                var bId = bot.Id;
-                var wId = item.Id;
-                UrgentOverviewItems.Add(new BotCalendarUrgentItemVm(
-                    bot.Name,
-                    ParseBrush(bot.Color),
-                    string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant(),
-                    $"#{item.Number}",
-                    item.Title,
-                    badge,
-                    overdue,
-                    () => SelectTask(bId, wId)));
+                var status = item.Status switch
+                {
+                    BotWorkItemStatus.Planned => AgentTaskStatus.Queued,
+                    BotWorkItemStatus.Working => overdue ? AgentTaskStatus.Failed : AgentTaskStatus.Running,
+                    BotWorkItemStatus.NeedsYou => AgentTaskStatus.NeedsInput,
+                    BotWorkItemStatus.Done or BotWorkItemStatus.Canceled => AgentTaskStatus.Done,
+                    _ => AgentTaskStatus.Queued,
+                };
+
+                var key = MakeCompositeKey(bot.Id, item.Id);
+                _boardTaskIndex[key] = (bot.Id, item.Id);
+
+                var note = BuildBoardNote(item, overdue, tz);
+                BoardTasks.Add(new AgentTaskItem
+                {
+                    Id = key,
+                    Title = $"#{item.Number} {item.Title}",
+                    Agent = bot.Name,
+                    Status = status,
+                    Progress = item.Progress is { } p ? Math.Clamp(p / 100.0, 0.0, 1.0) : (item.Status == BotWorkItemStatus.Done ? 1.0 : 0.0),
+                    Note = note,
+                    Updated = item.UpdatedAt,
+                });
             }
         }
+
+        HasBoardTasks = BoardTasks.Count > 0;
+    }
+
+    private void BuildRoutines(string? scopeBotId)
+    {
+        _routineIndex.Clear();
+        RoutineItems.Clear();
+
+        var activeCount = 0;
+        foreach (var bot in _bots.Bots)
+        {
+            if (scopeBotId is not null && !string.Equals(bot.Id, scopeBotId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var itemsById = bot.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+            foreach (var sch in bot.Schedules)
+            {
+                if (!ShowBuiltIn && sch.IsBuiltIn) continue;
+                if (!ShowCompleted && sch.IsCompleted) continue;
+
+                var key = MakeCompositeKey(bot.Id, sch.Id);
+                _routineIndex[key] = (bot.Id, sch.Id);
+
+                var name = !string.IsNullOrWhiteSpace(sch.Title)
+                    ? sch.Title!
+                    : FirstLine(sch.Prompt);
+                if (!string.IsNullOrWhiteSpace(sch.WorkItemId) && itemsById.TryGetValue(sch.WorkItemId, out var linkedItem))
+                {
+                    name = $"{name} · #{linkedItem.Number}";
+                }
+
+                var runs = sch.RecentRuns
+                    .AsEnumerable()
+                    .Reverse()
+                    .Select(r => new AgentRoutineRun(
+                        r.ExecutedAt != default ? r.ExecutedAt : r.ScheduledAt,
+                        r.Status switch
+                        {
+                            BotScheduleRunStatus.Failed => AgentRoutineOutcome.Failed,
+                            BotScheduleRunStatus.Missed => AgentRoutineOutcome.Skipped,
+                            _ => AgentRoutineOutcome.Succeeded,
+                        },
+                        r.DurationMs is { } ms ? TimeSpan.FromMilliseconds(ms) : TimeSpan.Zero,
+                        !string.IsNullOrWhiteSpace(r.Summary)
+                            ? r.Summary!
+                            : (!string.IsNullOrWhiteSpace(r.Error) ? r.Error! : r.Status)))
+                    .ToList();
+
+                var isEnabled = sch.Enabled && !sch.IsCompleted && !bot.IsPaused;
+                if (isEnabled) activeCount++;
+
+                RoutineItems.Add(new AgentRoutine
+                {
+                    Id = key,
+                    Name = name,
+                    Agent = bot.Name,
+                    Schedule = sch.Cron,
+                    Instructions = sch.Prompt,
+                    IsEnabled = isEnabled,
+                    Runs = runs,
+                });
+            }
+        }
+
+        HasRoutineItems = RoutineItems.Count > 0;
+        RoutinesActiveBadge = activeCount > 0 ? activeCount.ToString(CultureInfo.InvariantCulture) : null;
+    }
+
+    private void RefreshOverviewLists(BotCalendarSnapshot snapshot, DateTimeOffset now, TimeZoneInfo tz)
+    {
+        UrgentOverviewItems.Clear();
+        QuickPickTasks.Clear();
+
+        foreach (var bar in snapshot.ScheduledTasks)
+        {
+            var initial = string.IsNullOrWhiteSpace(bar.BotName) ? "B" : bar.BotName[..1].ToUpperInvariant();
+            var brush = ParseBrush(bar.BotColor);
+
+            if (bar.IsOverdue || bar.Item.Status == BotWorkItemStatus.NeedsYou)
+            {
+                var badge = bar.IsOverdue
+                    ? AppLangResources.Get(AppLangResourceKind.BotCalendarFilterOverdue)
+                    : AppLangResources.Get(AppLangResourceKind.BotCalendarFilterNeedsYou);
+                UrgentOverviewItems.Add(new BotCalendarUrgentItemVm(
+                    bar.BotId,
+                    bar.BotName,
+                    initial,
+                    brush,
+                    bar.Item.Id,
+                    bar.Item.Number,
+                    bar.Item.Title,
+                    bar.IsOverdue,
+                    badge,
+                    () => SelectTask(bar.BotId, bar.Item.Id)));
+            }
+
+            if (QuickPickTasks.Count < 16)
+            {
+                var s = TimeZoneInfo.ConvertTime(bar.EffectiveStart, tz).ToString("MM/dd", CultureInfo.InvariantCulture);
+                var e = TimeZoneInfo.ConvertTime(bar.EffectiveEnd, tz).ToString("MM/dd", CultureInfo.InvariantCulture);
+                QuickPickTasks.Add(new BotCalendarQuickPickVm(
+                    bar.BotName,
+                    initial,
+                    brush,
+                    bar.Item.Number,
+                    bar.Item.Title,
+                    s == e ? s : $"{s} → {e}",
+                    bar.IsOverdue,
+                    !bar.IsOverdue && bar.Item.Status == BotWorkItemStatus.NeedsYou,
+                    bar.Item.Status == BotWorkItemStatus.Done,
+                    () => SelectTask(bar.BotId, bar.Item.Id)));
+            }
+        }
+
+        foreach (var un in snapshot.UnscheduledTasks.Where(u => u.Item.Status == BotWorkItemStatus.NeedsYou))
+        {
+            var initial = string.IsNullOrWhiteSpace(un.BotName) ? "B" : un.BotName[..1].ToUpperInvariant();
+            UrgentOverviewItems.Add(new BotCalendarUrgentItemVm(
+                un.BotId,
+                un.BotName,
+                initial,
+                ParseBrush(un.BotColor),
+                un.Item.Id,
+                un.Item.Number,
+                un.Item.Title,
+                isOverdue: false,
+                AppLangResources.Get(AppLangResourceKind.BotCalendarFilterNeedsYou),
+                () => SelectTask(un.BotId, un.Item.Id)));
+        }
+
         HasUrgentOverviewItems = UrgentOverviewItems.Count > 0;
+        HasQuickPickTasks = QuickPickTasks.Count > 0;
     }
 
     private void RefreshInspector()
@@ -1170,70 +1597,113 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         _hydrating = true;
         try
         {
-            SelectedRunHistory.Clear();
             SelectedOptions.Clear();
+            SelectedRunTimeline.Clear();
+            SelectedDependencies.Clear();
+            AvailableDependencies.Clear();
 
             var now = _time.GetUtcNow();
             var tz = _time.LocalTimeZone;
-            var bot = _selectedBotId is not null ? _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId) : null;
 
-            if (bot is not null && _selectedWorkItemId is not null
-                && bot.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId) is { } item)
+            if (_selectedBotId is not null && _selectedWorkItemId is not null)
             {
-                HasSelectedTask = true;
-                HasSelectedStandaloneSchedule = false;
-                SelectedBotName = bot.Name;
-                SelectedBotInitial = string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant();
-                SelectedBotBrush = ParseBrush(bot.Color);
-                SelectedNumberText = $"#{item.Number}";
-                SelectedTitle = item.Title;
-                SelectedIsOverdue = BotCalendarProjector.IsOverdue(item, now);
-                SelectedIsClosed = item.IsClosed;
-                SelectedStatusLabel = SelectedIsOverdue
-                    ? AppLangResources.Get(AppLangResourceKind.BotCalendarOverdueBadge)
-                    : BotWorkItemStatusFormatter.Label(item.Status);
-                SelectedQuestion = item.Question;
-                HasSelectedQuestion = !string.IsNullOrWhiteSpace(item.Question);
-                SelectedMeta = item.Meta;
-                HasSelectedMeta = !string.IsNullOrWhiteSpace(item.Meta);
-                SelectedStartText = FormatTimestamp(item.StartAt, item.IsAllDay, tz);
-                SelectedDueText = FormatTimestamp(item.DueAt, item.IsAllDay, tz);
-                CanExtendSelected = item.DueAt.HasValue && !item.IsClosed;
-                SelectedProgress = item.Progress ?? 0;
-                SelectedProgressText = $"{(int)SelectedProgress}%";
-
-                if (item.Status == BotWorkItemStatus.NeedsYou && item.Options.Count > 0)
+                var bot = _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId);
+                var item = bot?.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId);
+                if (bot is not null && item is not null)
                 {
-                    var bId = bot.Id;
-                    var wId = item.Id;
-                    foreach (var opt in item.Options)
-                    {
-                        var captured = opt;
-                        SelectedOptions.Add(new BotCalendarInspectorOptionVm(opt, () => _bots.ResolveWorkItem(bId, wId, captured)));
-                    }
-                }
-                ShowSelectedOptions = SelectedOptions.Count > 0;
+                    HasSelectedTask = true;
+                    HasSelectedStandaloneSchedule = false;
+                    SelectedBotName = bot.Name;
+                    SelectedBotInitial = string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant();
+                    SelectedBotBrush = ParseBrush(bot.Color);
+                    SelectedNumberText = $"#{item.Number}";
+                    SelectedTitle = item.Title;
+                    SelectedIsOverdue = BotCalendarProjector.IsOverdue(item, now);
+                    SelectedIsClosed = item.IsClosed;
+                    SelectedIsUnscheduled = !item.HasScheduleDates;
+                    SelectedStatusLabel = SelectedIsOverdue
+                        ? AppLangResources.Get(AppLangResourceKind.BotCalendarFilterOverdue)
+                        : item.Status switch
+                        {
+                            BotWorkItemStatus.Working => AppLangResources.Get(AppLangResourceKind.BotWorkItemStatusWorking),
+                            BotWorkItemStatus.NeedsYou => AppLangResources.Get(AppLangResourceKind.BotWorkItemStatusNeedsYou),
+                            BotWorkItemStatus.Done => AppLangResources.Get(AppLangResourceKind.BotWorkItemStatusDone),
+                            BotWorkItemStatus.Canceled => AppLangResources.Get(AppLangResourceKind.BotWorkItemStatusCanceled),
+                            _ => AppLangResources.Get(AppLangResourceKind.BotWorkItemStatusPlanned),
+                        };
+                    SelectedQuestion = item.Question;
+                    HasSelectedQuestion = !string.IsNullOrWhiteSpace(item.Question);
+                    SelectedMeta = item.Meta;
+                    HasSelectedMeta = !string.IsNullOrWhiteSpace(item.Meta);
 
-                var sch = bot.Schedules.FirstOrDefault(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal));
-                _selectedScheduleId = sch?.Id;
-                PopulateScheduleSection(sch, now, tz);
-                return;
+                    if (item.Status == BotWorkItemStatus.NeedsYou && item.Options.Count > 0)
+                    {
+                        foreach (var opt in item.Options)
+                        {
+                            var chosen = opt;
+                            SelectedOptions.Add(new BotCalendarInspectorOptionVm(chosen, () => _bots.ResolveWorkItem(bot.Id, item.Id, chosen)));
+                        }
+                    }
+                    ShowSelectedOptions = SelectedOptions.Count > 0;
+
+                    SelectedStartDate = item.StartAt is { } s ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(s, tz).DateTime) : null;
+                    SelectedDueDate = item.DueAt is { } d ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(d, tz).DateTime) : null;
+                    CanExtendSelected = item.DueAt.HasValue && !item.IsClosed;
+                    var pct = item.Progress ?? (item.Status == BotWorkItemStatus.Done ? 100 : 0);
+                    SelectedProgress = pct;
+                    SelectedProgressText = $"{pct}%";
+
+                    // Dependencies
+                    var itemsById = bot.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+                    var currentDepSet = item.DependsOn.ToHashSet(StringComparer.Ordinal);
+                    foreach (var depId in item.DependsOn)
+                    {
+                        if (itemsById.TryGetValue(depId, out var depItem))
+                        {
+                            var idToRemove = depId;
+                            SelectedDependencies.Add(new BotCalendarDependencyChipVm(depItem.Id, depItem.Number, depItem.Title, () =>
+                            {
+                                var next = item.DependsOn.Where(x => !string.Equals(x, idToRemove, StringComparison.Ordinal)).ToList();
+                                _bots.UpdateWorkItem(bot.Id, item.Id, dependsOn: next, updateDependsOn: true);
+                            }));
+                        }
+                    }
+                    foreach (var candidate in bot.Items.Where(i => i.Id != item.Id && !currentDepSet.Contains(i.Id)).OrderBy(i => i.Number))
+                    {
+                        var idToAdd = candidate.Id;
+                        AvailableDependencies.Add(new BotCalendarDependencyChoiceVm(candidate.Id, candidate.Number, candidate.Title, () =>
+                        {
+                            var next = new List<string>(item.DependsOn) { idToAdd };
+                            _bots.UpdateWorkItem(bot.Id, item.Id, dependsOn: next, updateDependsOn: true);
+                        }));
+                    }
+                    HasSelectedDependencies = SelectedDependencies.Count > 0;
+                    HasAvailableDependencies = AvailableDependencies.Count > 0;
+
+                    var linked = bot.Schedules.FirstOrDefault(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal));
+                    _selectedScheduleId = linked?.Id;
+                    PopulateScheduleSection(bot, linked, now, tz);
+                    return;
+                }
             }
 
-            if (bot is not null && _selectedScheduleId is not null
-                && bot.Schedules.FirstOrDefault(s => s.Id == _selectedScheduleId) is { } standalone)
+            if (_selectedBotId is not null && _selectedScheduleId is not null)
             {
-                HasSelectedTask = false;
-                HasSelectedStandaloneSchedule = true;
-                SelectedBotName = bot.Name;
-                SelectedBotInitial = string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant();
-                SelectedBotBrush = ParseBrush(bot.Color);
-                SelectedNumberText = standalone.Id;
-                SelectedTitle = !string.IsNullOrWhiteSpace(standalone.Title) ? standalone.Title! : standalone.Prompt;
-                SelectedQuestion = standalone.Prompt;
-                HasSelectedQuestion = !string.IsNullOrWhiteSpace(standalone.Prompt);
-                PopulateScheduleSection(standalone, now, tz);
-                return;
+                var bot = _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId);
+                var sch = bot?.Schedules.FirstOrDefault(s => s.Id == _selectedScheduleId);
+                if (bot is not null && sch is not null)
+                {
+                    HasSelectedTask = false;
+                    HasSelectedStandaloneSchedule = true;
+                    SelectedBotName = bot.Name;
+                    SelectedBotInitial = string.IsNullOrWhiteSpace(bot.Name) ? "B" : bot.Name[..1].ToUpperInvariant();
+                    SelectedBotBrush = ParseBrush(bot.Color);
+                    SelectedTitle = !string.IsNullOrWhiteSpace(sch.Title) ? sch.Title! : FirstLine(sch.Prompt);
+                    SelectedQuestion = sch.Prompt;
+                    HasSelectedQuestion = !string.IsNullOrWhiteSpace(sch.Prompt);
+                    PopulateScheduleSection(bot, sch, now, tz);
+                    return;
+                }
             }
 
             HasSelectedTask = false;
@@ -1247,7 +1717,7 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void PopulateScheduleSection(BotSchedule? sch, DateTimeOffset now, TimeZoneInfo tz)
+    private void PopulateScheduleSection(BotDefinition bot, BotSchedule? sch, DateTimeOffset now, TimeZoneInfo tz)
     {
         if (sch is null)
         {
@@ -1267,31 +1737,142 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
             : AppLangResourceKind.BotCalendarInspectorManualStop);
         LinkedScheduleEnabled = sch.Enabled;
 
+        var idx = 0;
         foreach (var run in sch.RecentRuns.AsEnumerable().Reverse())
         {
-            var ts = TimeZoneInfo.ConvertTime(run.ExecutedAt != default ? run.ExecutedAt : run.ScheduledAt, tz);
-            SelectedRunHistory.Add(new BotCalendarRunHistoryVm
+            var at = run.ExecutedAt != default ? run.ExecutedAt : run.ScheduledAt;
+            var tone = run.Status switch
             {
-                TimeText = ts.ToString("MM/dd HH:mm", CultureInfo.InvariantCulture),
-                StatusText = run.Status,
-                IsSent = string.Equals(run.Status, BotScheduleRunStatus.Sent, StringComparison.Ordinal),
-                IsFailed = string.Equals(run.Status, BotScheduleRunStatus.Failed, StringComparison.Ordinal),
-                IsMissed = string.Equals(run.Status, BotScheduleRunStatus.Missed, StringComparison.Ordinal),
-                Summary = !string.IsNullOrWhiteSpace(run.Summary) ? run.Summary : run.Error,
+                BotScheduleRunStatus.Sent => TimelineTone.Success,
+                BotScheduleRunStatus.Failed => TimelineTone.Danger,
+                _ => TimelineTone.Neutral,
+            };
+            var statusWord = run.Status switch
+            {
+                BotScheduleRunStatus.Sent => IsZh ? "执行成功" : "Succeeded",
+                BotScheduleRunStatus.Failed => IsZh ? "执行失败" : "Failed",
+                BotScheduleRunStatus.Missed => IsZh ? "已跳过" : "Missed",
+                _ => run.Status,
+            };
+            var detail = !string.IsNullOrWhiteSpace(run.Summary) ? run.Summary : run.Error;
+            var meta = run.DurationMs is { } ms && ms > 0 ? $"{Math.Max(1, ms / 1000)}s" : null;
+            SelectedRunTimeline.Add(new TimelineEvent($"run-{sch.Id}-{idx++}", at, bot.Name, statusWord)
+            {
+                Tone = tone,
+                Meta = meta,
+                Detail = detail,
             });
         }
-        HasRunHistory = SelectedRunHistory.Count > 0;
+        HasRunHistory = SelectedRunTimeline.Count > 0;
     }
 
-    private void ScheduleTaskForThisWeek(string botId, string workItemId)
+    private void RefreshScopeOptions()
     {
-        var tz = _time.LocalTimeZone;
-        var today = LocalToday;
-        var start = ToLocalStartOfDay(today, tz).AddHours(9);
-        var due = ToLocalStartOfDay(today.AddDays(3), tz).AddHours(18);
-        _bots.UpdateWorkItem(botId, workItemId, status: BotWorkItemStatus.Working, startAt: start, updateStartAt: true, dueAt: due, updateDueAt: true);
-        SelectTask(botId, workItemId);
+        var previous = SelectedScopeBotId;
+        var next = new List<SelectOption>
+        {
+            new(AppLangResources.Get(AppLangResourceKind.BotCalendarScopeAllBots), ""),
+        };
+        foreach (var bot in _bots.Bots)
+        {
+            next.Add(new SelectOption(bot.Name, bot.Id));
+        }
+
+        var unchanged = ScopeOptions.Count == next.Count
+            && ScopeOptions.Zip(next, (a, b) => string.Equals(a.Label, b.Label, StringComparison.Ordinal) && Equals(a.Value, b.Value)).All(x => x);
+        if (!unchanged)
+        {
+            _hydrating = true;
+            ScopeOptions.Clear();
+            foreach (var opt in next) ScopeOptions.Add(opt);
+            SelectedScopeBotId = next.Any(o => string.Equals(o.Value?.ToString(), previous, StringComparison.Ordinal))
+                ? previous
+                : "";
+            _hydrating = false;
+        }
     }
+
+    private void ApplyLocalizedLabels()
+    {
+        CalendarCulture = BotCalendarArcLabels.GetCulture();
+        WeekLabels = BotCalendarArcLabels.CreateWeekLabels();
+        MonthLabels = BotCalendarArcLabels.CreateMonthLabels();
+        TasksLabels = BotCalendarArcLabels.CreateTasksLabels();
+        RoutinesLabels = BotCalendarArcLabels.CreateRoutinesLabels();
+    }
+
+    private void PersistGanttDates(string botId, string workItemId, DateOnly startDay, DateOnly endDay, TimeZoneInfo tz)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
+        var item = bot?.Items.FirstOrDefault(i => i.Id == workItemId);
+        if (item is null) return;
+
+        var isMilestone = item.DueAt.HasValue && !item.StartAt.HasValue;
+        var oldDue = item.DueAt;
+        var nextStart = isMilestone ? (DateTimeOffset?)null : PreserveOrDefaultTime(startDay, item.StartAt, new TimeOnly(9, 0), tz);
+        var nextDue = PreserveOrDefaultTime(endDay, item.DueAt, new TimeOnly(18, 0), tz);
+        if (item.StartAt == nextStart && item.DueAt == nextDue) return;
+
+        _bots.UpdateWorkItem(
+            botId,
+            workItemId,
+            startAt: nextStart,
+            updateStartAt: !isMilestone,
+            dueAt: nextDue,
+            updateDueAt: true);
+
+        if (oldDue is { } prev)
+        {
+            SyncLinkedScheduleEndsAt(botId, workItemId, prev, nextDue);
+        }
+    }
+
+    private void SyncLinkedScheduleEndsAt(string botId, string workItemId, DateTimeOffset oldDue, DateTimeOffset newDue)
+    {
+        var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
+        if (bot is null) return;
+        var tz = _time.LocalTimeZone;
+        var oldDueDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(oldDue, tz).DateTime);
+        var delta = newDue - oldDue;
+        if (delta == TimeSpan.Zero) return;
+
+        foreach (var sch in bot.Schedules.Where(s => !s.IsBuiltIn && string.Equals(s.WorkItemId, workItemId, StringComparison.Ordinal)).ToList())
+        {
+            if (sch.EndsAt is not { } end) continue;
+            var endDay = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(end, tz).DateTime);
+            if (endDay != oldDueDay) continue;
+            try
+            {
+                _scheduler.Update(botId, sch.Id, endsAt: end + delta, updateEndsAt: true);
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+    }
+
+    private void SelectEntity(BotCalendarEntityRef entity)
+    {
+        if (!string.IsNullOrWhiteSpace(entity.WorkItemId))
+        {
+            SelectTask(entity.BotId, entity.WorkItemId);
+        }
+        else if (!string.IsNullOrWhiteSpace(entity.ScheduleId))
+        {
+            SelectSchedule(entity.BotId, entity.ScheduleId);
+        }
+    }
+
+    private IReadOnlyList<BotDefinition> GetScopedBots()
+    {
+        if (string.IsNullOrWhiteSpace(SelectedScopeBotId)) return _bots.Bots;
+        var match = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, SelectedScopeBotId, StringComparison.Ordinal));
+        return match is not null ? [match] : _bots.Bots;
+    }
+
+    private BotDefinition? ResolveBotByIdOrDefault(string? botId) =>
+        (!string.IsNullOrWhiteSpace(botId) ? _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) : null)
+        ?? ResolveTargetBotForCreate();
 
     private BotDefinition? ResolveTargetBotForCreate()
     {
@@ -1303,13 +1884,22 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
         return _bots.CurrentBot ?? _bots.Bots.FirstOrDefault();
     }
 
+    private BotWorkItem? FindSelectedWorkItem() =>
+        _selectedBotId is null || _selectedWorkItemId is null
+            ? null
+            : _bots.Bots.FirstOrDefault(b => b.Id == _selectedBotId)?.Items.FirstOrDefault(i => i.Id == _selectedWorkItemId);
+
     private void OnBotsChanged(object? sender, BotChangedEventArgs e) => UiContext.Run(() =>
     {
-        if (_disposed) return;
+        if (_disposed || _applyingBlockMutation) return;
         if (e.Kind == BotChangeKind.Calendar && _bots.IsCalendarActive)
         {
             _hydrating = true;
             SelectedScopeBotId = _bots.CalendarScopeBotId ?? "";
+            var scoped = string.IsNullOrWhiteSpace(SelectedScopeBotId)
+                ? null
+                : _bots.Bots.FirstOrDefault(b => b.Id == SelectedScopeBotId);
+            BoardAgentFilter = scoped?.Name;
             _hydrating = false;
             Refresh();
             return;
@@ -1322,60 +1912,81 @@ public sealed partial class BotCalendarViewModel : ObservableObject, IDisposable
 
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
-        OnPropertyChanged(nameof(WeekdayHeaders));
+        ApplyLocalizedLabels();
         Refresh();
     });
 
-    private static DateOnly ComputeStartOfWeek(DateOnly date)
+    private static string MakeCompositeKey(string botId, string entityId) => $"{botId}:{entityId}";
+
+    private static string BuildBoardNote(BotWorkItem item, bool isOverdue, TimeZoneInfo tz)
     {
-        var diff = ((int)date.DayOfWeek - (int)DayOfWeek.Monday + 7) % 7;
-        return date.AddDays(-diff);
+        if (item.Status == BotWorkItemStatus.NeedsYou && !string.IsNullOrWhiteSpace(item.Question))
+        {
+            return item.Question!;
+        }
+        if (item.HasScheduleDates)
+        {
+            var s = item.StartAt is { } start ? TimeZoneInfo.ConvertTime(start, tz).ToString("MM/dd", CultureInfo.InvariantCulture) : "—";
+            var d = item.DueAt is { } due ? TimeZoneInfo.ConvertTime(due, tz).ToString("MM/dd", CultureInfo.InvariantCulture) : "—";
+            var span = $"{s} → {d}";
+            if (isOverdue)
+            {
+                return IsZh ? $"{span} · 已逾期" : $"{span} · Overdue";
+            }
+            return string.IsNullOrWhiteSpace(item.Meta) ? span : $"{span} · {item.Meta}";
+        }
+        if (!string.IsNullOrWhiteSpace(item.Meta)) return item.Meta!;
+        return IsZh ? "未排期 · 点击设置日期" : "Unscheduled · open to set dates";
     }
 
-    private static DateTimeOffset ToLocalStartOfDay(DateOnly date, TimeZoneInfo tz)
+    private static string StripNumberPrefix(string? title)
     {
-        var dt = date.ToDateTime(TimeOnly.MinValue);
+        if (string.IsNullOrWhiteSpace(title)) return "";
+        var trimmed = title.Trim();
+        if (trimmed.StartsWith('#'))
+        {
+            var space = trimmed.IndexOf(' ');
+            if (space > 1 && int.TryParse(trimmed.AsSpan(1, space - 1), CultureInfo.InvariantCulture, out _))
+            {
+                return trimmed[(space + 1)..].Trim();
+            }
+        }
+        return trimmed;
+    }
+
+    private static DateTimeOffset PreserveOrDefaultTime(DateOnly date, DateTimeOffset? existing, TimeOnly fallbackTime, TimeZoneInfo tz)
+    {
+        var time = existing is { } ex
+            ? TimeOnly.FromDateTime(TimeZoneInfo.ConvertTime(ex, tz).DateTime)
+            : fallbackTime;
+        return ToLocalDateTime(date, time, tz);
+    }
+
+    private static DateTimeOffset ToLocalDateTime(DateOnly date, TimeOnly time, TimeZoneInfo tz)
+    {
+        var dt = date.ToDateTime(time);
         var unspecified = DateTime.SpecifyKind(dt, DateTimeKind.Unspecified);
         return new DateTimeOffset(unspecified, tz.GetUtcOffset(unspecified));
     }
 
-    private string FormatRangeTitle(DateOnly start, DateOnly end)
+    private static DateTimeOffset ToLocalStartOfDay(DateOnly date, TimeZoneInfo tz) =>
+        ToLocalDateTime(date, TimeOnly.MinValue, tz);
+
+    private static string FirstLine(string text)
     {
-        if (ViewMode == BotCalendarViewMode.Month)
-        {
-            return IsZh
-                ? $"{AnchorDate.Year}年{AnchorDate.Month}月"
-                : AnchorDate.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
-        }
-        return $"{start:MM/dd} — {end:MM/dd}";
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var line = text.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault() ?? "";
+        return line.Length > 80 ? line[..80] + "…" : line;
     }
 
-    private static string FormatTimestamp(DateTimeOffset? value, bool allDay, TimeZoneInfo tz)
-    {
-        if (value is not { } v) return "—";
-        var local = TimeZoneInfo.ConvertTime(v, tz);
-        return allDay
-            ? local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
-            : local.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-    }
+    private static Color ParseColor(string? hex) =>
+        !string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex, out var color)
+            ? color
+            : Color.Parse("#5b5bd6");
 
-    private static string ResolveTone(BotWorkItemStatus status, bool isOverdue) =>
-        isOverdue ? "overdue" : status switch
-        {
-            BotWorkItemStatus.Working => "working",
-            BotWorkItemStatus.NeedsYou => "needsYou",
-            BotWorkItemStatus.Done => "done",
-            _ => "planned",
-        };
-
-    private static IBrush ParseBrush(string? hex)
-    {
-        if (!string.IsNullOrWhiteSpace(hex) && Color.TryParse(hex, out var color))
-        {
-            return new SolidColorBrush(color);
-        }
-        return new SolidColorBrush(Color.Parse("#5b5bd6"));
-    }
+    private static IBrush ParseBrush(string? hex) => new SolidColorBrush(ParseColor(hex));
 
     public void Dispose()
     {

@@ -138,6 +138,28 @@ public sealed class SettingsPersistenceTests
         }
     }
 
+    [Fact]
+    public void Prevent_sleep_defaults_to_off_normalizes_unknown_values_and_persists()
+    {
+        using var paths = new SettingsPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+        File.WriteAllText(Path.Combine(paths.DataDirectory, "settings.json"), """{"version":1,"power":{"preventSleep":"invalid"}}""");
+
+        using (var settings = new JsonSettingsStore(paths))
+        {
+            settings.Load();
+            Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Off, settings.Current.Power.PreventSleep);
+            settings.Update(s => s.Power.PreventSleep = Octopus.Core.Settings.PreventSleepModes.Agent);
+            settings.Flush();
+        }
+
+        using (var reloaded = new JsonSettingsStore(paths))
+        {
+            reloaded.Load();
+            Assert.Equal(Octopus.Core.Settings.PreventSleepModes.Agent, reloaded.Current.Power.PreventSleep);
+        }
+    }
+
     private static Task WatchShellOptions(TerminalSettingsViewModel model)
     {
         var loaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
