@@ -1318,7 +1318,7 @@ public sealed class RemoteProjects : IDisposable
                     {
                         _lastLiveItemSeq[message.Id] = liveSeq;
                     }
-                    Apply(message, suppressSelfOrigin: false, hostSupportsSubagents: hostSupportsSubagents);
+                    Apply(remoteProject, hostId, message, suppressSelfOrigin: false, hostSupportsSubagents: hostSupportsSubagents, isNewMirror: true);
                 }
                 finally
                 {
