@@ -809,7 +809,7 @@ public class RemoteEndToEndTests
         try
         {
             Assert.Equal(picBytes, File.ReadAllBytes(uploadedPath));
-            Assert.Equal(3, progressReports.Count);
+            Assert.Equal((int)Math.Ceiling((double)picBytes.Length / RemoteMethods.StreamChunkBytes), progressReports.Count);
             Assert.Equal(1.0, progressReports[^1]);
         }
         finally { File.Delete(uploadedPath); }

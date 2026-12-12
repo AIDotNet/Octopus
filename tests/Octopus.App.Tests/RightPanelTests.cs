@@ -214,6 +214,9 @@ public class RightPanelTests
     {
         var (window, panel) = Open();
         AppHost.Get<IProjectService>().AddProject(Folder("a.txt"));
+        // Wide enough that the tabs always fit beside the corner first: the default width is narrow enough
+        // that wider font metrics (Windows) can wrap the strip before the test even starts.
+        AppHost.Get<ShellViewModel>().CommitRightPanelWidth(520);
         AppHost.Get<ShellViewModel>().IsRightPanelOpen = true;
         WaitForRight(window, AppHost.Get<ShellViewModel>().RightPanelWidth);
         Dispatcher.UIThread.RunJobs();

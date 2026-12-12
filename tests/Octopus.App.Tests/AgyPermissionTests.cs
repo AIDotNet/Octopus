@@ -463,7 +463,7 @@ public sealed class AgyPermissionTests
             Assert.False(turn1.Cancelled);
             Assert.Null(turn1.Error);
             Assert.Equal(PermissionModes.Plan, vm.Composer.SelectedPermissionId);
-            Assert.Equal("plan", wire.CurrentMode);
+            await WaitUntilAsync(() => wire.CurrentMode == "plan", "the wire mode did not restore to plan after the full-override turn.");
             Assert.False(vm.HasErrorBanner);
 
             // Switch tab to Full, then run a Plan-override turn: Full -> Plan -> Full.
@@ -485,7 +485,7 @@ public sealed class AgyPermissionTests
             await PumpUiAsync();
 
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
-            Assert.Equal("default", wire.CurrentMode);
+            await WaitUntilAsync(() => wire.CurrentMode == "default", "the wire mode did not restore to default after the plan-override turn.");
             Assert.False(vm.HasErrorBanner);
             Assert.DoesNotContain(wire.Calls, c => c.Method == "session/set_config_option" && c.Value == "auto");
         }
