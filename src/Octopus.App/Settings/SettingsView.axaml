@@ -466,7 +466,7 @@
         <!-- Push Config From Local To Remote Modal Overlay -->
         <Border x:Name="SyncFromLocalOverlay"
                 IsVisible="{Binding IsSyncFromLocalOpen}"
-                Background="#88000000">
+                Background="{DynamicResource OctopusScrimMedium}">
             <common:DeferredContent IsRealized="{Binding IsSyncFromLocalOpen}">
                 <DataTemplate x:DataType="local:SettingsViewModel">
                     <Border Width="480"

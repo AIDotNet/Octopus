@@ -26,6 +26,19 @@
                     <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D6366F1" />
                     <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
                     <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusScrimClear" Color="#01000000" />
+                    <SolidColorBrush x:Key="OctopusPermissionThumbBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#0E0F172A" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#93B4F5" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#0A0F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#120F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#180F172A" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#FEF3C7" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#FDE68A" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#F59E0B" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#92400E" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#D97706" />
                     <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
                     <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
                     <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />
@@ -74,6 +87,19 @@
                     <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D8B8BF5" />
                     <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
                     <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusScrimClear" Color="#01000000" />
+                    <SolidColorBrush x:Key="OctopusPermissionThumbBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#243558" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#3C568A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#11FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#2D2410" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#3A2E14" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#5C4716" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#F7F0DC" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#F5B82E" />
                     <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
                     <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
                     <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />

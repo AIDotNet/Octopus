@@ -457,8 +457,8 @@ public class TunnelsPanelTests : IDisposable
             await Eventually(() => view.Model.HasProject, "the local project");
             Frames.Pump();
             Assert.False(view.Model.IsSshProject);
-            // A local folder has files and sessions; a host's has files and tunnels (its sessions are not on this computer).
-            Assert.Equal(["files", "sessions"], group.Items.OfType<ToggleGroupOption>().Select(o => o.Value as string));
+            // A local folder has files, sessions, collab and schedules; a host's has files and tunnels (its sessions are not on this computer).
+            Assert.Equal(["files", "sessions", "collab", "schedules"], group.Items.OfType<ToggleGroupOption>().Select(o => o.Value as string));
 
             view.SetProject("/srv/app", "app", "prod");
             await Eventually(() => view.Model.IsSshProject, "the project on the host");
@@ -480,7 +480,7 @@ public class TunnelsPanelTests : IDisposable
             view.SetProject(local, "plain", null);
             await Eventually(() => !view.Model.IsSshProject, "the local project again");
             Frames.Pump();
-            Assert.Equal(["files", "sessions"], group.Items.OfType<ToggleGroupOption>().Select(o => o.Value as string));
+            Assert.Equal(["files", "sessions", "collab", "schedules"], group.Items.OfType<ToggleGroupOption>().Select(o => o.Value as string));
             Assert.False(view.Model.IsTunnelsTab);
             Assert.True(view.Model.IsFilesTab);
             Assert.Equal("files", view.Model.TabKey);

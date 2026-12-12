@@ -56,7 +56,7 @@ public class AgentIconTests
     {
         var gradIcon = new AgentIcon { AgentId = "codebuddy", AgentName = "CodeBuddy" };
         var gradCanvas = Assert.IsType<Canvas>(Assert.IsType<Viewbox>(gradIcon.Child).Child);
-        Assert.Contains(gradCanvas.Children.OfType<Avalonia.Controls.Shapes.Path>(), p => p.Fill is LinearGradientBrush);
+        Assert.Contains(gradCanvas.Children.OfType<Avalonia.Controls.Shapes.Path>(), p => p.Fill is ILinearGradientBrush);
 
         var strokeIcon = new AgentIcon { AgentId = "agoragentic", AgentName = "Agoragentic" };
         var strokeCanvas = Assert.IsType<Canvas>(Assert.IsType<Viewbox>(strokeIcon.Child).Child);
