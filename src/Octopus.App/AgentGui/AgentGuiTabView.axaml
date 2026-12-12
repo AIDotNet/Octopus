@@ -1924,12 +1924,13 @@
                                     CornerRadius="8"
                                     Padding="4"
                                     MaxHeight="170">
-                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
+                                <arc:ScrollArea Orientation="Vertical" FadeLength="0" Focusable="False">
                                     <ItemsControl ItemsSource="{Binding FilteredCommands}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:SlashCommandSuggestion">
                                                 <Button Classes="row" Classes.selected="{Binding IsSelected}"
                                                         common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
+                                                        Focusable="False"
                                                         Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
