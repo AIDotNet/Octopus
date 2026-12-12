@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Files;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.FileSystem;
@@ -36,7 +38,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private readonly HashSet<string> _inFlightDirs = new(StringComparer.Ordinal);
     private readonly HashSet<string> _readAheadDirs = new(StringComparer.Ordinal);
     private Dictionary<string, GitChangeKind> _changedFiles = new(StringComparer.Ordinal);
+    private Dictionary<string, GitChange> _changesByRelativePath = new(StringComparer.Ordinal);
     private HashSet<string> _changedFolders = new(StringComparer.Ordinal);
+    private string? _gitRepositoryRoot;
     private IReadOnlyList<GitChange>? _appliedChanges;
     /// <summary>Bumped by <see cref="Load"/> and <see cref="LoadAsync"/>: read-ahead and async refreshes from an earlier folder are dropped.</summary>
     private int _generation;
@@ -86,6 +90,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Hidden files (names that start with a dot) are shown, in the secondary text color.</summary>
     [ObservableProperty] public partial bool ShowHidden { get; set; } = true;
 
+    /// <summary>Whether Git status letters, folder change dots, and filename colors are shown in the tree.</summary>
+    [ObservableProperty] public partial bool ShowGitStatus { get; set; } = true;
+
     /// <summary>True while external files are dragged over the root of the tree (not a specific subfolder).</summary>
     [ObservableProperty] public partial bool IsDropTargetRoot { get; set; }
 
@@ -114,6 +121,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Raised with the absolute path of a file to open.</summary>
     public event EventHandler<string>? OpenRequested;
 
+    /// <summary>Raised when the user asks to view the Git diff of a changed file in the tree.</summary>
+    public event EventHandler<DiffTabRequest>? DiffRequested;
+
     /// <summary>Raised with text the view puts on the clipboard.</summary>
     public event EventHandler<string>? CopyRequested;
 
@@ -127,11 +137,14 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     partial void OnShowHiddenChanged(bool value) => Reload();
 
+    partial void OnShowGitStatusChanged(bool value) => ReapplyGitDecorations();
+
     partial void OnContextNodeChanged(FileNodeViewModel? value) => NotifyContextCommands();
 
     private void NotifyContextCommands()
     {
         OpenContextCommand.NotifyCanExecuteChanged();
+        ShowDiffContextCommand.NotifyCanExecuteChanged();
         RevealContextCommand.NotifyCanExecuteChanged();
         CopyContextPathCommand.NotifyCanExecuteChanged();
         CopyContextRelativePathCommand.NotifyCanExecuteChanged();
@@ -149,22 +162,28 @@ public sealed partial class FileTreeViewModel : ObservableObject
     internal sealed class FileTreeSnapshot(
         string root,
         bool showHidden,
+        bool showGitStatus,
         List<FileNodeViewModel> roots,
         Dictionary<string, FileNodeViewModel> nodes,
         Dictionary<string, FileNodeViewModel> nodesByRelativePath,
         HashSet<FileNodeViewModel> decoratedNodes,
         Dictionary<string, GitChangeKind> changedFiles,
+        Dictionary<string, GitChange> changesByRelativePath,
         HashSet<string> changedFolders,
+        string? gitRepositoryRoot,
         IReadOnlyList<GitChange>? appliedChanges)
     {
         public string Root { get; } = root;
         public bool ShowHidden { get; } = showHidden;
+        public bool ShowGitStatus { get; } = showGitStatus;
         public List<FileNodeViewModel> Roots { get; } = roots;
         public Dictionary<string, FileNodeViewModel> Nodes { get; } = nodes;
         public Dictionary<string, FileNodeViewModel> NodesByRelativePath { get; } = nodesByRelativePath;
         public HashSet<FileNodeViewModel> DecoratedNodes { get; } = decoratedNodes;
         public Dictionary<string, GitChangeKind> ChangedFiles { get; } = changedFiles;
+        public Dictionary<string, GitChange> ChangesByRelativePath { get; } = changesByRelativePath;
         public HashSet<string> ChangedFolders { get; } = changedFolders;
+        public string? GitRepositoryRoot { get; } = gitRepositoryRoot;
         public IReadOnlyList<GitChange>? AppliedChanges { get; } = appliedChanges;
     }
 
@@ -177,12 +196,15 @@ public sealed partial class FileTreeViewModel : ObservableObject
         return new FileTreeSnapshot(
             root,
             ShowHidden,
+            ShowGitStatus,
             [.. _roots],
             new Dictionary<string, FileNodeViewModel>(_nodes, StringComparer.Ordinal),
             new Dictionary<string, FileNodeViewModel>(_nodesByRelativePath, StringComparer.Ordinal),
             new HashSet<FileNodeViewModel>(_decoratedNodes, ReferenceEqualityComparer.Instance),
             new Dictionary<string, GitChangeKind>(_changedFiles, StringComparer.Ordinal),
+            new Dictionary<string, GitChange>(_changesByRelativePath, StringComparer.Ordinal),
             new HashSet<string>(_changedFolders, StringComparer.Ordinal),
+            _gitRepositoryRoot,
             _appliedChanges);
     }
 
@@ -210,8 +232,15 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _decoratedNodes.Clear();
         foreach (var node in snapshot.DecoratedNodes) _decoratedNodes.Add(node);
         _changedFiles = new Dictionary<string, GitChangeKind>(snapshot.ChangedFiles, StringComparer.Ordinal);
+        _changesByRelativePath = new Dictionary<string, GitChange>(snapshot.ChangesByRelativePath, StringComparer.Ordinal);
         _changedFolders = new HashSet<string>(snapshot.ChangedFolders, StringComparer.Ordinal);
+        _gitRepositoryRoot = snapshot.GitRepositoryRoot;
         _appliedChanges = snapshot.AppliedChanges;
+
+        if (snapshot.ShowGitStatus != ShowGitStatus)
+        {
+            ReapplyGitDecorations();
+        }
 
         _roots.ReplaceAll(snapshot.Roots);
         RevealProjectCommand.NotifyCanExecuteChanged();
@@ -260,7 +289,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
         IsDropTargetRoot = false;
         DropHintText = "";
         _changedFiles = new(StringComparer.Ordinal);
+        _changesByRelativePath = new(StringComparer.Ordinal);
         _changedFolders = new(StringComparer.Ordinal);
+        _gitRepositoryRoot = null;
         Root = root;
         _service = service ?? _local;
         IsRemote = service is not null;
@@ -428,6 +459,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     [RelayCommand]
     public void ToggleHidden() => ShowHidden = !ShowHidden;
 
+    [RelayCommand]
+    public void ToggleGitStatus() => ShowGitStatus = !ShowGitStatus;
+
     partial void OnIsRemoteChanged(bool value)
     {
         RevealProjectCommand.NotifyCanExecuteChanged();
@@ -456,6 +490,30 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private void OpenContext() => RequestOpen(ContextNode);
 
     private bool CanOpenContext() => ContextNode is { IsDirectory: false };
+
+    [RelayCommand(CanExecute = nameof(CanShowDiffContext))]
+    private void ShowDiffContext()
+    {
+        if (_gitRepositoryRoot is { } repoRoot && TryGetContextGitChange(out var change))
+        {
+            DiffRequested?.Invoke(this, DiffTabRequest.For(repoRoot, change));
+        }
+    }
+
+    private bool CanShowDiffContext() => TryGetContextGitChange(out _);
+
+    private bool TryGetContextGitChange([NotNullWhen(true)] out GitChange? change)
+    {
+        if (_gitRepositoryRoot is not null
+            && ContextNode is { IsDirectory: false, RelativePath: { } rel }
+            && _changesByRelativePath.TryGetValue(rel, out change)
+            && !change.IsDirectory)
+        {
+            return true;
+        }
+        change = null;
+        return false;
+    }
 
     [RelayCommand(CanExecute = nameof(CanRevealContext))]
     private void RevealContext()
@@ -824,13 +882,22 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private static bool ValidName(string name) => name.Length > 0 && name is not ("." or "..") && name.IndexOfAny(['/', '\\', '\0']) < 0;
 
     /// <summary>Marks changed files with their status letter and the folders that contain them with a dot.</summary>
-    public void ApplyGitStatus(GitStatus? status, string projectRealPath)
+    public void ApplyGitStatus(GitStatus? status, string projectRealPath, string? repositoryRoot = null)
     {
         // A refresh that found the same changes (most of them, during a build) leaves every row as it is.
         var changes = status?.Changes;
-        if (changes is not null && _appliedChanges is not null && changes.SequenceEqual(_appliedChanges)) return;
+        var repoRoot = status is null ? null : (repositoryRoot ?? projectRealPath);
+        if (changes is not null
+            && _appliedChanges is not null
+            && string.Equals(_gitRepositoryRoot, repoRoot, StringComparison.Ordinal)
+            && changes.SequenceEqual(_appliedChanges))
+        {
+            return;
+        }
         _appliedChanges = changes;
+        _gitRepositoryRoot = repoRoot;
         var files = new Dictionary<string, GitChangeKind>(StringComparer.Ordinal);
+        var changesByPath = new Dictionary<string, GitChange>(StringComparer.Ordinal);
         HashSet<string> folders = [with(StringComparer.Ordinal)];
         if (status is not null)
         {
@@ -838,8 +905,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
             // The unstaged side wins when a file has both: it is what the person still has to deal with.
             foreach (var change in status.Changes.OrderBy(c => c.IsStaged ? 0 : 1))
             {
-                if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
                 if (RealPath.Relative(projectRealPath, change.FullPath) is not { } relative) continue;
+                if (!change.IsDirectory) changesByPath[relative] = change;
+                if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
                 files[relative] = change.Kind;
                 // An untracked folder listed whole is itself marked with the dot.
                 if (change.IsDirectory) folders.Add(relative);
@@ -850,17 +918,27 @@ public sealed partial class FileTreeViewModel : ObservableObject
             }
         }
         _changedFiles = files;
+        _changesByRelativePath = changesByPath;
         _changedFolders = folders;
 
+        ReapplyGitDecorations();
+        ShowDiffContextCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ReapplyGitDecorations()
+    {
         // Incremental decoration: only touch previously decorated nodes and newly affected paths — O(changed), not O(all nodes).
         var affected = new HashSet<FileNodeViewModel>(_decoratedNodes, ReferenceEqualityComparer.Instance);
-        foreach (var path in files.Keys)
+        if (ShowGitStatus)
         {
-            if (_nodesByRelativePath.TryGetValue(path, out var node)) affected.Add(node);
-        }
-        foreach (var path in folders)
-        {
-            if (_nodesByRelativePath.TryGetValue(path, out var node)) affected.Add(node);
+            foreach (var path in _changedFiles.Keys)
+            {
+                if (_nodesByRelativePath.TryGetValue(path, out var node)) affected.Add(node);
+            }
+            foreach (var path in _changedFolders)
+            {
+                if (_nodesByRelativePath.TryGetValue(path, out var node)) affected.Add(node);
+            }
         }
         _decoratedNodes.Clear();
         foreach (var node in affected)
@@ -871,8 +949,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
     private void Decorate(FileNodeViewModel node)
     {
-        var key = node.RelativePath;
-        if (key is null)
+        if (!ShowGitStatus || node.RelativePath is not { } key)
         {
             node.ApplyGit(null, false);
             return;

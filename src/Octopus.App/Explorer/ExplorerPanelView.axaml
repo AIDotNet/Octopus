@@ -24,6 +24,13 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="IsPressScaleEnabled" Value="False" />
         </Style>
+        <Style Selector="arc|Button.ex-icon.toggle">
+            <Setter Property="Variant" Value="Ghost" />
+        </Style>
+        <Style Selector="arc|Button.ex-icon.toggle.active">
+            <Setter Property="Variant" Value="Secondary" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
 
         <!-- A whole-row target (a change, a commit, a search result): tinted on hover and when selected. -->
         <Style Selector="Border.ex-row">

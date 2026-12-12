@@ -400,9 +400,12 @@
     <unit id="ExplorerRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
     <unit id="ExplorerMore"><segment><source>More</source><target state="translated">更多</target></segment></unit>
     <unit id="ExplorerShowHidden"><segment><source>Show hidden files</source><target state="translated">显示隐藏文件</target></segment></unit>
+    <unit id="ExplorerShowGitStatus"><segment><source>Show Git status</source><target state="translated">显示 Git 状态</target></segment></unit>
     <unit id="ExplorerRevealProject"><segment><source>Show project folder in file manager</source><target state="translated">在文件管理器中显示项目目录</target></segment></unit>
     <unit id="ExplorerReveal"><segment><source>Show in file manager</source><target state="translated">在文件管理器中显示</target></segment></unit>
     <unit id="ExplorerOpen"><segment><source>Open</source><target state="translated">打开</target></segment></unit>
+    <unit id="ExplorerShowDiff"><segment><source>Show diff</source><target state="translated">显示差异</target></segment></unit>
+    <unit id="ExplorerOpenSourceFile"><segment><source>Open source file</source><target state="translated">显示源文件</target></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source><target state="translated">复制路径</target></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source><target state="translated">复制相对路径</target></segment></unit>
     <unit id="TextMenuCut"><segment><source>Cut</source><target state="translated">剪切</target></segment></unit>

@@ -400,9 +400,12 @@
     <unit id="ExplorerRefresh"><segment><source>Refresh</source></segment></unit>
     <unit id="ExplorerMore"><segment><source>More</source></segment></unit>
     <unit id="ExplorerShowHidden"><segment><source>Show hidden files</source></segment></unit>
+    <unit id="ExplorerShowGitStatus"><segment><source>Show Git status</source></segment></unit>
     <unit id="ExplorerRevealProject"><segment><source>Show project folder in file manager</source></segment></unit>
     <unit id="ExplorerReveal"><segment><source>Show in file manager</source></segment></unit>
     <unit id="ExplorerOpen"><segment><source>Open</source></segment></unit>
+    <unit id="ExplorerShowDiff"><segment><source>Show diff</source></segment></unit>
+    <unit id="ExplorerOpenSourceFile"><segment><source>Open source file</source></segment></unit>
     <unit id="ExplorerCopyPath"><segment><source>Copy path</source></segment></unit>
     <unit id="ExplorerCopyRelativePath"><segment><source>Copy relative path</source></segment></unit>
     <unit id="TextMenuCut"><segment><source>Cut</source></segment></unit>

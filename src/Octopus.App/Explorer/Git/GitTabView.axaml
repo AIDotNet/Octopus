@@ -325,6 +325,7 @@
                     <DataTemplate DataType="git:GitChangeRowViewModel">
                         <Border Classes="ex-row" Classes.selected="{Binding IsSelected}" Height="{DynamicResource OctopusGitRowHeight}"
                                 PointerPressed="OnChangePressed" DoubleTapped="OnChangeDoubleTapped"
+                                ContextRequested="OnChangeContextRequested"
                                 arc:Tooltip.Tip="{Binding Change.Path}">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,18" Margin="8,0,6,0">
                                 <common:FileIconView IconKey="{Binding IconKey}" Size="{DynamicResource OctopusFileTreeIconSize}" Margin="{DynamicResource OctopusFileTreeIconMargin}" VerticalAlignment="Center" />

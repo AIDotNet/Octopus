@@ -154,6 +154,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         RefreshPluginPanels(forceNotify: true);
 
         files.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
+        files.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
         search.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         search.OpenMatchRequested += (_, request) =>
         {
@@ -1075,7 +1076,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 }
                 if (restored && cachedSnapshot.Status is not null)
                 {
-                    Files.ApplyGitStatus(cachedSnapshot.Status, realPath);
+                    Files.ApplyGitStatus(cachedSnapshot.Status, realPath, cachedRoot);
                 }
                 ProjectPath = folder;
             }
@@ -1133,6 +1134,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (root is null)
         {
             _gitLookedUp = true;
+            Files.ApplyGitStatus(null, realPath);
             PutCachedGit(folder, new CachedLocalGitState(null, null, null));
             return;
         }
@@ -1615,7 +1617,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void OnGitStatusChanged(object? sender, GitStatus? status)
     {
         ChangeCount = CountChanges(status);
-        if (_projectRealPath is { } realPath) Files.ApplyGitStatus(status, realPath);
+        if (_projectRealPath is { } realPath) Files.ApplyGitStatus(status, realPath, Git.RepositoryRoot);
     }
 
     public void Dispose()

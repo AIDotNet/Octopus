@@ -51,8 +51,15 @@ public sealed partial class FileNodeViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsExpanded { get; set; }
 
-    /// <summary>The git status of the file; null for a clean file or any folder.</summary>
-    [ObservableProperty] public partial GitChangeKind? GitKind { get; private set; }
+    /// <summary>The git status of the file; null for a clean file, any folder, or when Git status display is hidden.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGitModified), nameof(IsGitAdded), nameof(IsGitDeleted), nameof(IsGitRenamed))]
+    public partial GitChangeKind? GitKind { get; private set; }
+
+    public bool IsGitModified => GitKind == GitChangeKind.Modified;
+    public bool IsGitAdded => GitKind is GitChangeKind.Added or GitChangeKind.Untracked;
+    public bool IsGitDeleted => GitKind is GitChangeKind.Deleted or GitChangeKind.Conflicted;
+    public bool IsGitRenamed => GitKind == GitChangeKind.Renamed;
 
     /// <summary>A folder that contains changed files.</summary>
     [ObservableProperty] public partial bool HasChangedDescendant { get; private set; }

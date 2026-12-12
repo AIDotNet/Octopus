@@ -175,6 +175,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
 
     public bool HasGitError => GitError is not null;
     public bool HasRepository => _root is not null;
+    public string? RepositoryRoot => _root;
     public bool HasAheadBehind => AheadBehind.Length > 0;
     public bool HasCommits => Commits.Count > 0;
     public bool HasNoCommits => Commits.Count == 0 && _root is not null;
@@ -401,6 +402,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(HasRepository));
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
+        OpenDiffCommand.NotifyCanExecuteChanged();
         SyncCommitsHeader();
     }
 
@@ -474,6 +476,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         OnPropertyChanged(nameof(CommitButtonText));
         CommitCommand.NotifyCanExecuteChanged();
+        OpenDiffCommand.NotifyCanExecuteChanged();
         SyncCommitsHeader();
         return true;
     }
@@ -654,6 +657,20 @@ public sealed partial class GitPanelViewModel : ObservableObject
         if (row is null || row.Kind == GitChangeKind.Deleted || row.Change.IsDirectory) return;
         OpenRequested?.Invoke(this, row.FullPath);
     }
+
+    /// <summary>Opens the changed file in the editor (disabled for deleted files and directory entries).</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenSourceFile))]
+    private void OpenSourceFile(GitChangeRowViewModel? row) => RequestOpen(row);
+
+    private static bool CanOpenSourceFile(GitChangeRowViewModel? row) =>
+        row is not null && row.Kind != GitChangeKind.Deleted && !row.Change.IsDirectory;
+
+    /// <summary>Opens the Git diff for a changed file (disabled for directory entries).</summary>
+    [RelayCommand(CanExecute = nameof(CanOpenDiff))]
+    private void OpenDiff(GitChangeRowViewModel? row) => RequestDiff(row);
+
+    private bool CanOpenDiff(GitChangeRowViewModel? row) =>
+        row is not null && !row.Change.IsDirectory && _root is not null;
 
     /// <summary>Click on a commit: it opens to its files (read the first time), or closes again.</summary>
     [RelayCommand]

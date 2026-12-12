@@ -11,6 +11,18 @@
         <Style Selector="TextBlock.node-name.hidden">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         </Style>
+        <Style Selector="TextBlock.node-name.git-modified">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="TextBlock.node-name.git-added">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="TextBlock.node-name.git-deleted">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="TextBlock.node-name.git-renamed">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
         <Style Selector="Border.node-row">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
@@ -41,7 +53,12 @@
                         <Border Classes="node-row" Classes.drop-target="{Binding IsDropTarget}" Padding="2,0">
                             <Grid ColumnDefinitions="Auto,*,Auto,Auto" Background="Transparent">
                                 <common:FileIconView IconKey="{Binding IconKey}" Size="{DynamicResource OctopusFileTreeIconSize}" Margin="{DynamicResource OctopusFileTreeIconMargin}" VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1" Classes="node-name" Classes.hidden="{Binding IsHidden}"
+                                <TextBlock Grid.Column="1" Classes="node-name"
+                                           Classes.hidden="{Binding IsHidden}"
+                                           Classes.git-modified="{Binding IsGitModified}"
+                                           Classes.git-added="{Binding IsGitAdded}"
+                                           Classes.git-deleted="{Binding IsGitDeleted}"
+                                           Classes.git-renamed="{Binding IsGitRenamed}"
                                            FontSize="{arc:ArcDesignTokenResource TypeSM}" VerticalAlignment="Center"
                                            Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
                                 <git:GitStatusLetter Grid.Column="2" Kind="{Binding GitKind}" Margin="6,0,4,0" VerticalAlignment="Center" />
