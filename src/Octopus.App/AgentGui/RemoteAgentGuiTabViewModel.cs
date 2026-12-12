@@ -16,6 +16,7 @@ using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Sidebar;
@@ -98,6 +99,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     private string? _pendingFocusSubagentId;
     private DispatcherTimer? _subagentTickTimer;
     private readonly ISettingsStore? _settings;
+    private readonly PluginAgentBridge? _pluginAgents;
+    private bool _cancelRequestedForCurrentTurn;
 
     public RemoteAgentGuiTabViewModel(
         Project project,
@@ -112,7 +115,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         Services.Workspaces.IWorkspaceManager? workspaces = null,
         Func<RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
         ISettingsStore? settings = null,
-        ISubagentService? subagents = null)
+        ISubagentService? subagents = null,
+        PluginAgentBridge? pluginAgents = null)
     {
         _project = project;
         _item = item;
@@ -125,6 +129,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         _subagents = subagents;
         _tunnelProviderFactory = tunnelProviderFactory;
         _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
+        _pluginAgents = pluginAgents;
         // The host the conversation runs on: the project's, or (a workspace of a local project on another computer,
         // design/27) the workspace's.
         _hostId = hostId ?? project.RemoteHost ?? "";
@@ -967,12 +972,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     public async Task CancelTurnAsync()
     {
         if (_client is not { } client) return;
+        _cancelRequestedForCurrentTurn = true;
         try
         {
             await client.CancelTurnAsync(_item.Id).ConfigureAwait(false);
         }
         catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException)
         {
+            _cancelRequestedForCurrentTurn = false;
             Ui(() => ErrorBanner = e.Message);
         }
     }
@@ -1834,6 +1841,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         OnPropertyChanged(nameof(IsEmptyTimeline));
         OnPropertyChanged(nameof(ShowJumpToBottom));
         if (IsPinnedToBottom) ScrollToBottomRequested?.Invoke(this, false);
+        NotifyPluginRemoteState();
 
         var early = _earlyUpdates.Where(u => u.Sequence > _sequence).OrderBy(u => u.Sequence).ToList();
         _earlyUpdates.Clear();
@@ -1983,6 +1991,10 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         if (update.QueuedCount is { } queued) QueuedCount = queued;
         if (update.QueuedPrompts is { } queuedPrompts) ApplyQueuedPrompts(queuedPrompts);
         if (update.Composer is { } composer) ApplyComposer(composer);
+        if (update.State is not null || update.StatusDetail is not null || update.ErrorText is not null)
+        {
+            NotifyPluginRemoteState();
+        }
 
         if (update.Tasks is { } tasks)
         {
@@ -2887,6 +2899,37 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         Timeline.Clear();
         _entriesById.Clear();
         _entryOrder.Clear();
+        // Only treat view disposal as session end when the mirrored item itself is gone (or in standalone tests without a project service).
+        if (_projects is null || _projects.FindItem(_item.Id) is null)
+        {
+            _pluginAgents?.ReportRemoteSessionEnded(_item.Id, AgentId, "disposed");
+        }
+    }
+
+    private void NotifyPluginRemoteState()
+    {
+        if (_pluginAgents is null) return;
+        var cancelRequested = _cancelRequestedForCurrentTurn;
+        if (State is AgentGuiState.Working or AgentGuiState.Waiting)
+        {
+            _cancelRequestedForCurrentTurn = false;
+            cancelRequested = false;
+        }
+        else if (State is AgentGuiState.Ready or AgentGuiState.Error)
+        {
+            _cancelRequestedForCurrentTurn = false;
+        }
+        _pluginAgents.ReportRemoteGuiState(
+            _item.Id,
+            AgentId,
+            AgentName,
+            _item.DisplayTitle,
+            WorkingDirectory,
+            State,
+            StatusDetail,
+            ErrorBanner,
+            Composer.SelectedModelId ?? _item.Launch?.Model,
+            cancelRequested);
     }
 
     private static async Task DetachQuietlyAsync(RemoteHostClient client, string itemId)

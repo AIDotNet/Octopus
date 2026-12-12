@@ -290,7 +290,7 @@ export const projects = Object.freeze({
 });
 
 export const devices = Object.freeze({
-  get current() { return sync('devices.current') ?? { key: 'local', kind: 'local', name: '', status: 'local', capabilities: [] }; },
+  get current() { return sync('devices.current') ?? { key: 'local', kind: 'local', name: '', status: 'local', capabilities: [], supportsPluginTools: true }; },
   onDidChangeCurrent: onHost('devices.current'),
   list: () => request('devices.list'),
   onDidChangeList: onHost('devices.list'),
@@ -897,7 +897,7 @@ export const indicators = Object.freeze({
 // ───────────────────────── agents, usage ─────────────────────────
 
 export const agents = Object.freeze({
-  list: () => request('agents.list'),
+  list: options => request('agents.list', options && typeof options === 'object' ? options : undefined),
   launch: (agentId, options) => request('agents.launch', { agentId, ...options }),
   /**
    * Launches an agent on an explicit local surface: 'gui' or 'terminal'. Feature-detect this function before use;

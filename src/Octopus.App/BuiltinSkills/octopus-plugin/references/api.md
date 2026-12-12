@@ -200,8 +200,8 @@ ctx.subscriptions.push(
   - `sessions.onDidChangeTelemetry(snapshot => ...)`
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
-  - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)`
-  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`
+  - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)` — fired for both local sessions and mirrored remote/cloud sessions (even when no local tab view is open for the remote item).
+  - `sessions.onDidChangeState(cb)`, `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — forwarded for both local and remote/cloud sessions; the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`.
   - `sessions.onDidToolCall(cb)`
 - **Session Draft Attachments & Context** (requires `agents.sessions.draft`, **Medium** risk — never auto-sends):
   - `await sessions.appendDraft({ itemId?, targetPolicy?, text?, attachments?, focus? })` -> `{ itemId, attachmentIds, preservedExistingDraft }`
@@ -214,7 +214,8 @@ ctx.subscriptions.push(
 
 ### 3.6 Other `agents` APIs
 
-- `await agents.list()`, `await agents.launch(agentId, options)` (`agents.launch`)
+- `await agents.list(options?)`: lists agents and their availability. With no options (or `{ device: "local" }`), returns the local catalog with `{ id, name, installed, version, device, supportsAcp, supportsPluginTools }`. Pass `{ device: "remote:<hostId>" }` (or a bare paired host id) or `{ projectId }` (plus optional `refresh: true`) to query the installed/available agents on that remote/cloud host; querying a non-current `projectId` requires the `projects` permission. Each entry includes `supportsPluginTools` (`true` locally, `false` on remote/cloud hosts unless bridged) so plugins can check whether local plugin-hosted MCP tools can be injected before dispatching. `devices.current` and `devices.list()` also expose `supportsPluginTools` (`"plugin.tools"` in `capabilities` on local).
+- `await agents.launch(agentId, options)` (`agents.launch`): launches an agent in the current project (local or remote/cloud) and resolves to the new or mirrored item id.
 - `await agents.launchOnSurface(agentId, { surface, model?, effort?, prompt? })` (`agents.launch`): launches a local agent explicitly on `surface: "gui"` or `surface: "terminal"` and resolves to the new item id. Detect support before use with `typeof agents.launchOnSurface === "function"`; older SDKs omit the function and `agents.launch` ignores a `surface` option. The host validates the requested surface before creating the item and returns `Unsupported` without launching for remote/SSH projects or when the GUI surface is not actually supported locally.
 - `agents.onSignal(agentId, channel, cb)`, `agents.lastSignal(agentId, channel, itemId)`
 - `await agents.runProbe(agentId, probe, options)`, `agents.accounts(agentId)`, `await agents.discoverAccounts(agentId)`

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Octopus.Agents;
+using Octopus.Core.Projects;
 using Octopus.Git;
 
 namespace Octopus.Plugins.Runtime.Modules;
@@ -286,26 +287,194 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects) :
     }
 }
 
-/// <summary><c>agents.list</c>: which agents Octopus knows and which are installed (no profiles, no environment variables).</summary>
-public sealed class AgentsListModule(IAgentCatalog catalog, IAgentScanner scanner) : IPluginApiModule
+/// <summary>
+/// <c>agents.list</c>: which agents Octopus knows and which are installed on the local computer or a target remote
+/// device/project (no profiles, no environment variables).
+/// </summary>
+public sealed class AgentsListModule(
+    IAgentCatalog catalog,
+    IAgentScanner scanner,
+    IPluginProjectContext? projects = null,
+    IPluginDeviceContext? devices = null,
+    IPluginRemoteAgentCatalog? remoteAgents = null) : IPluginApiModule
 {
     public void Register(PluginApiRouter router)
     {
-        router.Request("agents.list", (call, _) =>
+        router.Request("agents.list", ListAgentsAsync);
+    }
+
+    private async Task<PluginReply> ListAgentsAsync(PluginCall call, CancellationToken ct)
+    {
+        var (kind, target) = ResolveTarget(call);
+        return kind switch
         {
-            var list = new JsonArray();
-            foreach (var definition in catalog.Definitions)
+            ProjectLocationKind.Local => PluginReply.Of(BuildLocalList()),
+            ProjectLocationKind.Remote when !string.IsNullOrWhiteSpace(target) =>
+                PluginReply.Of(await BuildRemoteListAsync(target, call.Bool("refresh"), ct).ConfigureAwait(false)),
+            ProjectLocationKind.Ssh =>
+                throw PluginApiException.Unsupported("Listing installed agents on SSH devices"),
+            _ => throw PluginApiException.Invalid("Unsupported target device."),
+        };
+    }
+
+    private (ProjectLocationKind Kind, string? Target) ResolveTarget(PluginCall call)
+    {
+        var rawDevice = call.String("device")?.Trim();
+        var rawProjectId = call.String("projectId")?.Trim();
+
+        if (!string.IsNullOrEmpty(rawProjectId))
+        {
+            var project = FindAccessibleProject(call, rawProjectId)
+                ?? throw new PluginApiException("NotFound", $"Project \"{rawProjectId}\" was not found.");
+            var projectKey = ResolveProjectDeviceKey(project);
+            if (!string.IsNullOrEmpty(rawDevice))
             {
-                var installed = scanner.Find(definition.Id);
-                list.Add((JsonNode)new JsonObject
+                var explicitTarget = ParseDeviceSelector(rawDevice);
+                var explicitKey = ToCanonicalKey(explicitTarget.Kind, explicitTarget.Target);
+                if (!string.Equals(explicitKey, projectKey, StringComparison.Ordinal))
                 {
-                    ["id"] = definition.Id,
-                    ["name"] = definition.Name,
-                    ["installed"] = installed is not null,
-                    ["version"] = installed?.Version,
-                });
+                    throw PluginApiException.Invalid($"\"device\" (\"{rawDevice}\") does not match project \"{rawProjectId}\" (\"{projectKey}\").");
+                }
             }
-            return Task.FromResult(PluginReply.Of(list));
-        });
+            return DeviceKeys.Parse(projectKey);
+        }
+
+        if (!string.IsNullOrEmpty(rawDevice))
+        {
+            return ParseDeviceSelector(rawDevice);
+        }
+
+        return (ProjectLocationKind.Local, null);
+    }
+
+    private PluginProjectInfo? FindAccessibleProject(PluginCall call, string projectId)
+    {
+        if (projects is null) return null;
+        if (projects.Current is { } current && string.Equals(current.Id, projectId, StringComparison.Ordinal))
+        {
+            return current;
+        }
+        call.Plugin.Grants.Require("projects");
+        return projects.All.FirstOrDefault(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
+    }
+
+    private static string ResolveProjectDeviceKey(PluginProjectInfo project)
+    {
+        if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            return DeviceKeys.Remote(project.RemoteHost);
+        }
+        if (!string.IsNullOrWhiteSpace(project.SshHost))
+        {
+            return DeviceKeys.Ssh(project.SshHost);
+        }
+        return DeviceKeys.Normalize(project.DeviceKey);
+    }
+
+    private (ProjectLocationKind Kind, string? Target) ParseDeviceSelector(string rawDevice)
+    {
+        if (rawDevice.Equals(DeviceKeys.Local, StringComparison.OrdinalIgnoreCase))
+        {
+            return (ProjectLocationKind.Local, null);
+        }
+        if (rawDevice.StartsWith(DeviceKeys.RemotePrefix, StringComparison.Ordinal))
+        {
+            var hostId = rawDevice[DeviceKeys.RemotePrefix.Length..].Trim();
+            if (hostId.Length == 0) throw PluginApiException.Invalid("\"device\" must include a remote host id after \"remote:\".");
+            return (ProjectLocationKind.Remote, hostId);
+        }
+        if (rawDevice.StartsWith(DeviceKeys.SshPrefix, StringComparison.Ordinal))
+        {
+            var alias = rawDevice[DeviceKeys.SshPrefix.Length..].Trim();
+            if (alias.Length == 0) throw PluginApiException.Invalid("\"device\" must include an SSH host alias after \"ssh:\".");
+            return (ProjectLocationKind.Ssh, alias);
+        }
+        if (devices is not null)
+        {
+            var matched = devices.All.FirstOrDefault(d =>
+                string.Equals(d.Target, rawDevice, StringComparison.Ordinal)
+                || string.Equals(d.Key, rawDevice, StringComparison.Ordinal));
+            if (matched is not null)
+            {
+                return DeviceKeys.Parse(matched.Key);
+            }
+        }
+        // Bare paired host id (for example projects.current.remoteHost or devices.current.target).
+        return (ProjectLocationKind.Remote, rawDevice);
+    }
+
+    private static string ToCanonicalKey(ProjectLocationKind kind, string? target) => kind switch
+    {
+        ProjectLocationKind.Remote when !string.IsNullOrWhiteSpace(target) => DeviceKeys.Remote(target),
+        ProjectLocationKind.Ssh when !string.IsNullOrWhiteSpace(target) => DeviceKeys.Ssh(target),
+        _ => DeviceKeys.Local,
+    };
+
+    private JsonArray BuildLocalList()
+    {
+        var list = new JsonArray();
+        foreach (var definition in catalog.Definitions)
+        {
+            var installed = scanner.Find(definition.Id);
+            list.Add((JsonNode)new JsonObject
+            {
+                ["id"] = definition.Id,
+                ["name"] = definition.Name,
+                ["installed"] = installed is not null,
+                ["version"] = installed?.Version,
+                ["device"] = DeviceKeys.Local,
+                ["supportsAcp"] = definition.SupportsAcp,
+                ["supportsPluginTools"] = true,
+            });
+        }
+        return list;
+    }
+
+    private async Task<JsonArray> BuildRemoteListAsync(string hostId, bool refresh, CancellationToken ct)
+    {
+        if (remoteAgents is null)
+        {
+            throw new PluginApiException("Unavailable", "Remote agent discovery is not available.");
+        }
+
+        IReadOnlyList<PluginRemoteAgentInfo> agents;
+        try
+        {
+            agents = await remoteAgents.ListAgentsAsync(hostId, refresh, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw new PluginApiException("Cancelled", "The agent list request was cancelled.");
+        }
+        catch (KeyNotFoundException e)
+        {
+            throw new PluginApiException("NotFound", e.Message);
+        }
+        catch (NotSupportedException e)
+        {
+            throw PluginApiException.Unsupported(e.Message);
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            throw new PluginApiException("Unavailable", e.Message);
+        }
+
+        var deviceKey = DeviceKeys.Remote(hostId);
+        var list = new JsonArray();
+        foreach (var agent in agents)
+        {
+            list.Add((JsonNode)new JsonObject
+            {
+                ["id"] = agent.Id,
+                ["name"] = agent.Name,
+                ["installed"] = agent.Installed,
+                ["version"] = agent.Version,
+                ["device"] = deviceKey,
+                ["supportsAcp"] = agent.SupportsAcp,
+                ["defaultSurface"] = agent.DefaultSurface,
+                ["supportsPluginTools"] = agent.SupportsPluginTools,
+            });
+        }
+        return list;
     }
 }

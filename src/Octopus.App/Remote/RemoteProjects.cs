@@ -12,6 +12,20 @@ using Octopus.Terminal;
 
 namespace Octopus.App.Remote;
 
+/// <summary>Snapshot of a mirrored remote agent item observed via host sync or live item push.</summary>
+public sealed record RemoteItemObservedEvent(
+    string HostId,
+    string ItemId,
+    string AgentId,
+    string? Title,
+    string? WorkingDirectory,
+    string? ModelId,
+    ItemActivity Activity,
+    SessionOutcome? LastOutcome,
+    DateTimeOffset? LastCompletedAt,
+    bool IsLiveUpdate,
+    bool IsNewMirror);
+
 /// <summary>
 /// The projects and project groups of this app that live on another computer running Octopus (design/12-远程操作.md §7.2).
 /// Their metadata, group membership, appearance (color, icon, thumbnail) and sessions are reconciled from the host on
@@ -105,6 +119,12 @@ public sealed class RemoteProjects : IDisposable
 
     /// <summary>The last sync of each host or project, for tests to wait on.</summary>
     internal Task LastSync { get; private set; } = Task.CompletedTask;
+
+    /// <summary>Raised on the UI thread when a mirrored remote agent item is synced or pushed by its host.</summary>
+    public event Action<RemoteItemObservedEvent>? RemoteItemObserved;
+
+    /// <summary>Raised on the UI thread when a mirrored remote agent item is removed locally or on its host.</summary>
+    public event Action<string, string, string?>? RemoteItemEnded;
 
     /// <summary>
     /// Adds a folder of a paired host as a project: the host makes the project (and the folder when it is missing), or
@@ -391,15 +411,17 @@ public sealed class RemoteProjects : IDisposable
                             _customTitles.Remove(gone.Id);
                             _lastLiveItemSeq.Remove(gone.Id);
                             _subagents?.ReportExternal(gone.Id, []);
+                            NotifyRemoteItemEnded(gone, "removed");
                         }
                         foreach (var message in theirs)
                         {
-                            if (_projects.FindItem(message.Id) is null)
+                            var isNewMirror = _projects.FindItem(message.Id) is null;
+                            if (isNewMirror)
                             {
                                 _projects.AddItem(project, NewMirror(project, message, workspace.Id, workspace.Path, suppressSelfOrigin: true), activate: false);
                                 _customTitles[message.Id] = null;
                             }
-                            Apply(message, suppressSelfOrigin: true, activityBaselineSeq: fetchBaseline, hostSupportsSubagents: client.SupportsSubagents);
+                            Apply(project, hostId, message, suppressSelfOrigin: true, activityBaselineSeq: fetchBaseline, hostSupportsSubagents: client.SupportsSubagents, isNewMirror: isNewMirror);
                         }
                     }
                 }
@@ -713,14 +735,26 @@ public sealed class RemoteProjects : IDisposable
             _applying = true;
             try
             {
+                var previousRemoteAgents = _projects.Projects
+                    .Where(p => string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal))
+                    .SelectMany(p => p.Items)
+                    .Where(static i => i.Kind == ProjectItemKind.Agent)
+                    .ToList();
                 syncResult = _projects.SyncRemoteHost(hostId, projectSnapshots, groupSnapshots);
+                foreach (var previousAgent in previousRemoteAgents)
+                {
+                    if (_projects.FindItem(previousAgent.Id) is null)
+                    {
+                        NotifyRemoteItemEnded(previousAgent, "removed");
+                    }
+                }
                 foreach (var (remoteProjectId, items, fetchBaseline) in itemPairs)
                 {
                     if (items is null || !syncResult.ProjectsByRemoteId.TryGetValue(remoteProjectId, out var project))
                     {
                         continue;
                     }
-                    ApplyProjectItems(project, items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList(), fetchBaseline, client.SupportsSubagents);
+                    ApplyProjectItems(project, hostId, items.Where(i => string.IsNullOrWhiteSpace(i.ExecutionHostId) && !IsClaimed(hostId, i.WorkspaceId)).ToList(), fetchBaseline, client.SupportsSubagents);
                 }
                 foreach (var staleId in _customTitles.Keys.Where(id => _projects.FindItem(id) is null).ToList())
                 {
@@ -989,7 +1023,7 @@ public sealed class RemoteProjects : IDisposable
             _applying = true;
             try
             {
-                ApplyProjectItems(project, items, fetchBaseline, client.SupportsSubagents);
+                ApplyProjectItems(project, hostId, items, fetchBaseline, client.SupportsSubagents);
             }
             finally
             {
@@ -998,7 +1032,7 @@ public sealed class RemoteProjects : IDisposable
         });
     }
 
-    private void ApplyProjectItems(Project project, IReadOnlyList<ItemMessage> items, long? activityBaselineSeq = null, bool hostSupportsSubagents = false)
+    private void ApplyProjectItems(Project project, string hostId, IReadOnlyList<ItemMessage> items, long? activityBaselineSeq = null, bool hostSupportsSubagents = false)
     {
         var known = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
         foreach (var gone in project.Items.Where(i => IsSession(i) && !known.Contains(i.Id)).ToList())
@@ -1007,15 +1041,17 @@ public sealed class RemoteProjects : IDisposable
             _customTitles.Remove(gone.Id);
             _lastLiveItemSeq.Remove(gone.Id);
             _subagents?.ReportExternal(gone.Id, []);
+            NotifyRemoteItemEnded(gone, "removed");
         }
         foreach (var message in items)
         {
-            if (_projects.FindItem(message.Id) is null)
+            var isNewMirror = _projects.FindItem(message.Id) is null;
+            if (isNewMirror)
             {
                 _projects.AddItem(project, NewMirror(project, message, message.WorkspaceId, null), activate: project.ActiveItemId is null);
                 _customTitles[message.Id] = null;
             }
-            Apply(message, activityBaselineSeq: activityBaselineSeq, hostSupportsSubagents: hostSupportsSubagents);
+            Apply(project, hostId, message, activityBaselineSeq: activityBaselineSeq, hostSupportsSubagents: hostSupportsSubagents, isNewMirror: isNewMirror);
         }
         if (project.RemoteItemBackends is { Count: > 0 })
         {
@@ -1035,7 +1071,7 @@ public sealed class RemoteProjects : IDisposable
     };
 
     // One item as the host has it now: its name, and what it is doing.
-    private void Apply(ItemMessage message, bool suppressSelfOrigin = false, long? activityBaselineSeq = null, bool hostSupportsSubagents = false)
+    private void Apply(Project project, string hostId, ItemMessage message, bool suppressSelfOrigin = false, long? activityBaselineSeq = null, bool hostSupportsSubagents = false, bool isNewMirror = false)
     {
         if (_projects.FindItem(message.Id) is not { } item) return;
         var ownerProject = _projects.FindProjectOf(message.Id);
@@ -1132,6 +1168,29 @@ public sealed class RemoteProjects : IDisposable
             {
                 _subagents.ReportExternal(item.Id, MapSubagents(message.Subagents));
             }
+            if (item.Kind == ProjectItemKind.Agent && !string.IsNullOrWhiteSpace(item.AgentId))
+            {
+                RemoteItemObserved?.Invoke(new RemoteItemObservedEvent(
+                    HostId: hostId,
+                    ItemId: item.Id,
+                    AgentId: item.AgentId,
+                    Title: item.DisplayTitle,
+                    WorkingDirectory: item.WorkingDirectory ?? project.Path,
+                    ModelId: message.Model ?? item.Launch?.Model,
+                    Activity: nextActivity,
+                    LastOutcome: item.LastOutcome,
+                    LastCompletedAt: item.LastCompletedAt,
+                    IsLiveUpdate: activityBaselineSeq is null,
+                    IsNewMirror: isNewMirror));
+            }
+        }
+    }
+
+    private void NotifyRemoteItemEnded(ProjectItem item, string reason)
+    {
+        if (item.Kind == ProjectItemKind.Agent && !string.IsNullOrWhiteSpace(item.AgentId))
+        {
+            RemoteItemEnded?.Invoke(item.Id, item.AgentId, reason);
         }
     }
 
@@ -1277,7 +1336,7 @@ public sealed class RemoteProjects : IDisposable
                 _lastLiveItemSeq[message.Id] = liveSeq;
             }
             _applying = true;
-            try { Apply(message, suppressSelfOrigin: ProjectLocation.IsOnThisComputer(project), hostSupportsSubagents: hostSupportsSubagents); }
+            try { Apply(project, hostId, message, suppressSelfOrigin: ProjectLocation.IsOnThisComputer(project), hostSupportsSubagents: hostSupportsSubagents, isNewMirror: false); }
             finally { _applying = false; }
         });
     }
@@ -1306,6 +1365,7 @@ public sealed class RemoteProjects : IDisposable
                 break;
             case ProjectChangeKind.Items when !_applying && e.Item is { } removed && IsSession(removed) && !project.Items.Contains(removed):
                 _customTitles.Remove(removed.Id);
+                NotifyRemoteItemEnded(removed, "closed");
                 _ = OnHostAsync(hostId, client => client.RemoveItemAsync(removed.Id));
                 break;
             case ProjectChangeKind.ItemTitle when !_applying && e.Item is { } renamed && IsSession(renamed):

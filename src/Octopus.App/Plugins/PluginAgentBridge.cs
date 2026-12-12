@@ -1,11 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Protocol;
+using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Collab;
+using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Plugins;
+using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Skills;
 
@@ -36,14 +39,57 @@ public sealed record PluginApprovalVerdict(
 /// Bridges agent sessions, <c>@mention</c> context providers, tool-approval guardrails, and plugin-bundled skills
 /// between the Octopus host and enabled plugins.
 /// </summary>
-public sealed class PluginAgentBridge(
-    PluginManager manager,
-    IProjectService? projects = null,
-    ITabContentRegistry? tabs = null)
+public sealed class PluginAgentBridge
 {
     private static readonly TimeSpan ContextQueryTimeout = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan ContextResolveTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ApprovalHookTimeout = TimeSpan.FromSeconds(3);
+    private const int MaxTrackedRemoteSessions = 512;
+
+    private sealed class RemoteSessionTracker
+    {
+        public string AgentId = "";
+        public bool StartedNotified;
+        public bool EndedNotified;
+        public bool IsTurnActive;
+        public DateTimeOffset? TurnStartedAt;
+        public DateTimeOffset? LastCompletedAt;
+        public bool ExpectingItemCompletedSync;
+        public string? LastState;
+        public string? LastStatusDetail;
+        public bool LastIsWaitingApproval;
+        public string? LastModelId;
+    }
+
+    private readonly PluginManager _manager;
+    private readonly IProjectService? _projects;
+    private readonly ITabContentRegistry? _tabs;
+    private readonly TimeProvider _time;
+    private readonly Lock _remoteGate = new();
+    private readonly Dictionary<string, RemoteSessionTracker> _remoteSessions = new(StringComparer.Ordinal);
+
+    public PluginAgentBridge(
+        PluginManager manager,
+        IProjectService? projects = null,
+        ITabContentRegistry? tabs = null,
+        RemoteProjects? remoteProjects = null,
+        IItemActivityService? activity = null,
+        TimeProvider? time = null)
+    {
+        _manager = manager;
+        _projects = projects;
+        _tabs = tabs;
+        _time = time ?? TimeProvider.System;
+        if (projects is not null)
+        {
+            SeedExistingRemoteItems(projects, activity);
+        }
+        if (remoteProjects is not null)
+        {
+            remoteProjects.RemoteItemObserved += ReportRemoteItemState;
+            remoteProjects.RemoteItemEnded += ReportRemoteSessionEnded;
+        }
+    }
 
     /// <summary>Raised when an ACP agent session connects/starts.</summary>
     public event EventHandler<JsonObject>? SessionStarted;
@@ -133,15 +179,321 @@ public sealed class PluginAgentBridge(
             ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
 
+    // ---------------------------------------------------------------- remote session lifecycle tracking
+
+    private void SeedExistingRemoteItems(IProjectService projects, IItemActivityService? activity)
+    {
+        var now = _time.GetUtcNow();
+        lock (_remoteGate)
+        {
+            foreach (var project in projects.Projects)
+            {
+                foreach (var item in project.Items)
+                {
+                    if (item.Kind != ProjectItemKind.Agent || string.IsNullOrWhiteSpace(item.AgentId)) continue;
+                    if (!ExecutionTargets.For(project, item).IsRemote) continue;
+                    var currentActivity = activity?.Of(item.Id) ?? ItemActivity.Idle;
+                    var isTurnActive = currentActivity is ItemActivity.Working or ItemActivity.Waiting;
+                    _remoteSessions[item.Id] = new RemoteSessionTracker
+                    {
+                        AgentId = item.AgentId,
+                        StartedNotified = true,
+                        IsTurnActive = isTurnActive,
+                        TurnStartedAt = isTurnActive ? now : null,
+                        LastCompletedAt = item.LastCompletedAt,
+                        LastState = MapRemoteActivityToState(currentActivity),
+                        LastIsWaitingApproval = currentActivity == ItemActivity.Waiting,
+                        LastModelId = item.Launch?.Model,
+                    };
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Updates remote session lifecycle state from a host-level mirrored item sync or <c>item/changed</c> push.
+    /// Works even when no local <see cref="RemoteAgentGuiTabViewModel"/> is open, and deduplicates with live GUI updates.
+    /// </summary>
+    public void ReportRemoteItemState(RemoteItemObservedEvent e)
+    {
+        if (string.IsNullOrWhiteSpace(e.ItemId) || string.IsNullOrWhiteSpace(e.AgentId)) return;
+
+        List<Action>? notifications = null;
+        var now = _time.GetUtcNow();
+        var nextState = MapRemoteActivityToState(e.Activity);
+        var nextIsTurnActive = e.Activity is ItemActivity.Working or ItemActivity.Waiting;
+        var nextIsWaiting = e.Activity == ItemActivity.Waiting;
+
+        lock (_remoteGate)
+        {
+            var isFirstObservation = !_remoteSessions.TryGetValue(e.ItemId, out var tracker);
+            if (isFirstObservation)
+            {
+                PruneEndedRemoteSessionsLocked();
+                tracker = new RemoteSessionTracker();
+                _remoteSessions[e.ItemId] = tracker;
+            }
+            if (tracker!.EndedNotified)
+            {
+                tracker.EndedNotified = false;
+            }
+            tracker.AgentId = e.AgentId;
+            if (!string.IsNullOrWhiteSpace(e.ModelId))
+            {
+                tracker.LastModelId = e.ModelId;
+            }
+
+            // Initial non-live sync of an idle item establishes its baseline without replaying historical turns.
+            if (isFirstObservation && !e.IsLiveUpdate && !nextIsTurnActive)
+            {
+                tracker.LastState = nextState;
+                tracker.LastIsWaitingApproval = nextIsWaiting;
+                tracker.LastCompletedAt = e.LastCompletedAt;
+                if (e.IsNewMirror && !tracker.StartedNotified)
+                {
+                    tracker.StartedNotified = true;
+                    var agentId = tracker.AgentId;
+                    var agentName = string.IsNullOrWhiteSpace(e.Title) ? agentId : e.Title!;
+                    (notifications ??= []).Add(() => NotifySessionStarted(e.ItemId, agentId, agentName, e.Title, e.WorkingDirectory));
+                }
+            }
+            else
+            {
+                if (!tracker.StartedNotified)
+                {
+                    tracker.StartedNotified = true;
+                    var agentId = tracker.AgentId;
+                    var agentName = string.IsNullOrWhiteSpace(e.Title) ? agentId : e.Title!;
+                    (notifications ??= []).Add(() => NotifySessionStarted(e.ItemId, agentId, agentName, e.Title, e.WorkingDirectory));
+                }
+
+                if (!string.Equals(tracker.LastState, nextState, StringComparison.Ordinal) || tracker.LastIsWaitingApproval != nextIsWaiting)
+                {
+                    tracker.LastState = nextState;
+                    tracker.LastIsWaitingApproval = nextIsWaiting;
+                    var agentId = tracker.AgentId;
+                    var statusDetail = tracker.LastStatusDetail;
+                    (notifications ??= []).Add(() => NotifySessionStateChanged(
+                        e.ItemId,
+                        agentId,
+                        nextState,
+                        phase: null,
+                        statusDetail: statusDetail,
+                        activeTool: null,
+                        isWaitingApproval: nextIsWaiting));
+                }
+
+                if (!tracker.IsTurnActive && nextIsTurnActive)
+                {
+                    tracker.IsTurnActive = true;
+                    tracker.TurnStartedAt = now;
+                    tracker.ExpectingItemCompletedSync = false;
+                    var agentId = tracker.AgentId;
+                    var modelId = tracker.LastModelId;
+                    (notifications ??= []).Add(() => NotifyTurnStarted(e.ItemId, agentId, modelId));
+                }
+                else if (tracker.IsTurnActive && !nextIsTurnActive)
+                {
+                    tracker.IsTurnActive = false;
+                    tracker.ExpectingItemCompletedSync = false;
+                    var duration = tracker.TurnStartedAt is { } started ? Math.Max(0, (now - started).TotalSeconds) : 0;
+                    tracker.TurnStartedAt = null;
+                    if (e.LastCompletedAt is { } completedAt)
+                    {
+                        tracker.LastCompletedAt = completedAt;
+                    }
+                    var (stopReason, cancelled) = ResolveRemoteStopReason(e.LastOutcome, e.Activity);
+                    var agentId = tracker.AgentId;
+                    (notifications ??= []).Add(() => NotifyTurnFinished(e.ItemId, agentId, stopReason, cancelled, duration, totalTokens: 0, error: null));
+                }
+                else if (!tracker.IsTurnActive
+                    && !nextIsTurnActive
+                    && e.LastCompletedAt is { } completedAt
+                    && (tracker.LastCompletedAt is null || completedAt > tracker.LastCompletedAt.Value))
+                {
+                    tracker.LastCompletedAt = completedAt;
+                    if (tracker.ExpectingItemCompletedSync)
+                    {
+                        tracker.ExpectingItemCompletedSync = false;
+                    }
+                    else
+                    {
+                        var (stopReason, cancelled) = ResolveRemoteStopReason(e.LastOutcome, e.Activity);
+                        var agentId = tracker.AgentId;
+                        (notifications ??= []).Add(() => NotifyTurnFinished(e.ItemId, agentId, stopReason, cancelled, durationSeconds: 0, totalTokens: 0, error: null));
+                    }
+                }
+            }
+        }
+
+        EmitNotifications(notifications);
+    }
+
+    /// <summary>
+    /// Updates remote session lifecycle state from an attached <see cref="RemoteAgentGuiTabViewModel"/>.
+    /// Deduplicates with <see cref="ReportRemoteItemState"/> so plugins receive each turn transition once.
+    /// </summary>
+    public void ReportRemoteGuiState(
+        string itemId,
+        string agentId,
+        string agentName,
+        string? title,
+        string? workingDirectory,
+        AgentGuiState state,
+        string? statusDetail,
+        string? errorText,
+        string? modelId,
+        bool cancelRequested = false)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return;
+
+        List<Action>? notifications = null;
+        var now = _time.GetUtcNow();
+        var nextState = state.ToString().ToLowerInvariant();
+        var nextIsTurnActive = state is AgentGuiState.Working or AgentGuiState.Waiting;
+        var nextIsWaiting = state == AgentGuiState.Waiting;
+
+        lock (_remoteGate)
+        {
+            if (!_remoteSessions.TryGetValue(itemId, out var tracker))
+            {
+                PruneEndedRemoteSessionsLocked();
+                tracker = new RemoteSessionTracker();
+                _remoteSessions[itemId] = tracker;
+            }
+            if (tracker.EndedNotified)
+            {
+                tracker.EndedNotified = false;
+            }
+            if (!string.IsNullOrWhiteSpace(agentId))
+            {
+                tracker.AgentId = agentId;
+            }
+            if (!string.IsNullOrWhiteSpace(modelId))
+            {
+                tracker.LastModelId = modelId;
+            }
+            var effectiveAgentId = tracker.AgentId;
+
+            if (!tracker.StartedNotified && state != AgentGuiState.Connecting)
+            {
+                tracker.StartedNotified = true;
+                var effectiveName = string.IsNullOrWhiteSpace(agentName) ? effectiveAgentId : agentName;
+                (notifications ??= []).Add(() => NotifySessionStarted(itemId, effectiveAgentId, effectiveName, title, workingDirectory));
+            }
+
+            if (!string.Equals(tracker.LastState, nextState, StringComparison.Ordinal)
+                || !string.Equals(tracker.LastStatusDetail, statusDetail, StringComparison.Ordinal)
+                || tracker.LastIsWaitingApproval != nextIsWaiting)
+            {
+                tracker.LastState = nextState;
+                tracker.LastStatusDetail = statusDetail;
+                tracker.LastIsWaitingApproval = nextIsWaiting;
+                (notifications ??= []).Add(() => NotifySessionStateChanged(
+                    itemId,
+                    effectiveAgentId,
+                    nextState,
+                    phase: null,
+                    statusDetail: statusDetail,
+                    activeTool: null,
+                    isWaitingApproval: nextIsWaiting));
+            }
+
+            if (!tracker.IsTurnActive && nextIsTurnActive)
+            {
+                tracker.IsTurnActive = true;
+                tracker.TurnStartedAt = now;
+                tracker.ExpectingItemCompletedSync = false;
+                var activeModelId = tracker.LastModelId;
+                (notifications ??= []).Add(() => NotifyTurnStarted(itemId, effectiveAgentId, activeModelId));
+            }
+            else if (tracker.IsTurnActive && state is AgentGuiState.Ready or AgentGuiState.Error)
+            {
+                tracker.IsTurnActive = false;
+                tracker.ExpectingItemCompletedSync = true;
+                var duration = tracker.TurnStartedAt is { } started ? Math.Max(0, (now - started).TotalSeconds) : 0;
+                tracker.TurnStartedAt = null;
+                var (stopReason, cancelled, error) = state == AgentGuiState.Error
+                    ? ("error", false, errorText)
+                    : cancelRequested
+                        ? ("cancelled", true, null)
+                        : ("end_turn", false, null);
+                (notifications ??= []).Add(() => NotifyTurnFinished(itemId, effectiveAgentId, stopReason, cancelled, duration, totalTokens: 0, error: error));
+            }
+        }
+
+        EmitNotifications(notifications);
+    }
+
+    /// <summary>Reports that a mirrored remote agent session has ended; emits <see cref="SessionEnded"/> at most once per item.</summary>
+    public void ReportRemoteSessionEnded(string itemId, string agentId, string? reason = null)
+    {
+        if (string.IsNullOrWhiteSpace(itemId)) return;
+
+        string? effectiveAgentId = null;
+        lock (_remoteGate)
+        {
+            if (!_remoteSessions.TryGetValue(itemId, out var tracker))
+            {
+                PruneEndedRemoteSessionsLocked();
+                tracker = new RemoteSessionTracker { AgentId = agentId };
+                _remoteSessions[itemId] = tracker;
+            }
+            if (tracker.EndedNotified) return;
+            tracker.EndedNotified = true;
+            tracker.IsTurnActive = false;
+            tracker.TurnStartedAt = null;
+            tracker.ExpectingItemCompletedSync = false;
+            if (!string.IsNullOrWhiteSpace(agentId))
+            {
+                tracker.AgentId = agentId;
+            }
+            effectiveAgentId = tracker.AgentId;
+        }
+
+        NotifySessionEnded(itemId, effectiveAgentId ?? agentId, reason);
+    }
+
+    private void PruneEndedRemoteSessionsLocked()
+    {
+        if (_remoteSessions.Count < MaxTrackedRemoteSessions) return;
+        foreach (var staleId in _remoteSessions.Where(static kv => kv.Value.EndedNotified).Select(static kv => kv.Key).ToList())
+        {
+            _remoteSessions.Remove(staleId);
+        }
+    }
+
+    private static string MapRemoteActivityToState(ItemActivity activity) => activity switch
+    {
+        ItemActivity.Working => "working",
+        ItemActivity.Waiting => "waiting",
+        ItemActivity.Error => "error",
+        _ => "ready",
+    };
+
+    private static (string StopReason, bool Cancelled) ResolveRemoteStopReason(SessionOutcome? outcome, ItemActivity activity) => outcome switch
+    {
+        SessionOutcome.Cancelled => ("cancelled", true),
+        SessionOutcome.Error => ("error", false),
+        _ when activity == ItemActivity.Error => ("error", false),
+        _ => ("end_turn", false),
+    };
+
+    private static void EmitNotifications(List<Action>? notifications)
+    {
+        if (notifications is null) return;
+        foreach (var notify in notifications) notify();
+    }
+
     // ---------------------------------------------------------------- session listing & control
 
     public JsonArray ListSessionsJson()
     {
         var arr = new JsonArray();
-        if (tabs is null) return arr;
+        if (_tabs is null) return arr;
 
-        var activeItemId = projects?.Current?.ActiveItemId;
-        foreach (var vm in tabs.GetOpenAgentGuis())
+        var activeItemId = _projects?.Current?.ActiveItemId;
+        foreach (var vm in _tabs.GetOpenAgentGuis())
         {
             var itemId = ((ICollabSessionBridge)vm).ItemId;
             JsonNode node;
@@ -169,23 +521,23 @@ public sealed class PluginAgentBridge(
 
     public JsonObject? ActiveSessionJson()
     {
-        if (tabs is null || projects?.Current?.ActiveItemId is not { Length: > 0 } activeId) return null;
-        var vm = tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, activeId, StringComparison.Ordinal));
+        if (_tabs is null || _projects?.Current?.ActiveItemId is not { Length: > 0 } activeId) return null;
+        var vm = _tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, activeId, StringComparison.Ordinal));
         return vm is null ? null : SessionJson(vm, isActive: true);
     }
 
     public async Task<bool> SendPromptAsync(string itemId, string prompt, CancellationToken ct = default)
     {
-        if (tabs is null || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(prompt)) return false;
-        var vm = tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, itemId, StringComparison.Ordinal));
+        if (_tabs is null || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(prompt)) return false;
+        var vm = _tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, itemId, StringComparison.Ordinal));
         if (vm is not ICollabSessionBridge bridge) return false;
         return await bridge.DeliverCollabPromptAsync(prompt, cancellationToken: ct).ConfigureAwait(false);
     }
 
     public async Task<bool> CancelSessionAsync(string itemId)
     {
-        if (tabs is null || string.IsNullOrWhiteSpace(itemId)) return false;
-        var vm = tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, itemId, StringComparison.Ordinal));
+        if (_tabs is null || string.IsNullOrWhiteSpace(itemId)) return false;
+        var vm = _tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, itemId, StringComparison.Ordinal));
         if (vm is not ICollabSessionBridge bridge) return false;
         await bridge.CancelActiveTurnAsync().ConfigureAwait(false);
         return true;
@@ -198,12 +550,12 @@ public sealed class PluginAgentBridge(
         IReadOnlyList<AcpPromptAttachment> attachments,
         bool focus)
     {
-        if (tabs is null)
+        if (_tabs is null)
         {
             throw new PluginApiException("Unavailable", "Agent tabs are not available.");
         }
 
-        var openGuis = tabs.GetOpenAgentGuis();
+        var openGuis = _tabs.GetOpenAgentGuis();
         var needsImages = attachments.Any(static a => a.Kind == "image");
         AgentGuiTabViewModel? target = null;
 
@@ -220,7 +572,7 @@ public sealed class PluginAgentBridge(
                 throw new PluginApiException("NotFound", "No open local GUI agent session is available to receive the draft.");
             }
 
-            var activeId = projects?.Current?.ActiveItemId;
+            var activeId = _projects?.Current?.ActiveItemId;
             var eligible = needsImages
                 ? localGuis.Where(static v => v.Composer.SupportsImageAttachments).ToList()
                 : localGuis;
@@ -236,7 +588,7 @@ public sealed class PluginAgentBridge(
         }
         else
         {
-            var activeId = projects?.Current?.ActiveItemId;
+            var activeId = _projects?.Current?.ActiveItemId;
             if (!string.IsNullOrEmpty(activeId))
             {
                 target = openGuis.FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, activeId, StringComparison.Ordinal));
@@ -256,7 +608,7 @@ public sealed class PluginAgentBridge(
         var targetItemId = ((ICollabSessionBridge)target).ItemId;
         if (focus)
         {
-            projects?.ActivateItem(targetItemId);
+            _projects?.ActivateItem(targetItemId);
         }
 
         var idArray = new JsonArray();
@@ -373,7 +725,7 @@ public sealed class PluginAgentBridge(
                 continue;
             }
 
-            var active = await manager.EnsureActiveAsync(host.Id, ct).ConfigureAwait(false);
+            var active = await _manager.EnsureActiveAsync(host.Id, ct).ConfigureAwait(false);
             if (active is null || !active.Providers.Contains(("contextProvider", provider.Id))) continue;
 
             try
@@ -422,7 +774,7 @@ public sealed class PluginAgentBridge(
         var match = GetContextProviders().FirstOrDefault(p => string.Equals(p.Provider.Id, providerId, StringComparison.Ordinal));
         if (match.Host is null) return null;
 
-        var active = await manager.EnsureActiveAsync(match.Host.Id, ct).ConfigureAwait(false);
+        var active = await _manager.EnsureActiveAsync(match.Host.Id, ct).ConfigureAwait(false);
         if (active is null || !active.Providers.Contains(("contextProvider", providerId))) return null;
 
         try
@@ -478,7 +830,7 @@ public sealed class PluginAgentBridge(
             if (!host.Grants.Has("agents.approval")) continue;
             if (host.Manifest.Contributes.ApprovalHooks.Count == 0) continue;
 
-            var active = await manager.EnsureActiveAsync(host.Id, ct).ConfigureAwait(false);
+            var active = await _manager.EnsureActiveAsync(host.Id, ct).ConfigureAwait(false);
             if (active is null) continue;
 
             foreach (var hook in host.Manifest.Contributes.ApprovalHooks)
@@ -550,5 +902,5 @@ public sealed class PluginAgentBridge(
     }
 
     private IEnumerable<PluginHost> ActiveHosts() =>
-        manager.Hosts.Where(h => h.State is not (PluginHostState.Failed or PluginHostState.Stopped));
+        _manager.Hosts.Where(h => h.State is not (PluginHostState.Failed or PluginHostState.Stopped));
 }

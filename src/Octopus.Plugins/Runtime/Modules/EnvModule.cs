@@ -46,6 +46,9 @@ public sealed class EnvModule : IPluginApiModule
         "timers.sharedScheduler",
         "timers.backgroundThrottling",
         "activation.extended",
+        "agents.list.remote",
+        "agents.supportsPluginTools",
+        "sessions.remoteEvents",
     ];
 
     public static string Platform =>

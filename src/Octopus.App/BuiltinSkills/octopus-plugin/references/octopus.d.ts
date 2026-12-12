@@ -389,9 +389,150 @@ declare module 'octopus' {
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
   export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void> }>;
   export const projects: Readonly<Record<string, unknown>>;
-  export const devices: Readonly<Record<string, unknown>>;
-  export const agents: Readonly<Record<string, unknown>>;
-  export const sessions: Readonly<Record<string, unknown>>;
+  export interface DeviceInfo {
+    key: string;
+    kind: 'local' | 'remote' | 'ssh' | string;
+    name: string;
+    target: string | null;
+    status: string;
+    capabilities: string[];
+    /** True when local plugin-hosted MCP tools can be injected into agent sessions started on this device. */
+    supportsPluginTools: boolean;
+  }
+
+  export const devices: Readonly<{
+    readonly current: DeviceInfo;
+    onDidChangeCurrent: EventListener<DeviceInfo>;
+    list(): Promise<DeviceInfo[]>;
+    onDidChangeList: EventListener<DeviceInfo[]>;
+  }>;
+
+  export interface AgentsListOptions {
+    /** Target device key (`'local'`, `'remote:<hostId>'`, `'ssh:<alias>'`) or bare paired remote host id. */
+    device?: string;
+    /** Target project id; resolves to that project's device. Reading a non-current project requires the `projects` permission. */
+    projectId?: string;
+    /** When true on a connected remote host, asks the host to re-scan its installed agents before replying. */
+    refresh?: boolean;
+  }
+
+  export interface AgentInfo {
+    id: string;
+    name: string;
+    installed: boolean;
+    version: string | null;
+    /** Canonical device key (`'local'` or `'remote:<hostId>'`). */
+    device: string;
+    supportsAcp: boolean;
+    /** Effective default surface reported by a remote host (`'gui'` or `'terminal'`), when available. */
+    defaultSurface?: string | null;
+    /** True when local plugin-hosted MCP tools can be injected into sessions on this target machine. */
+    supportsPluginTools: boolean;
+  }
+
+  export interface AgentLaunchOptions {
+    model?: string;
+    effort?: string;
+    prompt?: string;
+    workingDirectory?: string;
+  }
+
+  export interface AgentLaunchOnSurfaceOptions extends AgentLaunchOptions {
+    surface: 'gui' | 'terminal';
+  }
+
+  export const agents: Readonly<{
+    list(options?: AgentsListOptions): Promise<AgentInfo[]>;
+    launch(agentId: string, options?: AgentLaunchOptions): Promise<string>;
+    launchOnSurface(agentId: string, options: AgentLaunchOnSurfaceOptions): Promise<string>;
+    onSignal(agentId: string, channel: string, listener: (payload: unknown) => void): Disposable;
+    lastSignal(agentId: string, channel: string, itemId?: string): unknown;
+    runProbe(agentId: string, probe: string, options?: Record<string, unknown>): Promise<unknown>;
+    accounts(agentId: string): unknown[];
+    discoverAccounts(agentId: string): Promise<Array<{ key: string; label: string }>>;
+    registerUsageProvider(agentId: string): { update(snapshot: unknown): void; clear(account?: string | null): void; dispose(): void };
+    usage(agentId: string, account?: string): unknown;
+    usageList(agentId: string): Array<{ account: string | null; updatedAt: number; snapshot: unknown }>;
+    modelPrices(models: Iterable<string>, options?: { refresh?: boolean }): Promise<Record<string, unknown>>;
+    reportSpend(snapshot: Record<string, unknown>): void;
+    budget(): unknown;
+    onDidChangeBudget: EventListener<unknown>;
+    onDidChangeUsage: EventListener<unknown>;
+    registerStatusProvider(agentId: string, impl: { onSignal(signal: unknown): void }): Disposable;
+    registerLaunchContributor(id: string, impl: ((ctx: Record<string, unknown>) => unknown) | { contribute(ctx: Record<string, unknown>): unknown }): Disposable;
+    registerContextProvider(id: string, impl: { query(text: string, ctx: Record<string, unknown>): unknown; resolve(itemId: string, ctx: Record<string, unknown>): unknown }): Disposable;
+    registerApprovalHook(id: string, impl: ((req: Record<string, unknown>) => unknown) | { evaluate(req: Record<string, unknown>): unknown }): Disposable;
+  }>;
+
+  export interface SessionStartedEvent {
+    itemId: string;
+    agentId: string;
+    agentName: string;
+    title: string | null;
+    workingDirectory: string | null;
+    timestamp: string;
+  }
+
+  export interface SessionEndedEvent {
+    itemId: string;
+    agentId: string;
+    reason: string | null;
+    timestamp: string;
+  }
+
+  export interface SessionStateChangedEvent {
+    itemId: string;
+    agentId: string;
+    state: string;
+    phase: string | null;
+    statusDetail: string | null;
+    activeTool: string | null;
+    isWaitingApproval: boolean;
+    timestamp: string;
+  }
+
+  export interface TurnStartedEvent {
+    itemId: string;
+    agentId: string;
+    modelId: string | null;
+    timestamp: string;
+  }
+
+  export interface TurnFinishedEvent {
+    itemId: string;
+    agentId: string;
+    stopReason: string | null;
+    cancelled: boolean;
+    durationSeconds: number;
+    totalTokens: number;
+    error: string | null;
+    timestamp: string;
+  }
+
+  export interface ToolCalledEvent {
+    itemId: string;
+    agentId: string;
+    toolName: string;
+    toolKind: string | null;
+    status: string | null;
+    timestamp: string;
+  }
+
+  export const sessions: Readonly<{
+    list(): Promise<Array<Record<string, unknown>>>;
+    readonly active: Record<string, unknown> | undefined;
+    appendDraft(input: Record<string, unknown>): Promise<{ itemId: string; attachmentIds: string[]; preservedExistingDraft: boolean }>;
+    sendPrompt(itemId: string, prompt: string, options?: Record<string, unknown>): Promise<boolean>;
+    cancel(itemId: string): Promise<boolean>;
+    onDidStartSession: EventListener<SessionStartedEvent>;
+    onDidEndSession: EventListener<SessionEndedEvent>;
+    onDidChangeState: EventListener<SessionStateChangedEvent>;
+    onDidStartTurn: EventListener<TurnStartedEvent>;
+    onDidFinishTurn: EventListener<TurnFinishedEvent>;
+    onDidToolCall: EventListener<ToolCalledEvent>;
+    readonly activeTelemetry: Record<string, unknown> | undefined;
+    onDidChangeTelemetry: EventListener<Record<string, unknown> | null>;
+  }>;
   export const mcp: Readonly<Record<string, unknown>>;
   export const channels: Readonly<Record<string, unknown>>;
   export const fs: Readonly<Record<string, unknown>>;

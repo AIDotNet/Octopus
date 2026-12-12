@@ -225,6 +225,7 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton<IPluginProjectContext>(sp => sp.GetRequiredService<HeadlessProjectContext>());
         services.AddSingleton<AppDeviceContext>();
         services.AddSingleton<IPluginDeviceContext>(sp => sp.GetRequiredService<AppDeviceContext>());
+        services.AddSingleton<IPluginRemoteAgentCatalog, AppRemoteAgentCatalog>();
         services.AddSingleton<IPluginSystemService, AppPluginSystemService>();
         services.AddSingleton<IPluginConsent, HeadlessPluginConsent>();
 

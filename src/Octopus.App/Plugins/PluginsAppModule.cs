@@ -84,6 +84,7 @@ internal static class PluginsAppModule
             () => p.GetRequiredService<RemoteFiles>().SharedOptions));
         services.AddSingleton<AppDeviceContext>();
         services.AddSingleton<IPluginDeviceContext>(p => p.GetRequiredService<AppDeviceContext>());
+        services.AddSingleton<IPluginRemoteAgentCatalog, AppRemoteAgentCatalog>();
         services.AddSingleton<IPluginSystemService, AppPluginSystemService>();
         services.AddSingleton<IPluginConsent, AppPluginConsent>();
 
