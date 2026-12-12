@@ -66,6 +66,13 @@ public sealed class AgentLaunchOptions
     [JsonIgnore]
     public string? DraftSourceItemId { get; set; }
 
+    /// <summary>
+    /// Opaque in-memory seed id carrying a sliced timeline and portable context handoff when forking from an earlier
+    /// turn without native ACP cursor fork support (#341). Consumed once when the new tab initializes. Never saved.
+    /// </summary>
+    [JsonIgnore]
+    public string? ForkedTimelineSeedId { get; set; }
+
     /// <summary>Collaboration thread id for the initial delegated prompt. Never saved.</summary>
     [JsonIgnore]
     public string? CollabThreadId { get; set; }

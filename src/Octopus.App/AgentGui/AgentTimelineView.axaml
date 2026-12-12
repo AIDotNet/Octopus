@@ -771,6 +771,14 @@
                                     arc:Tooltip.Tip="{l:AppLangResource AgentGuiReusePrompt}">
                             <lucide:LucideIcon Kind="Pencil" Size="11" />
                         </arc:Button>
+                        <arc:Button Classes="icon" Variant="Ghost"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding CanFork}"
+                                    Command="{Binding ForkCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource AgentGuiForkFromTurn}"
+                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiForkFromTurn}">
+                            <lucide:LucideIcon Kind="GitFork" Size="11" />
+                        </arc:Button>
                         <gui:RichCopyButton VerticalAlignment="Center"
                                             Format="PlainText"
                                             Value="{Binding PromptText}"
@@ -1042,21 +1050,31 @@
                     </ItemsControl.ItemsPanel>
                 </ItemsControl>
 
-                <!-- Unobtrusive copy actions once response finishes -->
-                <StackPanel IsVisible="{Binding CanCopyReply}"
+                <!-- Unobtrusive copy and per-turn fork actions once response finishes (#341) -->
+                <StackPanel IsVisible="{Binding ShowTurnActions}"
                             Orientation="Horizontal"
                             Spacing="4"
                             Margin="0,-4,0,0"
                             Opacity="0.65">
-                    <gui:RichCopyButton Format="Markdown"
+                    <gui:RichCopyButton IsVisible="{Binding CanCopyReply}"
+                                        Format="Markdown"
                                         Value="{Binding CopyReplyValue}"
                                         AutomationProperties.Name="{l:AppLangResource AgentGuiCopyReply}"
                                         arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyReply}" />
-                    <gui:RichCopyButton Format="RawMarkdown"
+                    <gui:RichCopyButton IsVisible="{Binding CanCopyReply}"
+                                        Format="RawMarkdown"
                                         IconKind="FileCode2"
                                         Value="{Binding CopyReplyValue}"
                                         AutomationProperties.Name="{l:AppLangResource AgentGuiCopyAsMarkdown}"
                                         arc:Tooltip.Tip="{l:AppLangResource AgentGuiCopyAsMarkdown}" />
+                    <arc:Button Classes="icon" Variant="Ghost"
+                                VerticalAlignment="Center"
+                                IsVisible="{Binding CanFork}"
+                                Command="{Binding ForkCommand}"
+                                AutomationProperties.Name="{l:AppLangResource AgentGuiForkFromTurn}"
+                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiForkFromTurn}">
+                        <lucide:LucideIcon Kind="GitFork" Size="11" />
+                    </arc:Button>
                     <plugins:PluginTimelineActionStrip Role="assistant"
                                                        MessageText="{Binding CopyReplyValue}"
                                                        AgentId="{Binding AgentId}"

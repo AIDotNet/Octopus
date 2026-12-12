@@ -36,6 +36,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 {
     private readonly Action<string>? _onReuse;
     private readonly Action<UserTurnItem>? _onEdit;
+    private readonly Action<UserTurnItem>? _onFork;
 
     /// <param name="trustLocalAttachmentFiles">
     /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
@@ -47,11 +48,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         Action<string>? onReuse = null,
         bool trustLocalAttachmentFiles = false,
-        Action<UserTurnItem>? onEdit = null)
+        Action<UserTurnItem>? onEdit = null,
+        Action<UserTurnItem>? onFork = null)
     {
         Text = text;
         _onReuse = onReuse;
         _onEdit = onEdit;
+        _onFork = onFork;
         ParseCollabMetadata();
         if (attachments is { Count: > 0 })
         {
@@ -149,11 +152,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
+        OnPropertyChanged(nameof(CanFork));
     }
 
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public bool HasAttachments => Attachments.Count > 0;
     public bool CanReuse => !IsCollabMessage && (_onEdit is not null || _onReuse is not null) && !string.IsNullOrWhiteSpace(PromptText);
+    public bool CanFork => !IsCollabMessage && _onFork is not null;
 
     [RelayCommand]
     private void Reuse()
@@ -167,6 +172,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         {
             _onReuse!(PromptText);
         }
+    }
+
+    [RelayCommand]
+    private void Fork()
+    {
+        if (!CanFork) return;
+        _onFork!(this);
     }
 
     private void ParseCollabMetadata()
@@ -4144,6 +4156,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private readonly Action<ToolCallItemViewModel>? _openFullOutput;
     private readonly Action<ToolCallItemViewModel>? _openFullDiff;
     private readonly Action<ToolCallItemViewModel>? _exportRaw;
+    private readonly Action<AssistantTurnItem>? _onFork;
     private readonly ToolOutputSpillStore? _spillStore;
     private ToolOutputSpillStore? _ownedSpillStore;
     private readonly string? _workingDirectory;
@@ -4186,7 +4199,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         Action<ToolCallItemViewModel>? openFullOutput = null,
         Action<ToolCallItemViewModel>? openFullDiff = null,
         Action<ToolCallItemViewModel>? exportRaw = null,
-        string? remoteHostId = null)
+        string? remoteHostId = null,
+        Action<AssistantTurnItem>? onFork = null)
     {
         AgentId = agentId;
         AgentName = agentName;
@@ -4198,6 +4212,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _openFullOutput = openFullOutput;
         _openFullDiff = openFullDiff;
         _exportRaw = exportRaw;
+        _onFork = onFork;
         _workingDirectory = workingDirectory;
         _remoteHostId = string.IsNullOrWhiteSpace(remoteHostId) ? null : remoteHostId.Trim();
         _isReplay = isReplay;
@@ -4223,6 +4238,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// default. Lets a conversation that moved between providers of one agent tell its segments apart.
     /// </summary>
     public string? BackendRef { get; init; }
+
+    /// <summary>ACP session cursor captured once this assistant turn settled (for native per-turn cursor fork #341).</summary>
+    public string? AfterTurnCursorId { get; set; }
 
     /// <summary>
     /// Shown above assistant turns once a session spans multiple agents, making per-turn authorship obvious at a glance.
@@ -4507,6 +4525,15 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public bool HasDuration => !string.IsNullOrEmpty(DurationText);
     public bool HasLiveElapsed => !string.IsNullOrEmpty(LiveElapsedText);
     public bool CanCopyReply => !IsStreaming && _hasMarkdownContent;
+    public bool CanFork => !IsStreaming && _onFork is not null && (_hasMarkdownContent || HasToolCalls);
+    public bool ShowTurnActions => CanCopyReply || CanFork;
+
+    [RelayCommand]
+    private void Fork()
+    {
+        if (!CanFork) return;
+        _onFork!(this);
+    }
 
     public int WorkStepCount => _workSteps.Count;
     public bool HasWorkArea => IsStreaming || _workSteps.Count > 0;
@@ -4744,6 +4771,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             OnPropertyChanged(nameof(HasMarkdown));
             OnPropertyChanged(nameof(CanCopyReply));
+            OnPropertyChanged(nameof(CanFork));
+            OnPropertyChanged(nameof(ShowTurnActions));
         }
     }
 
@@ -5012,6 +5041,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         RefreshWorkSummary();
         OnPropertyChanged(nameof(HasWorkArea));
         OnPropertyChanged(nameof(CanCopyReply));
+        OnPropertyChanged(nameof(CanFork));
+        OnPropertyChanged(nameof(ShowTurnActions));
         OnPropertyChanged(nameof(CopyReplyValue));
         OnPropertyChanged(nameof(ShowLiveStatus));
         OnPropertyChanged(nameof(ShowWaitingBadge));

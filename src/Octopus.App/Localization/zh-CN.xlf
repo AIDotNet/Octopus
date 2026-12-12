@@ -1575,6 +1575,8 @@
     <unit id="SettingsAcpClientTerminal"><segment><source>Client-hosted terminals (ACP terminal/*)</source><target state="translated">客户端托管终端执行（ACP terminal/*）</target></segment></unit>
     <unit id="SettingsAcpClientTerminalHint"><segment><source>Advertise terminal/* callbacks so ACP agents can spawn and monitor commands inside Octopus. Off by default.</source><target state="translated">声明 terminal/* 回调，允许 ACP 智能体通过 Octopus 创建与监控命令执行（默认关闭）。</target></segment></unit>
     <unit id="AgentGuiForkSession"><segment><source>Fork session</source><target state="translated">分叉会话</target></segment></unit>
+    <unit id="AgentGuiForkFromTurn"><segment><source>Fork new session from here</source><target state="translated">从此处分叉新会话</target></segment></unit>
+    <unit id="AgentGuiForkPendingBanner"><segment><source>Forked from an earlier turn — prior context will carry into your next message</source><target state="translated">已从此对话节点分叉 — 下条消息将自动携带此前的对话上下文</target></segment></unit>
     <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source><target state="translated">引用回复</target></segment></unit>
     <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source><target state="translated">带着选中内容开新会话</target></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source><target state="translated">ACP 会话历史</target></segment></unit>

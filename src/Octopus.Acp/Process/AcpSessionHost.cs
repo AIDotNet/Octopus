@@ -76,6 +76,14 @@ public interface IAcpSession : IAsyncDisposable
         string workingDirectory,
         IReadOnlyDictionary<string, string?> environmentOverrides,
         CancellationToken cancellationToken = default) =>
+        ForkSessionInSeparateProcessAsync(sourceSessionId, workingDirectory, environmentOverrides, cursorId: null, cancellationToken);
+
+    Task<AcpSessionStartResult> ForkSessionInSeparateProcessAsync(
+        string sourceSessionId,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> environmentOverrides,
+        string? cursorId,
+        CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Forking in a separate process is not supported by this session.");
     Task CloseSessionAsync(CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
@@ -717,10 +725,18 @@ public sealed class AcpProcessSession : IAcpSession
     public Task<AcpSessionStartResult> ForkSessionAsync(string? workingDirectory = null, string? cursorId = null, CancellationToken cancellationToken = default) =>
         RequireRuntime().ForkSessionAsync(sessionId: null, workingDirectory: workingDirectory, cursorId: cursorId, cancellationToken: cancellationToken);
 
+    public Task<AcpSessionStartResult> ForkSessionInSeparateProcessAsync(
+        string sourceSessionId,
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> environmentOverrides,
+        CancellationToken cancellationToken = default) =>
+        ForkSessionInSeparateProcessAsync(sourceSessionId, workingDirectory, environmentOverrides, cursorId: null, cancellationToken);
+
     public async Task<AcpSessionStartResult> ForkSessionInSeparateProcessAsync(
         string sourceSessionId,
         string workingDirectory,
         IReadOnlyDictionary<string, string?> environmentOverrides,
+        string? cursorId,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceSessionId);
@@ -753,7 +769,7 @@ public sealed class AcpProcessSession : IAcpSession
         await using var helper = new AcpProcessSession(_plan with { Environment = environment, UnsetEnvironment = unset }, _dialect, callbacks, _locator);
         await helper.StartAsync(workingDirectory, cancellationToken: cancellationToken).ConfigureAwait(false);
         return await helper.RequireRuntime()
-            .ForkSessionAsync(sessionId: sourceSessionId, workingDirectory: workingDirectory, cancellationToken: cancellationToken)
+            .ForkSessionAsync(sessionId: sourceSessionId, workingDirectory: workingDirectory, cursorId: cursorId, cancellationToken: cancellationToken)
             .ConfigureAwait(false);
     }
 

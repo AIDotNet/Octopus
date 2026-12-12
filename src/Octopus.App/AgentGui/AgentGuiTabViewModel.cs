@@ -269,6 +269,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     ];
 
     private static readonly ConcurrentDictionary<string, WeakReference<AgentGuiTabViewModel>> ActiveTabModels = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, MultiAgentTimelineDocument> ForkedTimelineSeeds = new(StringComparer.Ordinal);
+
+    private static string RegisterForkedTimelineSeed(MultiAgentTimelineDocument doc)
+    {
+        var seedId = Guid.NewGuid().ToString("N");
+        ForkedTimelineSeeds[seedId] = doc;
+        return seedId;
+    }
+
+    private static MultiAgentTimelineDocument? TakeForkedTimelineSeed(string seedId) =>
+        ForkedTimelineSeeds.TryRemove(seedId, out var doc) ? doc : null;
 
     private sealed record RecordedFileImpact(
         string NormalizedKey,
@@ -4173,7 +4184,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnStatsTurnStarted();
 
             var correlation = BuildCollabCorrelation(text, collabTurn, collabExpectReply);
-            var userTurn = new UserTurnItem(text, attached, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true)
+            var userTurn = new UserTurnItem(text, attached, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true, onFork: BeginForkFromUserTurn)
             {
                 CollabCorrelation = correlation,
                 BeforeTurnCursorId = _latestSessionCursorId,
@@ -4330,6 +4341,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
                     {
                         PollAgySubagents(finalizeMissingTranscript: true);
+                    }
+                    if (assistantTurn.AfterTurnCursorId is null
+                        && !string.IsNullOrWhiteSpace(_latestSessionCursorId)
+                        && !string.Equals(_latestSessionCursorId, userTurn.BeforeTurnCursorId, StringComparison.Ordinal))
+                    {
+                        assistantTurn.AfterTurnCursorId = _latestSessionCursorId;
                     }
                     SchedulePersistMultiAgentTimeline();
                 });
@@ -5119,7 +5136,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         currentAssistant = null;
                         if (!string.IsNullOrWhiteSpace(turn.Text))
                         {
-                            built.Add(new UserTurnItem(turn.Text, null, onEdit: BeginEditUserTurn));
+                            built.Add(new UserTurnItem(turn.Text, null, onEdit: BeginEditUserTurn, onFork: BeginForkFromUserTurn));
                         }
                         break;
 
@@ -5230,7 +5247,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         string? sessionId,
         bool resume = false,
         string? draftText = null,
-        string? draftSourceItemId = null)
+        string? draftSourceItemId = null,
+        string? forkedTimelineSeedId = null)
     {
         var launch = _item.Launch;
         var evidence = _launchedEvidence;
@@ -5264,6 +5282,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Resume = resume,
             DraftText = draftText,
             DraftSourceItemId = draftSourceItemId,
+            ForkedTimelineSeedId = forkedTimelineSeedId,
         };
     }
 
@@ -7417,6 +7436,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (!string.IsNullOrWhiteSpace(cursor.Cursor.CursorId))
                 {
                     _latestSessionCursorId = cursor.Cursor.CursorId;
+                    if (_activeTurn is not null)
+                    {
+                        _activeTurn.AfterTurnCursorId = cursor.Cursor.CursorId;
+                    }
+                    else if (Timeline.OfType<AssistantTurnItem>().LastOrDefault() is { } lastAssistant)
+                    {
+                        lastAssistant.AfterTurnCursorId = cursor.Cursor.CursorId;
+                    }
                 }
                 return false;
 
@@ -7612,7 +7639,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 // The text of a message can arrive in several chunks around its pictures; the rebuilt turn keeps the pictures.
                 var pictures = currentUser.Attachments;
                 var beforeCursor = currentUser.BeforeTurnCursorId;
-                currentUser = new UserTurnItem(userBuf.ToString(), null, onEdit: BeginEditUserTurn)
+                currentUser = new UserTurnItem(userBuf.ToString(), null, onEdit: BeginEditUserTurn, onFork: BeginForkFromUserTurn)
                 {
                     MessageId = currentUser.MessageId,
                     BeforeTurnCursorId = beforeCursor,
@@ -7649,7 +7676,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     else
                     {
                         CommitUser();
-                        currentUser = new UserTurnItem(user.Text, null, onEdit: BeginEditUserTurn)
+                        currentUser = new UserTurnItem(user.Text, null, onEdit: BeginEditUserTurn, onFork: BeginForkFromUserTurn)
                         {
                             MessageId = user.MessageId,
                             BeforeTurnCursorId = _latestSessionCursorId,
@@ -7666,7 +7693,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         CommitUser();
                     }
-                    currentUser ??= new UserTurnItem("", null, onEdit: BeginEditUserTurn)
+                    currentUser ??= new UserTurnItem("", null, onEdit: BeginEditUserTurn, onFork: BeginForkFromUserTurn)
                     {
                         MessageId = userImg.MessageId,
                         BeforeTurnCursorId = _latestSessionCursorId,
@@ -7731,6 +7758,14 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (!string.IsNullOrWhiteSpace(cursor.Cursor.CursorId))
                     {
                         _latestSessionCursorId = cursor.Cursor.CursorId;
+                        if (currentAssistant is not null)
+                        {
+                            currentAssistant.AfterTurnCursorId = cursor.Cursor.CursorId;
+                        }
+                        else if (built.OfType<AssistantTurnItem>().LastOrDefault() is { } lastAssistant)
+                        {
+                            lastAssistant.AfterTurnCursorId = cursor.Cursor.CursorId;
+                        }
                     }
                     break;
             }
@@ -10175,7 +10210,194 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return quote.Length == 0 ? Task.CompletedTask : ForkIntoNewTabAsync(quote + "\n\n");
     }
 
-    private async Task ForkIntoNewTabAsync(string? draftText)
+    private int _forkInFlight;
+
+    private void BeginForkFromUserTurn(UserTurnItem turn) => _ = ForkFromTurnAsync(turn);
+
+    private void BeginForkFromAssistantTurn(AssistantTurnItem turn) => _ = ForkFromTurnAsync(turn);
+
+    /// <summary>
+    /// Forks a new conversation tab starting at a specific turn in the timeline (#341):
+    /// <list type="bullet">
+    /// <item>Forking an <see cref="AssistantTurnItem"/> keeps the conversation up to and including that reply.</item>
+    /// <item>Forking a <see cref="UserTurnItem"/> keeps the conversation prior to that message and pre-fills its text as a draft in the new composer.</item>
+    /// </list>
+    /// Uses native ACP <c>session/fork</c> (head or <c>cursorId</c>) when supported, and falls back seamlessly to a
+    /// portable prefix handoff so every ACP agent supports mid-conversation branching.
+    /// </summary>
+    public async Task ForkFromTurnAsync(AgentTimelineItem target)
+    {
+        if (_disposed || target is null) return;
+        if (Interlocked.Exchange(ref _forkInFlight, 1) != 0) return;
+        try
+        {
+            var turnIndex = Timeline.IndexOf(target);
+            if (turnIndex < 0) return;
+
+            int exclusiveEnd;
+            string? draftText;
+            string? targetCursorId;
+            bool isAtHead;
+
+            switch (target)
+            {
+                case AssistantTurnItem assistantTurn:
+                    exclusiveEnd = turnIndex + 1;
+                    draftText = null;
+                    targetCursorId = assistantTurn.AfterTurnCursorId;
+                    isAtHead = !HasConversationTurnsAfter(Timeline, turnIndex);
+                    break;
+
+                case UserTurnItem userTurn:
+                    exclusiveEnd = turnIndex;
+                    draftText = string.IsNullOrWhiteSpace(userTurn.PromptText) ? null : userTurn.PromptText;
+                    targetCursorId = userTurn.BeforeTurnCursorId;
+                    isAtHead = false;
+                    break;
+
+                default:
+                    return;
+            }
+
+            // 1. Forking the latest completed reply on a fork-capable session: use a standard native head fork.
+            if (isAtHead && CanForkSession && _session is not null)
+            {
+                await ForkIntoNewTabAsync(draftText: null, cursorId: null);
+                return;
+            }
+
+            // 2. Forking the first user turn (no prior turns): open a clean new tab with the prompt staged as a draft.
+            var prefix = Timeline.Take(exclusiveEnd).ToList();
+            var hasPriorTurns = prefix.Any(static item => item is UserTurnItem { IsCollabSignal: false } or AssistantTurnItem);
+            if (!hasPriorTurns)
+            {
+                OpenForkedTab(sessionId: null, draftText: draftText, draftSourceItemId: null, forkedTimelineSeedId: null, parentItemId: null);
+                return;
+            }
+
+            // 3. Mid-conversation native cursor fork when the agent advertised both session/fork and a turn cursor.
+            if (CanForkSession && _session is not null && !string.IsNullOrWhiteSpace(targetCursorId))
+            {
+                var nativeSucceeded = await TryForkIntoNewTabAsync(
+                    draftText: draftText,
+                    cursorId: targetCursorId,
+                    attachParentOnDraft: false);
+                if (nativeSucceeded) return;
+            }
+
+            // 4. Universal fallback: hydrate the new tab with the exact sliced timeline prefix and a portable handoff
+            //    so the fresh backend session receives only the context up to the chosen turn.
+            var handoffDir = _appPaths is null ? null : Path.Combine(_appPaths.DataDirectory, "handoffs");
+            var request = new TimelineHandoffRequest(
+                FromAgentId: AgentId,
+                FromAgentName: AgentName,
+                ToAgentId: AgentId,
+                ToAgentName: AgentName,
+                SessionTitle: _item.DisplayTitle,
+                OriginalSessionId: _session?.SessionId ?? _item.AcpSessionId,
+                WorkingDirectory: WorkingDirectory,
+                GitBranch: ResolveGitBranch(),
+                HandoffDirectory: handoffDir,
+                Language: _settings.Current.Appearance.Language,
+                IsFork: true);
+            var handoff = await TimelineHandoffBuilder.BuildAsync(prefix, request).ConfigureAwait(false);
+            var doc = MultiAgentTimelineStore.Capture(itemId: "", prefix, handoff);
+            var seedId = RegisterForkedTimelineSeed(doc);
+
+            await RunOnUiAsync(() =>
+            {
+                var opened = OpenForkedTab(
+                    sessionId: null,
+                    draftText: draftText,
+                    draftSourceItemId: null,
+                    forkedTimelineSeedId: seedId,
+                    parentItemId: null);
+                if (!opened)
+                {
+                    TakeForkedTimelineSeed(seedId);
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            SetUi(() =>
+            {
+                ErrorBanner = ex.Message;
+                OnPropertyChanged(nameof(HasErrorBanner));
+            });
+        }
+        finally
+        {
+            Volatile.Write(ref _forkInFlight, 0);
+        }
+    }
+
+    private static bool HasConversationTurnsAfter(IReadOnlyList<AgentTimelineItem> timeline, int index)
+    {
+        for (var i = index + 1; i < timeline.Count; i++)
+        {
+            if (timeline[i] is UserTurnItem { IsCollabSignal: false } or AssistantTurnItem)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private bool OpenForkedTab(
+        string? sessionId,
+        string? draftText,
+        string? draftSourceItemId,
+        string? forkedTimelineSeedId,
+        string? parentItemId)
+    {
+        var opts = BuildInheritedLaunchOptions(
+            AgentSurface.Gui,
+            sessionId: sessionId,
+            draftText: draftText,
+            draftSourceItemId: draftSourceItemId,
+            forkedTimelineSeedId: forkedTimelineSeedId);
+        if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
+        {
+            return _bots.CreateChat(ownerBot.Id, _definition.Id, title: null, activate: true, launch: opts) is not null;
+        }
+        return _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: parentItemId) is not null;
+    }
+
+    private async Task<bool> TryForkIntoNewTabAsync(string? draftText, string? cursorId, bool attachParentOnDraft)
+    {
+        if (_session is null || !CanForkSession) return false;
+        try
+        {
+            var session = _session;
+            AcpSessionStartResult forked;
+            try
+            {
+                forked = await session.ForkSessionAsync(WorkingDirectory, cursorId: cursorId);
+            }
+            catch (AcpRpcException ex) when (ex.Code == ResourceNotFoundCode
+                && session.SessionId is { Length: > 0 } sourceId
+                && ClaudeTranscriptElsewhere(sourceId) is { } overrides)
+            {
+                forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides, cursorId: cursorId);
+            }
+            if (string.IsNullOrWhiteSpace(forked.SessionId)) return false;
+            var sourceItemId = attachParentOnDraft && draftText is not null ? _item.Id : null;
+            await RunOnUiAsync(() => OpenForkedTab(
+                sessionId: forked.SessionId,
+                draftText: draftText,
+                draftSourceItemId: sourceItemId,
+                forkedTimelineSeedId: null,
+                parentItemId: sourceItemId));
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private async Task ForkIntoNewTabAsync(string? draftText, string? cursorId = null)
     {
         if (_session is null || !CanForkSession) return;
         try
@@ -10184,28 +10406,22 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             AcpSessionStartResult forked;
             try
             {
-                forked = await session.ForkSessionAsync(WorkingDirectory);
+                forked = await session.ForkSessionAsync(WorkingDirectory, cursorId: cursorId);
             }
             catch (AcpRpcException ex) when (ex.Code == ResourceNotFoundCode
                 && session.SessionId is { Length: > 0 } sourceId
                 && ClaudeTranscriptElsewhere(sourceId) is { } overrides)
             {
-                forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides);
+                forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides, cursorId: cursorId);
             }
             if (string.IsNullOrWhiteSpace(forked.SessionId)) return;
-            var opts = BuildInheritedLaunchOptions(
-                AgentSurface.Gui,
+            var sourceItemId = draftText is null ? null : _item.Id;
+            await RunOnUiAsync(() => OpenForkedTab(
                 sessionId: forked.SessionId,
                 draftText: draftText,
-                draftSourceItemId: draftText is null ? null : _item.Id);
-            if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
-            {
-                _bots.CreateChat(ownerBot.Id, _definition.Id, title: null, activate: true, launch: opts);
-            }
-            else
-            {
-                _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: draftText is null ? null : _item.Id);
-            }
+                draftSourceItemId: sourceItemId,
+                forkedTimelineSeedId: null,
+                parentItemId: sourceItemId));
         }
         catch (Exception ex)
         {

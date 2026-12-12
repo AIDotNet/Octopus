@@ -1574,6 +1574,8 @@
     <unit id="SettingsAcpClientTerminal"><segment><source>Client-hosted terminals (ACP terminal/*)</source></segment></unit>
     <unit id="SettingsAcpClientTerminalHint"><segment><source>Advertise terminal/* callbacks so ACP agents can spawn and monitor commands inside Octopus. Off by default.</source></segment></unit>
     <unit id="AgentGuiForkSession"><segment><source>Fork session</source></segment></unit>
+    <unit id="AgentGuiForkFromTurn"><segment><source>Fork new session from here</source></segment></unit>
+    <unit id="AgentGuiForkPendingBanner"><segment><source>Forked from an earlier turn — prior context will carry into your next message</source></segment></unit>
     <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source></segment></unit>
     <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source></segment></unit>

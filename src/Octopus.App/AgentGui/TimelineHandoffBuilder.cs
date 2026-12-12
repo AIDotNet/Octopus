@@ -20,6 +20,7 @@ public sealed class PendingSessionHandoff
     public int TurnCount { get; init; }
     public int ChangedFileCount { get; init; }
     public bool IsDelta { get; init; }
+    public bool IsFork { get; init; }
     public bool IncludeContext { get; set; } = true;
     public AgentSwitchDividerItem? DividerItem { get; set; }
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
@@ -40,7 +41,8 @@ public sealed record TimelineHandoffRequest(
     string? Language = null,
     int MaxPromptChars = TimelineHandoffBuilder.DefaultMaxPromptChars,
     int RecentToolOutputs = 8,
-    bool IsDelta = false);
+    bool IsDelta = false,
+    bool IsFork = false);
 
 /// <summary>
 /// Builds a budgeted, sanitized context handoff directly from a live <see cref="AgentTimelineItem"/> list
@@ -74,9 +76,11 @@ public static class TimelineHandoffBuilder
         }
 
         var isZh = request.Language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true;
-        var s = request.IsDelta
-            ? (isZh ? ChineseDelta : EnglishDelta)
-            : (isZh ? Chinese : English);
+        var s = request.IsFork
+            ? (isZh ? ChineseFork : EnglishFork)
+            : request.IsDelta
+                ? (isZh ? ChineseDelta : EnglishDelta)
+                : (isZh ? Chinese : English);
 
         string? notePath = null;
         if (!string.IsNullOrWhiteSpace(request.HandoffDirectory))
@@ -112,6 +116,7 @@ public static class TimelineHandoffBuilder
             TurnCount = messageTurns,
             ChangedFileCount = changedFiles.Count,
             IsDelta = request.IsDelta,
+            IsFork = request.IsFork,
             IncludeContext = true,
         };
     }
@@ -127,9 +132,11 @@ public static class TimelineHandoffBuilder
             return null;
         }
         var isZh = request.Language?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true;
-        var s = request.IsDelta
-            ? (isZh ? ChineseDelta : EnglishDelta)
-            : (isZh ? Chinese : English);
+        var s = request.IsFork
+            ? (isZh ? ChineseFork : EnglishFork)
+            : request.IsDelta
+                ? (isZh ? ChineseDelta : EnglishDelta)
+                : (isZh ? Chinese : English);
         var prelude = BuildPromptPrelude(records, changedFiles, request, notePath: null, s);
         return new PendingSessionHandoff
         {
@@ -142,6 +149,7 @@ public static class TimelineHandoffBuilder
             TurnCount = messageTurns,
             ChangedFileCount = changedFiles.Count,
             IsDelta = request.IsDelta,
+            IsFork = request.IsFork,
             IncludeContext = true,
         };
     }
@@ -634,4 +642,36 @@ public static class TimelineHandoffBuilder
         "助手",
         "（已省略更早的 {0} 条增量记录。）",
         "完整增量记录已保存至：`{0}`");
+
+    private static readonly Strings EnglishFork = new(
+        "Forked Conversation Context",
+        "Forked from an earlier turn of session \"{2}\" (`{3}`) handled by **{0}**.",
+        "This Octopus session (\"{2}\", workspace `{3}`) was forked from an earlier turn of an existing conversation. " +
+        "The turns below are the exact history kept up to the fork point; anything that happened later in the original conversation is intentionally excluded. " +
+        "Continue from this branch point, verify files on disk before relying on earlier claims, and directly fulfill the user's message that immediately follows this block.",
+        "Original Goal",
+        "Files Modified Before Fork",
+        "Current Workspace State",
+        "Active Collaboration Context",
+        "Conversation Up to Fork Point",
+        "User",
+        "Assistant",
+        "({0} earlier entries omitted.)",
+        "Full forked transcript saved at: `{0}`");
+
+    private static readonly Strings ChineseFork = new(
+        "分叉会话上下文",
+        "从原会话“{2}”（`{3}`，由 **{0}** 处理）的指定对话节点分叉出新会话。",
+        "当前 Octopus 会话（“{2}”，工作区 `{3}`）是从原对话的某个历史节点分叉出来的新分支。" +
+        "下面仅保留了分叉点之前的对话上下文（原会话中该节点之后的内容已被刻意排除）。" +
+        "请从该分叉点继续推进，依赖文件内容前先核对磁盘现状，并直接回应紧随此块之后的用户最新消息。",
+        "初始目标",
+        "分叉前已改动的文件",
+        "当前工作区状态",
+        "当前协作上下文",
+        "分叉点之前的对话记录",
+        "用户",
+        "助手",
+        "（已省略更早的 {0} 条记录。）",
+        "完整分叉记录已保存至：`{0}`");
 }

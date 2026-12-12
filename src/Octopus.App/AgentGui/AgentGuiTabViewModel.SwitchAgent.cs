@@ -97,9 +97,11 @@ public sealed partial class AgentGuiTabViewModel
 
     /// <summary>Compact T3-style status line shown above the composer while a context handoff is staged.</summary>
     public string PendingHandoffBannerText => _pendingHandoff is { IncludeContext: true } h
-        ? (h.IsDelta
-            ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDeltaBanner, h.ToAgentName, h.FromAgentName)
-            : AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchPendingBanner, h.ToAgentName, h.FromAgentName))
+        ? (h.IsFork
+            ? AppLangResources.Get(AppLangResourceKind.AgentGuiForkPendingBanner)
+            : h.IsDelta
+                ? AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchDeltaBanner, h.ToAgentName, h.FromAgentName)
+                : AppLangResources.Format(AppLangResourceKind.AgentGuiSwitchPendingBanner, h.ToAgentName, h.FromAgentName))
         : "";
 
     public string PendingHandoffStatsText
@@ -226,6 +228,14 @@ public sealed partial class AgentGuiTabViewModel
     private void InitAgentSwitchState()
     {
         _sessionAgentIds.Add(_definition.Id);
+        if (_item.Launch?.ForkedTimelineSeedId is { Length: > 0 } seedId
+            && TakeForkedTimelineSeed(seedId) is { } seededDoc)
+        {
+            _item.Launch.ForkedTimelineSeedId = null;
+            HydrateTimelineDocument(seededDoc, showAgentBadges: _hasSwitchedAgents);
+            SchedulePersistMultiAgentTimeline();
+            return;
+        }
         if (_item.AgentSegments is { Count: > 1 } segments)
         {
             _hasSwitchedAgents = true;
@@ -236,6 +246,12 @@ public sealed partial class AgentGuiTabViewModel
                     _sessionAgentIds.Add(seg.AgentId);
                 }
             }
+            HydrateMultiAgentTimelineFromStore();
+            return;
+        }
+        // Single-agent sessions forked via portable prefix handoff (#341) also persist a local timeline snapshot.
+        if (_appPaths is not null && File.Exists(MultiAgentTimelineStore.FilePathFor(_appPaths.DataDirectory, _item.Id)))
+        {
             HydrateMultiAgentTimelineFromStore();
         }
     }
@@ -249,6 +265,12 @@ public sealed partial class AgentGuiTabViewModel
         if (_appPaths is null || Timeline.Count > 0) return;
         var doc = MultiAgentTimelineStore.TryLoad(_appPaths.DataDirectory, _item.Id);
         if (doc is null || doc.Entries.Count == 0) return;
+        HydrateTimelineDocument(doc, showAgentBadges: _hasSwitchedAgents);
+    }
+
+    private void HydrateTimelineDocument(MultiAgentTimelineDocument doc, bool showAgentBadges)
+    {
+        if (Timeline.Count > 0 || doc.Entries.Count == 0) return;
 
         List<AgentTimelineItem> restored = [with(capacity: doc.Entries.Count)];
         AgentSwitchDividerItem? lastDivider = null;
@@ -267,7 +289,7 @@ public sealed partial class AgentGuiTabViewModel
                             DisplayName = a.Label,
                         }).ToList()
                         : (IReadOnlyList<Octopus.Acp.Protocol.AcpPromptAttachment>)[];
-                    restored.Add(new UserTurnItem(entry.Text ?? "", attachments, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true));
+                    restored.Add(new UserTurnItem(entry.Text ?? "", attachments, onEdit: BeginEditUserTurn, trustLocalAttachmentFiles: true, onFork: BeginForkFromUserTurn));
                     break;
                 }
                 case "assistant":
@@ -284,9 +306,10 @@ public sealed partial class AgentGuiTabViewModel
                         spillStore: EnsureToolSpillStore(),
                         openFullOutput: OpenToolFullOutput,
                         openFullDiff: OpenToolFullDiff,
-                        exportRaw: tool => _ = ExportToolRawAsync(tool))
+                        exportRaw: tool => _ = ExportToolRawAsync(tool),
+                        onFork: BeginForkFromAssistantTurn)
                     {
-                        ShowAgentBadge = true,
+                        ShowAgentBadge = showAgentBadges,
                         BackendRef = entry.BackendRef,
                     };
                     if (!string.IsNullOrWhiteSpace(entry.Thought))
@@ -378,6 +401,7 @@ public sealed partial class AgentGuiTabViewModel
                 TurnCount = savedPending.TurnCount,
                 ChangedFileCount = savedPending.ChangedFileCount,
                 IsDelta = savedPending.IsDelta,
+                IsFork = savedPending.IsFork,
                 IncludeContext = true,
                 DividerItem = lastDivider,
             };
@@ -388,10 +412,10 @@ public sealed partial class AgentGuiTabViewModel
         NotifyPendingHandoffChanged();
     }
 
-    /// <summary>Snapshots and persists the multi-agent timeline asynchronously when the session spans multiple agents.</summary>
+    /// <summary>Snapshots and persists the local timeline asynchronously for multi-agent or portable-forked sessions.</summary>
     internal void SchedulePersistMultiAgentTimeline()
     {
-        if (!_hasSwitchedAgents || _appPaths is null || _disposed) return;
+        if ((!_hasSwitchedAgents && !_hydratedFromMultiAgentStore) || _appPaths is null || _disposed) return;
         var dataDir = _appPaths.DataDirectory;
         MultiAgentTimelineDocument doc;
         if (Dispatcher.UIThread.CheckAccess())
@@ -409,7 +433,7 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>Synchronous-awaitable persist helper used after switches and in tests.</summary>
     internal async Task PersistMultiAgentTimelineAsync()
     {
-        if (!_hasSwitchedAgents || _appPaths is null) return;
+        if ((!_hasSwitchedAgents && !_hydratedFromMultiAgentStore) || _appPaths is null) return;
         var doc = await Dispatcher.UIThread.InvokeAsync(() =>
             MultiAgentTimelineStore.Capture(_item.Id, Timeline, _pendingHandoff));
         await MultiAgentTimelineStore.SaveAsync(_appPaths.DataDirectory, doc).ConfigureAwait(false);

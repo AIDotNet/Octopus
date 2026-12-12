@@ -1603,6 +1603,8 @@ public enum AppLangResourceKind
     SettingsAcpClientTerminal,
     SettingsAcpClientTerminalHint,
     AgentGuiForkSession,
+    AgentGuiForkFromTurn,
+    AgentGuiForkPendingBanner,
     AgentGuiQuoteReply,
     AgentGuiSideQuest,
     AgentGuiSessionHistory,
