@@ -126,7 +126,10 @@ public sealed partial class FanOutDispatchViewModel : ObservableObject
             new SelectOption("low", "Low"),
             new SelectOption("medium", "Medium"),
             new SelectOption("high", "High"),
+            new SelectOption("xhigh", "Extra high"),
             new SelectOption("max", "Max"),
+            new SelectOption("ultra", "Ultra"),
+            new SelectOption("persistent", "Persistent"),
         ];
 
         Prompt = previous?.Prompt ?? initialPrompt ?? "";

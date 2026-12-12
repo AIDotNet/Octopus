@@ -1100,6 +1100,9 @@ public sealed class ProvidersTests : IDisposable
             [
                 new ManagedModelSpec { Id = "gpt-5.4", Enabled = true, SupportedEfforts = null },
                 new ManagedModelSpec { Id = "gpt-6.2-astra", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "gpt-6.2-sol", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "gpt-6.3-astra", Enabled = true, SupportedEfforts = null },
+                new ManagedModelSpec { Id = "custom-large-ctx", Enabled = true, SupportedEfforts = null, ContextWindow = 1_050_000 },
                 new ManagedModelSpec { Id = "deepseek-chat", Enabled = true, SupportedEfforts = null },
             ],
         };
@@ -1117,9 +1120,18 @@ public sealed class ProvidersTests : IDisposable
                 .Select(x => x.GetProperty("effort").GetString()).ToList());
         Assert.Equal("medium", modelsBySlug["gpt-5.4"].GetProperty("default_reasoning_level").GetString());
         Assert.Equal(
-            ["low", "medium", "high", "xhigh", "max"],
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
             modelsBySlug["gpt-6.2-astra"].GetProperty("supported_reasoning_levels").EnumerateArray()
                 .Select(x => x.GetProperty("effort").GetString()).ToList());
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+            modelsBySlug["gpt-6.3-astra"].GetProperty("supported_reasoning_levels").EnumerateArray()
+                .Select(x => x.GetProperty("effort").GetString()).ToList());
+        Assert.Equal(272_000, modelsBySlug["gpt-6.3-astra"].GetProperty("context_window").GetInt32());
+        Assert.Equal(95, modelsBySlug["gpt-6.3-astra"].GetProperty("effective_context_window_percent").GetInt32());
+        Assert.Equal(500_000, modelsBySlug["gpt-6.2-sol"].GetProperty("context_window").GetInt32());
+        Assert.Equal(1_050_000, modelsBySlug["custom-large-ctx"].GetProperty("context_window").GetInt32());
+        Assert.Equal(128_000, modelsBySlug["deepseek-chat"].GetProperty("context_window").GetInt32());
         Assert.Equal(
             ["low", "medium"],
             modelsBySlug["deepseek-chat"].GetProperty("supported_reasoning_levels").EnumerateArray()
@@ -1204,6 +1216,105 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_MODEL"]);
         Assert.Equal("claude-opus-5-5", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
         Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
+    }
+
+    [Fact]
+    public void InferEfforts_covers_gpt63_persistent_and_gpt56_to_62_ultra_tiers()
+    {
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"],
+            ModelEffortInference.InferEfforts("gpt-6.3-astra", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ModelEffortInference.InferEfforts("gpt-6.2-astra", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ModelEffortInference.InferEfforts("gpt-6.2-sol", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ModelEffortInference.InferEfforts("gpt-6.1-terra", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ModelEffortInference.InferEfforts("gpt-6-astra", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max", "ultra"],
+            ModelEffortInference.InferEfforts("gpt-5.6-terra", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max"],
+            ModelEffortInference.InferEfforts("gpt-6-luna", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh", "max"],
+            ModelEffortInference.InferEfforts("gpt-5.6-luna", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high", "xhigh"],
+            ModelEffortInference.InferEfforts("gpt-5.5", ProviderProtocol.OpenAIResponses));
+        Assert.Equal(
+            ["low", "medium", "high"],
+            ModelEffortInference.InferEfforts("gpt-6.3-mini", ProviderProtocol.OpenAIResponses));
+    }
+
+    [Fact]
+    public async Task Legacy_v1_providers_json_migrates_existing_gpt_model_efforts_once_without_clobbering_custom_edits()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(Path.GetTempPath(), "octopus-provider-migrate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            const string legacyJson = """
+                {
+                  "version": 1,
+                  "providers": [
+                    {
+                      "id": "cowork-openai-responses",
+                      "name": "CoWork (OpenAI Responses)",
+                      "protocol": "openAIResponses",
+                      "baseUrl": "https://api.example.com/v1",
+                      "enabled": true,
+                      "models": [
+                        { "id": "gpt-6.3-astra", "enabled": true, "supportedEfforts": ["low", "medium", "high", "xhigh", "max"] },
+                        { "id": "gpt-6.2-sol", "enabled": true, "supportedEfforts": ["low", "medium", "high", "xhigh", "max"] },
+                        { "id": "gpt-6-luna", "enabled": true, "supportedEfforts": ["low", "medium", "high", "xhigh", "max"] },
+                        { "id": "gpt-5.6-terra", "enabled": true, "supportedEfforts": ["low", "medium", "high", "xhigh", "max"] },
+                        { "id": "gpt-6.3-astra-custom-cap", "enabled": true, "supportedEfforts": ["low", "medium"] }
+                      ]
+                    }
+                  ],
+                  "pinnedPresets": []
+                }
+                """;
+            await File.WriteAllTextAsync(Path.Combine(dir, "providers.json"), legacyJson, ct);
+
+            var paths = new TestAppPaths(dir);
+            var store = new JsonProviderStore(paths);
+            var service = new ModelProviderService(store, new InMemorySecretStore());
+
+            Assert.Equal(ProvidersDocument.CurrentVersion, store.Current.Version);
+            var migrated = service.Find("cowork-openai-responses")!;
+            var byId = migrated.Models.ToDictionary(m => m.Id, StringComparer.Ordinal);
+
+            Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], byId["gpt-6.3-astra"].SupportedEfforts);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], byId["gpt-6.2-sol"].SupportedEfforts);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max"], byId["gpt-6-luna"].SupportedEfforts);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max", "ultra"], byId["gpt-5.6-terra"].SupportedEfforts);
+            // Deliberate user restriction must never be overwritten by migration.
+            Assert.Equal(["low", "medium"], byId["gpt-6.3-astra-custom-cap"].SupportedEfforts);
+
+            // Simulate user deliberately unchecking persistent after migration; reload must respect it.
+            byId["gpt-6.3-astra"].SupportedEfforts = ["low", "medium", "high", "xhigh", "max", "ultra"];
+            await service.SaveAsync(migrated, cancellationToken: ct);
+
+            var reloadedStore = new JsonProviderStore(paths);
+            var reloadedService = new ModelProviderService(reloadedStore, new InMemorySecretStore());
+            var afterReload = reloadedService.Find("cowork-openai-responses")!;
+            Assert.Equal(
+                ["low", "medium", "high", "xhigh", "max", "ultra"],
+                afterReload.Models.Single(m => m.Id == "gpt-6.3-astra").SupportedEfforts);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
     }
 
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge

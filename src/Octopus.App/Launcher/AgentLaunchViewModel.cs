@@ -871,6 +871,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         "high" => AppLangResources.Get(AppLangResourceKind.EffortHigh),
         "xhigh" => AppLangResources.Get(AppLangResourceKind.EffortXHigh),
         "max" => AppLangResources.Get(AppLangResourceKind.EffortMax),
+        "ultra" => AppLangResources.Get(AppLangResourceKind.EffortUltra),
+        "persistent" => AppLangResources.Get(AppLangResourceKind.EffortPersistent),
         _ => option.Id,
     };
 

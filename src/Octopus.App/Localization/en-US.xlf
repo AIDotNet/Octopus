@@ -193,6 +193,7 @@
     <unit id="SettingsEffortNone"><segment><source>None</source></segment></unit>
     <unit id="SettingsEffortMinimal"><segment><source>Minimal</source></segment></unit>
     <unit id="SettingsEffortUltra"><segment><source>Ultra</source></segment></unit>
+    <unit id="SettingsEffortPersistent"><segment><source>Persistent</source></segment></unit>
     <unit id="SettingsPermDefault"><segment><source>Ask by default</source></segment></unit>
     <unit id="SettingsPermAcceptEdits"><segment><source>Accept edits</source></segment></unit>
     <unit id="SettingsPermPlan"><segment><source>Plan mode</source></segment></unit>
@@ -319,6 +320,8 @@
     <unit id="EffortHigh"><segment><source>High</source></segment></unit>
     <unit id="EffortXHigh"><segment><source>Extra high</source></segment></unit>
     <unit id="EffortMax"><segment><source>Max</source></segment></unit>
+    <unit id="EffortUltra"><segment><source>Ultra</source></segment></unit>
+    <unit id="EffortPersistent"><segment><source>Persistent</source></segment></unit>
     <unit id="EffortLabel"><segment><source>Effort</source></segment></unit>
     <unit id="ReasoningEffortLabel"><segment><source>Reasoning effort</source></segment></unit>
     <unit id="PermissionDefault"><segment><source>Default permissions</source></segment></unit>

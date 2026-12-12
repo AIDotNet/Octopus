@@ -1132,6 +1132,7 @@ public sealed class ProviderMaterializer
         {
             var levels = new JsonArray();
             var efforts = ModelEffortInference.ResolveEffectiveEfforts(m.Id, m.SupportedEfforts, ProviderProtocol.OpenAIResponses);
+            var contextWindow = ModelEffortInference.ResolveEffectiveContextWindow(m.Id, m.ContextWindow, ProviderProtocol.OpenAIResponses);
             foreach (var ef in efforts)
             {
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
@@ -1145,6 +1146,9 @@ public sealed class ProviderMaterializer
                 ["priority"] = priority++,
                 ["default_reasoning_level"] = ModelEffortInference.InferDefaultEffort(m.Id, efforts),
                 ["supported_reasoning_levels"] = levels,
+                // Always emit context_window so Codex populates model_context_window and codex-acp emits live usage_update events.
+                ["context_window"] = contextWindow,
+                ["effective_context_window_percent"] = 95,
                 // Codex >= 0.1xx deserializes ModelInfo strictly: these fields have no serde default, and a missing
                 // one fails startup with "failed to parse model_catalog_json ... missing field `shell_type`".
                 // Older Codex builds ignore unknown fields, so writing them is safe for every version.
