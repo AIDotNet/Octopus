@@ -246,6 +246,87 @@ public sealed class FileSearchServiceTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Indexed_search_normalizes_root_separators_and_platform_casing()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++) tree.File($"file{i}.cs", "other text");
+        var path = tree.File("target.cs", "initial token");
+
+        var rootWithSlash = tree.Root + Path.DirectorySeparatorChar + Path.DirectorySeparatorChar;
+        await SearchAsync(rootWithSlash, "initial", new ContentSearchOptions(), cancellationToken);
+        await WaitForIndexAsync(rootWithSlash, cancellationToken);
+
+        // Trailing separators and platform case differences must hit the same cached index.
+        Assert.True(_service.HasIndexedContentSearch(tree.Root, "initial", new ContentSearchOptions()));
+        Assert.True(_service.HasIndexedContentSearch(rootWithSlash, "initial", new ContentSearchOptions()));
+        if (PathGlob.PlatformIgnoresCase)
+        {
+            Assert.True(_service.HasIndexedContentSearch(tree.Root.ToUpperInvariant(), "initial", new ContentSearchOptions()));
+        }
+
+        // Editing an indexed file when warmed via an unnormalized root must update incrementally without invalidating.
+        await File.WriteAllTextAsync(path, "updated token", cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!(await SearchAsync(tree.Root, "updated", new ContentSearchOptions(), timeout.Token)).Matches
+            .Select(match => match.FilePath).SequenceEqual([path]))
+        {
+            await Task.Delay(20, timeout.Token);
+        }
+        Assert.True(_service.HasIndexedContentSearch(tree.Root, "updated", new ContentSearchOptions()));
+    }
+
+    [Fact]
+    public async Task Indexed_search_expires_after_ttl_and_rebuilds_cleanly()
+    {
+        using var tree = new TempTree();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        for (var i = 0; i < 256; i++) tree.File($"file{i}.cs", "alpha content");
+
+        var clock = new AdvanceableTimeProvider();
+        using var service = new FileSearchService(clock);
+        var options = new ContentSearchOptions();
+
+        await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: cancellationToken));
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!service.HasIndexedContentSearch(tree.Root, "alpha", options))
+            {
+                await Task.Delay(50, timeout.Token);
+                await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: timeout.Token));
+            }
+        }
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+        Assert.False(service.HasIndexedContentSearch(tree.Root, "alpha", options));
+
+        // Searching again after expiration should drop the expired snapshot and rebuild a fresh one.
+        var afterExpiry = await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: cancellationToken));
+        Assert.Equal(256, afterExpiry.Count);
+
+        using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+        {
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!service.HasIndexedContentSearch(tree.Root, "alpha", options))
+            {
+                await Task.Delay(50, timeout.Token);
+                await ToListAsync(service.SearchContentAsync(tree.Root, "alpha", options, cancellationToken: timeout.Token));
+            }
+        }
+        Assert.True(service.HasIndexedContentSearch(tree.Root, "alpha", options));
+    }
+
+    private sealed class AdvanceableTimeProvider : TimeProvider
+    {
+        private long _timestamp = 1_000_000;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override long GetTimestamp() => Volatile.Read(ref _timestamp);
+        public void Advance(TimeSpan delta) => Interlocked.Add(ref _timestamp, delta.Ticks);
+    }
+
     private async Task WaitForIndexAsync(string root, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

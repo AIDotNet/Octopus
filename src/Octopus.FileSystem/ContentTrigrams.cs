@@ -33,7 +33,7 @@ internal static class ContentTrigrams
             var utf8 = FileSearchService.ReadLiteralBytes(path, ref bytes);
             if (utf8.Length < 3) return [];
 
-            chars = ArrayPool<char>.Shared.Rent(utf8.Length);
+            chars = ArrayPool<char>.Shared.Rent(Encoding.UTF8.GetMaxCharCount(utf8.Length));
             var count = Encoding.UTF8.GetChars(utf8, chars);
             if (count < 3) return [];
             var filter = new ulong[FilterSize / WordSize];
