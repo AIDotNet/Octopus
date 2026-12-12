@@ -1449,8 +1449,27 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         ActivityChanged?.Invoke();
     }
 
+    private bool IsChildSession(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return false;
+        string? root;
+        lock (_gate)
+        {
+            root = _session?.SessionId ?? _item.AcpSessionId;
+        }
+        return !string.IsNullOrWhiteSpace(root) && !string.Equals(sessionId, root, StringComparison.Ordinal);
+    }
+
     private void OnRuntimeEvent(AcpRuntimeEvent evt)
     {
+        if (evt is AcpSubagentUpdatedEvent or AcpSessionMessageEvent)
+        {
+            return;
+        }
+        if (IsChildSession(evt.SessionId))
+        {
+            return;
+        }
         switch (evt)
         {
             case AcpReplayResetEvent:
@@ -1718,7 +1737,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private void HandleToolCallEvent(AcpToolCallEvent evt)
     {
         var toolUpdate = evt.Update;
-        if (string.IsNullOrWhiteSpace(toolUpdate.ToolCallId))
+        if (string.IsNullOrWhiteSpace(toolUpdate.ToolCallId)
+            || !string.IsNullOrWhiteSpace(toolUpdate.ParentToolCallId)
+            || toolUpdate.WorkflowAction is "subagent_stop" or "subagent_stop_all" or "subagent_wait"
+                or "subagent_interact" or "subagent_resume" or "subagent_complete" or "subagent_list")
         {
             return;
         }

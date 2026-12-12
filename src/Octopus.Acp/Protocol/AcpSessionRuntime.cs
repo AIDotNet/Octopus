@@ -49,6 +49,8 @@ public sealed record AcpPromptSuggestionsUpdatedEvent(IReadOnlyList<string> Sugg
 public sealed record AcpElicitationCompletedEvent(string ElicitationId) : AcpRuntimeEvent;
 public sealed record AcpCompactionEvent(AcpCompactionUpdate Update) : AcpRuntimeEvent;
 public sealed record AcpCursorUpdatedEvent(AcpCursorUpdate Cursor) : AcpRuntimeEvent;
+public sealed record AcpSubagentUpdatedEvent(AcpSubagentUpdate Update) : AcpRuntimeEvent;
+public sealed record AcpSessionMessageEvent(AcpSessionMessageUpdate Message) : AcpRuntimeEvent;
 /// <summary>Signals that a new <c>session/load</c> attempt is starting and any buffered replay events from a failed prior attempt (e.g. pre-auth replay) should be discarded.</summary>
 public sealed record AcpReplayResetEvent() : AcpRuntimeEvent;
 public sealed record AcpDiagnosticEvent(string Message) : AcpRuntimeEvent;
@@ -119,6 +121,8 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private AcpSessionModelState? _models;
     private List<AcpAvailableCommand> _commands = [];
     private volatile bool _isLoadingHistory;
+    private volatile string? _loadingSessionId;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _knownChildSessionIds = new(StringComparer.Ordinal);
     private readonly object _terminalTrackingGate = new();
     private readonly Dictionary<string, AgentOwnedTerminalState> _agentOwnedTerminals = [];
     private readonly Dictionary<int, HashSet<string>> _turnTerminalIds = [];
@@ -379,6 +383,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         var loadParams = (JsonObject)baseParams.DeepClone();
                         loadParams["sessionId"] = resumeSessionId;
                         Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
+                        _loadingSessionId = resumeSessionId;
                         _isLoadingHistory = true;
                         try
                         {
@@ -434,7 +439,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                             tryResumeAfterLoad = ex.Code == -32601 && !isStaleSession;
                             break;
                         }
-                        finally { _isLoadingHistory = false; }
+                        finally
+                        {
+                            _isLoadingHistory = false;
+                            _loadingSessionId = null;
+                        }
                     }
                 }
                 if (tryResumeAfterLoad && init.AgentCapabilities.SessionCapabilities.SupportsResume)
@@ -445,6 +454,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                     {
                         resumeParams["replayFrom"] = new JsonObject { ["type"] = "start" };
                         Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
+                        _loadingSessionId = resumeSessionId;
                         _isLoadingHistory = true;
                     }
                     while (true)
@@ -474,7 +484,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                             Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {ex.Code}: {detail}); falling back to session/new."));
                             break;
                         }
-                        finally { _isLoadingHistory = false; }
+                        finally
+                        {
+                            _isLoadingHistory = false;
+                            _loadingSessionId = null;
+                        }
                     }
                 }
             }
@@ -1709,7 +1723,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             Interlocked.Increment(ref _activeTurnOutputCount);
             var req = AcpProtocolParser.ParsePermissionRequest(parameters, context.RawId, _options.Dialect, _initialized?.UsesV2WireFormat == true)
                 ?? throw new AcpRpcException(-32602, "Invalid ACP permission request.");
-            if (_started is not null && !string.IsNullOrEmpty(req.SessionId) && req.SessionId != _started.SessionId)
+            if (_started is not null && !string.IsNullOrEmpty(req.SessionId) && !IsKnownSessionId(req.SessionId))
             {
                 return AcpPermissionCoordinator.BuildCancelledReply();
             }
@@ -1927,6 +1941,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (string.IsNullOrEmpty(kind)) return;
 
         var sessionId = AcpProtocolParser.TryStr(env, "sessionId") ?? _started?.SessionId;
+        var isChildSession = IsChildSessionId(sessionId);
 
         // During session/load the agent replays the prior conversation; forward it tagged as replay so the
         // client can rebuild an empty timeline (and skip it when the history is already on screen).
@@ -1939,14 +1954,26 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 return;
             }
-            Interlocked.Increment(ref _activeTurnOutputCount);
+            if (!isChildSession)
+            {
+                Interlocked.Increment(ref _activeTurnOutputCount);
+            }
         }
 
         switch (kind)
         {
-            case "state_update" when !isReplay:
+            case "state_update":
             {
-                if (Volatile.Read(ref _v2PromptTurn) is { } turn && turn.SessionId == sessionId)
+                if (isChildSession && !string.IsNullOrEmpty(sessionId))
+                {
+                    if (AcpProtocolParser.ParseChildStateUpdate(upd, sessionId) is { } childState)
+                    {
+                        _knownChildSessionIds[sessionId] = 0;
+                        Emit(new AcpSubagentUpdatedEvent(childState) { IsReplay = isReplay, SessionId = sessionId });
+                    }
+                    break;
+                }
+                if (!isReplay && Volatile.Read(ref _v2PromptTurn) is { } turn && turn.SessionId == sessionId)
                 {
                     var state = AcpProtocolParser.TryStr(upd, "state");
                     if (state == "running") turn.Started = true;
@@ -1956,6 +1983,42 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         Volatile.Write(ref _v2IdleSeq, turn.Seq);
                         turn.Idle.TrySetResult(upd.Clone());
                     }
+                }
+                break;
+            }
+            case "subagent_update":
+            {
+                if (AcpProtocolParser.ParseSubagentUpdate(upd, sessionId) is { } subUpdate)
+                {
+                    _knownChildSessionIds[subUpdate.ChildSessionId] = 0;
+                    Emit(new AcpSubagentUpdatedEvent(subUpdate) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                break;
+            }
+            case "subagent_spawned":
+            {
+                if (AcpProtocolParser.ParseSubagentSpawned(upd, sessionId) is { } spawned)
+                {
+                    _knownChildSessionIds[spawned.ChildSessionId] = 0;
+                    Emit(new AcpSubagentUpdatedEvent(spawned) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                break;
+            }
+            case "subagent_state_update":
+            {
+                if (AcpProtocolParser.ParseSubagentStateUpdate(upd, sessionId) is { } stateUpdate)
+                {
+                    _knownChildSessionIds[stateUpdate.ChildSessionId] = 0;
+                    Emit(new AcpSubagentUpdatedEvent(stateUpdate) { IsReplay = isReplay, SessionId = sessionId });
+                }
+                break;
+            }
+            case "session_message":
+            case "session_message_chunk":
+            {
+                if (AcpProtocolParser.ParseSessionMessage(kind, upd) is { } msg)
+                {
+                    Emit(new AcpSessionMessageEvent(msg) { IsReplay = isReplay, SessionId = sessionId });
                 }
                 break;
             }
@@ -2009,9 +2072,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             case "tool_call_update":
             {
                 var toolCallId = AcpProtocolParser.TryStr(upd, "toolCallId");
+                var knownKey = !string.IsNullOrEmpty(toolCallId)
+                    ? (string.IsNullOrEmpty(sessionId) ? toolCallId : $"{sessionId}\0{toolCallId}")
+                    : null;
                 string? knownKind = null;
                 string? knownName = null;
-                if (!string.IsNullOrEmpty(toolCallId) && _knownToolCalls.TryGetValue(toolCallId, out var known))
+                if (knownKey is not null && _knownToolCalls.TryGetValue(knownKey, out var known))
                 {
                     knownKind = known.Kind;
                     knownName = known.Name;
@@ -2019,15 +2085,16 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 var tc = AcpProtocolParser.ParseToolCallUpdate(upd, _options.Dialect, knownKind, knownName);
                 if (!string.IsNullOrEmpty(tc.ToolCallId))
                 {
+                    var storeKey = string.IsNullOrEmpty(sessionId) ? tc.ToolCallId : $"{sessionId}\0{tc.ToolCallId}";
                     var mergedKind = !string.IsNullOrWhiteSpace(tc.Kind) ? tc.Kind : knownKind;
                     var mergedName = !string.IsNullOrWhiteSpace(tc.Name) ? tc.Name : knownName;
                     if (mergedKind is not null || mergedName is not null)
                     {
-                        if (_knownToolCalls.Count >= 512 && !_knownToolCalls.ContainsKey(tc.ToolCallId))
+                        if (_knownToolCalls.Count >= 512 && !_knownToolCalls.ContainsKey(storeKey))
                         {
                             _knownToolCalls.Clear();
                         }
-                        _knownToolCalls[tc.ToolCallId] = (mergedKind, mergedName);
+                        _knownToolCalls[storeKey] = (mergedKind, mergedName);
                     }
                 }
                 if (!isReplay)
@@ -2100,6 +2167,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             case "available_commands_update":
             case "commands_update":
             {
+                if (isChildSession) break;
                 if ((AcpProtocolParser.TryArr(upd, "availableCommands") ?? AcpProtocolParser.TryArr(upd, "commands")) is { } cmds)
                 {
                     _commands = AcpProtocolParser.ParseAvailableCommands(cmds, _options.Dialect);
@@ -2109,6 +2177,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
             case "current_mode_update":
             {
+                if (isChildSession) break;
                 var modeId = AcpProtocolParser.TryStr(upd, "currentModeId");
                 if (!string.IsNullOrEmpty(modeId))
                 {
@@ -2130,6 +2199,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
             case "current_model_update":
             {
+                if (isChildSession) break;
                 var modelId = AcpProtocolParser.TryStr(upd, "currentModelId") ?? AcpProtocolParser.TryStr(upd, "modelId");
                 if (!string.IsNullOrEmpty(modelId))
                 {
@@ -2144,6 +2214,11 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 if (AcpProtocolParser.TryArr(upd, "configOptions") is { } opts)
                 {
                     var parsed = AcpProtocolParser.ParseConfigOptions(opts);
+                    if (isChildSession)
+                    {
+                        Emit(new AcpConfigOptionsUpdatedEvent(parsed) { IsReplay = isReplay, SessionId = sessionId });
+                        break;
+                    }
                     long emitSeq;
                     lock (_stateRevisionGate)
                     {
@@ -2348,6 +2423,21 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 try { cts.Cancel(); } catch (ObjectDisposedException) { }
             }
         }
+    }
+
+    private bool IsChildSessionId(string? sessionId)
+    {
+        var root = _started?.SessionId ?? _loadingSessionId;
+        return !string.IsNullOrWhiteSpace(root)
+            && !string.IsNullOrWhiteSpace(sessionId)
+            && !string.Equals(sessionId, root, StringComparison.Ordinal);
+    }
+
+    private bool IsKnownSessionId(string sessionId)
+    {
+        var root = _started?.SessionId ?? _loadingSessionId;
+        return string.Equals(sessionId, root, StringComparison.Ordinal)
+            || _knownChildSessionIds.ContainsKey(sessionId);
     }
 
     private static bool IsTurnScopedSessionUpdate(string kind) => kind is

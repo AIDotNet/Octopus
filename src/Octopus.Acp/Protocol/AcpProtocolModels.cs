@@ -321,22 +321,24 @@ public sealed class AcpToolCallUpdate
     public int? ExitCode { get; set; }
     /// <summary>True when started with <c>run_in_background: true</c> or reported as a background shell/subagent.</summary>
     public bool IsBackground { get; set; }
-    /// <summary>True when this tool call spawns a subagent (<c>Agent</c> / <c>Task</c> / <c>invoke_subagent</c>).</summary>
+    /// <summary>True when this tool call spawns a subagent (<c>Agent</c> / <c>Task</c> / <c>invoke_subagent</c> / Codex <c>spawnAgent</c> / <c>spawn_agent</c>).</summary>
     public bool IsSubagentLaunch { get; set; }
-    /// <summary>True when the launch tool completes as soon as the subagent is spawned while the subagent keeps running asynchronously (e.g. Antigravity <c>invoke_subagent</c>).</summary>
+    /// <summary>True when the launch tool completes as soon as the subagent is spawned while the subagent keeps running asynchronously (e.g. Antigravity <c>invoke_subagent</c>, Codex <c>spawnAgent</c>).</summary>
     public bool SubagentRunsAsynchronously { get; set; }
     public string? SubagentType { get; set; }
     public string? SubagentModel { get; set; }
-    /// <summary>Full task prompt dispatched to a spawned subagent (e.g. <c>Agent.prompt</c> or <c>invoke_subagent.Prompt</c>).</summary>
+    /// <summary>Full task prompt dispatched to a spawned subagent (e.g. <c>Agent.prompt</c>, <c>invoke_subagent.Prompt</c>, or Codex <c>spawnAgent.prompt</c>).</summary>
     public string? SubagentPrompt { get; set; }
-    /// <summary>Session id of the child session a spawned subagent runs in, when the agent reports it (OpenCode <c>rawOutput.metadata.sessionId</c>/<c>taskId</c>).</summary>
+    /// <summary>Session or thread id of the child session a spawned subagent runs in, when reported (OpenCode <c>rawOutput.metadata.sessionId</c>/<c>taskId</c>, Codex <c>receiverThreadIds</c>/<c>agentThreadId</c>/<c>session</c> content).</summary>
     public string? SubagentChildSessionId { get; set; }
     public string? WorktreeIsolation { get; set; }
-    /// <summary>Subagent conversation or tool-call IDs targeted by a management tool (e.g. Antigravity <c>manage_subagents</c>).</summary>
+    /// <summary>Subagent conversation, thread, session, or tool-call IDs targeted by a management/collab tool (e.g. Antigravity <c>manage_subagents</c>, Codex <c>wait</c>/<c>sendInput</c>/<c>closeAgent</c>).</summary>
     public List<string> TargetSubagentIds { get; set; } = [];
+    /// <summary>Per-subagent status snapshots extracted from Codex <c>agentsStates</c> payloads.</summary>
+    public List<AcpSubagentStatusSnapshot> SubagentStates { get; set; } = [];
     /// <summary>Identifier linking a background Bash/Task with follow-up <c>TaskOutput</c>/<c>BashOutput</c>/<c>TaskStop</c>/<c>KillShell</c> calls.</summary>
     public string? BackgroundTaskId { get; set; }
-    /// <summary>Structured workflow tool kind: <c>enter_plan</c> | <c>exit_plan</c> | <c>todo_write</c> | <c>task_create</c> | <c>task_update</c> | <c>background_output</c> | <c>background_stop</c> | <c>subagent_stop</c> | <c>subagent_stop_all</c>.</summary>
+    /// <summary>Structured workflow tool kind: <c>enter_plan</c> | <c>exit_plan</c> | <c>todo_write</c> | <c>task_create</c> | <c>task_update</c> | <c>background_output</c> | <c>background_stop</c> | <c>subagent_stop</c> | <c>subagent_stop_all</c> | <c>subagent_wait</c> | <c>subagent_interact</c> | <c>subagent_resume</c> | <c>subagent_complete</c> | <c>subagent_list</c>.</summary>
     public string? WorkflowAction { get; set; }
     /// <summary>Tasks parsed from <c>TodoWrite</c>, <c>TaskCreate</c>, or <c>TaskUpdate</c>.</summary>
     public List<AcpPlanEntry> WorkflowTasks { get; set; } = [];
@@ -345,6 +347,40 @@ public sealed class AcpToolCallUpdate
     public JsonElement? RawInput { get; set; }
     public JsonElement? RawOutput { get; set; }
     public JsonElement? Meta { get; set; }
+}
+
+/// <summary>Status snapshot of one Codex subagent reported inside <c>agentsStates</c>.</summary>
+public sealed class AcpSubagentStatusSnapshot
+{
+    public string AgentId { get; set; } = "";
+    public string? Status { get; set; }
+    public string? Message { get; set; }
+}
+
+/// <summary>Structured subagent announcement or lifecycle update (<c>subagent_update</c>, <c>subagent_spawned</c>, <c>subagent_state_update</c>, or child <c>state_update</c>).</summary>
+public sealed class AcpSubagentUpdate
+{
+    public string ChildSessionId { get; set; } = "";
+    public string? ParentSessionId { get; set; }
+    public string? Title { get; set; }
+    public string? Description { get; set; }
+    public string? Prompt { get; set; }
+    public string? WorkingDirectory { get; set; }
+    /// <summary>running | requires_action | idle | unknown | completed | cancelled | failed</summary>
+    public string? State { get; set; }
+    public string? StopReason { get; set; }
+    public string? ErrorMessage { get; set; }
+    public bool? CanCancel { get; set; }
+}
+
+/// <summary>Inter-session message (<c>session_message</c> / <c>session_message_chunk</c>) exchanged between a parent session and a child subagent session.</summary>
+public sealed class AcpSessionMessageUpdate
+{
+    public string MessageId { get; set; } = "";
+    public string? SenderSessionId { get; set; }
+    public string? RecipientSessionId { get; set; }
+    public string? Text { get; set; }
+    public bool IsChunk { get; set; }
 }
 
 public sealed class AcpPlanEntry

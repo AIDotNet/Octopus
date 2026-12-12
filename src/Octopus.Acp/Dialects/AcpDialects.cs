@@ -1230,6 +1230,20 @@ public sealed class CodexAdapterDialect : IAcpDialect
         return null;
     }
 
+    private static readonly HashSet<string> CodexCollabToolNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "spawnAgent", "spawn_agent",
+        "wait", "wait_agent", "waitAgent",
+        "sendInput", "send_input",
+        "sendMessage", "send_message",
+        "followupTask", "followup_task",
+        "resumeAgent", "resume_agent",
+        "closeAgent", "close_agent",
+        "interruptAgent", "interrupt_agent",
+        "listAgents", "list_agents",
+        "collab_agent_tool_call", "collabAgentToolCall",
+    };
+
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
     {
         var codexMeta = DialectJsonHelpers.Obj(update.Meta, "codex")
@@ -1239,6 +1253,16 @@ public sealed class CodexAdapterDialect : IAcpDialect
             update.Name = DialectJsonHelpers.Str(codexMeta, "toolName")
                 ?? DialectJsonHelpers.Str(codexMeta, "type");
         }
+        if (string.IsNullOrEmpty(update.ParentToolCallId))
+        {
+            update.ParentToolCallId = DialectJsonHelpers.Str(codexMeta, "parentToolCallId")
+                ?? DialectJsonHelpers.Str(codexMeta, "parentToolUseId")
+                ?? DialectJsonHelpers.Str(codexMeta, "parent_tool_use_id")
+                ?? DialectJsonHelpers.Str(codexMeta, "parentThreadId");
+        }
+
+        var normalizedSubagent = NormalizeSubagentToolUpdate(update);
+
         if (!update.IsImageGeneration
             && (update.ToolCallId.StartsWith("ig_", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(DialectJsonHelpers.Str(codexMeta, "type"), "image_generation_call", StringComparison.OrdinalIgnoreCase)))
@@ -1256,10 +1280,115 @@ public sealed class CodexAdapterDialect : IAcpDialect
             update.ImageAspectRatio ??= AcpProtocolParser.ExtractAspectRatio(cm);
             AcpProtocolParser.ExtractImagesFromPayload(cm, update.Images, update.ImagePrompt);
         }
-        if (update.IsImageGeneration || update.Images.Count > 0)
+        if (normalizedSubagent || update.IsImageGeneration || update.Images.Count > 0)
         {
             AcpProtocolParser.ClassifyToolSemantics(update);
         }
+    }
+
+    private static bool NormalizeSubagentToolUpdate(AcpToolCallUpdate update)
+    {
+        var changed = false;
+
+        // Legacy SubagentActivityReporter: { rawInput: { agentThreadId, agentPath, activityKind } }.
+        if (update.RawInput is { ValueKind: JsonValueKind.Object } rawIn
+            && DialectJsonHelpers.Str(rawIn, "activityKind") is { Length: > 0 } activityKind)
+        {
+            var agentThreadId = DialectJsonHelpers.Str(rawIn, "agentThreadId")
+                ?? DialectJsonHelpers.Str(rawIn, "agent_thread_id");
+            var agentPath = DialectJsonHelpers.Str(rawIn, "agentPath")
+                ?? DialectJsonHelpers.Str(rawIn, "agent_path");
+            if (!string.IsNullOrWhiteSpace(agentThreadId))
+            {
+                update.SubagentChildSessionId ??= agentThreadId;
+                AcpProtocolParser.AddUniqueTargetSubagentId(update, agentThreadId);
+            }
+            var agentName = ExtractCodexAgentName(agentPath);
+            if (!string.IsNullOrWhiteSpace(agentName) && string.IsNullOrWhiteSpace(update.Description))
+            {
+                update.Description = agentName;
+            }
+            if (string.Equals(activityKind, "started", StringComparison.OrdinalIgnoreCase))
+            {
+                update.IsSubagentLaunch = true;
+                update.IsBackground = true;
+                update.SubagentRunsAsynchronously = true;
+                update.SubagentType ??= agentName ?? "subagent";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "interrupted", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_stop";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_complete";
+                changed = true;
+            }
+            else if (string.Equals(activityKind, "interacted", StringComparison.OrdinalIgnoreCase))
+            {
+                update.WorkflowAction = "subagent_interact";
+                changed = true;
+            }
+        }
+
+        // CollabAgentReporter sets title = item.tool (e.g. "spawnAgent", "wait", "sendInput", "closeAgent").
+        if (string.IsNullOrWhiteSpace(update.Name) && !string.IsNullOrWhiteSpace(update.Title))
+        {
+            var trimmedTitle = update.Title.Trim();
+            if (CodexCollabToolNames.Contains(trimmedTitle))
+            {
+                // Avoid hijacking Octopus's own MCP send_message tool unless Codex collab metadata is present.
+                if (!string.Equals(trimmedTitle, "send_message", StringComparison.OrdinalIgnoreCase)
+                    || AcpProtocolParser.HasCodexSubagentContext(update))
+                {
+                    update.Name = trimmedTitle;
+                    changed = true;
+                }
+            }
+        }
+
+        // When codex-acp reports a bare "wait" / "sendMessage" / "listAgents" call under the Codex dialect
+        // with Codex collab fields (or follow-up frame carrying only title="wait"), classify it as a subagent action.
+        if (string.IsNullOrEmpty(update.WorkflowAction) && !update.IsSubagentLaunch)
+        {
+            var effectiveName = update.Name ?? update.Title?.Trim();
+            if (string.Equals(effectiveName, "wait", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "wait";
+                update.WorkflowAction = "subagent_wait";
+                changed = true;
+            }
+            else if (string.Equals(effectiveName, "sendMessage", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "sendMessage";
+                update.WorkflowAction = "subagent_interact";
+                changed = true;
+            }
+            else if (string.Equals(effectiveName, "listAgents", StringComparison.OrdinalIgnoreCase))
+            {
+                update.Name ??= "listAgents";
+                update.WorkflowAction = "subagent_list";
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+
+    private static string? ExtractCodexAgentName(string? agentPath)
+    {
+        if (string.IsNullOrWhiteSpace(agentPath)) return null;
+        var trimmed = agentPath.Trim().TrimEnd('/');
+        var slash = trimmed.LastIndexOf('/');
+        var segment = slash >= 0 ? trimmed[(slash + 1)..] : trimmed;
+        if (string.IsNullOrWhiteSpace(segment) || string.Equals(segment, "root", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+        var cleaned = segment.Replace('_', ' ').Replace('-', ' ').Trim();
+        return cleaned.Length == 0 ? null : char.ToUpperInvariant(cleaned[0]) + cleaned[1..];
     }
 
     public void ApplyLaunchPreferences(IDictionary<string, string> env, string? modelId, string? effortId)

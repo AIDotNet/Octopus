@@ -569,6 +569,118 @@ public class AcpV2RegressionTests
         Assert.Equal(grinSection, emojiDiffs[1].GitPatch);
     }
 
+    [Fact]
+    public async Task Codex_v2_subagent_updates_and_child_session_events_do_not_clobber_root_session_or_end_root_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        const string childSessionId = "v2-session:subagent:child-thread-1";
+
+        // Establish root session config options first.
+        await harness.EmitUpdateAsync(
+            """
+            {
+              "sessionUpdate": "config_option_update",
+              "configOptions": [
+                {
+                  "id": "model",
+                  "name": "Model",
+                  "category": "model",
+                  "type": "select",
+                  "currentValue": "gpt-6-astra",
+                  "options": [
+                    { "value": "gpt-6-astra", "name": "6 Astra" },
+                    { "value": "gpt-5.6-luna", "name": "5.6 Luna" }
+                  ]
+                }
+              ]
+            }
+            """);
+        await WaitUntilAsync(() => harness.Runtime.ConfigOptions.Count == 1, ct);
+
+        var promptTask = harness.Runtime.PromptAsync("Delegate to subagent", cancellationToken: ct);
+        var promptReq = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(promptReq.Id, new JsonObject { ["messageId"] = "msg-root-user" });
+
+        // Root starts running, announces a subagent via ACP v2 subagent_update, and sends a session_message.
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "state_update", "state": "running" }""");
+        await harness.EmitUpdateAsync(
+            $$"""
+            {
+              "sessionUpdate": "subagent_update",
+              "sessionId": "{{childSessionId}}",
+              "title": "Explorer",
+              "description": "explorer",
+              "capabilities": { "cancel": {} },
+              "state": { "state": "running" }
+            }
+            """);
+        await harness.EmitUpdateAsync(
+            $$"""
+            {
+              "sessionUpdate": "session_message",
+              "messageId": "call_spawn:to:child-thread-1",
+              "senderSessionId": "v2-session",
+              "recipientSessionId": "{{childSessionId}}",
+              "content": [{ "type": "text", "text": "Inspect the parser" }]
+            }
+            """);
+
+        // Child session emits its own config_option_update, text chunk, tool call, and idle state_update.
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """
+            {
+              "sessionUpdate": "config_option_update",
+              "configOptions": [
+                {
+                  "id": "model",
+                  "name": "Model",
+                  "category": "model",
+                  "type": "select",
+                  "currentValue": "gpt-5.6-luna",
+                  "options": [{ "value": "gpt-5.6-luna", "name": "5.6 Luna" }]
+                }
+              ]
+            }
+            """);
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """{ "sessionUpdate": "agent_message_chunk", "messageId": "child-msg-1", "content": { "type": "text", "text": "Child-only output" } }""");
+        await harness.EmitUpdateForSessionAsync(
+            childSessionId,
+            """{ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" }""");
+
+        await WaitUntilAsync(
+            () => harness.Events.OfType<AcpSubagentUpdatedEvent>().Any(e => e.Update.ChildSessionId == childSessionId && e.Update.State == "idle"),
+            ct);
+
+        // Child's idle state MUST NOT settle the root turn, and child's config options MUST NOT overwrite root's model.
+        Assert.False(promptTask.IsCompleted);
+        var rootModelOption = Assert.Single(harness.Runtime.ConfigOptions);
+        Assert.Equal("gpt-6-astra", rootModelOption.CurrentValue);
+        Assert.Equal(2, rootModelOption.Options.Count);
+
+        var subEvents = harness.Events.OfType<AcpSubagentUpdatedEvent>().ToList();
+        Assert.Contains(subEvents, e => e.Update.ChildSessionId == childSessionId && e.Update.Title == "Explorer" && e.Update.CanCancel == true);
+        Assert.Contains(subEvents, e => e.Update.ChildSessionId == childSessionId && e.Update.State == "idle" && e.Update.StopReason == "end_turn");
+
+        var sessionMsg = Assert.Single(harness.Events.OfType<AcpSessionMessageEvent>());
+        Assert.Equal(childSessionId, sessionMsg.Message.RecipientSessionId);
+        Assert.Equal("Inspect the parser", sessionMsg.Message.Text);
+
+        var childText = Assert.Single(harness.Events.OfType<AcpTextDeltaEvent>(), e => e.SessionId == childSessionId);
+        Assert.Equal("Child-only output", childText.Text);
+
+        // Now complete the root turn.
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "agent_message_chunk", "messageId": "root-msg-1", "content": { "type": "text", "text": "Parent final answer" } }""");
+        await harness.EmitUpdateAsync("""{ "sessionUpdate": "state_update", "state": "idle", "stopReason": "end_turn" }""");
+
+        var result = await promptTask;
+        Assert.Equal("end_turn", result.StopReason);
+    }
+
     private static List<AcpToolDiff> ParseDiffs(string changesJson, string patch)
     {
         var update = new JsonObject
@@ -672,6 +784,17 @@ public class AcpV2RegressionTests
         });
 
         public Task EmitUpdateAsync(string updateJson) => EmitUpdatesAtomicAsync(updateJson);
+
+        public Task EmitUpdateForSessionAsync(string sessionId, string updateJson) => WriteJsonAsync(new JsonObject
+        {
+            ["jsonrpc"] = "2.0",
+            ["method"] = "session/update",
+            ["params"] = new JsonObject
+            {
+                ["sessionId"] = sessionId,
+                ["update"] = JsonNode.Parse(updateJson),
+            },
+        });
 
         public async Task EmitUpdatesAtomicAsync(params string[] updates)
         {

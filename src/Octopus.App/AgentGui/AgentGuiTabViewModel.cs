@@ -4338,7 +4338,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     RefreshDiagnostics();
                     SettleRunningBackgroundShells(sessionEnded: false);
                     EnsureLiveTickTimer();
-                    if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
+                    if (IsAntigravityAgent() && Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
                     {
                         PollAgySubagents(finalizeMissingTranscript: true);
                     }
@@ -7149,7 +7149,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         // Stamp turn-scoped events with the current turn epoch; immediately drop late zombie events
         // emitted by a cancelled turn so they can never spawn an orphan turn or bleed into the next turn.
-        var turnScoped = IsTurnScopedEvent(evt);
+        // Child-session events belong to subagent runs (which can keep streaming even after the parent
+        // turn settles) and are isolated from the main timeline in DrainEventQueue.
+        var isChildSessionEvent = !string.IsNullOrWhiteSpace(evt.SessionId) && IsChildSession(evt.SessionId);
+        var turnScoped = IsTurnScopedEvent(evt) && !isChildSessionEvent;
         var epoch = turnScoped ? Volatile.Read(ref _currentTurnEpoch) : 0;
         if (turnScoped && (_dropLateTurnEvents || (epoch > 0 && epoch == Volatile.Read(ref _cancelledTurnEpoch))))
         {
@@ -7316,18 +7319,44 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     if (_uiActiveTurnEpoch == 0 || item.TurnEpoch != _uiActiveTurnEpoch) continue;
                 }
 
-                // Non-tool output streaming on a subagent's child session (OpenCode) is not the parent's
-                // own output: rendering it in the parent timeline misattributes the subagent's work.
-                // Tool calls survive — HandleToolCallUpdate routes them into the subagent's step list.
-                // Checked here on the UI thread so the FIFO order guarantees any child-session binding
-                // produced by earlier frames is already in place.
-                if (item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.RuntimeEvent
-                    && item.RuntimeEvent is not AcpToolCallEvent)
+                // Events belonging to a subagent's child session (Codex ACP v2 / OpenCode) must never
+                // render into the parent conversation timeline or overwrite parent session state
+                // (composer config options, tab title, context usage, or plan).
+                // Checked here on the UI thread so the FIFO order guarantees any subagent announcement
+                // or binding produced by earlier frames is already in place.
+                if (item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.RuntimeEvent)
                 {
                     var itemSessionId = item.Kind == QueuedUiEventKind.TextDelta ? item.SessionId : item.RuntimeEvent?.SessionId;
-                    if (!string.IsNullOrEmpty(itemSessionId) && _subagentsByChildSession.ContainsKey(itemSessionId))
+                    if (!string.IsNullOrEmpty(itemSessionId)
+                        && (IsChildSession(itemSessionId) || _subagentsByChildSession.ContainsKey(itemSessionId)))
                     {
-                        continue;
+                        if (item.Kind == QueuedUiEventKind.TextDelta)
+                        {
+                            HandleChildSessionTextDelta(itemSessionId, item.Channel, item.TextBuffer?.ToString(), item.MessageId);
+                            continue;
+                        }
+                        if (item.RuntimeEvent is AcpConfigOptionsUpdatedEvent childConfig)
+                        {
+                            HandleChildSessionConfigOptions(itemSessionId, childConfig.Options);
+                            continue;
+                        }
+                        if (item.RuntimeEvent is AcpTitleUpdatedEvent childTitle)
+                        {
+                            HandleChildSessionTitle(itemSessionId, childTitle.Title);
+                            continue;
+                        }
+                        if (item.RuntimeEvent is AcpSessionInfoUpdatedEvent childInfo)
+                        {
+                            if (!string.IsNullOrWhiteSpace(childInfo.Info.Title))
+                            {
+                                HandleChildSessionTitle(itemSessionId, childInfo.Info.Title);
+                            }
+                            continue;
+                        }
+                        if (item.RuntimeEvent is not (AcpToolCallEvent or AcpSubagentUpdatedEvent or AcpSessionMessageEvent))
+                        {
+                            continue;
+                        }
                     }
                 }
 
@@ -7405,9 +7434,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 EnsureActiveTurn().AddGeneratedImage(img.Image, img.MessageId);
                 return true;
 
+            case AcpSubagentUpdatedEvent subEvt:
+                HandleSubagentUpdate(subEvt.Update);
+                return false;
+
+            case AcpSessionMessageEvent msgEvt:
+                HandleSessionMessage(msgEvt.Message, msgEvt.SessionId);
+                return false;
+
             case AcpToolCallEvent tc:
-                HandleToolCallUpdate(tc.Update, tc.SessionId);
-                if (tc.IsTerminalOutput) return true;
+                var routedToSubagent = HandleToolCallUpdate(tc.Update, tc.SessionId);
+                if (tc.IsTerminalOutput || routedToSubagent) return true;
                 var activityTitle = tc.Update.Title ?? tc.Update.Kind ?? "tool";
                 var activityKind = tc.Update.Kind ?? "tool";
                 TurnActivity?.Invoke(_item.Id, _activeOperationId, activityKind, activityTitle);
@@ -7662,6 +7699,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         foreach (var evt in events)
         {
+            if (!string.IsNullOrWhiteSpace(evt.SessionId) && IsChildSession(evt.SessionId))
+            {
+                continue;
+            }
             switch (evt)
             {
                 case AcpUserMessageEvent user:
@@ -7727,7 +7768,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     var update = tc.Update;
                     // Sub-agent internals and background-shell/task bookkeeping only make sense live.
                     if (!string.IsNullOrWhiteSpace(update.ParentToolCallId)) break;
-                    if (update.WorkflowAction is "task_create" or "task_update" or "background_output" or "background_stop" or "subagent_stop" or "subagent_stop_all") break;
+                    if (update.WorkflowAction is "task_create" or "task_update" or "background_output" or "background_stop"
+                        or "subagent_stop" or "subagent_stop_all" or "subagent_wait" or "subagent_interact"
+                        or "subagent_resume" or "subagent_complete" or "subagent_list")
+                    {
+                        break;
+                    }
                     if (update.WorkflowAction == "todo_write" && update.WorkflowTasks.Count > 0)
                     {
                         EnsureReplayAssistant().SetPlan(update.WorkflowTasks, null);
@@ -7820,16 +7866,99 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return !string.IsNullOrWhiteSpace(root) && !string.Equals(sessionId, root, StringComparison.Ordinal);
     }
 
+    private void RegisterSubagentChildAlias(SubagentRunViewModel sub, string? sessionOrThreadId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionOrThreadId)) return;
+        var trimmed = sessionOrThreadId.Trim();
+        _subagentsByChildSession[trimmed] = sub;
+        if (string.IsNullOrWhiteSpace(sub.ChildSessionId))
+        {
+            sub.ChildSessionId = trimmed;
+        }
+        if (AcpProtocolParser.TryExtractCodexSubagentThreadId(trimmed) is { Length: > 0 } rawThreadId)
+        {
+            _subagentsByChildSession[rawThreadId] = sub;
+        }
+    }
+
+    private SubagentRunViewModel? FindTrackedSubagent(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        var trimmed = id.Trim();
+        if (_subagentsByChildSession.TryGetValue(trimmed, out var byChild)) return byChild;
+        if (_subagentsById.TryGetValue(trimmed, out var byId)) return byId;
+        if (_agySubagentsByConvId.TryGetValue(trimmed, out var byConv)) return byConv;
+        if (AcpProtocolParser.TryExtractCodexSubagentThreadId(trimmed) is { Length: > 0 } rawThreadId
+            && _subagentsByChildSession.TryGetValue(rawThreadId, out var byThread))
+        {
+            return byThread;
+        }
+        return null;
+    }
+
+    private bool HasMultipleUnboundRunningSubagents()
+    {
+        var unbound = 0;
+        foreach (var sub in Subagents)
+        {
+            if (sub.IsRunning && !_subagentsByChildSession.Values.Contains(sub))
+            {
+                if (++unbound >= 2) return true;
+            }
+        }
+        return false;
+    }
+
+    private SubagentRunViewModel GetOrCreateSubagentByChildSession(
+        string childSessionId,
+        DateTimeOffset now,
+        string? agentType = null,
+        string? description = null)
+    {
+        if (FindTrackedSubagent(childSessionId) is { } existing)
+        {
+            RegisterSubagentChildAlias(existing, childSessionId);
+            return existing;
+        }
+
+        var rawThreadId = AcpProtocolParser.TryExtractCodexSubagentThreadId(childSessionId);
+        var fallbackTitle = !string.IsNullOrWhiteSpace(description)
+            ? description
+            : !string.IsNullOrWhiteSpace(rawThreadId)
+                ? $"Agent {(rawThreadId.Length > 8 ? rawThreadId[^8..] : rawThreadId)}"
+                : $"Agent {(childSessionId.Length > 8 ? childSessionId[^8..] : childSessionId)}";
+        var sub = new SubagentRunViewModel(
+            childSessionId,
+            string.IsNullOrWhiteSpace(agentType) ? "subagent" : agentType,
+            fallbackTitle,
+            now,
+            onSelect: OpenSubagentInRightPanel,
+            onStop: StopSubagent)
+        {
+            ChildSessionId = childSessionId,
+            IsBackground = true,
+        };
+        _subagentsById[sub.Id] = sub;
+        RegisterSubagentChildAlias(sub, childSessionId);
+        Subagents.Add(sub);
+        if (CurrentPhase is WorkflowPhase.Idle or WorkflowPhase.Research)
+        {
+            CurrentPhase = WorkflowPhase.Executing;
+        }
+        return sub;
+    }
+
     /// <summary>
     /// The subagent a child session belongs to. OpenCode only names the child session in the task tool's
     /// completion metadata — far too late for live steps — so while exactly one running subagent still
     /// lacks a binding, an unknown child session is attributed to it. With several spawns racing the
-    /// events stay in the parent timeline rather than being attributed to the wrong subagent.
+    /// events stay unbound rather than being attributed to the wrong subagent.
     /// </summary>
     private SubagentRunViewModel? ResolveChildSessionSubagent(string sessionId)
     {
-        if (_subagentsByChildSession.TryGetValue(sessionId, out var bound))
+        if (FindTrackedSubagent(sessionId) is { } bound)
         {
+            RegisterSubagentChildAlias(bound, sessionId);
             return bound; // late events may trickle in after completion; they still belong to this subagent
         }
         SubagentRunViewModel? candidate = null;
@@ -7841,27 +7970,143 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (candidate is not null)
         {
-            _subagentsByChildSession[sessionId] = candidate;
+            RegisterSubagentChildAlias(candidate, sessionId);
         }
         return candidate;
     }
 
-    private void HandleToolCallUpdate(AcpToolCallUpdate update, string? eventSessionId = null)
+    private void HandleSubagentUpdate(AcpSubagentUpdate update)
+    {
+        if (string.IsNullOrWhiteSpace(update.ChildSessionId)) return;
+        var now = DateTimeOffset.Now;
+        var sub = GetOrCreateSubagentByChildSession(
+            update.ChildSessionId,
+            now,
+            agentType: update.Description,
+            description: update.Title);
+        sub.ApplySubagentUpdate(update, now);
+        SyncSidebarSubagents();
+        NotifyOrchestrationProperties();
+        EnsureLiveTickTimer();
+    }
+
+    private void HandleSessionMessage(AcpSessionMessageUpdate msg, string? envelopeSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(msg.Text)) return;
+        var now = DateTimeOffset.Now;
+        SubagentRunViewModel? target = null;
+        if (!string.IsNullOrWhiteSpace(msg.RecipientSessionId)
+            && (IsChildSession(msg.RecipientSessionId) || _subagentsByChildSession.ContainsKey(msg.RecipientSessionId)))
+        {
+            target = FindTrackedSubagent(msg.RecipientSessionId)
+                ?? GetOrCreateSubagentByChildSession(msg.RecipientSessionId, now);
+        }
+        else if (!string.IsNullOrWhiteSpace(envelopeSessionId) && IsChildSession(envelopeSessionId))
+        {
+            target = FindTrackedSubagent(envelopeSessionId);
+        }
+
+        if (target is null) return;
+        target.ApplyPromptFromSessionMessage(msg.Text, now);
+        SyncSidebarSubagents();
+        NotifyOrchestrationProperties();
+        EnsureLiveTickTimer();
+    }
+
+    private void HandleChildSessionTextDelta(string childSessionId, string? channel, string? text, string? messageId)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        var now = DateTimeOffset.Now;
+        var host = ResolveChildSessionSubagent(childSessionId);
+        if (host is null && !HasMultipleUnboundRunningSubagents())
+        {
+            host = GetOrCreateSubagentByChildSession(childSessionId, now);
+        }
+        if (host is null) return;
+
+        if (string.Equals(channel, "reasoning", StringComparison.OrdinalIgnoreCase))
+        {
+            host.AppendThoughtText(text, now);
+        }
+        else
+        {
+            host.AppendAssistantText(text, messageId, now);
+        }
+        SyncSidebarSubagents();
+        NotifyOrchestrationProperties();
+        EnsureLiveTickTimer();
+    }
+
+    private void HandleChildSessionConfigOptions(string childSessionId, IReadOnlyList<AcpSessionConfigOption> options)
+    {
+        var host = FindTrackedSubagent(childSessionId);
+        if (host is null) return;
+        var modelOpt = options.FirstOrDefault(o =>
+            string.Equals(o.Category, "model", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(o.Id, "model", StringComparison.OrdinalIgnoreCase));
+        if (modelOpt is null || string.IsNullOrWhiteSpace(modelOpt.CurrentValue)) return;
+
+        var display = modelOpt.Options.FirstOrDefault(o =>
+            string.Equals(o.Value, modelOpt.CurrentValue, StringComparison.Ordinal))?.Name;
+        host.ApplyModel(!string.IsNullOrWhiteSpace(display) ? display : modelOpt.CurrentValue);
+        SyncSidebarSubagents();
+        NotifyOrchestrationProperties();
+    }
+
+    private void HandleChildSessionTitle(string childSessionId, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return;
+        var host = FindTrackedSubagent(childSessionId);
+        if (host is null) return;
+        host.ApplySubagentUpdate(new AcpSubagentUpdate { ChildSessionId = childSessionId, Title = title }, DateTimeOffset.Now);
+        SyncSidebarSubagents();
+        NotifyOrchestrationProperties();
+    }
+
+    private void ApplySubagentStates(AcpToolCallUpdate update, DateTimeOffset now)
+    {
+        if (update.SubagentStates.Count == 0) return;
+        foreach (var snapshot in update.SubagentStates)
+        {
+            if (string.IsNullOrWhiteSpace(snapshot.AgentId)) continue;
+            var target = FindTrackedSubagent(snapshot.AgentId);
+            if (target is null)
+            {
+                // When wait/close arrives with a session content block alongside a raw thread id, link them.
+                foreach (var targetId in update.TargetSubagentIds)
+                {
+                    if (FindTrackedSubagent(targetId) is { } matched)
+                    {
+                        target = matched;
+                        RegisterSubagentChildAlias(target, snapshot.AgentId);
+                        break;
+                    }
+                }
+            }
+            target?.ApplySubagentStateSnapshot(snapshot, now);
+        }
+    }
+
+    private bool HandleToolCallUpdate(AcpToolCallUpdate update, string? eventSessionId = null)
     {
         var now = DateTimeOffset.Now;
 
-        // Tool calls reported on a subagent's own child session (OpenCode) belong to that subagent's
-        // step list, not the parent timeline: the parent never executed them.
+        // Tool calls reported on a subagent's own child session (Codex ACP v2 / OpenCode) belong to
+        // that subagent's step list, not the parent timeline: the parent never executed them.
         if (!string.IsNullOrWhiteSpace(eventSessionId) && IsChildSession(eventSessionId))
         {
             var host = ResolveChildSessionSubagent(eventSessionId!);
+            if (host is null && !HasMultipleUnboundRunningSubagents())
+            {
+                host = GetOrCreateSubagentByChildSession(eventSessionId!, now);
+            }
             if (host is not null)
             {
                 host.UpsertStep(update);
                 RecordToolCallFileImpacts(update, host.DisplayTitle, AgentId, refreshImmediately: true);
                 SyncSidebarSubagents();
                 NotifyOrchestrationProperties();
-                return;
+                return true;
             }
         }
 
@@ -7885,7 +8130,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
-        // 1. SubAgent launch / update (Claude Code Agent / Task tool, Antigravity invoke_subagent)
+        // 1. SubAgent launch / update (Claude Code Agent / Task tool, Antigravity invoke_subagent, Codex spawnAgent / spawn_agent)
         OnStatsToolCallUpdate(update);
         // Follow-up frames often lose every classifying trait (OpenCode replaces the title with the
         // task description and drops rawInput on completion), so once a tool call id is tracked as a
@@ -7896,26 +8141,48 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? $"sub-{Subagents.Count + 1}" : update.ToolCallId;
             if (!_subagentsById.TryGetValue(id, out var sub))
             {
-                sub = new SubagentRunViewModel(
-                    id,
-                    update.SubagentType ?? "general-purpose",
-                    update.Description ?? update.Title,
-                    now,
-                    onSelect: OpenSubagentInRightPanel,
-                    onStop: StopSubagent);
-                _subagentsById[id] = sub;
-                Subagents.Add(sub);
-                if (CurrentPhase is WorkflowPhase.Idle or WorkflowPhase.Research)
+                // Reuse an existing card if subagent_update already announced this child session/thread id.
+                sub = FindTrackedSubagent(update.SubagentChildSessionId);
+                if (sub is null)
                 {
-                    CurrentPhase = WorkflowPhase.Executing;
+                    foreach (var targetId in update.TargetSubagentIds)
+                    {
+                        if (FindTrackedSubagent(targetId) is { } matched)
+                        {
+                            sub = matched;
+                            break;
+                        }
+                    }
+                }
+                if (sub is not null)
+                {
+                    _subagentsById[id] = sub;
+                }
+                else
+                {
+                    sub = new SubagentRunViewModel(
+                        id,
+                        update.SubagentType ?? "general-purpose",
+                        update.Description ?? update.Title,
+                        now,
+                        onSelect: OpenSubagentInRightPanel,
+                        onStop: StopSubagent);
+                    _subagentsById[id] = sub;
+                    Subagents.Add(sub);
+                    if (CurrentPhase is WorkflowPhase.Idle or WorkflowPhase.Research)
+                    {
+                        CurrentPhase = WorkflowPhase.Executing;
+                    }
                 }
             }
             sub.ApplyLaunchUpdate(update, now);
-            if (!string.IsNullOrWhiteSpace(update.SubagentChildSessionId))
+            RegisterSubagentChildAlias(sub, update.SubagentChildSessionId);
+            foreach (var targetId in update.TargetSubagentIds)
             {
-                _subagentsByChildSession[update.SubagentChildSessionId!] = sub;
+                RegisterSubagentChildAlias(sub, targetId);
             }
-            if (sub.RunsAsynchronously)
+            ApplySubagentStates(update, now);
+            if (sub.RunsAsynchronously && IsAntigravityAgent())
             {
                 EnsureAgyTranscriptMonitor();
                 if (string.IsNullOrEmpty(sub.ConversationId) && _agyUnmatchedSpawns.Count > 0)
@@ -7930,10 +8197,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             SyncSidebarSubagents();
             NotifyOrchestrationProperties();
             EnsureLiveTickTimer();
-            return;
+            return true;
         }
 
-        // 1b. SubAgent management actions (Antigravity manage_subagents kill / kill_all)
+        // 1b. SubAgent management actions (Antigravity manage_subagents, Codex wait/sendInput/closeAgent/resumeAgent/subAgentActivity)
         if (update.WorkflowAction == "subagent_stop_all")
         {
             foreach (var running in Subagents.Where(s => s.IsRunning))
@@ -7943,36 +8210,78 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             SyncSidebarSubagents();
             NotifyOrchestrationProperties();
             EnsureLiveTickTimer();
-            return;
+            return true;
         }
         if (update.WorkflowAction == "subagent_stop")
         {
             foreach (var targetId in update.TargetSubagentIds)
             {
-                if (_agySubagentsByConvId.TryGetValue(targetId, out var byConv) && byConv.IsRunning)
+                if (FindTrackedSubagent(targetId) is { IsRunning: true } target)
                 {
-                    byConv.MarkInterrupted(now);
-                }
-                else if (_subagentsById.TryGetValue(targetId, out var byId) && byId.IsRunning)
-                {
-                    byId.MarkInterrupted(now);
+                    target.MarkInterrupted(now);
                 }
             }
+            ApplySubagentStates(update, now);
             SyncSidebarSubagents();
             NotifyOrchestrationProperties();
             EnsureLiveTickTimer();
-            return;
+            return true;
+        }
+        if (update.WorkflowAction is "subagent_wait" or "subagent_interact" or "subagent_resume" or "subagent_complete" or "subagent_list")
+        {
+            if (update.WorkflowAction == "subagent_interact")
+            {
+                foreach (var targetId in update.TargetSubagentIds)
+                {
+                    if (FindTrackedSubagent(targetId) is { } target)
+                    {
+                        if (!string.IsNullOrWhiteSpace(update.SubagentPrompt))
+                        {
+                            target.ApplyPromptFromSessionMessage(update.SubagentPrompt, now);
+                        }
+                        if (string.Equals(update.Status, "in_progress", StringComparison.OrdinalIgnoreCase))
+                        {
+                            target.MarkRunning(now);
+                        }
+                    }
+                }
+            }
+            else if (update.WorkflowAction == "subagent_resume")
+            {
+                foreach (var targetId in update.TargetSubagentIds)
+                {
+                    if (FindTrackedSubagent(targetId) is { } target)
+                    {
+                        target.MarkRunning(now);
+                    }
+                }
+            }
+            else if (update.WorkflowAction == "subagent_complete")
+            {
+                foreach (var targetId in update.TargetSubagentIds)
+                {
+                    if (FindTrackedSubagent(targetId) is { } target)
+                    {
+                        target.MarkCompleted(null, now);
+                    }
+                }
+            }
+            ApplySubagentStates(update, now);
+            SyncSidebarSubagents();
+            NotifyOrchestrationProperties();
+            EnsureLiveTickTimer();
+            return true;
         }
 
-        // 2. Child tool call executed inside a spawned SubAgent (parentToolUseId)
+        // 2. Child tool call executed inside a spawned SubAgent (parentToolUseId / parentToolCallId / parentThreadId)
         if (!string.IsNullOrWhiteSpace(update.ParentToolCallId)
-            && _subagentsById.TryGetValue(update.ParentToolCallId!, out var parentSub))
+            && FindTrackedSubagent(update.ParentToolCallId) is { } parentSub)
         {
             parentSub.UpsertStep(update);
             RecordToolCallFileImpacts(update, parentSub.DisplayTitle, AgentId, refreshImmediately: true);
             SyncSidebarSubagents();
             NotifyOrchestrationProperties();
-            return;
+            return true;
         }
 
         // 3. Claude Code Workflow tools (TodoWrite / TaskCreate / TaskUpdate / EnterPlanMode / ExitPlanMode)
@@ -7980,17 +8289,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             SyncWorkflowTasksFromEntries(update.WorkflowTasks);
             EnsureActiveTurn().SetPlan(update.WorkflowTasks, null);
-            return;
+            return false;
         }
         if (update.WorkflowAction == "task_create")
         {
             ApplyTaskCreateUpdate(update);
-            return;
+            return false;
         }
         if (update.WorkflowAction == "task_update")
         {
             ApplyTaskUpdate(update);
-            return;
+            return false;
         }
         // Fallback: if a follow-up tool_call_update for a tracked TaskCreate arrives without WorkflowAction
         // (e.g., without session-level tool name inheritance), reconcile its real ID and keep it out of the timeline.
@@ -7999,7 +8308,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             && _workflowTasksByToolCallId.ContainsKey(update.ToolCallId))
         {
             ApplyTaskCreateUpdate(update);
-            return;
+            return false;
         }
         if (update.WorkflowAction == "enter_plan")
         {
@@ -8035,7 +8344,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 NotifyOrchestrationProperties();
                 EnsureLiveTickTimer();
             }
-            return;
+            return false;
         }
         if (update.WorkflowAction == "background_stop")
         {
@@ -8046,7 +8355,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 NotifyOrchestrationProperties();
                 EnsureLiveTickTimer();
             }
-            return;
+            return false;
         }
 
         // 5. Background Bash launch (Bash with run_in_background: true)
@@ -8058,6 +8367,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // 6. Regular timeline tool call (with Style 2 Large Bash handling & impacted-files tracking)
         RecordToolCallFileImpacts(update, AgentName, AgentId, refreshImmediately: true);
         EnsureActiveTurn().UpsertToolCall(update);
+        return false;
     }
 
     private void UpsertBackgroundShell(AcpToolCallUpdate update, DateTimeOffset now)
@@ -8580,8 +8890,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             if (!Subagents[i].IsRunning && !Subagents[i].IsBackground)
             {
-                _subagentsById.Remove(Subagents[i].Id);
-                if (ReferenceEquals(SelectedSubagent, Subagents[i])) SelectedSubagent = null;
+                var pruned = Subagents[i];
+                _subagentsById.Remove(pruned.Id);
+                foreach (var kv in _subagentsByChildSession.ToArray())
+                {
+                    if (ReferenceEquals(kv.Value, pruned))
+                    {
+                        _subagentsByChildSession.TryRemove(kv.Key, out _);
+                    }
+                }
+                if (ReferenceEquals(SelectedSubagent, pruned)) SelectedSubagent = null;
                 Subagents.RemoveAt(i);
                 removed = true;
             }
@@ -9438,18 +9756,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             if (sh.IsRunning) sh.Tick(now);
         }
-        if (Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
+        if (IsAntigravityAgent() && Subagents.Any(s => s.IsRunning && s.RunsAsynchronously))
         {
             PollAgySubagents();
         }
     }
 
+    private bool IsAntigravityAgent() =>
+        string.Equals(_definition.Acp?.Dialect, "antigravity", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(_definition.Id, "agy", StringComparison.OrdinalIgnoreCase);
+
     private void InitAgyTranscriptMonitor(string? sessionId)
     {
-        if (string.IsNullOrWhiteSpace(sessionId)) return;
-        var isAgy = string.Equals(_definition.Acp?.Dialect, "antigravity", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(_definition.Id, "agy", StringComparison.OrdinalIgnoreCase);
-        if (!isAgy) return;
+        if (string.IsNullOrWhiteSpace(sessionId) || !IsAntigravityAgent()) return;
 
         var path = AgySubagentTranscript.TranscriptPathFor(sessionId, AgyAppDataDirOverride);
         if (string.Equals(_agyParentTranscriptPath, path, StringComparison.Ordinal)) return;
@@ -9459,7 +9778,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void EnsureAgyTranscriptMonitor()
     {
-        if (!string.IsNullOrEmpty(_agyParentTranscriptPath)) return;
+        if (!IsAntigravityAgent() || !string.IsNullOrEmpty(_agyParentTranscriptPath)) return;
         var sid = _session?.SessionId ?? _item.AcpSessionId;
         if (string.IsNullOrWhiteSpace(sid)) return;
         _agyParentTranscriptPath = AgySubagentTranscript.TranscriptPathFor(sid, AgyAppDataDirOverride);

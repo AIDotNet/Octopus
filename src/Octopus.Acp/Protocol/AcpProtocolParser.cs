@@ -367,6 +367,15 @@ public static partial class AcpProtocolParser
                         tc.TerminalIds.Add(termId);
                     }
                 }
+                else if (bType == "session")
+                {
+                    var childSid = TryStr(block, "sessionId");
+                    if (!string.IsNullOrWhiteSpace(childSid))
+                    {
+                        AddUniqueTargetSubagentId(tc, childSid);
+                        tc.SubagentChildSessionId ??= childSid;
+                    }
+                }
                 else if (bType == "content" && TryObj(block, "content") is { } inner)
                 {
                     if (ExtractImageContent(inner) is { } img)
@@ -387,6 +396,7 @@ public static partial class AcpProtocolParser
         }
 
         // Extract generic command/stdout/stderr/exitCode and subagent/workflow/background metadata before dialect hook.
+        var codexMeta = TryObj(tc.Meta, "codex") ?? TryObj(tc.Meta, "openai");
         tc.ParentToolCallId ??= TryStr(obj, "parentToolCallId")
             ?? TryStr(obj, "parentToolUseId")
             ?? TryStr(obj, "parent_tool_use_id")
@@ -394,7 +404,12 @@ public static partial class AcpProtocolParser
             ?? TryStr(tc.Meta, "parentToolUseId")
             ?? TryStr(tc.Meta, "parent_tool_use_id")
             ?? TryStr(TryObj(tc.Meta, "claudeCode"), "parentToolUseId")
-            ?? TryStr(TryObj(tc.Meta, "claudeCode"), "parent_tool_use_id");
+            ?? TryStr(TryObj(tc.Meta, "claudeCode"), "parent_tool_use_id")
+            ?? TryStr(codexMeta, "parentToolCallId")
+            ?? TryStr(codexMeta, "parentToolUseId")
+            ?? TryStr(codexMeta, "parent_tool_use_id")
+            ?? TryStr(codexMeta, "parentThreadId")
+            ?? TryStr(codexMeta, "parent_thread_id");
 
         tc.Name ??= TryStr(TryObj(tc.Meta, "claudeCode"), "toolName")
             ?? TryStr(tc.Meta, "codebuddy.ai/toolName")
@@ -413,6 +428,8 @@ public static partial class AcpProtocolParser
                 ?? TryStr(rawIn, "subagentType")
                 ?? TryStr(rawIn, "agent_type")
                 ?? TryStr(rawIn, "agentType")
+                ?? TryStr(rawIn, "agent_role")
+                ?? TryStr(rawIn, "agentRole")
                 ?? TryStr(rawIn, "TypeName")
                 ?? TryStr(rawIn, "typeName");
             var model = TryStr(rawIn, "model") ?? TryStr(rawIn, "Model");
@@ -433,6 +450,7 @@ public static partial class AcpProtocolParser
                 ?? TryStr(rawIn, "bash_id")
                 ?? TryStr(rawIn, "bashId");
             tc.PlanMarkdown ??= TryStr(rawIn, "plan");
+            ExtractCodexSubagentMetadata(rawIn, tc);
         }
         if (tc.RawOutput is { ValueKind: JsonValueKind.Object } rawOut)
         {
@@ -453,7 +471,18 @@ public static partial class AcpProtocolParser
             tc.SubagentChildSessionId ??= TryStr(outputMeta, "sessionId")
                 ?? TryStr(outputMeta, "session_id")
                 ?? TryStr(outputMeta, "childSessionId")
-                ?? (TryStr(outputMeta, "taskId") is { Length: > 0 } taskId && taskId.StartsWith("ses_", StringComparison.Ordinal) ? taskId : null);
+                ?? (TryStr(outputMeta, "taskId") is { Length: > 0 } taskId && taskId.StartsWith("ses_", StringComparison.Ordinal) ? taskId : null)
+                ?? TryStr(rawOut, "agent_id")
+                ?? TryStr(rawOut, "agentId")
+                ?? TryStr(rawOut, "agentThreadId")
+                ?? TryStr(rawOut, "agent_thread_id")
+                ?? TryStr(rawOut, "thread_id")
+                ?? TryStr(rawOut, "threadId")
+                ?? TryStr(rawOut, "subagentSessionId")
+                ?? TryStr(rawOut, "childSessionId")
+                ?? TryStr(rawOut, "sessionId")
+                ?? TryStr(rawOut, "session_id");
+            ExtractCodexSubagentMetadata(rawOut, tc);
         }
 
         // OpenCode also embeds the child session in the task output text: `to continue: task(task_id="ses_…")`.
@@ -964,6 +993,10 @@ public static partial class AcpProtocolParser
         "Agent", "Task", "TodoWrite", "TaskCreate", "TaskUpdate", "EnterPlanMode", "ExitPlanMode",
         "TaskOutput", "BashOutput", "TaskStop", "KillShell", "Bash",
         "invoke_subagent", "update_steps", "manage_subagents", "manage_task",
+        "spawnAgent", "spawn_agent", "wait_agent", "waitAgent", "sendInput", "send_input",
+        "followupTask", "followup_task", "closeAgent", "close_agent",
+        "interruptAgent", "interrupt_agent", "resumeAgent", "resume_agent",
+        "collab_agent_tool_call", "collabAgentToolCall", "listAgents", "list_agents",
         "image_generation", "image_gen", "generate_image", "create_image", "text_to_image",
     };
 
@@ -988,6 +1021,14 @@ public static partial class AcpProtocolParser
         if (string.IsNullOrWhiteSpace(toolName) && !string.IsNullOrWhiteSpace(inheritedName))
         {
             toolName = inheritedName;
+        }
+        if ((string.Equals(toolName, "collab_agent_tool_call", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(toolName, "collabAgentToolCall", StringComparison.OrdinalIgnoreCase))
+            && tc.RawInput is { ValueKind: JsonValueKind.Object } collabIn
+            && (TryStr(collabIn, "tool") ?? TryStr(collabIn, "action")) is { Length: > 0 } innerTool)
+        {
+            toolName = innerTool;
+            tc.Name = innerTool;
         }
 
         if (string.Equals(tc.Status, "generating", StringComparison.OrdinalIgnoreCase)
@@ -1030,6 +1071,66 @@ public static partial class AcpProtocolParser
                     }
                 }
             }
+        }
+        else if (string.Equals(toolName, "spawnAgent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "spawn_agent", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.IsSubagentLaunch = true;
+            tc.IsBackground = true;
+            tc.SubagentRunsAsynchronously = true;
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+            {
+                tc.SubagentType ??= TryStr(ri, "role") ?? TryStr(ri, "agent_type") ?? TryStr(ri, "agentType");
+                tc.SubagentPrompt ??= TryStr(ri, "prompt") ?? TryStr(ri, "Prompt") ?? TryStr(ri, "message") ?? TryStr(ri, "input");
+                tc.Description ??= TryStr(ri, "nickname") ?? TryStr(ri, "name") ?? TryStr(ri, "title");
+                if (string.IsNullOrWhiteSpace(tc.Description) && tc.SubagentPrompt is { Length: > 0 } prompt)
+                {
+                    tc.Description = FirstLineTruncated(prompt, 100);
+                }
+            }
+            tc.SubagentType ??= "subagent";
+        }
+        else if (string.Equals(toolName, "wait_agent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "waitAgent", StringComparison.OrdinalIgnoreCase)
+            || (string.Equals(toolName, "wait", StringComparison.OrdinalIgnoreCase) && HasCodexSubagentContext(tc)))
+        {
+            tc.WorkflowAction = "subagent_wait";
+            ExtractCodexTargetIdsFromInput(tc);
+        }
+        else if (string.Equals(toolName, "sendInput", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "send_input", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "followupTask", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "followup_task", StringComparison.OrdinalIgnoreCase)
+            || ((string.Equals(toolName, "sendMessage", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(toolName, "send_message", StringComparison.OrdinalIgnoreCase))
+                && HasCodexSubagentContext(tc)))
+        {
+            tc.WorkflowAction = "subagent_interact";
+            if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+            {
+                tc.SubagentPrompt ??= TryStr(ri, "prompt") ?? TryStr(ri, "message") ?? TryStr(ri, "input");
+            }
+            ExtractCodexTargetIdsFromInput(tc);
+        }
+        else if (string.Equals(toolName, "closeAgent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "close_agent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "interruptAgent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "interrupt_agent", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.WorkflowAction = "subagent_stop";
+            ExtractCodexTargetIdsFromInput(tc);
+        }
+        else if (string.Equals(toolName, "resumeAgent", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(toolName, "resume_agent", StringComparison.OrdinalIgnoreCase))
+        {
+            tc.WorkflowAction = "subagent_resume";
+            ExtractCodexTargetIdsFromInput(tc);
+        }
+        else if ((string.Equals(toolName, "listAgents", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(toolName, "list_agents", StringComparison.OrdinalIgnoreCase))
+            && HasCodexSubagentContext(tc))
+        {
+            tc.WorkflowAction = "subagent_list";
         }
         else if (string.Equals(toolName, "Agent", StringComparison.OrdinalIgnoreCase)
             || string.Equals(toolName, "Task", StringComparison.OrdinalIgnoreCase)
@@ -3535,4 +3636,298 @@ public static partial class AcpProtocolParser
 
     private static bool HasNonNull(JsonElement obj, string prop) =>
         obj.TryGetProperty(prop, out var v) && v.ValueKind != JsonValueKind.Null;
+
+    internal static void AddUniqueTargetSubagentId(AcpToolCallUpdate tc, string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        var trimmed = id.Trim();
+        if (!tc.TargetSubagentIds.Contains(trimmed, StringComparer.Ordinal))
+        {
+            tc.TargetSubagentIds.Add(trimmed);
+        }
+    }
+
+    internal static bool HasCodexSubagentContext(AcpToolCallUpdate tc)
+    {
+        if (tc.TargetSubagentIds.Count > 0 || tc.SubagentStates.Count > 0 || !string.IsNullOrWhiteSpace(tc.SubagentChildSessionId))
+        {
+            return true;
+        }
+        if (tc.RawInput is { ValueKind: JsonValueKind.Object } ri)
+        {
+            return HasNonNull(ri, "senderThreadId")
+                || HasNonNull(ri, "sender_thread_id")
+                || HasNonNull(ri, "receiverThreadIds")
+                || HasNonNull(ri, "receiver_thread_ids")
+                || HasNonNull(ri, "agentsStates")
+                || HasNonNull(ri, "agents_states")
+                || HasNonNull(ri, "agentThreadId")
+                || HasNonNull(ri, "agent_thread_id")
+                || HasNonNull(ri, "agent_id")
+                || HasNonNull(ri, "agentId")
+                || HasNonNull(ri, "agent_ids")
+                || HasNonNull(ri, "agentIds");
+        }
+        return false;
+    }
+
+    private static void ExtractCodexSubagentMetadata(JsonElement obj, AcpToolCallUpdate tc)
+    {
+        var singleId = TryStr(obj, "agentThreadId")
+            ?? TryStr(obj, "agent_thread_id")
+            ?? TryStr(obj, "subagentSessionId")
+            ?? TryStr(obj, "subagent_session_id")
+            ?? TryStr(obj, "childSessionId")
+            ?? TryStr(obj, "child_session_id")
+            ?? TryStr(obj, "agent_id")
+            ?? TryStr(obj, "agentId");
+        if (!string.IsNullOrWhiteSpace(singleId))
+        {
+            tc.SubagentChildSessionId ??= singleId;
+            AddUniqueTargetSubagentId(tc, singleId);
+        }
+
+        if ((TryArr(obj, "receiverThreadIds") ?? TryArr(obj, "receiver_thread_ids")) is { } receivers)
+        {
+            foreach (var entry in receivers.EnumerateArray())
+            {
+                if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } id)
+                {
+                    tc.SubagentChildSessionId ??= id;
+                    AddUniqueTargetSubagentId(tc, id);
+                }
+            }
+        }
+
+        if ((TryObj(obj, "agentsStates") ?? TryObj(obj, "agents_states")) is { } statesObj)
+        {
+            foreach (var prop in statesObj.EnumerateObject())
+            {
+                if (string.IsNullOrWhiteSpace(prop.Name) || prop.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+                AddUniqueTargetSubagentId(tc, prop.Name);
+                tc.SubagentChildSessionId ??= prop.Name;
+                var status = TryStr(prop.Value, "status");
+                var message = TryStr(prop.Value, "message") ?? TryStr(prop.Value, "error");
+                var existing = tc.SubagentStates.FirstOrDefault(s => string.Equals(s.AgentId, prop.Name, StringComparison.Ordinal));
+                if (existing is null)
+                {
+                    tc.SubagentStates.Add(new AcpSubagentStatusSnapshot
+                    {
+                        AgentId = prop.Name,
+                        Status = status,
+                        Message = message,
+                    });
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(status)) existing.Status = status;
+                    if (!string.IsNullOrWhiteSpace(message)) existing.Message = message;
+                }
+            }
+        }
+    }
+
+    private static void ExtractCodexTargetIdsFromInput(AcpToolCallUpdate tc)
+    {
+        if (tc.RawInput is not { ValueKind: JsonValueKind.Object } ri) return;
+
+        foreach (var singleKey in new[] { "id", "agent_id", "agentId", "target_id", "targetId", "agentThreadId", "agent_thread_id", "thread_id", "threadId" })
+        {
+            if (TryStr(ri, singleKey) is { Length: > 0 } singleId)
+            {
+                AddUniqueTargetSubagentId(tc, singleId);
+                tc.SubagentChildSessionId ??= singleId;
+            }
+        }
+
+        foreach (var arrayKey in new[] { "ids", "agent_ids", "agentIds", "receiverThreadIds", "receiver_thread_ids" })
+        {
+            if (TryArr(ri, arrayKey) is not { } arr) continue;
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } id)
+                {
+                    AddUniqueTargetSubagentId(tc, id);
+                    tc.SubagentChildSessionId ??= id;
+                }
+            }
+        }
+    }
+
+    internal static string? FirstLineTruncated(string? text, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var firstLine = text.Replace("\r\n", "\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(firstLine)) return null;
+        return firstLine.Length > maxChars ? firstLine[..maxChars] + "…" : firstLine;
+    }
+
+    /// <summary>Parses an ACP v2 <c>subagent_update</c> notification payload.</summary>
+    public static AcpSubagentUpdate? ParseSubagentUpdate(JsonElement upd, string? parentSessionId = null)
+    {
+        var childSessionId = TryStr(upd, "sessionId");
+        if (string.IsNullOrWhiteSpace(childSessionId)) return null;
+
+        var result = new AcpSubagentUpdate
+        {
+            ChildSessionId = childSessionId,
+            ParentSessionId = parentSessionId,
+            Title = TryStr(upd, "title"),
+            Description = TryStr(upd, "description"),
+            WorkingDirectory = TryStr(upd, "cwd"),
+        };
+
+        if (TryObj(upd, "state") is { } stateObj)
+        {
+            ApplyStateSnapshot(result, stateObj);
+        }
+
+        if (TryObj(upd, "capabilities") is { } capsObj && capsObj.TryGetProperty("cancel", out var cancelEl))
+        {
+            result.CanCancel = cancelEl.ValueKind != JsonValueKind.Null;
+        }
+
+        return result;
+    }
+
+    /// <summary>Parses an ACP v1 AIR <c>subagent_spawned</c> notification payload.</summary>
+    public static AcpSubagentUpdate? ParseSubagentSpawned(JsonElement upd, string? parentSessionId = null)
+    {
+        var childSessionId = TryStr(upd, "subagentSessionId") ?? TryStr(upd, "sessionId");
+        if (string.IsNullOrWhiteSpace(childSessionId)) return null;
+
+        return new AcpSubagentUpdate
+        {
+            ChildSessionId = childSessionId,
+            ParentSessionId = parentSessionId,
+            Title = TryStr(upd, "name") ?? TryStr(upd, "title"),
+            Prompt = TryStr(upd, "task") ?? TryStr(upd, "prompt"),
+            State = "running",
+        };
+    }
+
+    /// <summary>Parses an ACP v1 AIR <c>subagent_state_update</c> notification payload.</summary>
+    public static AcpSubagentUpdate? ParseSubagentStateUpdate(JsonElement upd, string? parentSessionId = null)
+    {
+        var childSessionId = TryStr(upd, "subagentSessionId") ?? TryStr(upd, "sessionId");
+        if (string.IsNullOrWhiteSpace(childSessionId)) return null;
+
+        return new AcpSubagentUpdate
+        {
+            ChildSessionId = childSessionId,
+            ParentSessionId = parentSessionId,
+            State = TryStr(upd, "state"),
+        };
+    }
+
+    /// <summary>Parses an ACP v2 <c>state_update</c> arriving on a child subagent session.</summary>
+    public static AcpSubagentUpdate? ParseChildStateUpdate(JsonElement upd, string childSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(childSessionId)) return null;
+        var state = TryStr(upd, "state");
+        if (string.IsNullOrWhiteSpace(state)) return null;
+
+        var result = new AcpSubagentUpdate
+        {
+            ChildSessionId = childSessionId,
+        };
+        ApplyStateSnapshot(result, upd);
+        return result;
+    }
+
+    private static void ApplyStateSnapshot(AcpSubagentUpdate target, JsonElement stateObj)
+    {
+        target.State = TryStr(stateObj, "state");
+        target.StopReason = TryStr(stateObj, "stopReason");
+        target.ErrorMessage = TryStr(TryObj(stateObj, "error"), "message") ?? TryStr(stateObj, "error");
+    }
+
+    /// <summary>Parses an ACP v2 <c>session_message</c> or <c>session_message_chunk</c> notification payload.</summary>
+    public static AcpSessionMessageUpdate? ParseSessionMessage(string kind, JsonElement upd)
+    {
+        var messageId = TryStr(upd, "messageId") ?? "";
+        var isChunk = string.Equals(kind, "session_message_chunk", StringComparison.Ordinal);
+        string? text = null;
+
+        if (isChunk)
+        {
+            if (TryObj(upd, "content") is { } block)
+            {
+                text = ExtractContentBlockText(block);
+            }
+        }
+        else if (TryArr(upd, "content") is { } contentArr)
+        {
+            var sb = new StringBuilder();
+            foreach (var block in contentArr.EnumerateArray())
+            {
+                var part = ExtractContentBlockText(block);
+                if (!string.IsNullOrEmpty(part))
+                {
+                    if (sb.Length > 0) sb.Append('\n');
+                    sb.Append(part);
+                }
+            }
+            if (sb.Length > 0) text = sb.ToString();
+        }
+        else if (TryObj(upd, "content") is { } singleBlock)
+        {
+            text = ExtractContentBlockText(singleBlock);
+        }
+
+        var sender = TryStr(upd, "senderSessionId");
+        var recipient = TryStr(upd, "recipientSessionId");
+        if (string.IsNullOrEmpty(messageId) && string.IsNullOrEmpty(sender) && string.IsNullOrEmpty(recipient) && string.IsNullOrEmpty(text))
+        {
+            return null;
+        }
+
+        return new AcpSessionMessageUpdate
+        {
+            MessageId = messageId,
+            SenderSessionId = sender,
+            RecipientSessionId = recipient,
+            Text = text,
+            IsChunk = isChunk,
+        };
+    }
+
+    /// <summary>
+    /// Extracts the underlying Codex thread id from a <c>codex-acp</c> child session id of the form
+    /// <c>&lt;encodedRoot&gt;:subagent:&lt;encodedThreadId&gt;</c> (or <c>&lt;threadId&gt;:generation:&lt;n&gt;</c>).
+    /// </summary>
+    public static string? TryExtractCodexSubagentThreadId(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return null;
+        const string marker = ":subagent:";
+        var idx = sessionId.IndexOf(marker, StringComparison.Ordinal);
+        if (idx >= 0)
+        {
+            var tail = sessionId[(idx + marker.Length)..];
+            if (tail.Length == 0) return null;
+            try
+            {
+                var decoded = Uri.UnescapeDataString(tail);
+                return string.IsNullOrWhiteSpace(decoded) ? null : decoded;
+            }
+            catch (UriFormatException)
+            {
+                return tail;
+            }
+        }
+
+        const string genMarker = ":generation:";
+        var genIdx = sessionId.IndexOf(genMarker, StringComparison.Ordinal);
+        if (genIdx > 0)
+        {
+            return sessionId[..genIdx];
+        }
+
+        return null;
+    }
 }

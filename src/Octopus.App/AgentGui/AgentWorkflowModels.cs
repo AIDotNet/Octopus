@@ -274,9 +274,12 @@ public sealed partial class SubagentStepViewModel : ObservableObject
 /// <summary>One spawned subagent tracked in the GUI swimlane, HUD popover, slide-over drawer, and sidebar.</summary>
 public sealed partial class SubagentRunViewModel : ObservableObject
 {
+    private const int MaxLiveOutputChars = 64 * 1024;
     private readonly Dictionary<string, SubagentStepViewModel> _stepsById = new(StringComparer.Ordinal);
+    private readonly System.Text.StringBuilder _liveOutput = new();
     private readonly Action<SubagentRunViewModel>? _onSelect;
     private readonly Action<SubagentRunViewModel>? _onStop;
+    private string? _lastAssistantMessageId;
 
     public SubagentRunViewModel(
         string id,
@@ -298,8 +301,10 @@ public sealed partial class SubagentRunViewModel : ObservableObject
     public string Id { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset? EndedAt { get; private set; }
-    /// <summary>True when the launch tool returns immediately while the subagent runs asynchronously (e.g. Antigravity <c>invoke_subagent</c>).</summary>
+    /// <summary>True when the launch tool returns immediately while the subagent runs asynchronously (e.g. Antigravity <c>invoke_subagent</c>, Codex <c>spawnAgent</c>).</summary>
     public bool RunsAsynchronously { get; private set; }
+    /// <summary>Child ACP session id bound to this subagent when the agent streams native child sessions (e.g. Codex ACP v2, OpenCode).</summary>
+    public string? ChildSessionId { get; set; }
     /// <summary>Underlying subagent conversation id discovered from the parent transcript (Antigravity CLI).</summary>
     public string? ConversationId { get; set; }
     /// <summary>Path to the subagent's own live transcript file when tracked locally (Antigravity CLI).</summary>
@@ -391,6 +396,216 @@ public sealed partial class SubagentRunViewModel : ObservableObject
             EndedAt ??= now;
         }
 
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplySubagentUpdate(AcpSubagentUpdate update, DateTimeOffset now)
+    {
+        if (!string.IsNullOrWhiteSpace(update.ChildSessionId))
+        {
+            ChildSessionId = update.ChildSessionId;
+        }
+        RunsAsynchronously = true;
+        IsBackground = true;
+
+        if (!string.IsNullOrWhiteSpace(update.Title))
+        {
+            var title = ToolCallItemViewModel.ToSingleLine(update.Title);
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                Description = title;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(update.Description))
+        {
+            var desc = update.Description.Trim();
+            if (desc.Length <= 40 && !desc.Contains('\n', StringComparison.Ordinal) && !desc.Contains('\r', StringComparison.Ordinal))
+            {
+                AgentType = desc;
+            }
+            if (string.IsNullOrWhiteSpace(Description))
+            {
+                Description = ToolCallItemViewModel.ToSingleLine(desc) ?? desc;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(update.Prompt))
+        {
+            ApplyPromptFromSessionMessage(update.Prompt, now);
+        }
+
+        if (!string.IsNullOrWhiteSpace(update.State))
+        {
+            var state = update.State.Trim();
+            if (string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "requires_action", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkRunning(now);
+                return;
+            }
+            if (string.Equals(state, "idle", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(update.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    MarkInterrupted(now);
+                    return;
+                }
+                if (string.Equals(update.StopReason, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    MarkFailed(update.ErrorMessage, now);
+                    return;
+                }
+                MarkCompleted(null, now);
+                return;
+            }
+            if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkCompleted(null, now);
+                return;
+            }
+            if (string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkInterrupted(now);
+                return;
+            }
+            if (string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkFailed(update.ErrorMessage, now);
+                return;
+            }
+            if (string.Equals(state, "unknown", StringComparison.OrdinalIgnoreCase) && IsRunning)
+            {
+                if (!string.IsNullOrWhiteSpace(Summary)) MarkCompleted(null, now);
+                else MarkInterrupted(now);
+                return;
+            }
+        }
+
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplySubagentStateSnapshot(AcpSubagentStatusSnapshot snapshot, DateTimeOffset now)
+    {
+        var status = snapshot.Status?.Trim();
+        var message = string.IsNullOrWhiteSpace(snapshot.Message) ? null : snapshot.Message.Trim();
+        if (string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkCompleted(message, now);
+        }
+        else if (string.Equals(status, "interrupted", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message is not null) Summary = message;
+            MarkInterrupted(now);
+        }
+        else if (string.Equals(status, "errored", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "shutdown", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "notFound", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkFailed(message, now);
+        }
+        else if (string.Equals(status, "running", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "pendingInit", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message is not null) LastAction = ToolCallItemViewModel.ToSingleLine(message) ?? message;
+            MarkRunning(now);
+        }
+        else if (message is not null)
+        {
+            Summary = message;
+            Tick(now);
+            NotifyDerived();
+        }
+    }
+
+    public void ApplyPromptFromSessionMessage(string text, DateTimeOffset now)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0) return;
+
+        if (string.IsNullOrWhiteSpace(Prompt))
+        {
+            Prompt = trimmed;
+        }
+        else if (!Prompt.Contains(trimmed, StringComparison.Ordinal))
+        {
+            Prompt = $"{Prompt}\n\n{trimmed}";
+        }
+
+        if (string.IsNullOrWhiteSpace(Description))
+        {
+            var firstLine = ToolCallItemViewModel.ToSingleLine(trimmed);
+            if (!string.IsNullOrWhiteSpace(firstLine))
+            {
+                Description = firstLine.Length > 100 ? firstLine[..100] + "…" : firstLine;
+            }
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void AppendAssistantText(string text, string? messageId, DateTimeOffset now)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+
+        if (_liveOutput.Length < MaxLiveOutputChars)
+        {
+            if (_liveOutput.Length > 0
+                && !string.IsNullOrEmpty(messageId)
+                && !string.IsNullOrEmpty(_lastAssistantMessageId)
+                && !string.Equals(_lastAssistantMessageId, messageId, StringComparison.Ordinal))
+            {
+                _liveOutput.Append("\n\n");
+            }
+            var remaining = MaxLiveOutputChars - _liveOutput.Length;
+            if (remaining > 0)
+            {
+                _liveOutput.Append(text.Length <= remaining ? text : text[..remaining]);
+            }
+        }
+        if (!string.IsNullOrEmpty(messageId))
+        {
+            _lastAssistantMessageId = messageId;
+        }
+
+        var nextSummary = _liveOutput.ToString().Trim();
+        if (nextSummary.Length > 0)
+        {
+            Summary = nextSummary;
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void AppendThoughtText(string text, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (Steps.Count == 0 || !Steps[^1].IsRunning)
+        {
+            var single = ToolCallItemViewModel.ToSingleLine(text);
+            if (!string.IsNullOrWhiteSpace(single))
+            {
+                LastAction = single.Length > 100 ? single[..100] + "…" : single;
+            }
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplyModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return;
+        var trimmed = model.Trim();
+        if (string.Equals(Model, trimmed, StringComparison.Ordinal)) return;
+        Model = trimmed;
+        NotifyDerived();
+    }
+
+    public void MarkRunning(DateTimeOffset now)
+    {
+        Status = "running";
+        EndedAt = null;
         Tick(now);
         NotifyDerived();
     }

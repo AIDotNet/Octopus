@@ -2702,6 +2702,303 @@ public class AgentGuiTests
     }
 
     [AvaloniaFact]
+    public async Task Codex_v2_native_subagent_routes_to_subagent_card_and_never_leaks_into_main_timeline()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-codex-sub-").FullName;
+        const string parentSessionId = "thread-root-1";
+        const string rawChildThreadId = "thread-child-1";
+        const string childSessionId = "thread-root-1:subagent:thread-child-1";
+
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "codex-subagents");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var codexDialect = new AcpDialectRegistry().Resolve("codex-acp");
+
+        var releasePrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var framesEmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.SessionId = parentSessionId;
+            session.PromptHandler = async (s, _, _, ct) =>
+            {
+                AcpToolCallEvent Frame(string json, string? sessionId = null)
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    return new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, codexDialect)) { SessionId = sessionId };
+                }
+
+                // 1. ACP v2 subagent_update announcement + outgoing session_message prompt
+                s.Emit(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate
+                {
+                    ChildSessionId = childSessionId,
+                    ParentSessionId = parentSessionId,
+                    Title = "Explorer",
+                    Description = "explorer",
+                    State = "running",
+                    CanCancel = true,
+                })
+                { SessionId = parentSessionId });
+
+                s.Emit(new AcpSessionMessageEvent(new AcpSessionMessageUpdate
+                {
+                    MessageId = "spawn-1:to:thread-child-1",
+                    SenderSessionId = parentSessionId,
+                    RecipientSessionId = childSessionId,
+                    Text = "Inspect ACP subagent routing",
+                })
+                { SessionId = parentSessionId });
+
+                // 2. Child session config & title updates must apply to the subagent card, never clobber the parent tab.
+                s.Emit(new AcpConfigOptionsUpdatedEvent(
+                [
+                    new AcpSessionConfigOption
+                    {
+                        Id = "model",
+                        Name = "Model",
+                        Category = "model",
+                        Type = "select",
+                        CurrentValue = "gpt-5.6-luna",
+                        Options = [new AcpConfigSelectOption { Value = "gpt-5.6-luna", Name = "5.6 Luna" }],
+                    },
+                ])
+                { SessionId = childSessionId });
+
+                s.Emit(new AcpTitleUpdatedEvent("Code Explorer") { SessionId = childSessionId });
+
+                // 3. Child session streams reasoning, a shell tool call, and assistant reply text.
+                s.Emit(new AcpTextDeltaEvent("reasoning", "Checking parser files...", "child-thought-1") { SessionId = childSessionId });
+                s.Emit(Frame(
+                    """{ "toolCallId": "child-exec-1", "title": "git status", "kind": "execute", "status": "completed", "rawInput": { "command": "git status" } }""",
+                    childSessionId));
+                s.Emit(new AcpTextDeltaEvent("assistant", "Subagent private reply: found 2 parser gaps.", "child-msg-1") { SessionId = childSessionId });
+
+                // 4. Parent calls wait referencing the child session + agentsStates.
+                s.Emit(Frame(
+                    $$"""
+                    {
+                      "toolCallId": "parent-wait-1",
+                      "title": "wait",
+                      "kind": "other",
+                      "status": "completed",
+                      "content": [{ "type": "session", "sessionId": "{{childSessionId}}" }],
+                      "rawInput": {
+                        "senderThreadId": "{{parentSessionId}}",
+                        "receiverThreadIds": ["{{rawChildThreadId}}"],
+                        "agentsStates": {
+                          "{{rawChildThreadId}}": { "status": "completed", "message": "Found 2 parser gaps." }
+                        }
+                      }
+                    }
+                    """,
+                    parentSessionId));
+
+                // 5. Child transitions to idle; parent streams its own final synthesis.
+                s.Emit(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate
+                {
+                    ChildSessionId = childSessionId,
+                    ParentSessionId = parentSessionId,
+                    State = "idle",
+                    StopReason = "end_turn",
+                })
+                { SessionId = parentSessionId });
+
+                s.Emit(new AcpTextDeltaEvent("assistant", "Parent final synthesis for the user.", "parent-msg-1") { SessionId = parentSessionId });
+
+                framesEmitted.TrySetResult();
+                await releasePrompt.Task.WaitAsync(ct);
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var item = opener.OpenAgent("codex")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Use a subagent to check ACP";
+            var sendTask = vm.SendPromptAsync();
+            await framesEmitted.Task;
+            await WaitUntilAsync(() => vm.Subagents.Count == 1 && vm.Subagents[0].IsDone);
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().Any(t => t.MarkdownText.Contains("Parent final synthesis")));
+
+            // Exactly one subagent card with metadata, prompt, model, step, and summary.
+            var sub = Assert.Single(vm.Subagents);
+            Assert.True(sub.IsDone);
+            Assert.Equal("explorer", sub.AgentType);
+            Assert.Equal("Code Explorer", sub.DisplayTitle);
+            Assert.Equal("5.6 Luna", sub.Model);
+            Assert.Equal("Inspect ACP subagent routing", sub.Prompt);
+            Assert.Contains(sub.Steps, st => st.ToolCallId == "child-exec-1");
+            Assert.False(string.IsNullOrWhiteSpace(sub.Summary));
+
+            // Child reply, child thought, child tool call, and parent wait bookkeeping must NEVER leak into main timeline.
+            var parentTurns = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            var parentText = string.Join("\n", parentTurns.Select(t => t.MarkdownText));
+            var parentThoughts = string.Join("\n", parentTurns.Select(t => t.ThoughtText));
+            var parentTools = parentTurns.SelectMany(t => t.ToolCalls).ToList();
+
+            Assert.Contains("Parent final synthesis for the user.", parentText);
+            Assert.DoesNotContain("Subagent private reply", parentText);
+            Assert.DoesNotContain("Checking parser files", parentThoughts);
+            Assert.DoesNotContain(parentTools, t => t.ToolCallId == "child-exec-1");
+            Assert.DoesNotContain(parentTools, t => t.ToolCallId == "parent-wait-1");
+            Assert.NotEqual("Code Explorer", item.Title);
+
+            releasePrompt.TrySetResult();
+            await sendTask;
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            releasePrompt.TrySetResult();
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Codex_legacy_collab_tool_calls_route_to_subagents_without_leaking_to_main_timeline()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-codex-legacy-sub-").FullName;
+        const string parentSessionId = "thread-root-legacy";
+        const string childThreadId = "thread-child-legacy";
+
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(tempDir, "codex-legacy-subagents");
+        var opener = AppHost.Get<IItemOpener>();
+        var registry = AppHost.Get<ITabContentRegistry>();
+        var codexDialect = new AcpDialectRegistry().Resolve("codex-acp");
+
+        var releasePrompt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var framesEmitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        fakeFactory.ConfigureNext = session =>
+        {
+            session.SessionId = parentSessionId;
+            session.PromptHandler = async (s, _, _, ct) =>
+            {
+                AcpToolCallEvent Frame(string json, string? sessionId = null)
+                {
+                    using var doc = JsonDocument.Parse(json);
+                    return new AcpToolCallEvent(AcpProtocolParser.ParseToolCallUpdate(doc.RootElement, codexDialect)) { SessionId = sessionId };
+                }
+
+                s.Emit(Frame(
+                    $$"""
+                    {
+                      "toolCallId": "spawn-legacy-1",
+                      "title": "spawnAgent",
+                      "kind": "other",
+                      "status": "completed",
+                      "rawInput": {
+                        "prompt": "Run diagnostics in worker",
+                        "senderThreadId": "{{parentSessionId}}",
+                        "receiverThreadIds": ["{{childThreadId}}"],
+                        "agentsStates": { "{{childThreadId}}": { "status": "running" } },
+                        "model": "gpt-6-luna"
+                      }
+                    }
+                    """,
+                    parentSessionId));
+
+                // Child streams its own tool and assistant text under childThreadId.
+                s.Emit(Frame(
+                    """{ "toolCallId": "worker-step-1", "title": "dotnet test", "kind": "execute", "status": "completed", "rawInput": { "command": "dotnet test" } }""",
+                    childThreadId));
+                s.Emit(new AcpTextDeltaEvent("assistant", "Worker internal output that must stay isolated.", "worker-msg-1") { SessionId = childThreadId });
+
+                // Parent sends follow-up input, then closes the subagent.
+                s.Emit(Frame(
+                    $$"""
+                    {
+                      "toolCallId": "send-legacy-1",
+                      "title": "sendInput",
+                      "status": "completed",
+                      "rawInput": { "receiverThreadIds": ["{{childThreadId}}"], "prompt": "Wrap up now" }
+                    }
+                    """,
+                    parentSessionId));
+                s.Emit(Frame(
+                    $$"""
+                    {
+                      "toolCallId": "close-legacy-1",
+                      "title": "closeAgent",
+                      "status": "completed",
+                      "rawInput": { "receiverThreadIds": ["{{childThreadId}}"] }
+                    }
+                    """,
+                    parentSessionId));
+
+                s.Emit(new AcpTextDeltaEvent("assistant", "Parent summary after closing worker.", "root-msg-1") { SessionId = parentSessionId });
+
+                framesEmitted.TrySetResult();
+                await releasePrompt.Task.WaitAsync(ct);
+                return new AcpPromptResult { StopReason = "end_turn" };
+            };
+        };
+
+        var item = opener.OpenAgent("codex")!;
+        var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 1100, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready);
+            vm.InputText = "Run worker";
+            var sendTask = vm.SendPromptAsync();
+            await framesEmitted.Task;
+            await WaitUntilAsync(() => vm.Subagents.Count == 1 && vm.Subagents[0].IsInterrupted);
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().Any(t => t.MarkdownText.Contains("Parent summary after closing worker")));
+
+            var sub = Assert.Single(vm.Subagents);
+            Assert.True(sub.IsInterrupted);
+            Assert.Equal("gpt-6-luna", sub.Model);
+            Assert.Contains("Run diagnostics in worker", sub.Prompt ?? "");
+            Assert.Contains("Wrap up now", sub.Prompt ?? "");
+            Assert.Contains("Worker internal output that must stay isolated.", sub.Summary ?? "");
+            Assert.Contains(sub.Steps, st => st.ToolCallId == "worker-step-1");
+
+            var parentTurns = vm.Timeline.OfType<AssistantTurnItem>().ToList();
+            var parentText = string.Join("\n", parentTurns.Select(t => t.MarkdownText));
+            var parentTools = parentTurns.SelectMany(t => t.ToolCalls).ToList();
+
+            Assert.Contains("Parent summary after closing worker.", parentText);
+            Assert.DoesNotContain("Worker internal output", parentText);
+            Assert.DoesNotContain(parentTools, t => t.ToolCallId is "spawn-legacy-1" or "worker-step-1" or "send-legacy-1" or "close-legacy-1");
+
+            releasePrompt.TrySetResult();
+            await sendTask;
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            releasePrompt.TrySetResult();
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Performance_optimizations_strip_base64_bound_tool_outputs_freeze_markdown_and_lazy_mount_collapse()
     {
         // 1. UserTurnItem strips Base64Data from sent image attachments so payloads are not pinned in history.
