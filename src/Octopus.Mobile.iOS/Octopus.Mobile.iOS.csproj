@@ -56,4 +56,32 @@
     <ItemGroup>
         <ProjectReference Include="../Octopus.Mobile/Octopus.Mobile.csproj" />
     </ItemGroup>
+
+    <!-- Native Swift ActivityKit bridge (libOctopusLiveActivityBridge.a) + Dynamic Island Widget Extension (.appex). -->
+    <Target Name="BuildIosLiveActivity"
+            BeforeTargets="ResolveNativeReferences;_CompileToNative"
+            Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+        <PropertyGroup>
+            <IosLiveActivityRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</IosLiveActivityRid>
+            <IosLiveActivityRid Condition="'$(IosLiveActivityRid)' == ''">iossimulator-arm64</IosLiveActivityRid>
+            <IosLiveActivityOutDir>$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)</IosLiveActivityOutDir>
+        </PropertyGroup>
+        <Exec Command="bash &quot;$(MSBuildProjectDirectory)/LiveActivity/build-live-activity.sh&quot; &quot;$(IosLiveActivityRid)&quot; &quot;$(IosLiveActivityOutDir)&quot;" />
+        <ItemGroup>
+            <NativeReference Include="$(IosLiveActivityOutDir)/libOctopusLiveActivityBridge.a">
+                <Kind>Static</Kind>
+                <SmartLink>False</SmartLink>
+                <ForceLoad>True</ForceLoad>
+                <WeakFrameworks>ActivityKit</WeakFrameworks>
+            </NativeReference>
+        </ItemGroup>
+    </Target>
+
+    <Target Name="EmbedIosLiveActivityAppex"
+            AfterTargets="_CopyAppExtensionsToBundle"
+            BeforeTargets="_CodesignAppBundle"
+            Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(AppBundleDir)' != '' And Exists('$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex')">
+        <MakeDir Directories="$(AppBundleDir)/PlugIns" />
+        <Exec Command="rm -rf &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot; &amp;&amp; cp -R &quot;$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex&quot; &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot;" />
+    </Target>
 </Project>

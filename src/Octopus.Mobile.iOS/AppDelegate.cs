@@ -29,6 +29,7 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
 
         _didEnterBackgroundObserver ??= UIApplication.Notifications.ObserveDidEnterBackground((_, _) =>
         {
+            MobileHost.RefreshLiveStatus();
             BeginBackgroundGraceTask();
             MobileHost.NotifyBackgrounded();
         });
@@ -37,10 +38,15 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
             EndBackgroundGraceTask();
             ApplyNativeInterfaceStyle();
             MobileHost.NotifyForegrounded();
+            MobileHost.RefreshLiveStatus();
         });
         // With UIApplicationSceneManifest, UIWindow is created in AvaloniaSceneDelegate.WillConnect AFTER AfterSetup;
         // observing scene activation and window visibility ensures cold launch and scene reconnect pick up the theme.
-        _sceneDidActivateObserver ??= UIScene.Notifications.ObserveDidActivate((_, _) => ApplyNativeInterfaceStyle());
+        _sceneDidActivateObserver ??= UIScene.Notifications.ObserveDidActivate((_, _) =>
+        {
+            ApplyNativeInterfaceStyle();
+            MobileHost.RefreshLiveStatus();
+        });
         _windowDidBecomeVisibleObserver ??= UIWindow.Notifications.ObserveDidBecomeVisible((_, _) => ApplyNativeInterfaceStyle());
         _memoryWarningObserver ??= UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) => Diagnostics.MobileDiagnostics.NoteMemoryWarning("iOS.DidReceiveMemoryWarning"));
         if (!_themeSubscribed)
@@ -138,8 +144,29 @@ public static class Program
     private static void Main(string[] args)
     {
         IosDiagnosticsPlatform.Install();
-        UseRealHosts();
+        var isDemo = args.Contains("--demo", StringComparer.OrdinalIgnoreCase)
+            || NSProcessInfo.ProcessInfo.Arguments.Contains("--demo", StringComparer.OrdinalIgnoreCase)
+            || string.Equals(Environment.GetEnvironmentVariable("OCTOPUS_DEMO"), "1", StringComparison.Ordinal);
+        if (isDemo)
+        {
+            UseDemoPlatformBridges();
+        }
+        else
+        {
+            UseRealHosts();
+        }
         UIApplication.Main(args, null, typeof(AppDelegate));
+    }
+
+    /// <summary>Keeps native iOS haptics, notifications, and Dynamic Island Live Activities active in Simulator --demo preview.</summary>
+    private static void UseDemoPlatformBridges()
+    {
+        MobileHost.OpenBrowser = OpenBrowser;
+        MobileHost.SupportsAppleSignIn = true;
+        MobileHost.SupportsExternalTopUp = false;
+        MobileHost.Haptic = IosHaptics.Perform;
+        MobileHost.Notifications = new IosNotificationPlatform();
+        MobileHost.LiveStatus = new IosLiveStatusPlatform();
     }
 
     /// <summary>Before Avalonia starts: the real hosts and account, on this phone's keychain (<see cref="KeychainMobileStore"/>).</summary>
@@ -163,6 +190,7 @@ public static class Program
             account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
         MobileHost.Haptic = IosHaptics.Perform;
         MobileHost.Notifications = new IosNotificationPlatform();
+        MobileHost.LiveStatus = new IosLiveStatusPlatform();
         MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
     }
 

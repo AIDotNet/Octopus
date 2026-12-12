@@ -125,6 +125,9 @@ public static class MobileHost
     /// <summary>Active live status capsule coordinator bound to <see cref="Workspace"/>, if initialized.</summary>
     internal static LiveStatusCoordinator? LiveStatusCoordinator { get; set; }
 
+    /// <summary>Triggers an immediate recomputation of the live status capsule and home-screen widget snapshot.</summary>
+    public static void RefreshLiveStatus() => LiveStatusCoordinator?.RefreshFromWorkspace();
+
     private static readonly object DeepLinkGate = new();
     private static Uri? s_pendingDeepLink;
     private static string? s_lastDeepLinkUri;

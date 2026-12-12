@@ -8,6 +8,9 @@
   <key>LSRequiresIPhoneOS</key><true/>
   <key>UIDeviceFamily</key><array><integer>1</integer></array>
   <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <!-- Enable Dynamic Island & Lock Screen Live Activities (iOS 16.2+, ActivityKit). -->
+  <key>NSSupportsLiveActivities</key><true/>
+  <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
   <!-- Allow Avalonia's CADisplayLink and touch tracking to run up to 120 Hz on ProMotion iPhones instead of clamping to 60 Hz. -->
   <key>CADisableMinimumFrameDurationOnPhone</key><true/>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
