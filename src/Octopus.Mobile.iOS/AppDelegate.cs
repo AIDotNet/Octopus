@@ -60,7 +60,27 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
             {
                 Diagnostics.MobileDiagnostics.AttachDispatcher();
                 ApplyNativeInterfaceStyle();
+                if (MobileHost.PushTokens is IosPushTokenProvider)
+                {
+                    UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+                        UIApplication.SharedApplication.RegisterForRemoteNotifications());
+                }
             });
+    }
+
+    [Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]
+    public void RegisteredForRemoteNotifications(UIApplication application, NSData deviceToken)
+    {
+        if (MobileHost.PushTokens is IosPushTokenProvider iosPush)
+        {
+            iosPush.UpdateApnsDeviceToken(deviceToken);
+        }
+    }
+
+    [Export("application:didFailToRegisterForRemoteNotificationsWithError:")]
+    public void FailedToRegisterForRemoteNotifications(UIApplication application, NSError error)
+    {
+        Diagnostics.MobileDiagnostics.Warn("PUSH", $"APNs registration unavailable: {error.LocalizedDescription}");
     }
 
     private void BeginBackgroundGraceTask()
@@ -191,6 +211,8 @@ public static class Program
         MobileHost.Haptic = IosHaptics.Perform;
         MobileHost.Notifications = new IosNotificationPlatform();
         MobileHost.LiveStatus = new IosLiveStatusPlatform();
+        MobileHost.PushTokens = new IosPushTokenProvider();
+        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory);
         MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
     }
 

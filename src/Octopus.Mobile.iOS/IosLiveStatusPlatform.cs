@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Octopus.Mobile.Diagnostics;
@@ -13,6 +14,35 @@ namespace Octopus.Mobile.iOS;
 /// </summary>
 public sealed class IosLiveStatusPlatform : IMobileLiveStatusPlatform
 {
+    static IosLiveStatusPlatform()
+    {
+        if (OperatingSystem.IsIOSVersionAtLeast(16, 2))
+        {
+            try
+            {
+                unsafe
+                {
+                    NativeMethods.SetTokenCallback(&OnNativeLiveActivityToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                MobileDiagnostics.Warn("LIVE_STATUS", $"Failed to register iOS Live Activity token callback: {ex.Message}");
+            }
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void OnNativeLiveActivityToken(IntPtr utf8Ptr)
+    {
+        if (utf8Ptr == IntPtr.Zero) return;
+        var token = Marshal.PtrToStringUTF8(utf8Ptr);
+        if (!string.IsNullOrWhiteSpace(token) && MobileHost.PushTokens is IosPushTokenProvider iosPush)
+        {
+            iosPush.UpdateLiveActivityToken(token);
+        }
+    }
+
     public bool IsSupported
     {
         get
@@ -88,8 +118,11 @@ public sealed class IosLiveStatusPlatform : IMobileLiveStatusPlatform
         return bytes;
     }
 
-    private static class NativeMethods
+    private static unsafe class NativeMethods
     {
+        [DllImport("__Internal", EntryPoint = "octopus_live_activity_set_token_callback")]
+        internal static extern void SetTokenCallback(delegate* unmanaged[Cdecl]<IntPtr, void> callback);
+
         [DllImport("__Internal", EntryPoint = "octopus_live_activity_is_supported")]
         internal static extern int IsSupported();
 

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Notifications;
 using Octopus.Remote.Host;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Xunit;
 
@@ -208,5 +209,93 @@ public sealed class MobileCloudPushTests
         {
             MobilePreferences.Current.ResetToDefaults();
         }
+    }
+
+    private sealed class StubHostWorkspace : IHostWorkspace
+    {
+        public HostInfoMessage Info { get; } = new() { Name = "Token Mac" };
+        public IReadOnlyList<PendingApprovalMessage> Approvals { get; set; } = [];
+        public event Action? Changed;
+        public event Action<ItemMessage>? ItemChanged;
+
+        public void RaiseItemChanged(ItemMessage item) => ItemChanged?.Invoke(item);
+        public void RaiseChanged() => Changed?.Invoke();
+
+        public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => Task.FromResult<IReadOnlyList<ProjectMessage>>([]);
+        public Task<ProjectMessage> CreateProjectAsync(CreateProjectMessage request) => throw new NotImplementedException();
+        public Task<IReadOnlyList<ItemMessage>> ListItemsAsync(string projectId) => Task.FromResult<IReadOnlyList<ItemMessage>>([]);
+        public Task<ItemMessage> CreateItemAsync(CreateItemMessage request) => throw new NotImplementedException();
+        public Task RemoveItemAsync(string itemId) => throw new NotImplementedException();
+        public Task RenameItemAsync(string itemId, string? title) => throw new NotImplementedException();
+        public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() => Task.FromResult<IReadOnlyList<AgentMessage>>([]);
+        public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink) => throw new NotImplementedException();
+        public Task RestartAsync(string itemId) => throw new NotImplementedException();
+        public Task<string> ResolveAsync(string path) => throw new NotImplementedException();
+        public Task<IReadOnlyList<FileEntryMessage>> ListAsync(string directory) => throw new NotImplementedException();
+        public Task<bool> ExistsAsync(string path) => throw new NotImplementedException();
+        public Task<(byte[] Data, long Size)> ReadAsync(string path, long offset, int length) => throw new NotImplementedException();
+        public Task WriteAsync(string path, string upload, byte[] data, bool last) => throw new NotImplementedException();
+        public Task CreateFileAsync(string path) => throw new NotImplementedException();
+        public Task CreateDirectoryAsync(string path) => throw new NotImplementedException();
+        public Task RenameAsync(string path, string newPath) => throw new NotImplementedException();
+        public Task DeleteAsync(string path, bool isDirectory) => throw new NotImplementedException();
+        public Task<IDisposable> WatchAsync(string folder, Action changed) => throw new NotImplementedException();
+        public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request) => throw new NotImplementedException();
+        public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request) => throw new NotImplementedException();
+        public Task<string> GitAsync(string method, string arguments) => throw new NotImplementedException();
+        public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() => Task.FromResult(Approvals);
+    }
+
+    [Fact]
+    public async Task HostWorkspacePushObserver_emits_zero_plaintext_approval_failed_and_completed_events()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        ConcurrentQueue<HostNotifyEventPayload> sent = new();
+        var hostWorkspace = new StubHostWorkspace
+        {
+            Approvals =
+            [
+                new PendingApprovalMessage
+                {
+                    ProjectId = "p1",
+                    ItemId = "s1",
+                    EntryId = "entry-42",
+                    Risk = "high",
+                    Title = "Run destructive shell command",
+                },
+            ],
+        };
+
+        using var reporter = new HostPushEventReporter(
+            "Token Mac",
+            (payload, _) =>
+            {
+                sent.Enqueue(payload);
+                return Task.FromResult<HostNotifyEventResult?>(new HostNotifyEventResult(1, 0, true));
+            },
+            liveStatusDebounce: TimeSpan.FromMilliseconds(20));
+        using var observer = new HostWorkspacePushObserver(hostWorkspace, reporter);
+
+        // Working -> Waiting emits urgent approval with opaque EntryId & Risk (no plaintext title).
+        hostWorkspace.RaiseItemChanged(new ItemMessage { Id = "s1", ProjectId = "p1", Activity = ItemActivities.Working });
+        hostWorkspace.RaiseItemChanged(new ItemMessage { Id = "s1", ProjectId = "p1", Activity = ItemActivities.Waiting });
+        await Task.Delay(80, ct);
+
+        var approval = Assert.Single(sent, e => e.EventKind == "approval");
+        Assert.Equal("high", approval.Risk);
+        Assert.Equal("entry-42", approval.EntryId);
+        Assert.Equal("p1", approval.ProjectId);
+        Assert.Equal("s1", approval.ItemId);
+
+        // Waiting -> Error emits failed.
+        hostWorkspace.RaiseItemChanged(new ItemMessage { Id = "s1", ProjectId = "p1", Activity = ItemActivities.Error });
+        await Task.Delay(60, ct);
+        Assert.Contains(sent, e => e.EventKind == "failed" && e.ItemId == "s1");
+
+        // Working -> Idle emits completed.
+        hostWorkspace.RaiseItemChanged(new ItemMessage { Id = "s1", ProjectId = "p1", Activity = ItemActivities.Working });
+        hostWorkspace.RaiseItemChanged(new ItemMessage { Id = "s1", ProjectId = "p1", Activity = ItemActivities.Idle });
+        await Task.Delay(60, ct);
+        Assert.Contains(sent, e => e.EventKind == "completed" && e.ItemId == "s1");
     }
 }

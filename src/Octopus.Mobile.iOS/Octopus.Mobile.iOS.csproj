@@ -15,6 +15,7 @@
         <ApplicationVersion>13</ApplicationVersion>
         <ApplicationDisplayVersion>1.0.6</ApplicationDisplayVersion>
         <AppleAppManifest>Info.plist</AppleAppManifest>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator'))">AppleSignIn.entitlements</CodesignEntitlements>
         <!-- The .NET 11 SDK's optimized AOT publish drops Avalonia's compiled XAML (see Octopus.App.csproj). -->
         <UseOptimizedPublish>false</UseOptimizedPublish>

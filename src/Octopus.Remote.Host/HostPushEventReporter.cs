@@ -1,3 +1,4 @@
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 
 namespace Octopus.Remote.Host;
@@ -174,5 +175,193 @@ public sealed class HostPushEventReporter : IDisposable
             _pendingLiveStatus = null;
             CancelDebounceLocked();
         }
+    }
+}
+
+/// <summary>
+/// Observes an <see cref="IHostWorkspace"/> on desktop or headless cloud hosts and translates session activity
+/// transitions (<c>Working -&gt; Waiting/Error/Idle</c>) and aggregate live counts into zero-plaintext calls on
+/// <see cref="HostPushEventReporter"/> (never emits code, commands, prompts, or chat text).
+/// </summary>
+public sealed class HostWorkspacePushObserver : IDisposable
+{
+    private readonly IHostWorkspace _workspace;
+    private readonly HostPushEventReporter _reporter;
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, string> _activities = new(StringComparer.Ordinal);
+    private bool _disposed;
+
+    public HostWorkspacePushObserver(IHostWorkspace workspace, HostPushEventReporter reporter)
+    {
+        _workspace = workspace;
+        _reporter = reporter;
+        _workspace.ItemChanged += OnItemChanged;
+        _workspace.Changed += OnWorkspaceChanged;
+    }
+
+    private void OnItemChanged(ItemMessage item)
+    {
+        if (string.IsNullOrWhiteSpace(item.Id)) return;
+
+        string? previous;
+        int running;
+        int waiting;
+        int errors;
+
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _activities.TryGetValue(item.Id, out previous);
+            var next = item.Activity ?? ItemActivities.Idle;
+            _activities[item.Id] = next;
+            (running, waiting, errors) = CountLocked();
+        }
+
+        var activity = item.Activity ?? ItemActivities.Idle;
+        if (string.Equals(previous, activity, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (string.Equals(activity, ItemActivities.Waiting, StringComparison.Ordinal))
+        {
+            _ = ReportApprovalAsync(item, running, waiting, errors);
+        }
+        else if (string.Equals(activity, ItemActivities.Error, StringComparison.Ordinal))
+        {
+            _ = _reporter.ReportTransitionAsync(
+                "failed",
+                "high",
+                running,
+                waiting,
+                errors,
+                projectId: item.ProjectId,
+                itemId: item.Id);
+        }
+        else if (string.Equals(previous, ItemActivities.Working, StringComparison.Ordinal)
+                 && string.Equals(activity, ItemActivities.Idle, StringComparison.Ordinal))
+        {
+            _ = _reporter.ReportTransitionAsync(
+                "completed",
+                "low",
+                running,
+                waiting,
+                errors,
+                projectId: item.ProjectId,
+                itemId: item.Id);
+        }
+        else
+        {
+            _reporter.ReportLiveStatus(running, waiting, errors);
+        }
+    }
+
+    private void OnWorkspaceChanged()
+    {
+        _ = SyncSnapshotCountsAsync();
+    }
+
+    /// <summary>Seeds or refreshes tracked session counts from the host workspace snapshot.</summary>
+    public async Task SyncSnapshotCountsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed) return;
+        try
+        {
+            var projects = await _workspace.ListProjectsAsync().ConfigureAwait(false);
+            Dictionary<string, string> fresh = new(StringComparer.Ordinal);
+            foreach (var project in projects)
+            {
+                if (cancellationToken.IsCancellationRequested || _disposed) return;
+                var items = await _workspace.ListItemsAsync(project.Id).ConfigureAwait(false);
+                foreach (var item in items)
+                {
+                    if (!string.IsNullOrWhiteSpace(item.Id))
+                    {
+                        fresh[item.Id] = item.Activity ?? ItemActivities.Idle;
+                    }
+                }
+            }
+
+            int running;
+            int waiting;
+            int errors;
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _activities.Clear();
+                foreach (var kv in fresh) _activities[kv.Key] = kv.Value;
+                (running, waiting, errors) = CountLocked();
+            }
+
+            _reporter.ReportLiveStatus(running, waiting, errors);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task ReportApprovalAsync(ItemMessage item, int running, int waiting, int errors)
+    {
+        string? entryId = null;
+        var risk = "medium";
+        var pendingApprovals = Math.Max(1, waiting);
+
+        try
+        {
+            var approvals = await _workspace.ListPendingApprovalsAsync().ConfigureAwait(false);
+            if (approvals.Count > 0)
+            {
+                pendingApprovals = approvals.Count;
+                var match = approvals.FirstOrDefault(a => string.Equals(a.ItemId, item.Id, StringComparison.Ordinal))
+                    ?? approvals[0];
+                entryId = match.EntryId;
+                if (!string.IsNullOrWhiteSpace(match.Risk))
+                {
+                    risk = match.Risk!;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+
+        await _reporter.ReportTransitionAsync(
+            "approval",
+            risk,
+            running,
+            pendingApprovals,
+            errors,
+            projectId: item.ProjectId,
+            itemId: item.Id,
+            entryId: entryId).ConfigureAwait(false);
+    }
+
+    private (int Running, int Waiting, int Errors) CountLocked()
+    {
+        var running = 0;
+        var waiting = 0;
+        var errors = 0;
+        foreach (var state in _activities.Values)
+        {
+            switch (state)
+            {
+                case ItemActivities.Working: running++; break;
+                case ItemActivities.Waiting: waiting++; break;
+                case ItemActivities.Error: errors++; break;
+            }
+        }
+        return (running, waiting, errors);
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _activities.Clear();
+        }
+        _workspace.ItemChanged -= OnItemChanged;
+        _workspace.Changed -= OnWorkspaceChanged;
     }
 }

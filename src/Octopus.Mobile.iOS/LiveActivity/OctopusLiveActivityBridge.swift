@@ -3,6 +3,61 @@ import Foundation
 
 /// Native C-ABI bridge called by C# IosLiveStatusPlatform via [DllImport("__Internal")].
 /// Starts, updates, and dismisses the single active Octopus Dynamic Island / Lock Screen Live Activity.
+/// On signed iPhones with Push Notifications enabled, requests pushType: .token and streams the hex
+/// Live Activity push token back to C# (IosPushTokenProvider) so Octopus-Server can push APNs updates
+/// while the app is suspended; on Simulator / unsigned builds, falls back seamlessly to pushType: nil.
+
+public typealias OctopusLiveActivityTokenCallback = @convention(c) (UnsafePointer<CChar>?) -> Void
+
+private final class TokenBridgeState: @unchecked Sendable {
+    static let shared = TokenBridgeState()
+    private let lock = NSLock()
+    private var callback: OctopusLiveActivityTokenCallback?
+    private var tokenTask: Task<Void, Never>?
+
+    func setCallback(_ cb: OctopusLiveActivityTokenCallback?) {
+        lock.lock()
+        callback = cb
+        lock.unlock()
+    }
+
+    func emitToken(_ hex: String) {
+        lock.lock()
+        let cb = callback
+        lock.unlock()
+        guard let cb else { return }
+        hex.withCString { ptr in
+            cb(ptr)
+        }
+    }
+
+    @available(iOS 16.2, *)
+    func observePushTokens(for activity: Activity<OctopusLiveActivityAttributes>) {
+        lock.lock()
+        tokenTask?.cancel()
+        tokenTask = Task {
+            for await tokenData in activity.pushTokenUpdates {
+                let hex = tokenData.map { String(format: "%02x", $0) }.joined()
+                if !hex.isEmpty {
+                    TokenBridgeState.shared.emitToken(hex)
+                }
+            }
+        }
+        lock.unlock()
+    }
+
+    func cancelTokenObserver() {
+        lock.lock()
+        tokenTask?.cancel()
+        tokenTask = nil
+        lock.unlock()
+    }
+}
+
+@_cdecl("octopus_live_activity_set_token_callback")
+public func octopus_live_activity_set_token_callback(_ callback: OctopusLiveActivityTokenCallback?) {
+    TokenBridgeState.shared.setCallback(callback)
+}
 
 @_cdecl("octopus_live_activity_is_supported")
 public func octopus_live_activity_is_supported() -> Int32 {
@@ -57,7 +112,6 @@ public func octopus_live_activity_upsert(
 
         if let active = existing.first {
             await active.update(content)
-            // Keep strictly one active island capsule.
             if existing.count > 1 {
                 for extra in existing.dropFirst() {
                     await extra.end(nil, dismissalPolicy: .immediate)
@@ -68,14 +122,26 @@ public func octopus_live_activity_upsert(
 
         let attributes = OctopusLiveActivityAttributes(channelId: "octopus.fleet")
         do {
+            // Prefer pushType: .token on signed real devices so Octopus-Server can push background APNs updates.
             let started = try Activity<OctopusLiveActivityAttributes>.request(
                 attributes: attributes,
                 content: content,
-                pushType: nil
+                pushType: .token
             )
-            NSLog("[OctopusLiveActivity] Started Live Activity id=%@ stage=%@ headline=%@", started.id, state.stage, state.headline)
+            TokenBridgeState.shared.observePushTokens(for: started)
+            NSLog("[OctopusLiveActivity] Started Live Activity (push-enabled) id=%@ stage=%@", started.id, state.stage)
         } catch {
-            NSLog("[OctopusLiveActivity] Failed to start Live Activity: %@", error.localizedDescription)
+            // Simulator or builds without push entitlement fall back cleanly to local-only Live Activity.
+            do {
+                let started = try Activity<OctopusLiveActivityAttributes>.request(
+                    attributes: attributes,
+                    content: content,
+                    pushType: nil
+                )
+                NSLog("[OctopusLiveActivity] Started Live Activity (local) id=%@ stage=%@", started.id, state.stage)
+            } catch {
+                NSLog("[OctopusLiveActivity] Failed to start Live Activity: %@", error.localizedDescription)
+            }
         }
     }
 }
@@ -83,6 +149,7 @@ public func octopus_live_activity_upsert(
 @_cdecl("octopus_live_activity_clear")
 public func octopus_live_activity_clear() {
     guard #available(iOS 16.2, *) else { return }
+    TokenBridgeState.shared.cancelTokenObserver()
 
     Task { @MainActor in
         for activity in Activity<OctopusLiveActivityAttributes>.activities {

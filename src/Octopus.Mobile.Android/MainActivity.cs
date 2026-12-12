@@ -190,6 +190,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         MobileHost.Haptic = AndroidHaptics.Perform;
         MobileHost.Notifications = new AndroidNotificationPlatform(context);
         MobileHost.LiveStatus = new AndroidLiveStatusPlatform(context);
+        MobileHost.PushTokens = new AndroidPushTokenProvider(directory);
         MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory, _ => AndroidStatusWidgetProvider.RequestUpdate(context));
         MobileHost.Updater = Updates.MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
         MobileHost.SaveDownloadedFile = (topLevel, sourcePath, fileName, mimeType, ct) =>

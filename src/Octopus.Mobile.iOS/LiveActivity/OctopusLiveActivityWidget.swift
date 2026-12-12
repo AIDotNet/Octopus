@@ -10,34 +10,35 @@ private struct StageVisual {
     let ctaLabel: String
 
     static func from(_ stage: String) -> StageVisual {
+        let isChinese = Locale.current.language.languageCode?.identifier == "zh"
         switch stage {
         case "waiting_approval":
             return StageVisual(
                 color: Color(red: 0.96, green: 0.62, blue: 0.04),
                 systemImage: "hand.raised.fill",
-                label: "待审批",
-                ctaLabel: "去审批"
+                label: isChinese ? "待审批" : "Approval",
+                ctaLabel: isChinese ? "去审批" : "Review"
             )
         case "error":
             return StageVisual(
                 color: Color(red: 0.94, green: 0.27, blue: 0.27),
                 systemImage: "exclamationmark.triangle.fill",
-                label: "需处理",
-                ctaLabel: "查看异常"
+                label: isChinese ? "需处理" : "Attention",
+                ctaLabel: isChinese ? "查看异常" : "Inspect"
             )
         case "completed":
             return StageVisual(
                 color: Color(red: 0.13, green: 0.77, blue: 0.37),
                 systemImage: "checkmark.circle.fill",
-                label: "已完成",
-                ctaLabel: "去查收"
+                label: isChinese ? "已完成" : "Done",
+                ctaLabel: isChinese ? "去查收" : "View"
             )
         default:
             return StageVisual(
                 color: Color(red: 0.22, green: 0.74, blue: 0.97),
                 systemImage: "sparkles",
-                label: "运行中",
-                ctaLabel: "打开动态"
+                label: isChinese ? "运行中" : "Running",
+                ctaLabel: isChinese ? "打开动态" : "Open"
             )
         }
     }
