@@ -33,7 +33,9 @@ public sealed class AcpSessionHostHardeningTests
         try
         {
             await using var session = new AcpProcessSession(CreatePlan(tmpDir, scriptPath), new AntigravityAcpDialect(), new AcpSessionCallbacks());
-            var ex = await Assert.ThrowsAsync<AcpException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
+            // A slow or busy runner can lose the startup race either way: the process exits before the first
+            // write (AcpException) or the write itself hits the closed stdin pipe (AcpConnectionClosedException).
+            var ex = await Assert.ThrowsAnyAsync<AcpException>(() => session.StartAsync(tmpDir, cancellationToken: ct));
             var combined = ex.ToString() + "\n" + session.GetStderrSnapshot();
             Assert.DoesNotContain("accounts.google.com", combined);
             Assert.DoesNotContain("secret123", combined);
