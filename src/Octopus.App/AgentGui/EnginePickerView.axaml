@@ -869,7 +869,7 @@
                                                 <!-- Mode selector pill (only shown when the agent exposes distinct work modes such as Build/Plan) -->
                                                 <Button Classes="footerPill"
                                                         Classes.open="{Binding IsModeListOpen}"
-                                                        IsVisible="{Binding Composer.ShowModeSelector}"
+                                                        IsVisible="{Binding Composer.ShowFooterModeSelector}"
                                                         Command="{Binding ToggleModeListCommand}"
                                                         AutomationProperties.Name="{l:AppLangResource AgentGuiModeLabel}"
                                                         arc:Tooltip.Tip="{l:AppLangResource AgentGuiModeLabel}">

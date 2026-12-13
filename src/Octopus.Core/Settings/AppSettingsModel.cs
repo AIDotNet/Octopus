@@ -536,6 +536,38 @@ public sealed class TerminalSettings
     public bool EnableShellIntegration { get; set; } = true;
 }
 
+/// <summary>One discovery folder. <see cref="Path"/> is absolute, starts with <c>~</c>, or is relative to the open project.</summary>
+public sealed class CustomizationLocationSetting
+{
+    public string Path { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
+
+/// <summary>
+/// Skill and agent file locations, modeled on VS Code's <c>chat.agentSkillsLocations</c> and
+/// <c>chat.agentFilesLocations</c>: each folder is scanned for <c>&lt;skill&gt;/SKILL.md</c> or agent <c>*.md</c> files,
+/// and what is found in user-wide folders is copied into the native folders of the agents in <see cref="SyncTargets"/>.
+/// </summary>
+public sealed class AgentCustomizationSettings
+{
+    /// <summary>VS Code's default skill locations.</summary>
+    public static IReadOnlyList<string> DefaultSkillLocations { get; } =
+        [".agents/skills", ".github/skills", ".claude/skills", "~/.agents/skills", "~/.copilot/skills", "~/.claude/skills"];
+
+    /// <summary>VS Code's default agent file locations, plus <c>~/.claude/agents</c>, which VS Code reads natively.</summary>
+    public static IReadOnlyList<string> DefaultAgentFileLocations { get; } =
+        [".github/agents", ".claude/agents", "~/.copilot/agents", "~/.claude/agents"];
+
+    public List<CustomizationLocationSetting> SkillLocations { get; set; } = CreateLocations(DefaultSkillLocations);
+    public List<CustomizationLocationSetting> AgentFileLocations { get; set; } = CreateLocations(DefaultAgentFileLocations);
+
+    /// <summary>Skill target ids (<c>claude</c>, <c>codex</c>, …) to sync into. Empty: discovery only, nothing is written.</summary>
+    public List<string> SyncTargets { get; set; } = [];
+
+    public static List<CustomizationLocationSetting> CreateLocations(IEnumerable<string> paths) =>
+        [.. paths.Select(p => new CustomizationLocationSetting { Path = p })];
+}
+
 public sealed class AgentSettings
 {
     public string? DefaultAgentId { get; set; }
@@ -559,6 +591,8 @@ public sealed class AgentSettings
     public List<McpServerRecord> McpServers { get; set; } = [];
     /// <summary>Multi-agent delegation, @-mention routing, and cross-session collaboration settings.</summary>
     public CollabSettings Collab { get; set; } = new();
+    /// <summary>Where skill and agent files are discovered, and which agents they are synced to.</summary>
+    public AgentCustomizationSettings Customizations { get; set; } = new();
     /// <summary>The permission level of every agent that has none of its own.</summary>
     public string DefaultPermission { get; set; } = PermissionModes.Default;
     /// <summary>The model of every agent that has none of its own; null means "the agent's own default".</summary>

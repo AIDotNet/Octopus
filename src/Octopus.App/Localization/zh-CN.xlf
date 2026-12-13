@@ -1108,6 +1108,10 @@
     <unit id="AgentGuiToolDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
     <unit id="AgentGuiToolFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
     <unit id="AgentGuiModeLabel"><segment><source>Mode</source><target state="translated">模式</target></segment></unit>
+    <unit id="AgentGuiCustomAgentsLabel"><segment><source>Custom Agents</source><target state="translated">自定义 Agent</target></segment></unit>
+    <unit id="AgentGuiConfigureCustomAgents"><segment><source>Configure Custom Agents...</source><target state="translated">配置自定义 Agent...</target></segment></unit>
+    <unit id="AgentGuiCreateCustomAgent"><segment><source>New Custom Agent</source><target state="translated">新建自定义 Agent</target></segment></unit>
+    <unit id="AgentGuiEditCustomAgent"><segment><source>Edit agent file</source><target state="translated">编辑 Agent 文件</target></segment></unit>
     <unit id="AgentGuiPermissionLabel"><segment><source>Permission</source><target state="translated">权限</target></segment></unit>
     <unit id="AgentGuiModelLabel"><segment><source>Model</source><target state="translated">模型</target></segment></unit>
     <unit id="AgentGuiEffortLabel"><segment><source>Effort</source><target state="translated">深度</target></segment></unit>

@@ -8,7 +8,9 @@ using Octopus.App.Plugins.Settings;
 using Octopus.App.Services;
 using Octopus.App.Settings.Agents;
 using Octopus.Core.Memory;
+using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Skills;
+using Octopus.Storage;
 using TKCode.Arc;
 
 namespace Octopus.App.Settings.Skills;
@@ -100,13 +102,18 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
         IProjectMemoryService memory,
         IProjectService projects,
         IDialogService? dialogs = null,
-        IPathPicker? pathPicker = null)
+        IPathPicker? pathPicker = null,
+        ISettingsStore? settings = null,
+        AgentCustomizationService? customizations = null)
     {
         _skills = skills;
         _memory = memory;
         _projects = projects;
         _dialogs = dialogs;
         _pathPicker = pathPicker;
+        Customizations = settings is not null && customizations is not null
+            ? new AgentCustomizationsViewModel(settings, customizations, () => CurrentProjectRoot, pathPicker)
+            : null;
 
         ActiveTabKey = "skills";
         ScopeFilterKey = "all";
@@ -123,6 +130,10 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
     public ObservableCollection<SkillListItemViewModel> Skills { get; } = [];
     public ObservableCollection<SkillTargetRowViewModel> TargetRows { get; } = [];
     public IReadOnlyList<SkillStarterTemplate> StarterTemplates { get; }
+
+    /// <summary>The "Locations &amp; Sync" tab; null when the page is built without settings (design-time and tests).</summary>
+    public AgentCustomizationsViewModel? Customizations { get; }
+    public bool HasCustomizations => Customizations is not null;
 
     // --- Top-level navigation & feedback ---
     [ObservableProperty] public partial string ActiveTabKey { get; set; } = "skills";
@@ -172,6 +183,7 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
 
     public bool IsSkillsTab => string.Equals(ActiveTabKey, "skills", StringComparison.Ordinal);
     public bool IsMemoryTab => string.Equals(ActiveTabKey, "memory", StringComparison.Ordinal);
+    public bool IsLocationsTab => string.Equals(ActiveTabKey, "locations", StringComparison.Ordinal) && HasCustomizations;
     public bool ShowSkillsOverview => IsSkillsTab && !IsEditingSkill;
     public bool ShowSkillsEditor => IsSkillsTab && IsEditingSkill;
 
@@ -264,6 +276,7 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
 
     public string TabSkillsLabel => PluginText.Get("技能库", "Skills");
     public string TabMemoryLabel => PluginText.Get("项目记忆", "Memory");
+    public string TabLocationsLabel => PluginText.Get("目录与同步", "Locations");
 
     public string FilterAllLabel => PluginText.Get("全部", "All");
     public string FilterGlobalLabel => PluginText.Get("全局", "Global");
@@ -340,8 +353,11 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsSkillsTab));
         OnPropertyChanged(nameof(IsMemoryTab));
+        OnPropertyChanged(nameof(IsLocationsTab));
         OnPropertyChanged(nameof(ShowSkillsOverview));
         OnPropertyChanged(nameof(ShowSkillsEditor));
+        // Folders change outside Octopus; show what they hold now.
+        if (IsLocationsTab) Customizations?.Refresh();
     }
 
     partial void OnIsEditingSkillChanged(bool value)

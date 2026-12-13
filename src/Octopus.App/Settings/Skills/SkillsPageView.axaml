@@ -58,7 +58,55 @@
         <Style Selector="arc|Button.danger-ghost">
             <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
         </Style>
+
+        <!-- VS Code-style "Item / Value" location table rows -->
+        <Style Selector="Border.location-row">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="12,5" />
+        </Style>
+        <Style Selector="Border.location-row:pointerover">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
     </UserControl.Styles>
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="LocationRowTemplate" x:DataType="skills:CustomizationLocationRowViewModel">
+            <Border Classes="location-row">
+                <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10">
+                    <TextBlock Classes="mono"
+                               Text="{Binding Path}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center"
+                               arc:Tooltip.Tip="{Binding ResolvedPathTooltip}" />
+                    <arc:Badge Grid.Column="1"
+                               Size="Small"
+                               Tone="Neutral"
+                               Content="{Binding ScopeLabel}"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2"
+                               Classes="hint"
+                               MinWidth="72"
+                               TextAlignment="Right"
+                               Text="{Binding StatusText}"
+                               VerticalAlignment="Center" />
+                    <arc:Switch Grid.Column="3"
+                                VerticalAlignment="Center"
+                                IsChecked="{Binding IsEnabled, Mode=TwoWay}"
+                                AutomationProperties.Name="{Binding Path}" />
+                    <arc:Button Grid.Column="4"
+                                Variant="Ghost"
+                                Size="Small"
+                                Command="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).RemoveLocationCommand}"
+                                CommandParameter="{Binding}"
+                                AutomationProperties.Name="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).LabelRemove}"
+                                arc:Tooltip.Tip="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).LabelRemove}">
+                        <lucide:LucideIcon Kind="X" Size="13" />
+                    </arc:Button>
+                </Grid>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
 
     <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" Margin="0,0,0,28">
         <!-- ==================== CLEAN SINGLE-ROW HEADER ==================== -->
@@ -91,6 +139,7 @@
                                   SelectedValue="{Binding ActiveTabKey, Mode=TwoWay}">
                 <arc:SegmentedOption Value="skills" Label="{Binding TabSkillsLabel}" />
                 <arc:SegmentedOption Value="memory" Label="{Binding TabMemoryLabel}" />
+                <arc:SegmentedOption Value="locations" Label="{Binding TabLocationsLabel}" IsEnabled="{Binding HasCustomizations}" />
             </arc:SegmentedControl>
         </Grid>
 
@@ -585,6 +634,213 @@
                 </StackPanel>
             </Grid>
         </StackPanel>
+
+        <!-- ==================== TAB 3: SKILL & AGENT FILE LOCATIONS (VS Code style) ==================== -->
+        <Panel IsVisible="{Binding IsLocationsTab}">
+            <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}"
+                        DataContext="{Binding Customizations}"
+                        x:DataType="skills:AgentCustomizationsViewModel">
+                <arc:Alert Tone="Danger" Title="{Binding LocationError}" IsVisible="{Binding HasLocationError}" />
+
+                <!-- Agent Skills Locations -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="name" Text="{Binding LabelSkillLocationsTitle}" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1"
+                                    Size="Small"
+                                    Variant="Ghost"
+                                    Command="{Binding ResetSkillLocationsCommand}"
+                                    Content="{Binding LabelReset}" />
+                    </Grid>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding LabelSkillLocationsHint}" />
+                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            BorderThickness="1"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            ClipToBounds="True">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto" Margin="12,6">
+                                <TextBlock Classes="group" Text="{Binding LabelItem}" />
+                                <TextBlock Grid.Column="1" Classes="group" Text="{Binding LabelValue}" Margin="0,0,44,0" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding SkillLocations}" ItemTemplate="{StaticResource LocationRowTemplate}" />
+                            <Border Classes="location-row">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <arc:Input Size="Small"
+                                               IsLabelVisible="False"
+                                               Text="{Binding NewSkillLocationInput, Mode=TwoWay}"
+                                               Placeholder="{Binding SkillPlaceholder}" />
+                                    <arc:Button Grid.Column="1"
+                                                Size="Small"
+                                                Variant="Secondary"
+                                                IsVisible="{Binding CanBrowse}"
+                                                Command="{Binding BrowseSkillLocationCommand}"
+                                                Content="{Binding LabelBrowse}" />
+                                    <arc:Button Grid.Column="2"
+                                                Size="Small"
+                                                Variant="Primary"
+                                                Command="{Binding AddSkillLocationCommand}"
+                                                Content="{Binding LabelAddItem}" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Agent Files Locations -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="name" Text="{Binding LabelAgentFileLocationsTitle}" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1"
+                                    Size="Small"
+                                    Variant="Ghost"
+                                    Command="{Binding ResetAgentFileLocationsCommand}"
+                                    Content="{Binding LabelReset}" />
+                    </Grid>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding LabelAgentFileLocationsHint}" />
+                    <Border CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            BorderThickness="1"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            ClipToBounds="True">
+                        <StackPanel>
+                            <Grid ColumnDefinitions="*,Auto" Margin="12,6">
+                                <TextBlock Classes="group" Text="{Binding LabelItem}" />
+                                <TextBlock Grid.Column="1" Classes="group" Text="{Binding LabelValue}" Margin="0,0,44,0" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding AgentFileLocations}" ItemTemplate="{StaticResource LocationRowTemplate}" />
+                            <Border Classes="location-row">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                    <arc:Input Size="Small"
+                                               IsLabelVisible="False"
+                                               Text="{Binding NewAgentFileLocationInput, Mode=TwoWay}"
+                                               Placeholder="{Binding AgentFilePlaceholder}" />
+                                    <arc:Button Grid.Column="1"
+                                                Size="Small"
+                                                Variant="Secondary"
+                                                IsVisible="{Binding CanBrowse}"
+                                                Command="{Binding BrowseAgentFileLocationCommand}"
+                                                Content="{Binding LabelBrowse}" />
+                                    <arc:Button Grid.Column="2"
+                                                Size="Small"
+                                                Variant="Primary"
+                                                Command="{Binding AddAgentFileLocationCommand}"
+                                                Content="{Binding LabelAddItem}" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding LabelPathRules}" />
+                </StackPanel>
+
+                <!-- Sync to agents -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="name" Text="{Binding LabelTargetsTitle}" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1"
+                                    Size="Small"
+                                    Variant="Secondary"
+                                    IsLoading="{Binding IsSyncing}"
+                                    Command="{Binding SyncNowCommand}"
+                                    Content="{Binding LabelSyncNow}" />
+                    </Grid>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding LabelTargetsHint}" />
+                    <ItemsControl ItemsSource="{Binding Targets}" Margin="-4">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <UniformGrid Columns="2" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="skills:CustomizationTargetRowViewModel">
+                                <Border Classes="option-card" Classes.selected="{Binding IsSelected}" Margin="4">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <arc:Checkbox VerticalAlignment="Top"
+                                                      Margin="0,2,0,0"
+                                                      IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                      AutomationProperties.Name="{Binding DisplayName}" />
+                                        <StackPanel Grid.Column="1" Spacing="3">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                <TextBlock Classes="name" Text="{Binding DisplayName}" VerticalAlignment="Center" />
+                                                <arc:Badge Grid.Column="1"
+                                                           Size="Small"
+                                                           Tone="Success"
+                                                           IsVisible="{Binding IsDetected}"
+                                                           Content="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).LabelDetected}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                            <TextBlock Classes="mono"
+                                                       FontSize="11"
+                                                       Text="{Binding FoldersText}"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       arc:Tooltip.Tip="{Binding FoldersText}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding SyncStatus}" IsVisible="{Binding HasSyncStatus}" />
+                </StackPanel>
+
+                <!-- What the enabled locations hold right now -->
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="name" Text="{Binding DiscoveredTitle}" VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1"
+                                    Size="Small"
+                                    Variant="Ghost"
+                                    Command="{Binding RefreshCommand}"
+                                    AutomationProperties.Name="{l:AppLangResource ExplorerRefresh}"
+                                    arc:Tooltip.Tip="{l:AppLangResource ExplorerRefresh}">
+                            <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+                        </arc:Button>
+                    </Grid>
+                    <TextBlock Classes="hint" Text="{Binding LabelNoDiscovered}" IsVisible="{Binding !HasDiscoveredItems}" />
+                    <Border IsVisible="{Binding HasDiscoveredItems}"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            BorderThickness="1"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            ClipToBounds="True">
+                        <ItemsControl ItemsSource="{Binding DiscoveredItems}" Margin="0,-1,0,0">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="skills:DiscoveredCustomizationItem">
+                                    <Border Classes="location-row">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                            <arc:Badge Size="Small" Tone="Info" Content="{Binding KindLabel}" VerticalAlignment="Center" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Classes="name" Text="{Binding Name}" />
+                                                <TextBlock Classes="hint"
+                                                           Text="{Binding Description}"
+                                                           IsVisible="{Binding HasDescription}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           MaxLines="1" />
+                                                <TextBlock Classes="mono"
+                                                           FontSize="11"
+                                                           Text="{Binding SourcePath}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           arc:Tooltip.Tip="{Binding SourcePath}" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <arc:Badge Size="Small" Tone="Neutral" Content="{Binding ScopeLabel}" VerticalAlignment="Center" />
+                                                <arc:Button Classes="icon" Variant="Ghost"
+                                                            Command="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).EditItemCommand}"
+                                                            CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).LabelEditItem}"
+                                                            arc:Tooltip.Tip="{Binding $parent[ItemsControl].((skills:AgentCustomizationsViewModel)DataContext).LabelEditItem}">
+                                                    <lucide:LucideIcon Kind="Pencil" Size="13" />
+                                                </arc:Button>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+        </Panel>
 
         <!-- ==================== TAB 2: PROJECT MEMORY ==================== -->
         <StackPanel Spacing="{DynamicResource OctopusSettingsPageSpacing}" IsVisible="{Binding IsMemoryTab}">

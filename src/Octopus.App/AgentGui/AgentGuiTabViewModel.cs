@@ -37,6 +37,7 @@ using Octopus.Core.Projects;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
+using Octopus.Plugins.Customizations;
 using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc.Icons.Lucide;
@@ -408,6 +409,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private IReadOnlyList<string> _pluginLaunchInstructions = [];
     private IReadOnlyList<string> _pluginPromptSuffixes = [];
     private bool _pluginInstructionsApplied;
+    private readonly CustomAgentPromptTracker _customAgentPrompt = new();
     private long _pluginContextQuerySeq;
     private Action<AcpRuntimeEvent>? _sessionEventHandler;
     private IAcpSession? _session;
@@ -2637,6 +2639,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _pluginLaunchInstructions = pluginLaunchAug.Instructions;
             _pluginPromptSuffixes = pluginLaunchAug.PromptSuffixes;
             _pluginInstructionsApplied = false;
+            // A fresh session has never seen the custom agent's instructions.
+            _customAgentPrompt.Reset();
 
             if (pluginLaunchAug.Environment.Count > 0)
             {
@@ -4247,6 +4251,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     _pluginInstructionsApplied = true;
                     promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
+                }
+                var customAgent = Composer.SelectedCustomAgent;
+                if (_customAgentPrompt.NextPreamble(customAgent?.Name, customAgent?.DisplayName, customAgent?.SourcePath, ReadCustomAgentFile)
+                    is { } customAgentPreamble)
+                {
+                    promptToSend = customAgentPreamble + "\n\n" + promptToSend;
                 }
                 if (_pluginPromptSuffixes.Count > 0)
                 {
@@ -6799,6 +6809,73 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 composer.ApplyLocalSkills(task.Result);
             });
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        QueueRefreshCustomAgents();
+    }
+
+    private int _customAgentsGeneration;
+
+    /// <summary>Rescans the agent file locations (project ones against this tab's folder) for the composer's agent picker.</summary>
+    private void QueueRefreshCustomAgents()
+    {
+        if (Composition.AppHost.TryGetExisting<AgentCustomizationService>() is not { } service) return;
+        var generation = Interlocked.Increment(ref _customAgentsGeneration);
+        var root = WorkingDirectory;
+        var composer = Composer;
+        var locations = EnabledAgentFileLocations();
+        _ = Task.Run(() => service.Discover(CustomizationKind.AgentFile, locations, root)).ContinueWith(task =>
+        {
+            if (!task.IsCompletedSuccessfully) return;
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_disposed || generation != _customAgentsGeneration) return;
+                composer.ApplyCustomAgents(task.Result);
+            });
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+    }
+
+    /// <summary>Opens a custom agent file in the editor, creating a starter file first when <paramref name="path"/> is null.</summary>
+    private void OnCustomAgentFileRequested(object? sender, string? path)
+    {
+        if (path is null)
+        {
+            if (Composition.AppHost.TryGetExisting<AgentCustomizationService>() is not { } service) return;
+            var locations = EnabledAgentFileLocations();
+            try
+            {
+                path = service.CreateAgentFile(locations, WorkingDirectory);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                var message = Plugins.PluginText.Get($"无法创建自定义 Agent：{e.Message}", $"Cannot create the custom agent: {e.Message}");
+                ReportFileOpenFailure(message, message);
+                return;
+            }
+            if (path is null)
+            {
+                Composition.AppHost.TryGetExisting<Shell.ISettingsNavigator>()?.OpenSettings("skills-locations");
+                return;
+            }
+            QueueRefreshCustomAgents();
+        }
+        OpenToolFile(path);
+    }
+
+    private List<string> EnabledAgentFileLocations() =>
+        _settings.Current.Agents.Customizations.AgentFileLocations
+            .Where(l => l.Enabled && !string.IsNullOrWhiteSpace(l.Path))
+            .Select(l => l.Path)
+            .ToList();
+
+    private static string? ReadCustomAgentFile(string path)
+    {
+        try
+        {
+            return File.ReadAllText(path);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     partial void OnComposerChanged(AgentComposerCapabilities oldValue, AgentComposerCapabilities newValue)
@@ -6807,11 +6884,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             oldValue.PropertyChanged -= OnComposerCapabilitiesPropertyChanged;
             oldValue.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
+            oldValue.CustomAgentFileRequested -= OnCustomAgentFileRequested;
             IsCommandPopupOpen = false;
             _filteredCommands.Clear();
         }
         newValue.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
+        newValue.CustomAgentFileRequested += OnCustomAgentFileRequested;
         OnPropertyChanged(nameof(ShowEngineCapsule));
         OnPropertyChanged(nameof(IsEngineCapsuleOpen));
     }

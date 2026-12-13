@@ -148,6 +148,7 @@ internal static class PluginsAppModule
         services.AddSingleton(_ => new PluginSkillInstaller(BuiltinSkillDirectory()));
         services.AddSingleton<ISkillLibraryService>(p => new SkillLibraryService(
             Path.Combine(p.GetRequiredService<Octopus.Platform.IAppPaths>().DataDirectory, "skills")));
+        services.AddSingleton(_ => new Octopus.Plugins.Customizations.AgentCustomizationService());
     }
 
     private static SemanticVersion AppVersion()

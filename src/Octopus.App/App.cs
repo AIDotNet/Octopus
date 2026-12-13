@@ -230,6 +230,23 @@ public class App : Application
                 AppHost.Get<Octopus.App.Services.Sandboxes.SandboxLifecycleCoordinator>().Start();
                 StartupTrace.Log("app:background:cleanup:end");
             }, Avalonia.Threading.DispatcherPriority.Background);
+            // Skill and agent files are copied into the chosen agents' folders; refresh the copies in case their sources
+            // changed while Octopus was closed. Nothing runs until the user picks a sync target.
+            if (settingsStore.Current.Agents.Customizations.SyncTargets.Count > 0)
+            {
+                var customizations = settingsStore.Current.Agents.Customizations;
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        AppHost.Get<Octopus.Plugins.Customizations.AgentCustomizationService>().Sync(customizations);
+                    }
+                    catch (Exception e)
+                    {
+                        StartupTrace.LogException("app:background:customization-sync", e);
+                    }
+                });
+            }
             // Synchronize the OS login item with the user's LaunchAtLogin preference (enabled by default).
             _ = Task.Run(() =>
             {
