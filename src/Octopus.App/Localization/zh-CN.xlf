@@ -3034,5 +3034,7 @@
     <unit id="MentionPickerFooterRoot"><segment><source>↑↓ Navigate · Enter Insert or open · Type to search</source><target state="translated">↑↓ 选择 · Enter 插入或进入 · 直接输入全局搜索</target></segment></unit>
     <unit id="MentionPickerFooterCategory"><segment><source>↑↓ Navigate · Enter Insert · ← Back · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · ← 返回 · Esc 关闭</target></segment></unit>
     <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · Esc 关闭</target></segment></unit>
+    <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
+    <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source><target state="translated">自动压缩阈值</target></segment></unit>
   </file>
 </xliff>

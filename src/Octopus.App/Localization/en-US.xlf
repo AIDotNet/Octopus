@@ -3033,5 +3033,7 @@
     <unit id="MentionPickerFooterRoot"><segment><source>↑↓ Navigate · Enter Insert or open · Type to search</source></segment></unit>
     <unit id="MentionPickerFooterCategory"><segment><source>↑↓ Navigate · Enter Insert · ← Back · Esc Close</source></segment></unit>
     <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source></segment></unit>
+    <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source></segment></unit>
+    <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source></segment></unit>
   </file>
 </xliff>

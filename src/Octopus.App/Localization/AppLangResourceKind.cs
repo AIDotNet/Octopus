@@ -3090,4 +3090,6 @@ public enum AppLangResourceKind
     MentionPickerFooterRoot,
     MentionPickerFooterCategory,
     MentionPickerFooterSearch,
+    BotSettingsAutoCompact,
+    BotSettingsAutoCompactThreshold,
 }

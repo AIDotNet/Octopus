@@ -823,6 +823,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<BotScheduleRowViewModel> ScheduledTasks { get; } = [];
     public ObservableCollection<BotChatRowViewModel> FilteredChats { get; } = [];
     public ObservableCollection<SelectOption> StaleDayOptions { get; } = [];
+    public ObservableCollection<SelectOption> AutoCompactThresholdOptions { get; } = [];
     public ObservableCollection<SelectOption> AgentOptions { get; } = [];
     public ObservableCollection<SelectOption> ProviderOptions { get; } = [];
     public ObservableCollection<SelectOption> ModelOptions { get; } = [];
@@ -878,6 +879,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial bool LookAroundEnabled { get; set; } = true;
     [ObservableProperty] public partial string LookAroundIntervalText { get; private set; } = "";
     [ObservableProperty] public partial bool TidyUpMemoryEnabled { get; set; } = true;
+    [ObservableProperty] public partial bool AutoCompactEnabled { get; set; } = true;
+    [ObservableProperty] public partial string AutoCompactThresholdKey { get; set; } = "80";
     [ObservableProperty] public partial string StaleAfterDaysKey { get; set; } = "5";
     [ObservableProperty] public partial string MemoryFilesSummary { get; private set; } = "";
     [ObservableProperty] public partial string ConnectorsCountSummary { get; private set; } = "";
@@ -1012,6 +1015,22 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         UpdateSettings(bot, b => b.TidyUpMemoryEnabled = value);
     }
 
+    partial void OnAutoCompactEnabledChanged(bool value)
+    {
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.AutoCompactEnabled = value);
+    }
+
+    partial void OnAutoCompactThresholdKeyChanged(string value)
+    {
+        if (_hydrating || CurrentBot is not { } bot) return;
+        if (int.TryParse(value, out var pct))
+        {
+            var clamped = BotScheduler.ClampAutoCompactThreshold(pct);
+            UpdateSettings(bot, b => b.AutoCompactThresholdPercent = clamped);
+        }
+    }
+
     partial void OnStaleAfterDaysKeyChanged(string value)
     {
         if (_hydrating || CurrentBot is not { } bot) return;
@@ -1097,6 +1116,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         foreach (var d in new[] { 3, 5, 7, 14 })
         {
             StaleDayOptions.Add(new SelectOption(d.ToString(), AppLangResources.Format(AppLangResourceKind.BotSettingsDays, d)));
+        }
+
+        AutoCompactThresholdOptions.Clear();
+        foreach (var pct in new[] { 50, 55, 60, 65, 70, 75, 80, 85, 90, 95 })
+        {
+            AutoCompactThresholdOptions.Add(new SelectOption(pct.ToString(), $"{pct}%"));
         }
 
         PermissionOptions.Clear();
@@ -1435,6 +1460,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             LookAroundEnabled = bot.LookAroundEnabled;
             LookAroundIntervalText = AppLangResources.Format(AppLangResourceKind.BotSettingsEveryHours, Math.Max(1, bot.LookAroundIntervalHours));
             TidyUpMemoryEnabled = bot.TidyUpMemoryEnabled;
+            AutoCompactEnabled = bot.AutoCompactEnabled;
+            var normalizedThreshold = ((BotScheduler.ClampAutoCompactThreshold(bot.AutoCompactThresholdPercent) + 2) / 5) * 5;
+            AutoCompactThresholdKey = Math.Clamp(normalizedThreshold, 50, 95).ToString();
             StaleAfterDaysKey = (bot.StaleAfterDays is 3 or 5 or 7 or 14 ? bot.StaleAfterDays : 5).ToString();
             NotifyNeedsPermission = bot.NotifyNeedsPermission;
             NotifyTaskCompleted = bot.NotifyTaskCompleted;

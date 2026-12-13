@@ -45,6 +45,10 @@ public sealed class BotDefinition
     public int LookAroundIntervalHours { get; set; } = 4;
     /// <summary>Whether nightly memory maintenance ("记忆维护") is enabled.</summary>
     public bool TidyUpMemoryEnabled { get; set; } = true;
+    /// <summary>Whether scheduled runs automatically compact context when usage reaches <see cref="AutoCompactThresholdPercent"/> (#351).</summary>
+    public bool AutoCompactEnabled { get; set; } = true;
+    /// <summary>Context utilization percentage (50–95, default 80) that triggers automatic compaction before scheduled runs (#351).</summary>
+    public int AutoCompactThresholdPercent { get; set; } = 80;
     /// <summary>Days of inactivity before a work item is marked stale.</summary>
     public int StaleAfterDays { get; set; } = 5;
     /// <summary>Access control scope: <c>only_you</c>, <c>members</c>, <c>anyone</c>.</summary>

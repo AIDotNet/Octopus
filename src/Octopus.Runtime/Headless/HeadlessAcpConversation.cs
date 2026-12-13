@@ -274,6 +274,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private IReadOnlyList<AcpSessionConfigOption> _configOptions = [];
     private IReadOnlyList<AcpAvailableCommand> _availableCommands = [];
     private string? _promptSuggestion;
+    private long _contextUsed;
+    private long _contextSize;
     private List<AcpWorkflowTaskMessage>? _tasks;
     private AcpComposerMessage _composer = new();
 
@@ -1587,6 +1589,25 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
             case AcpSessionNoticeEvent noticeEvt:
                 HandleSessionNotice(noticeEvt.Notice);
+                break;
+
+            case AcpUsageEvent usageEvt:
+                lock (_gate)
+                {
+                    _contextUsed = usageEvt.Usage.Used;
+                    _contextSize = usageEvt.Usage.Size;
+                }
+                _telemetry?.RecordContextUsage(_item.Id, usageEvt.Usage.Used, usageEvt.Usage.Size, usageEvt.Usage.CostAmount, usageEvt.Usage.CostCurrency);
+                break;
+
+            case AcpCompactionEvent compactionEvt:
+                if (string.Equals(compactionEvt.Update.Status, "completed", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_gate)
+                    {
+                        _contextUsed = compactionEvt.Update.PostTokens ?? 0;
+                    }
+                }
                 break;
 
             case AcpClosedEvent closedEvt:

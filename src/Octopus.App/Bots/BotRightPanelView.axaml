@@ -552,6 +552,21 @@
                                     <TextBlock Grid.Column="2" Classes="hint" Text="{l:AppLangResource BotSettingsNightly}" VerticalAlignment="Center" />
                                     <arc:Switch Grid.Column="3" IsEnabled="{Binding CanChangeSettings}" IsChecked="{Binding TidyUpMemoryEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
                                 </Grid>
+                                <Border Classes="bot-settings-sep" />
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="12,7">
+                                    <lucide:LucideIcon Kind="Minimize2" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsAutoCompact}" VerticalAlignment="Center" />
+                                    <arc:Switch Grid.Column="2" IsEnabled="{Binding CanChangeExtendedSettings}" IsChecked="{Binding AutoCompactEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                                <Border Classes="bot-settings-sep" IsVisible="{Binding AutoCompactEnabled}" />
+                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10" Margin="12,6" IsVisible="{Binding AutoCompactEnabled}">
+                                    <lucide:LucideIcon Kind="Gauge" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsAutoCompactThreshold}" VerticalAlignment="Center" />
+                                    <common:SearchableSelect x:Name="BotAutoCompactThresholdSelect" Grid.Column="2" HorizontalAlignment="Stretch" MinWidth="88"
+                                                             EnableSearch="False" Alignment="End" PopupMinWidth="120"
+                                                             ItemsSource="{Binding AutoCompactThresholdOptions}"
+                                                             IsEnabled="{Binding CanChangeExtendedSettings}" SelectedValue="{Binding AutoCompactThresholdKey, Mode=TwoWay}" />
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </StackPanel>

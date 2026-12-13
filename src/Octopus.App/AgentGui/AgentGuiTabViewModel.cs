@@ -5397,6 +5397,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         };
     }
 
+    public Octopus.Runtime.ConversationContextUsage GetContextUsage()
+    {
+        var session = _session;
+        var supportsCompaction = session is null
+            || session.Initialized?.AgentCapabilities.SessionCapabilities.SupportsCompaction == true
+            || !string.IsNullOrEmpty(session.Dialect.CompactCommand)
+            || session.AvailableCommands.Count == 0
+            || session.AvailableCommands.Any(c =>
+                string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(c.Name, "compress", StringComparison.OrdinalIgnoreCase));
+        return new Octopus.Runtime.ConversationContextUsage(ContextUsed, ContextSize, supportsCompaction);
+    }
+
     /// <summary>
     /// Clears persisted ACP session identity and disconnects any stale/broken session so the next prompt
     /// starts cleanly via <c>session/new</c> instead of attempting <c>session/load</c>.
@@ -5411,6 +5424,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _manualStopRequested = false;
             IsQueuePaused = false;
             _latestSessionCursorId = null;
+            ContextUsed = 0;
+            ContextSize = 0;
             PersistAcpSessionId(null);
             _item.AcpSessionId = null;
             _item.Launch?.SessionId = null;
