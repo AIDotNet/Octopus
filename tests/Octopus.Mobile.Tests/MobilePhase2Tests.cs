@@ -140,8 +140,13 @@ public sealed class MobilePhase2Tests
         Assert.True(firstTask.HasProgress);
         Assert.True(firstTask.CanMarkDone);
 
-        // Next week -> empty day; JumpToday -> returns to today's tasks.
+        // Advance past the demo item's DueAt (now + 1 day, which falls on next week's Monday when run on Sunday)
+        // to reach a guaranteed empty day; JumpToday returns to today's tasks.
+        var initialWeekStart = calVm.WeekStart;
         calVm.NextWeekCommand.Execute(null);
+        Assert.Equal(initialWeekStart.AddDays(7), calVm.WeekStart);
+        calVm.NextWeekCommand.Execute(null);
+        Assert.Equal(initialWeekStart.AddDays(14), calVm.WeekStart);
         Assert.False(calVm.HasSelectedDayTasks);
         calVm.JumpTodayCommand.Execute(null);
         Assert.True(calVm.HasSelectedDayTasks);
