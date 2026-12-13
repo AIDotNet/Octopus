@@ -490,6 +490,7 @@ public enum AppLangResourceKind
     ExplorerFetch,
     ExplorerMoreGit,
     ExplorerSwitchBranch,
+    ExplorerSelectRepository,
     ExplorerRemoteBranches,
     ExplorerNewBranch,
     ExplorerNewBranchTitle,

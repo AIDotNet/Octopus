@@ -270,6 +270,53 @@ public class ExplorerViewModelTests
     }
 
     [AvaloniaFact]
+    public async Task A_workspace_without_git_can_select_between_nested_repositories()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.Write("first/a.txt", "one");
+        project.Write("second/b.txt", "two");
+        project.Git("-C", "first", "init", "-q");
+        project.Git("-C", "second", "init", "-q");
+        var panel = AppHost.Get<ExplorerPanelViewModel>();
+        await panel.SetProjectAsync(project.Root, "Workspace");
+
+        Assert.True(panel.IsGitRepository);
+        Assert.Equal(["first", "second"], panel.Git.Repositories.Select(r => r.Name));
+        Assert.True(panel.Git.HasMultipleRepositories);
+        Assert.Equal("first", panel.Git.SelectedRepository?.Name);
+        Assert.Equal("Workspace", panel.ProjectName);
+        Assert.Equal(2, panel.Files.Roots.Count);
+
+        panel.Git.SelectedRepository = panel.Git.Repositories[1];
+        await WaitUntil(() => panel.Git.LastStatus?.Changes.Any(c => c.Path == "b.txt") == true);
+        Assert.Equal("second", panel.Git.SelectedRepository?.Name);
+        Assert.DoesNotContain(panel.Git.LastStatus!.Changes, c => c.Path == "a.txt");
+        project.Write("second/c.txt", "three");
+        await WaitUntil(() => panel.ChangeCount == 2);
+        panel.Dispose();
+    }
+
+    [AvaloniaFact]
+    public async Task A_repository_workspace_also_lists_its_nested_repository()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.InitRepository();
+        project.Write("nested/a.txt", "one");
+        project.Git("-C", "nested", "init", "-q");
+        var panel = AppHost.Get<ExplorerPanelViewModel>();
+        await panel.SetProjectAsync(project.Root, "Workspace");
+
+        Assert.Equal([".", "nested"], panel.Git.Repositories.Select(r => r.Name));
+        Assert.Equal(".", panel.Git.SelectedRepository?.Name);
+        panel.Git.SelectedRepository = panel.Git.Repositories[1];
+        await WaitUntil(() => panel.Git.LastStatus?.Changes.Any(c => c.Path == "a.txt") == true);
+        Assert.Equal("nested", panel.Git.SelectedRepository?.Name);
+        panel.Dispose();
+    }
+
+    [AvaloniaFact]
     public void Many_untracked_files_are_not_marked_one_by_one_in_the_tree()
     {
         using var project = new ExplorerFixture();

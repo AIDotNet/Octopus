@@ -54,6 +54,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private readonly Lock _watchDisposeLock = new();
     private Task _watchDisposeChain = Task.CompletedTask;
     private int _version;
+    private int _repositorySelectionVersion;
     private bool _disposed;
     private bool _isActive = true;
     /// <summary>The project the shell asked for while the panel was closed: it is read when the panel opens.</summary>
@@ -164,6 +165,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         gitPanel.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         gitPanel.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
         gitPanel.StatusChanged += OnGitStatusChanged;
+        gitPanel.RepositorySelected += OnRepositorySelected;
         Subagent.FileOpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         Subagent.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
         Subagent.CloseRequested += (_, _) => OnSubagentClosed();
@@ -984,6 +986,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
         SaveCurrentLocalGitState();
         SaveCurrentLocalFileTree();
+        Interlocked.Increment(ref _repositorySelectionVersion);
+        Git.SetRepositories([], null);
         _pendingProject = null;
         _gitDirectories = null;
         _localRepoRoot = null;
@@ -1094,6 +1098,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             var gitWatchTask = StartGitWatchesAsync(folder, cachedGit.GitDirs, version);
             var refreshTask = Git.RefreshAsync(includeLog: IsGitTab);
             await Task.WhenAll(filesTask, treeWatchTask, gitWatchTask, refreshTask);
+            await DiscoverRepositoriesAsync(folder, cachedRoot, version);
             return;
         }
 
@@ -1131,6 +1136,11 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (version != Volatile.Read(ref _version)) return;
 
         var root = rootTask.Result;
+        var repositories = await Task.Run(() => LocalGitRepositoryDiscovery.Find(folder, root,
+            () => version != Volatile.Read(ref _version)));
+        if (version != Volatile.Read(ref _version)) return;
+        Git.SetRepositories(repositories, root ?? repositories.FirstOrDefault()?.Path);
+        root ??= repositories.FirstOrDefault()?.Path;
         if (root is null)
         {
             _gitLookedUp = true;
@@ -1139,7 +1149,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             return;
         }
 
-        var directories = await _git.GetGitDirectoriesAsync(folder);
+        var directories = await _git.GetGitDirectoriesAsync(root);
         if (version != Volatile.Read(ref _version)) return;
         _gitLookedUp = true;
         _localRepoRoot = root;
@@ -1168,6 +1178,32 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             string.Equals(p.RemoteHost, remoteHost, StringComparison.Ordinal)
             && (targetRoot is null
                 || string.Equals(p.Path.TrimEnd('/', '\\'), targetRoot, StringComparison.OrdinalIgnoreCase)))?.Id;
+    }
+
+    private async Task DiscoverRepositoriesAsync(string folder, string root, int version)
+    {
+        var repositories = await Task.Run(() => LocalGitRepositoryDiscovery.Find(folder, root,
+            () => version != Volatile.Read(ref _version)));
+        if (version == Volatile.Read(ref _version)) Git.SetRepositories(repositories, root);
+    }
+
+    private void OnRepositorySelected(object? sender, GitRepositoryChoice repository) =>
+        _ = SelectRepositoryAsync(repository);
+
+    private async Task SelectRepositoryAsync(GitRepositoryChoice repository)
+    {
+        if (ProjectPath is not { } folder || IsHostProject || IsSshProject || repository.Path == _localRepoRoot) return;
+        var version = Volatile.Read(ref _version);
+        var selectionVersion = Interlocked.Increment(ref _repositorySelectionVersion);
+        var directories = await _git.GetGitDirectoriesAsync(repository.Path);
+        if (version != Volatile.Read(ref _version) || selectionVersion != Volatile.Read(ref _repositorySelectionVersion)) return;
+        _localRepoRoot = repository.Path;
+        _gitDirectories = directories;
+        ChangeCount = 0;
+        if (_projectRealPath is { } realPath) Files.ApplyGitStatus(null, realPath);
+        Git.SetRepository(repository.Path);
+        await Task.WhenAll(StartGitWatchesAsync(repository.Path, directories, version), Git.RefreshAsync(includeLog: IsGitTab));
+        if (version == Volatile.Read(ref _version)) PutCachedGit(folder, new CachedLocalGitState(repository.Path, directories, Git.CaptureSnapshot()));
     }
 
     private string? ResolveExistingDirectoryFast(string path)
@@ -1637,6 +1673,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         _pluginPanels?.Changed -= OnPluginPanelsChanged;
         StopWatching(synchronous: true);
         Subagent.PropertyChanged -= OnSubagentPropertyChanged;
+        Git.RepositorySelected -= OnRepositorySelected;
         Subagent.Dispose();
         Collab.PropertyChanged -= OnCollabPropertyChanged;
         Collab.Dispose();

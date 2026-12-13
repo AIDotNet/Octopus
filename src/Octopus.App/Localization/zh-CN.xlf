@@ -448,6 +448,7 @@
     <unit id="ExplorerFetch"><segment><source>Fetch</source><target state="translated">获取</target></segment></unit>
     <unit id="ExplorerMoreGit"><segment><source>More Git actions</source><target state="translated">更多 Git 操作</target></segment></unit>
     <unit id="ExplorerSwitchBranch"><segment><source>Switch branch</source><target state="translated">切换分支</target></segment></unit>
+    <unit id="ExplorerSelectRepository"><segment><source>Select repository</source><target state="translated">选择仓库</target></segment></unit>
     <unit id="ExplorerRemoteBranches"><segment><source>Remote branches</source><target state="translated">远程分支</target></segment></unit>
     <unit id="ExplorerNewBranch"><segment><source>New branch…</source><target state="translated">新建分支…</target></segment></unit>
     <unit id="ExplorerNewBranchTitle"><segment><source>New branch</source><target state="translated">新建分支</target></segment></unit>

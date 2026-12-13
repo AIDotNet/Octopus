@@ -18,6 +18,37 @@ namespace Octopus.App.Explorer.Git;
 /// </summary>
 public sealed partial class GitPanelViewModel : ObservableObject
 {
+    private bool _settingRepositoryChoice;
+
+    public IReadOnlyList<GitRepositoryChoice> Repositories { get; private set; } = [];
+
+    public bool HasMultipleRepositories => Repositories.Count > 1;
+
+    [ObservableProperty] public partial GitRepositoryChoice? SelectedRepository { get; set; }
+
+    public event EventHandler<GitRepositoryChoice>? RepositorySelected;
+
+    public void SetRepositories(IReadOnlyList<GitRepositoryChoice> repositories, string? selectedRoot)
+    {
+        _settingRepositoryChoice = true;
+        try
+        {
+            Repositories = repositories;
+            OnPropertyChanged(nameof(Repositories));
+            OnPropertyChanged(nameof(HasMultipleRepositories));
+            SelectedRepository = repositories.FirstOrDefault(repo => repo.Path == selectedRoot);
+        }
+        finally
+        {
+            _settingRepositoryChoice = false;
+        }
+    }
+
+    partial void OnSelectedRepositoryChanged(GitRepositoryChoice? value)
+    {
+        if (!_settingRepositoryChoice && value is not null) RepositorySelected?.Invoke(this, value);
+    }
+
     public const int CommitPageSize = 20;
     public const int CommitCount = CommitPageSize;
     public const int MaxAutoRefreshCommits = 200;

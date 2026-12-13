@@ -104,9 +104,21 @@
         </Style>
     </UserControl.Styles>
 
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid RowDefinitions="Auto,Auto,Auto,*">
+        <ComboBox Grid.Row="0" Margin="8,4,8,0" MinHeight="30"
+                  IsVisible="{Binding HasMultipleRepositories}"
+                  ItemsSource="{Binding Repositories}"
+                  SelectedItem="{Binding SelectedRepository, Mode=TwoWay}"
+                  AutomationProperties.Name="{l:AppLangResource ExplorerSelectRepository}"
+                  arc:Tooltip.Tip="{l:AppLangResource ExplorerSelectRepository}">
+            <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="git:GitRepositoryChoice">
+                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                </DataTemplate>
+            </ComboBox.ItemTemplate>
+        </ComboBox>
         <!-- Branch (a menu: switch, create, delete), sync and refresh -->
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
             <arc:Button x:Name="BranchButton" Variant="Ghost" Size="Small" HorizontalAlignment="Left" VerticalAlignment="Center"
                         Height="{DynamicResource OctopusIconButtonSize}" MinHeight="0" MinWidth="0" Padding="6,0"
                         IsPressScaleEnabled="False"
@@ -146,7 +158,7 @@
         </Grid>
 
         <!-- Commit box -->
-        <StackPanel Grid.Row="1" Margin="{DynamicResource OctopusGitCommitMargin}" Spacing="{DynamicResource OctopusGitCommitSpacing}" IsVisible="{Binding HasRepository}">
+        <StackPanel Grid.Row="2" Margin="{DynamicResource OctopusGitCommitMargin}" Spacing="{DynamicResource OctopusGitCommitSpacing}" IsVisible="{Binding HasRepository}">
             <arc:Textarea x:Name="MessageBox" Text="{Binding CommitMessage, Mode=TwoWay}"
                           IsLabelVisible="False" FrameMinHeight="{DynamicResource OctopusGitTextareaHeight}" FrameHeight="{DynamicResource OctopusGitTextareaHeight}" IsResizable="True" />
             <arc:Button x:Name="CommitButton" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
@@ -268,7 +280,7 @@
             </Border>
         </StackPanel>
 
-        <Grid x:Name="SectionsGrid" Grid.Row="2" RowDefinitions="*,Auto">
+        <Grid x:Name="SectionsGrid" Grid.Row="3" RowDefinitions="*,Auto">
             <!-- Virtualized list: collapsible working changes section and collapsible scroll-loaded commits section. -->
             <ItemsControl x:Name="List" Grid.Row="0" ItemsSource="{Binding Items}" Margin="4,0,4,0">
                 <ItemsControl.ItemsPanel>
