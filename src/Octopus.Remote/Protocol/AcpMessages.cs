@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Octopus.Remote.Protocol;
@@ -558,6 +559,9 @@ public sealed class AcpComposerMessage
     /// <summary>Slash commands and skills the agent currently offers; null when empty or from an older host.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<AcpSlashCommandMessage>? Commands { get; set; }
+    /// <summary>Inline follow-up prompt suggestion currently offered by the agent; null when none or from an older host.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PromptSuggestion { get; set; }
 }
 
 public sealed class AcpPromptMessage
@@ -803,4 +807,31 @@ public static class AcpLimits
     public const int ComposerCommandNameChars = 128;
     public const int ComposerCommandDescriptionChars = 256;
     public const int ComposerCommandsUtf8Bytes = 32 * 1024;
+    public const int PromptSuggestionChars = 1000;
+}
+
+/// <summary>Validates wire prompt suggestions identically across host and remote clients.</summary>
+public static class AcpPromptSuggestionValidation
+{
+    public static string? Validate(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text) || text.Length > AcpLimits.PromptSuggestionChars)
+        {
+            return null;
+        }
+        var prompt = text.AsSpan().Trim();
+        if (prompt.Equals("NO_PREDICTION", StringComparison.OrdinalIgnoreCase)) return null;
+        if (prompt[0] is '{' or '[')
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(text);
+                return null;
+            }
+            catch (JsonException)
+            {
+            }
+        }
+        return text;
+    }
 }

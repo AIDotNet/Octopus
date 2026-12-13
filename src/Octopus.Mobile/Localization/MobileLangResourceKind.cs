@@ -1621,4 +1621,7 @@ public enum MobileLangResourceKind
     SettingsIosHomeWidgetHint,
     SettingsSystemToolsRefreshNow,
     SettingsSystemToolsRefreshed,
+    // Native ACP composer follow-up prompt suggestions (Codex, Claude Code, Grok, Qwen Code).
+    ConversationAcceptPromptSuggestion,
+    ConversationPromptSuggestionFill,
 }

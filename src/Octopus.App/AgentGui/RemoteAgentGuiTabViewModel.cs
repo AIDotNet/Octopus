@@ -207,6 +207,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             OnPropertyChanged(nameof(TeamReadOnlyBadgeText));
             OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
             OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(SendButtonTooltip));
         });
@@ -219,6 +220,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         {
             if (_disposed) return;
             OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(SendButtonTooltip));
         });
@@ -503,6 +505,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     [ObservableProperty] public partial bool IsMentionPopupOpen { get; set; }
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands { get; } = [];
     [ObservableProperty] public partial bool IsCommandPopupOpen { get; set; }
+    [ObservableProperty] public partial bool IsComposerImeComposing { get; set; }
+    private readonly ComposerPromptSuggestionState _promptSuggestion = new();
     private string? _lastCommandFilterQuery;
     private bool _lastCommandFilterIsLeading;
     private string? _dismissedSlashTriggerKey;
@@ -715,6 +719,57 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     internal string ComposerSendShortcutMode => ComposerSendShortcut.ResolveMode(_settings);
     public string ComposerPlaceholder => ComposerSendShortcut.FormatComposerPlaceholder(AgentName, ComposerSendShortcutMode);
     public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
+    public string? PromptSuggestion => _promptSuggestion.Suggestion;
+    public bool ShowPromptSuggestion =>
+        !IsComposerImeComposing
+        && _promptSuggestion.IsVisible(
+            InputText,
+            IsCommandPopupOpen || IsMentionPopupOpen,
+            IsTurnActive,
+            HasQueued,
+            State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting);
+    public string EffectiveComposerPlaceholder => ShowPromptSuggestion ? PromptSuggestion! : ComposerPlaceholder;
+
+    public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
+    {
+        if (!_promptSuggestion.TryAccept(
+                InputText,
+                IsCommandPopupOpen || IsMentionPopupOpen,
+                IsTurnActive,
+                HasQueued,
+                State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting,
+                hasImePreedit || IsComposerImeComposing,
+                out var acceptedText))
+        {
+            return false;
+        }
+        InputText = acceptedText;
+        ComposerCaretIndex = acceptedText.Length;
+        NotifyPromptSuggestionPresentationChanged();
+        return true;
+    }
+
+    [RelayCommand]
+    private void AcceptPromptSuggestion()
+    {
+        if (TryAcceptPromptSuggestion(hasImePreedit: IsComposerImeComposing))
+        {
+            FocusComposerRequested?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void NotifyPromptSuggestionPresentationChanged()
+    {
+        OnPropertyChanged(nameof(ShowPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    private void ClearPromptSuggestion()
+    {
+        if (!_promptSuggestion.Clear()) return;
+        OnPropertyChanged(nameof(PromptSuggestion));
+        NotifyPromptSuggestionPresentationChanged();
+    }
 
     public bool HasDraftContent => !string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0;
     public bool CanSend => !_disposed && !IsUploading && State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting && HasDraftContent;
@@ -736,6 +791,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         OnPropertyChanged(nameof(IsEmptyTimeline));
         OnPropertyChanged(nameof(StatusText));
         NotifyComposerActionChanged();
+        NotifyPromptSuggestionPresentationChanged();
     }
 
     partial void OnStatusDetailChanged(string? value) => OnPropertyChanged(nameof(StatusText));
@@ -750,7 +806,14 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     {
         OnPropertyChanged(nameof(HasQueued));
         OnPropertyChanged(nameof(QueuedBadgeText));
+        NotifyPromptSuggestionPresentationChanged();
     }
+
+    partial void OnIsMentionPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+
+    partial void OnIsCommandPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+
+    partial void OnIsComposerImeComposingChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
 
     partial void OnIsTasksExpandedChanged(bool value) => OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
 
@@ -780,6 +843,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         _caretForPickers = Math.Clamp(_caretForPickers + delta, 0, newValue.Length);
         RefreshMentions(newValue);
         NotifyComposerActionChanged();
+        NotifyPromptSuggestionPresentationChanged();
         UpdateInlinePickers();
     }
 
@@ -913,6 +977,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             : null;
 
         // Clear draft optimistically.
+        ClearPromptSuggestion();
         _applyingHistory = true;
         InputText = "";
         _draftMentions.Clear();
@@ -1786,6 +1851,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         {
             AgentName = snapshot.AgentName;
             OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
             OnPropertyChanged(nameof(EmptyTitle));
             OnPropertyChanged(nameof(AgentSwitcherTooltip));
         }
@@ -1973,6 +2039,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         {
             AgentName = update.AgentName;
             OnPropertyChanged(nameof(ComposerPlaceholder));
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
             OnPropertyChanged(nameof(EmptyTitle));
         }
         if (update.SwitchableAgents is { } swAgents)
@@ -2500,6 +2567,13 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     private void ApplyComposer(AcpComposerMessage message)
     {
         Composer.UpdateFromRemote(message, supportsUpload: SupportsUpload, promoteLegacyPermissions: true);
+        var incoming = AcpPromptSuggestionValidation.Validate(message.PromptSuggestion);
+        IReadOnlyList<string> suggestions = incoming is null ? [] : [incoming];
+        if (_promptSuggestion.ApplyUpdate(suggestions, isReplay: false))
+        {
+            OnPropertyChanged(nameof(PromptSuggestion));
+            NotifyPromptSuggestionPresentationChanged();
+        }
         UpdateInlinePickers();
     }
 

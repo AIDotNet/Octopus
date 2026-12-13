@@ -273,6 +273,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private string? _resolvedModelPrefix;
     private IReadOnlyList<AcpSessionConfigOption> _configOptions = [];
     private IReadOnlyList<AcpAvailableCommand> _availableCommands = [];
+    private string? _promptSuggestion;
     private List<AcpWorkflowTaskMessage>? _tasks;
     private AcpComposerMessage _composer = new();
 
@@ -467,11 +468,20 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _queuedPrompts.Add(queuedItem);
             }
 
+            AcpComposerMessage? clearedComposer = null;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+
             queueUpdate = new AcpUpdateMessage
             {
                 ItemId = _item.Id,
                 QueuedCount = _queuedPrompts.Count,
                 QueuedPrompts = BuildQueuedPromptsLocked(),
+                Composer = clearedComposer,
             };
 
             if (_session is null or { IsConnected: false } && _connectTask is null)
@@ -905,11 +915,18 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private void EnsureConnectStarted()
     {
+        AcpComposerMessage? clearedComposer = null;
         lock (_gate)
         {
             if (_disposed || _connectTask is not null)
             {
                 return;
+            }
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
             }
             _state = AcpStates.Connecting;
             _statusDetail = $"Starting {_definition.Name}...";
@@ -923,6 +940,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             State = AcpStates.Connecting,
             StatusDetail = $"Starting {_definition.Name}...",
             ErrorText = "",
+            Composer = clearedComposer,
         });
         ActivityChanged?.Invoke();
     }
@@ -996,6 +1014,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 EnableClientFileSystem = true,
                 EnableClientTerminal = true,
+                EnablePromptSuggestions = agentSettings.IsPromptSuggestionsEnabled(_definition.Id),
                 AllowedFileSystemRoots = string.Equals(workingDirectory, _project.Path, StringComparison.Ordinal)
                     ? [_project.Path]
                     : [_project.Path, workingDirectory],
@@ -1324,6 +1343,14 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _statusDetail = null;
             _errorText = null;
 
+            AcpComposerMessage? clearedComposer = null;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+
             if (_subscribers.Count > 0)
             {
                 startUpdate = new AcpUpdateMessage
@@ -1333,6 +1360,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     State = AcpStates.Working,
                     StatusDetail = "",
                     ErrorText = "",
+                    Composer = clearedComposer,
                 };
             }
         }
@@ -1536,6 +1564,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 BroadcastComposerUpdate();
                 break;
 
+            case AcpPromptSuggestionsUpdatedEvent suggestions:
+                HandlePromptSuggestionsUpdated(suggestions);
+                break;
+
             case AcpTitleUpdatedEvent titleEvt when !string.IsNullOrWhiteSpace(titleEvt.Title):
                 var cleanTitle = titleEvt.Title.Trim();
                 var changed = false;
@@ -1563,12 +1595,46 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
     }
 
+    private void HandlePromptSuggestionsUpdated(AcpPromptSuggestionsUpdatedEvent evt)
+    {
+        if (evt.IsReplay) return;
+        var next = evt.Suggestions
+            .Select(AcpProtocolParser.ValidatePromptSuggestionText)
+            .FirstOrDefault(static text => !string.IsNullOrEmpty(text));
+        var enabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+        var changed = false;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            var acceptNonEmpty = enabled
+                && _queuedPrompts.Count == 0
+                && _session is { IsConnected: true }
+                && (!_isTurnActive || evt.AfterTurnSettled);
+            if (next is not null && !acceptNonEmpty) return;
+            if (string.Equals(_promptSuggestion, next, StringComparison.Ordinal)) return;
+            _promptSuggestion = next;
+            _composer = BuildComposerLocked();
+            changed = true;
+        }
+        if (changed)
+        {
+            BroadcastComposerUpdate();
+        }
+    }
+
     private void HandleReplayReset()
     {
         List<string> removed;
+        AcpComposerMessage? clearedComposer = null;
         lock (_gate)
         {
-            if (_entries.Count == 0) return;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+            if (_entries.Count == 0 && clearedComposer is null) return;
             removed = [.. _entries.Select(static e => e.Id)];
             _entries.Clear();
             _activeAssistant = null;
@@ -1578,6 +1644,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             ItemId = _item.Id,
             Removed = removed,
+            Composer = clearedComposer,
         });
     }
 
@@ -1978,11 +2045,19 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         List<PendingPermission> permissions;
         List<PendingQuestion> questions;
         AcpEntryMessage? finishedEntry = null;
+        AcpComposerMessage? clearedComposer = null;
         var errorMessage = Blank(reason.Message) ?? "Agent connection closed.";
 
         lock (_gate)
         {
             if (_disposed) return;
+
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
 
             permissions = [.. _pendingPermissions.Values];
             _pendingPermissions.Clear();
@@ -2015,6 +2090,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             State = AcpStates.Error,
             StatusDetail = "",
             ErrorText = errorMessage,
+            Composer = clearedComposer,
         };
         if (finishedEntry is not null)
         {
@@ -2540,6 +2616,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 composer.Commands = cmds;
             }
+        }
+
+        if (!string.IsNullOrEmpty(_promptSuggestion))
+        {
+            composer.PromptSuggestion = _promptSuggestion;
         }
 
         return composer;
@@ -3144,6 +3225,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 Prefix = cmd.Prefix,
             })]
             : null,
+        PromptSuggestion = c.PromptSuggestion,
     };
 
     private static AcpEntryMessage CloneEntry(AcpEntryMessage e) => new()

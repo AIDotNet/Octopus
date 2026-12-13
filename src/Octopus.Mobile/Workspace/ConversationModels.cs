@@ -1976,11 +1976,15 @@ public sealed partial class ConversationComposer : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffortLabel))]
     public partial string? Effort { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPromptSuggestion))]
+    public partial string? PromptSuggestion { get; set; }
 
     public bool HasModels => Models.Count > 0;
     public bool HasModes => Modes.Count > 0;
     public bool HasEfforts => Efforts.Count > 0;
     public bool HasCommands => Commands.Count > 0;
+    public bool HasPromptSuggestion => !string.IsNullOrEmpty(PromptSuggestion);
     public bool HasChoices => HasModels || HasModes || HasEfforts;
     public string ModelLabel => LabelOf(Models, Model);
     public string ModeLabel => LabelOf(Modes, Mode);

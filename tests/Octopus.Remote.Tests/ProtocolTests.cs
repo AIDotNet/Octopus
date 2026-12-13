@@ -267,6 +267,39 @@ public class ProtocolTests
     }
 
     [Fact]
+    public void Prompt_suggestion_round_trips_and_stays_absent_when_empty()
+    {
+        var composer = new AcpComposerMessage
+        {
+            PromptSuggestion = "Run the mobile test suite",
+        };
+
+        var json = JsonSerializer.Serialize(composer, RemoteJsonContext.Default.AcpComposerMessage);
+        Assert.Contains("\"promptSuggestion\":\"Run the mobile test suite\"", json);
+
+        var copy = JsonSerializer.Deserialize(json, RemoteJsonContext.Default.AcpComposerMessage)!;
+        Assert.Equal("Run the mobile test suite", copy.PromptSuggestion);
+
+        const string older = """{"models":[],"modes":[],"efforts":[]}""";
+        var legacy = JsonSerializer.Deserialize(older, RemoteJsonContext.Default.AcpComposerMessage)!;
+        Assert.Null(legacy.PromptSuggestion);
+        Assert.DoesNotContain("promptSuggestion", JsonSerializer.Serialize(legacy, RemoteJsonContext.Default.AcpComposerMessage));
+    }
+
+    [Fact]
+    public void Prompt_suggestion_validation_filters_blank_oversized_sentinel_and_json()
+    {
+        Assert.Equal("Run tests", AcpPromptSuggestionValidation.Validate("Run tests"));
+        Assert.Null(AcpPromptSuggestionValidation.Validate(null));
+        Assert.Null(AcpPromptSuggestionValidation.Validate("   "));
+        Assert.Null(AcpPromptSuggestionValidation.Validate("NO_PREDICTION"));
+        Assert.Null(AcpPromptSuggestionValidation.Validate("no_prediction"));
+        Assert.Null(AcpPromptSuggestionValidation.Validate("{\"suggestion\":\"nope\"}"));
+        Assert.Null(AcpPromptSuggestionValidation.Validate("[\"nope\"]"));
+        Assert.Null(AcpPromptSuggestionValidation.Validate(new string('a', AcpLimits.PromptSuggestionChars + 1)));
+    }
+
+    [Fact]
     public async Task Hello_tells_each_side_what_the_other_can_do_and_refuses_another_version()
     {
         var (device, host) = await Pair();

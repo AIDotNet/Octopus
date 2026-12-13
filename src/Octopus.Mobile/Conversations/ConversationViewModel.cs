@@ -109,6 +109,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         IsResuming = _workspace.IsResuming;
         MobileHost.Backgrounded += OnAppBackgrounded;
         MobileHost.Foregrounded += OnAppForegrounded;
+        MobilePreferences.Current.Changed += OnPreferencesChanged;
         if (Application.Current is not null)
         {
             // Defer RPC attach past the first frame so NavigationStack.Push starts sliding immediately with the skeleton visible.
@@ -181,6 +182,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
     [NotifyPropertyChangedFor(nameof(ShowActiveTurnDraftActions))]
     [NotifyPropertyChangedFor(nameof(IsPromptMultiline))]
+    [NotifyPropertyChangedFor(nameof(ShowPromptSuggestion))]
+    [NotifyPropertyChangedFor(nameof(EffectiveComposerPlaceholder))]
     public partial string PromptText { get; set; } = "";
 
     /// <summary>True when the inline prompt field has soft-wrapped onto more than one visual line.</summary>
@@ -246,6 +249,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanSend))]
     [NotifyPropertyChangedFor(nameof(CanSendNow))]
+    [NotifyPropertyChangedFor(nameof(ShowPromptSuggestion))]
+    [NotifyPropertyChangedFor(nameof(EffectiveComposerPlaceholder))]
     public partial bool IsSending { get; private set; }
 
     /// <summary>Images and files already uploaded to the host, staged to go out with the next prompt.</summary>
@@ -278,10 +283,16 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public ObservableCollection<ConversationSlashCommand> CommandSuggestions => _commandSuggestions;
 
     /// <summary>The suggestion strip shows: an <c>@</c> query is being typed and something matches it.</summary>
-    [ObservableProperty] public partial bool IsMentionStripOpen { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPromptSuggestion))]
+    [NotifyPropertyChangedFor(nameof(EffectiveComposerPlaceholder))]
+    public partial bool IsMentionStripOpen { get; private set; }
 
     /// <summary>The slash command strip shows: a slash command or skill query is being typed and something matches it.</summary>
-    [ObservableProperty] public partial bool IsCommandStripOpen { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowPromptSuggestion))]
+    [NotifyPropertyChangedFor(nameof(EffectiveComposerPlaceholder))]
+    public partial bool IsCommandStripOpen { get; private set; }
     public event Action? ComposerFocusRequested;
 
     public string Title => Session.Title;
@@ -348,6 +359,23 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
+    /// <summary>Native follow-up prompt suggestion offered by the host agent (e.g. Codex, Claude Code), when any.</summary>
+    public string? PromptSuggestion => Composer.PromptSuggestion;
+    /// <summary>True when the composer should show the inline prompt suggestion and tap-to-fill control.</summary>
+    public bool ShowPromptSuggestion =>
+        !string.IsNullOrEmpty(PromptSuggestion)
+        && string.IsNullOrEmpty(PromptText)
+        && !IsCommandStripOpen
+        && !IsMentionStripOpen
+        && !Voice.IsVoiceMode
+        && IsLoaded
+        && State == ConversationState.Ready
+        && !IsSending
+        && !HasQueued;
+    /// <summary>Composer placeholder text: shows the active follow-up prompt suggestion or falls back to the generic prompt hint.</summary>
+    public string EffectiveComposerPlaceholder => ShowPromptSuggestion
+        ? PromptSuggestion!
+        : Text(MobileLangResourceKind.ConversationPlaceholder);
     public bool ShowModelSearch => Composer.Models.Count > 5;
     public IReadOnlyList<string> EffortStepLabels => _effortStepLabels;
     public IReadOnlyList<string> ModeOptionLabels => [.. Composer.Modes.Select(m => m.Label)];
@@ -531,6 +559,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             {
                 if (immediate || hostMentions.Count > 0) await _conversation.SendAsync(prompt, attachments, hostMentions, immediate, _lifetime.Token);
                 else await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
+                Composer.PromptSuggestion = null;
                 if (!immediate && CanStop && staged.Count > 0)
                 {
                     foreach (var item in staged)
@@ -600,6 +629,31 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     [RelayCommand]
     private void CloseExpandedComposer() => IsExpandedComposerOpen = false;
+
+    /// <summary>Fills the composer with the current inline prompt suggestion if one is visibly offered.</summary>
+    public bool TryAcceptPromptSuggestion()
+    {
+        if (!ShowPromptSuggestion || PromptSuggestion is not { } accepted) return false;
+        PromptText = accepted;
+        PromptCaretIndex = accepted.Length;
+        NotifyPromptSuggestionPresentationChanged();
+        return true;
+    }
+
+    [RelayCommand]
+    private void AcceptPromptSuggestion()
+    {
+        if (!TryAcceptPromptSuggestion()) return;
+        MobileHost.Haptic(HapticKind.Light);
+        ComposerFocusRequested?.Invoke();
+    }
+
+    private void NotifyPromptSuggestionPresentationChanged()
+    {
+        OnPropertyChanged(nameof(PromptSuggestion));
+        OnPropertyChanged(nameof(ShowPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
 
     [RelayCommand]
     private Task AttachImageAsync() => PickAndUploadAttachmentAsync(_pickImage, forceImagePrepare: true);
@@ -799,6 +853,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         try
         {
             await _conversation.SendAsync(prompt, attachments, _lifetime.Token);
+            Composer.PromptSuggestion = null;
             if (staged.Count > 0)
             {
                 var removedAny = false;
@@ -1294,6 +1349,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         _disposed = true;
         MobileHost.Backgrounded -= OnAppBackgrounded;
         MobileHost.Foregrounded -= OnAppForegrounded;
+        MobilePreferences.Current.Changed -= OnPreferencesChanged;
         _workspace.ResumingChanged -= OnWorkspaceResumingChanged;
         Voice.PropertyChanged -= OnVoicePropertyChanged;
         Voice.Dispose();
@@ -1455,6 +1511,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(FirstQueuedPreview));
         OnPropertyChanged(nameof(ShowCollapsedQueuePreview));
         OnPropertyChanged(nameof(QueuedText));
+        NotifyPromptSuggestionPresentationChanged();
     }
 
     private void OnTaskPropertyChanged(object? sender, PropertyChangedEventArgs e) => NotifyTaskState();
@@ -1493,8 +1550,17 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
 
     private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(ConversationComposer.PromptSuggestion) or nameof(ConversationComposer.HasPromptSuggestion))
+        {
+            NotifyPromptSuggestionPresentationChanged();
+            return;
+        }
         SyncComposerSheetState();
         TryApplyPreferredFullAccessMode();
+        if (e.PropertyName is null)
+        {
+            NotifyPromptSuggestionPresentationChanged();
+        }
         if (e.PropertyName is not (null or nameof(ConversationComposer.Commands) or nameof(ConversationComposer.HasCommands))) return;
         SyncSkillMentions(PromptText);
         UpdateInlineStrips();
@@ -1546,6 +1612,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
             OnPropertyChanged(nameof(ShowComposerStop));
             OnPropertyChanged(nameof(ShowComposerSend));
             OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
+            NotifyPromptSuggestionPresentationChanged();
         }
         else if (e.PropertyName == nameof(VoiceComposerViewModel.IsSupported))
         {
@@ -1715,6 +1782,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(ShowComposerSend));
         OnPropertyChanged(nameof(CanSendNow));
         OnPropertyChanged(nameof(ShowActiveTurnDraftActions));
+        NotifyPromptSuggestionPresentationChanged();
         WorkspaceMenu.UpdateLiveStatus(IsWorking, IsWaiting, IsError, ShowSpinner, HasStatusPill ? StatusText : null);
         EnsureStatusPhraseTimer();
     }
@@ -1727,6 +1795,20 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     });
 
     private void OnAppForegrounded() => Dispatcher.UIThread.Post(EnsureStatusPhraseTimer);
+
+    private void OnPreferencesChanged()
+    {
+        if (_disposed) return;
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+            return;
+        }
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (!_disposed) OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+        });
+    }
 
     private void OnWorkspaceResumingChanged(bool resuming) => Dispatcher.UIThread.Post(() =>
     {

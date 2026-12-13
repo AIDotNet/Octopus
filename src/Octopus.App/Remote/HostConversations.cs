@@ -865,7 +865,20 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Schedule();
                 return;
             }
-            if (e.PropertyName is null || Header.Contains(e.PropertyName)) Schedule();
+            if (e.PropertyName is nameof(AgentGuiTabViewModel.PromptSuggestion)
+                or nameof(AgentGuiTabViewModel.IsPromptSuggestionsEnabled))
+            {
+                _composerDirty = true;
+                Schedule();
+                return;
+            }
+            if (e.PropertyName is null)
+            {
+                _composerDirty = true;
+                Schedule();
+                return;
+            }
+            if (Header.Contains(e.PropertyName)) Schedule();
         }
 
         private void OnComposerChanged(object? sender, PropertyChangedEventArgs e)
@@ -1356,6 +1369,11 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             {
                 var commands = BuildWireCommands(composer.AllCommands);
                 if (commands.Count > 0) message.Commands = commands;
+            }
+            if (Model.IsPromptSuggestionsEnabled
+                && AcpPromptSuggestionValidation.Validate(Model.PromptSuggestion) is { } promptSuggestion)
+            {
+                message.PromptSuggestion = promptSuggestion;
             }
             if (composer.ShowCustomOptionsButton && composer.CustomConfigOptions.Count > 0)
             {

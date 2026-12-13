@@ -1568,5 +1568,7 @@
     <unit id="SettingsIosHomeWidgetHint"><segment><source>Long-press the Home or Lock Screen → Edit → Add Widget → search Octopus.</source></segment></unit>
     <unit id="SettingsSystemToolsRefreshNow"><segment><source>Refresh widget snapshot now</source></segment></unit>
     <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source></segment></unit>
+    <unit id="ConversationAcceptPromptSuggestion"><segment><source>Accept prompt suggestion</source></segment></unit>
+    <unit id="ConversationPromptSuggestionFill"><segment><source>Use</source></segment></unit>
   </file>
 </xliff>

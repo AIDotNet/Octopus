@@ -466,6 +466,31 @@
         <Style Selector="Button.composerExpandBtn:pressed">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         </Style>
+        <Style Selector="Button.promptSuggestionBtn">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
+            <Setter Property="Padding" Value="10,4" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.promptSuggestionBtn:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
         <Style Selector="Button.inlineModelPill">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -2418,41 +2443,64 @@
                 <!-- Two-row composer: the prompt field gets the full card width on top, the action buttons sit on a toolbar row below. -->
                 <Grid RowDefinitions="Auto,Auto" RowSpacing="2">
                     <!-- Borderless multi-line composer inside the frosted glass card; '@' triggers inline mention strip. -->
-                    <Panel Grid.Row="0">
-                        <arcm:TextArea Name="PromptField"
-                                       Classes="composerPromptField"
-                                       Classes.multiline="{Binding IsPromptMultiline}"
-                                       Text="{Binding PromptText, Mode=TwoWay}"
-                                       mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
-                                       mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                                       AcceptsReturn="True"
-                                       TextWrapping="Wrap"
-                                       ShowClearButton="False"
-                                       MinLines="2"
-                                       FontSize="15"
-                                       LineHeight="22"
-                                       ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                       Height="NaN"
-                                       MinHeight="60"
-                                       MaxHeight="164"
-                                       PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
-                                       IsVisible="{Binding !Voice.IsVoiceMode}"
-                                       VerticalAlignment="Stretch" />
-                        <!-- WeChat-style expand button, pinned to the top-right corner once the prompt spans several lines. -->
-                        <Button Name="ExpandComposerButton"
-                                Classes="composerExpandBtn"
-                                Margin="0,2,0,0"
-                                HorizontalAlignment="Right"
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <Panel Grid.Column="0">
+                            <arcm:TextArea Name="PromptField"
+                                           Classes="composerPromptField"
+                                           Classes.multiline="{Binding IsPromptMultiline}"
+                                           Text="{Binding PromptText, Mode=TwoWay}"
+                                           mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
+                                           mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                           AcceptsReturn="True"
+                                           TextWrapping="Wrap"
+                                           ShowClearButton="False"
+                                           MinLines="2"
+                                           FontSize="15"
+                                           LineHeight="22"
+                                           ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                           Height="NaN"
+                                           MinHeight="60"
+                                           MaxHeight="164"
+                                           PlaceholderText="{Binding EffectiveComposerPlaceholder}"
+                                           IsVisible="{Binding !Voice.IsVoiceMode}"
+                                           VerticalAlignment="Stretch" />
+                            <!-- WeChat-style expand button, pinned to the top-right corner once the prompt spans several lines. -->
+                            <Button Name="ExpandComposerButton"
+                                    Classes="composerExpandBtn"
+                                    Margin="0,2,0,0"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Top"
+                                    Command="{Binding OpenExpandedComposerCommand}"
+                                    IsVisible="{Binding IsPromptMultiline}"
+                                    AutomationProperties.Name="{l:MobileLangResource ConversationExpandComposer}">
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Maximize2}"
+                                              Size="15"
+                                              Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                            </Button>
+                        </Panel>
+                        <!-- Tap-to-fill pill for native ACP follow-up prompt suggestions (Codex, Claude Code, etc.). -->
+                        <Button Name="PromptSuggestionAcceptButton"
+                                Grid.Column="1"
+                                Classes="promptSuggestionBtn"
                                 VerticalAlignment="Top"
-                                Command="{Binding OpenExpandedComposerCommand}"
-                                IsVisible="{Binding IsPromptMultiline}"
-                                AutomationProperties.Name="{l:MobileLangResource ConversationExpandComposer}">
-                            <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Maximize2}"
-                                          Size="15"
-                                          Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                Margin="0,4,0,0"
+                                IsVisible="{Binding ShowPromptSuggestion}"
+                                Command="{Binding AcceptPromptSuggestionCommand}"
+                                AutomationProperties.Name="{l:MobileLangResource ConversationAcceptPromptSuggestion}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Sparkles}"
+                                              Size="12"
+                                              Foreground="{arc:ArcDesignTokenResource Accent}"
+                                              VerticalAlignment="Center" />
+                                <TextBlock Text="{l:MobileLangResource ConversationPromptSuggestionFill}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </Button>
-                    </Panel>
+                    </Grid>
 
                     <!-- Toolbar row: '+' menu (keyboard toggle in voice mode), active-mode badge, model/effort trigger, then Stop / Send. -->
                     <Grid Name="ComposerToolbarRow"
@@ -2929,27 +2977,48 @@
                             </StackPanel>
                         </Border>
                     </StackPanel>
-                    <arcm:TextArea Name="ExpandedPromptField"
-                                   Grid.Row="1"
-                                   Text="{Binding PromptText, Mode=TwoWay}"
-                                   mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
-                                   mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
-                                   ShowClearButton="False"
-                                   AcceptsReturn="True"
-                                   TextWrapping="Wrap"
-                                   MinLines="8"
-                                   MinHeight="240"
-                                   FontSize="15"
-                                   LineHeight="22"
-                                   VerticalContentAlignment="Top"
-                                   PlaceholderText="{l:MobileLangResource ConversationPlaceholder}"
-                                   Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                   BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                   BorderThickness="1"
-                                   CornerRadius="16"
-                                   Padding="14,12"
-                                   ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                   ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                    <Panel Grid.Row="1">
+                        <arcm:TextArea Name="ExpandedPromptField"
+                                       Text="{Binding PromptText, Mode=TwoWay}"
+                                       mentions:MentionEditing.DraftSpans="{Binding MentionSpans}"
+                                       mentions:MentionEditing.HighlightBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                       ShowClearButton="False"
+                                       AcceptsReturn="True"
+                                       TextWrapping="Wrap"
+                                       MinLines="8"
+                                       MinHeight="240"
+                                       FontSize="15"
+                                       LineHeight="22"
+                                       VerticalContentAlignment="Top"
+                                       PlaceholderText="{Binding EffectiveComposerPlaceholder}"
+                                       Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                       BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                       BorderThickness="1"
+                                       CornerRadius="16"
+                                       Padding="14,12"
+                                       ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+                        <Button Name="ExpandedPromptSuggestionAcceptButton"
+                                Classes="promptSuggestionBtn"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Bottom"
+                                Margin="0,0,12,12"
+                                IsVisible="{Binding ShowPromptSuggestion}"
+                                Command="{Binding AcceptPromptSuggestionCommand}"
+                                AutomationProperties.Name="{l:MobileLangResource ConversationAcceptPromptSuggestion}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.Sparkles}"
+                                              Size="12"
+                                              Foreground="{arc:ArcDesignTokenResource Accent}"
+                                              VerticalAlignment="Center" />
+                                <TextBlock Text="{l:MobileLangResource ConversationPromptSuggestionFill}"
+                                           FontSize="12"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Accent}"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </Panel>
                     <StackPanel Grid.Row="2" Spacing="8">
                         <StackPanel Orientation="Horizontal"
                                     HorizontalAlignment="Right"

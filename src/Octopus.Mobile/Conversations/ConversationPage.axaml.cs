@@ -809,6 +809,14 @@ public partial class ConversationPage : Page, IClosablePage
 
     private void OnPromptKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Tab && e.KeyModifiers == KeyModifiers.None && _viewModel.TryAcceptPromptSuggestion())
+        {
+            e.Handled = true;
+            var editor = ActivePromptField;
+            editor.Focus();
+            editor.CaretIndex = editor.Text?.Length ?? 0;
+            return;
+        }
         // Enter inserts a newline for multi-line prompts; Ctrl+Enter / Cmd+Enter sends on hardware keyboards.
         if (e.Key != Key.Enter) return;
         if (!e.KeyModifiers.HasFlag(KeyModifiers.Control) && !e.KeyModifiers.HasFlag(KeyModifiers.Meta)) return;

@@ -1568,5 +1568,7 @@
     <unit id="SettingsIosHomeWidgetHint"><segment><source>Long-press the Home or Lock Screen → Edit → Add Widget → search Octopus.</source><target state="translated">长按桌面或锁屏空白处 → 编辑 → 添加小组件 → 搜索 Octopus。</target></segment></unit>
     <unit id="SettingsSystemToolsRefreshNow"><segment><source>Refresh widget snapshot now</source><target state="translated">立即刷新小组件数据</target></segment></unit>
     <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source><target state="translated">已刷新小组件与控制中心状态</target></segment></unit>
+    <unit id="ConversationAcceptPromptSuggestion"><segment><source>Accept prompt suggestion</source><target state="translated">填入建议提示词</target></segment></unit>
+    <unit id="ConversationPromptSuggestionFill"><segment><source>Use</source><target state="translated">填入</target></segment></unit>
   </file>
 </xliff>
