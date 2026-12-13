@@ -1312,8 +1312,8 @@
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock Classes="hint" FontSize="11" Text="{l:AppLangResource BotChannelChatSyncToggle}"
                                            VerticalAlignment="Center" />
-                                <ToggleSwitch IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}"
-                                              OnContent="" OffContent="" VerticalAlignment="Center" />
+                                <arc:Switch IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
                     </Border>
