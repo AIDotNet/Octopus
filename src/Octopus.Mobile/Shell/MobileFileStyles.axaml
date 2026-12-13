@@ -270,6 +270,9 @@
     <Style Selector="Border.fileTypeTile.image">
         <Setter Property="Background" Value="#24EC4899" />
     </Style>
+    <Style Selector="Border.fileTypeTile.video">
+        <Setter Property="Background" Value="#24A855F7" />
+    </Style>
 
     <Style Selector="arcm|TextArea.fileCodeEditor">
         <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />

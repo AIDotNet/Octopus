@@ -9,4 +9,6 @@ public enum FileKind
     Markdown,
     /// <summary>A raster picture: the zoomable image view.</summary>
     Image,
+    /// <summary>A video file: the Arc video player with transport controls, captions and full screen.</summary>
+    Video,
 }

@@ -271,6 +271,16 @@ public partial class RemoteAgentGuiTabView : UserControl, ITabContent
                 e.Handled = true;
                 return;
             }
+            if (e.KeyModifiers == KeyModifiers.None && e.Key == Key.Right && _model.TryDrillMentionCategory())
+            {
+                e.Handled = true;
+                return;
+            }
+            if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Left or Key.Back && _model.TryGoBackMentionCategory())
+            {
+                e.Handled = true;
+                return;
+            }
             if ((e.Key == Key.Tab || (e.Key == Key.Enter && !e.KeyModifiers.HasFlag(KeyModifiers.Shift)))
                 && _model.CommitSelectedPickerItem())
             {

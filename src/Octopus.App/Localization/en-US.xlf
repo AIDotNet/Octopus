@@ -3007,5 +3007,31 @@
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source></segment></unit>
     <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source></segment></unit>
+    <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source></segment></unit>
+    <unit id="VideoLoopOn"><segment><source>Loop playback: on</source></segment></unit>
+    <unit id="VideoLoopOff"><segment><source>Loop playback: off</source></segment></unit>
+    <unit id="MentionPickerHeaderTitle"><segment><source>Mention</source></segment></unit>
+    <unit id="MentionPickerSearchHeader"><segment><source>Search "@{0}"</source></segment></unit>
+    <unit id="MentionPickerBackTip"><segment><source>Back to categories</source></segment></unit>
+    <unit id="MentionPickerCategorySessions"><segment><source>Sessions</source></segment></unit>
+    <unit id="MentionPickerCategoryFiles"><segment><source>Files</source></segment></unit>
+    <unit id="MentionPickerCategoryAgents"><segment><source>Local Agents</source></segment></unit>
+    <unit id="MentionPickerCategoryDevices"><segment><source>Remote Devices</source></segment></unit>
+    <unit id="MentionPickerCategoryPlugins"><segment><source>Plugins</source></segment></unit>
+    <unit id="MentionPickerBadgeSession"><segment><source>Session</source></segment></unit>
+    <unit id="MentionPickerBadgeFile"><segment><source>File</source></segment></unit>
+    <unit id="MentionPickerBadgeAgent"><segment><source>Agent</source></segment></unit>
+    <unit id="MentionPickerBadgeDevice"><segment><source>Device</source></segment></unit>
+    <unit id="MentionPickerBadgePlugin"><segment><source>Plugin</source></segment></unit>
+    <unit id="MentionPickerSectionSuggested"><segment><source>Suggested</source></segment></unit>
+    <unit id="MentionPickerSectionBrowse"><segment><source>Browse</source></segment></unit>
+    <unit id="MentionPickerDeviceNewBranchShort"><segment><source>New branch</source></segment></unit>
+    <unit id="MentionPickerDeviceCountSummary"><segment><source>{0} devices · {1}</source></segment></unit>
+    <unit id="MentionPickerItemCount"><segment><source>{0} items</source></segment></unit>
+    <unit id="MentionPickerEmptyCategory"><segment><source>No matches in this category</source></segment></unit>
+    <unit id="MentionPickerSearchAllAction"><segment><source>Search all categories</source></segment></unit>
+    <unit id="MentionPickerFooterRoot"><segment><source>↑↓ Navigate · Enter Insert or open · Type to search</source></segment></unit>
+    <unit id="MentionPickerFooterCategory"><segment><source>↑↓ Navigate · Enter Insert · ← Back · Esc Close</source></segment></unit>
+    <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source></segment></unit>
   </file>
 </xliff>

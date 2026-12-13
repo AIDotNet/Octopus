@@ -334,6 +334,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private const int MaxMentionSuggestions = 20;
     private const int MinFileMentionSuggestions = 12;
+    private const int CategoryFileMentionSuggestions = 30;
     private const int StreamFlushIntervalMs = 33;
     private const int TurnStreamingThrottleMs = 200;
     /// <summary>Maximum fallback diff text characters retained per impacted file (16K chars = 32 KB UTF-16, well below the 85 KB LOH threshold).</summary>
@@ -769,6 +770,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             EnginePicker = new EnginePickerViewModel(engineCatalog, agentCatalog, this);
         }
+        MentionPicker = new MentionPickerViewModel(InsertFileMention, OnMentionPickerCategoryChanged);
+        _filteredFiles.CollectionChanged += OnFilteredFilesCollectionChanged;
         QueueRefreshLocalSkills();
         _titledFromPrompt = !SessionName.IsDefaultTitle(_item.Title, AgentName, AgentId);
 
@@ -866,6 +869,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(InterruptedTurnMessage));
         NotifyPromptSuggestionPresentationChanged();
         NotifyPromptSuggestionSettingsChanged();
+        if (IsFilePopupOpen) MentionPicker.RefreshLocalization();
     });
 
     private void OnSettingsChanged(object? sender, EventArgs e)
@@ -947,8 +951,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     private readonly BatchObservableCollection<SlashCommandSuggestion> _filteredCommands = [];
     private readonly BatchObservableCollection<FileMentionSuggestion> _filteredFiles = [];
+    private bool _suppressFilteredFilesSync;
     public ObservableCollection<SlashCommandSuggestion> FilteredCommands => _filteredCommands;
     public ObservableCollection<FileMentionSuggestion> FilteredFiles => _filteredFiles;
+    public MentionPickerViewModel MentionPicker { get; }
     public ObservableCollection<QueuedPrompt> QueuedPrompts { get; } = [];
     // Hidden internal lane for agent-to-agent wakeup signals (replies, completions, batch settlements).
     // Never exposed in the user-facing QueuedPromptsTray; drained and coalesced after active turns and user prompts.
@@ -2515,7 +2521,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     partial void OnIsCommandPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
 
-    partial void OnIsFilePopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+    partial void OnIsFilePopupOpenChanged(bool value)
+    {
+        if (!value)
+        {
+            MentionPicker.Reset();
+        }
+        else if (MentionPicker.Rows.Count == 0 && _filteredFiles.Count > 0)
+        {
+            var query = _lastFileFilterQuery == "\u0000" ? "" : _lastFileFilterQuery;
+            MentionPicker.Update(_filteredFiles, query, preserveCategory: false);
+        }
+        NotifyPromptSuggestionPresentationChanged();
+    }
 
     partial void OnIsComposerImeComposingChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
 
@@ -4902,7 +4920,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (!IsFilePopupOpen)
         {
-            FilteredFiles.Clear();
+            _suppressFilteredFilesSync = true;
+            try
+            {
+                FilteredFiles.Clear();
+            }
+            finally
+            {
+                _suppressFilteredFilesSync = false;
+            }
+            MentionPicker.Reset();
             _lastFileFilterQuery = "\u0000";
         }
         return frozen;
@@ -6608,11 +6635,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             SyncPickerHighlights();
             return true;
         }
-        if (IsFilePopupOpen && FilteredFiles.Count > 0)
+        if (IsFilePopupOpen)
         {
-            SelectedPickerIndex = (SelectedPickerIndex + delta + FilteredFiles.Count) % FilteredFiles.Count;
-            SyncPickerHighlights();
-            return true;
+            return MentionPicker.MoveSelection(delta);
         }
         return false;
     }
@@ -6626,19 +6651,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             InsertSlashCommand(FilteredCommands[idx]);
             return true;
         }
-        if (IsFilePopupOpen && FilteredFiles.Count > 0)
+        if (IsFilePopupOpen)
         {
-            var idx = Math.Clamp(SelectedPickerIndex, 0, FilteredFiles.Count - 1);
-            InsertFileMention(FilteredFiles[idx]);
-            return true;
+            return MentionPicker.CommitSelected();
         }
         return false;
     }
 
+    /// <summary>Drills into the highlighted category row inside the open <c>@</c> mention picker.</summary>
+    public bool TryDrillMentionCategory() => IsFilePopupOpen && MentionPicker.TryDrillIntoSelected();
+
+    /// <summary>Returns from a Level-2 mention category back to the root menu when no query characters remain.</summary>
+    public bool TryGoBackMentionCategory() =>
+        IsFilePopupOpen && MentionPicker.IsInCategory && string.IsNullOrEmpty(MentionPicker.Query) && MentionPicker.TryGoBack();
+
     private void SyncPickerHighlights()
     {
         for (var i = 0; i < FilteredCommands.Count; i++) FilteredCommands[i].IsSelected = i == SelectedPickerIndex;
-        for (var i = 0; i < FilteredFiles.Count; i++) FilteredFiles[i].IsSelected = i == SelectedPickerIndex;
     }
 
     [RelayCommand]
@@ -6751,7 +6780,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         AddAttachment(new AcpPromptAttachment
         {
-            Kind = "file",
+            Kind = file.IsPlugin ? "plugin" : "file",
             Path = file.FullPath,
             DisplayName = file.RelativePath,
         });
@@ -6970,10 +6999,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (mentionQuery is { } query)
         {
-            // Caret moves inside the same query must not reset the highlighted suggestion.
-            if (!IsFilePopupOpen || !string.Equals(query.Query, _lastFileFilterQuery, StringComparison.Ordinal))
+            // Caret moves inside the same query must not reset the highlighted suggestion or active category.
+            var wasOpen = IsFilePopupOpen;
+            if (!wasOpen || !string.Equals(query.Query, _lastFileFilterQuery, StringComparison.Ordinal))
             {
-                FilterFiles(query.Query);
+                FilterFiles(query.Query, preserveCategory: wasOpen);
             }
             IsFilePopupOpen = FilteredFiles.Count > 0;
             return;
@@ -7170,17 +7200,37 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return -1;
     }
 
-    private void FilterFiles(string query)
+    private void OnFilteredFilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_suppressFilteredFilesSync || _disposed) return;
+        var query = _lastFileFilterQuery == "\u0000" ? "" : _lastFileFilterQuery;
+        MentionPicker.Update(_filteredFiles, query, preserveCategory: IsFilePopupOpen);
+    }
+
+    private void OnMentionPickerCategoryChanged(MentionPickerCategory? category)
+    {
+        if (_disposed || !IsFilePopupOpen) return;
+        if (category == MentionPickerCategory.Files && !string.IsNullOrWhiteSpace(WorkingDirectory))
+        {
+            var query = _lastFileFilterQuery == "\u0000" ? "" : _lastFileFilterQuery;
+            FilterFiles(query, preserveCategory: true);
+        }
+    }
+
+    private void FilterFiles(string query, bool preserveCategory = true)
     {
         _lastFileFilterQuery = query;
 
         var q = query.Trim();
         var next = ListCollabMentionSuggestions(q);
 
-        // 3. Workspace files (ranked via shared fuzzy path index).
+        // Workspace files (ranked via shared fuzzy path index); fetch deeper when browsing the Files category.
         if (!string.IsNullOrWhiteSpace(WorkingDirectory))
         {
-            var fileLimit = Math.Max(MinFileMentionSuggestions, MaxMentionSuggestions - next.Count);
+            var minFiles = MentionPicker.ActiveCategory == MentionPickerCategory.Files
+                ? CategoryFileMentionSuggestions
+                : MinFileMentionSuggestions;
+            var fileLimit = Math.Max(minFiles, MaxMentionSuggestions - next.Count);
             var matches = _workspaceFileIndex.Search(WorkingDirectory, q, fileLimit, _onWorkspaceFilesRefreshed);
             foreach (var match in matches)
             {
@@ -7188,7 +7238,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
-        _filteredFiles.ReplaceAll(next);
+        _suppressFilteredFilesSync = true;
+        try
+        {
+            _filteredFiles.ReplaceAll(next);
+        }
+        finally
+        {
+            _suppressFilteredFilesSync = false;
+        }
+        MentionPicker.Update(_filteredFiles, q, preserveCategory);
 
         if (_pluginAgents is not null && _pluginAgents.GetContextProviders().Count > 0)
         {
@@ -7207,20 +7266,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     {
                         var tokenPath = $"{s.ProviderId}::{s.ItemId}";
                         if (_filteredFiles.Any(f => f.Kind == "plugin" && f.FullPath == tokenPath)) continue;
-                        (added ??= []).Add(new FileMentionSuggestion("plugin", tokenPath, s.Label, s.Detail ?? s.PluginName, s.Badge));
+                        (added ??= []).Add(new FileMentionSuggestion(
+                            "plugin",
+                            tokenPath,
+                            s.Label,
+                            agentId: null,
+                            subtitle: s.Detail ?? s.PluginName,
+                            customBadge: s.Badge));
                     }
                     if (added is not null)
                     {
-                        _filteredFiles.AddRange(added);
+                        _suppressFilteredFilesSync = true;
+                        try
+                        {
+                            _filteredFiles.AddRange(added);
+                        }
+                        finally
+                        {
+                            _suppressFilteredFilesSync = false;
+                        }
+                        MentionPicker.Update(_filteredFiles, capturedQuery, preserveCategory: true);
                     }
                     IsFilePopupOpen = _filteredFiles.Count > 0;
-                    SyncPickerHighlights();
                 });
             });
         }
-
-        SelectedPickerIndex = 0;
-        SyncPickerHighlights();
     }
 
     private void OnWorkspaceFilesRefreshed()
@@ -7230,7 +7300,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_disposed) return;
             if (MentionText.FindQuery(InputText, _caretForPickers, _mentionSpans) is { } activeQuery)
             {
-                FilterFiles(activeQuery.Query);
+                FilterFiles(activeQuery.Query, preserveCategory: IsFilePopupOpen);
                 IsFilePopupOpen = FilteredFiles.Count > 0;
             }
         });
@@ -12482,8 +12552,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             Volatile.Write(ref _queuedPromptCount, QueuedPrompts.Count);
             foreach (var chip in Attachments) chip.Dispose();
             Attachments.Clear();
+            _filteredFiles.CollectionChanged -= OnFilteredFilesCollectionChanged;
             FilteredCommands.Clear();
-            FilteredFiles.Clear();
+            _suppressFilteredFilesSync = true;
+            try
+            {
+                FilteredFiles.Clear();
+            }
+            finally
+            {
+                _suppressFilteredFilesSync = false;
+            }
+            MentionPicker.Reset();
             ResetOrchestrationState();
             DiagnosticsText = "";
         });

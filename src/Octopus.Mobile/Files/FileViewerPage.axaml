@@ -7,6 +7,7 @@
            xmlns:common="using:Octopus.Mobile.Common"
            xmlns:l="using:Octopus.Mobile.Localization"
            xmlns:vm="using:Octopus.Mobile.Files"
+           xmlns:vid="using:Octopus.App.Files.Videos"
            x:Class="Octopus.Mobile.Files.FileViewerPage"
            x:DataType="vm:FileViewerViewModel"
            IsScrollable="False"
@@ -143,6 +144,19 @@
                     </Border>
                 </Grid>
 
+                <!-- Video playback: Arc VideoPlayer with touch transport bar, captions, speed and full screen. -->
+                <Border Name="VideoPreviewHost"
+                        IsVisible="{Binding ShowVideo}"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        Padding="12">
+                    <vid:VideoFitBox HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <arc:VideoPlayer Name="VideoPlayerControl"
+                                         Title="{Binding Title}"
+                                         ShowControls="Auto"
+                                         FullScreenMode="Window" />
+                    </vid:VideoFitBox>
+                </Border>
+
                 <!-- Rendered Markdown preview for .md files (works in both Read mode and live Edit preview) -->
                 <ScrollViewer Name="MarkdownPreviewScroll"
                               IsVisible="{Binding ShowMarkdownPreview}"
@@ -193,7 +207,7 @@
 
                 <common:MobileLoadingView Name="LoadingView"
                                           Variant="Code"
-                                          Label="{l:MobileLangResource LoadingFile}"
+                                          Label="{Binding LoadingLabel}"
                                           IsVisible="{Binding IsLoading}" />
 
                 <Border Name="MessageCard" Classes="emptyCard" Margin="20" VerticalAlignment="Center" IsVisible="{Binding HasMessage}">

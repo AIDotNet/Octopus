@@ -176,6 +176,13 @@ public static class MobileHost
         Foregrounded?.Invoke();
     }
 
+    /// <summary>Signals that the OS network path changed (Wi-Fi/Cellular/VPN); probes dead sockets and reconnects immediately.</summary>
+    public static void NotifyNetworkChanged()
+    {
+        if (IsBackgrounded) return;
+        Workspace.OnNetworkChanged();
+    }
+
     /// <summary>Clears the deep-link deduplication window between isolated unit tests.</summary>
     internal static void ResetDeepLinkDeduplicationForTests()
     {
@@ -325,6 +332,14 @@ public static class MobileSetup
     private static extern ArcThemeAsset CreateMarkdownThemeAsset(
         [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcMarkdown.ArcGeneratedThemeAssets, TKCode.Arc.Markdown")] object? target);
 
+    // TKCode.Arc.Video's UseArcVideo() also depends on parameterless UseArcControls(). Register its generated
+    // tokens, theme, and localized strings directly alongside the few Arc controls VideoPlayer uses (Button,
+    // DropdownMenu/MenuSurface, Tooltip) so mobile trimming stays tight.
+    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "AddTo")]
+    private static extern ArcPackageBuilder AddVideoAssets(
+        [UnsafeAccessorType("TKCode.Arc.Generated.TKCodeArcVideo.ArcGeneratedAssets, TKCode.Arc.Video")] object? target,
+        ArcPackageBuilder package);
+
     /// <summary>Fonts, Arc's touch controls, selectively registered Arc components, saved theme, and the app's own text.</summary>
     public static AppBuilder UseOctopusMobile(this AppBuilder builder) =>
         builder.WithInterFont()
@@ -335,9 +350,12 @@ public static class MobileSetup
                    .UseArcControls(static controls => controls
                        .UseAlert()
                        .UseBadge()
+                       .UseButton()
+                       .UseDropdownMenu()
                        .UseEmptyState()
                        .UseCopyButton()
                        .UseSkeleton()
+                       .UseTooltip()
                        .UseUsageMeter())
                    .UseArcSpecial(static special => special
                        .UseGlassCard()
@@ -348,6 +366,7 @@ public static class MobileSetup
                    .UsePackage("TKCode.Arc.Mobile.Markdown", static p => p
                        .AddTokens([MarkdownTokens.Descriptor])
                        .AddThemes([CreateMarkdownThemeAsset(null)]))
+                   .UsePackage("TKCode.Arc.Video", static p => AddVideoAssets(null, p))
                    // The app's own package: its text (Localization/).
                    .UsePackage("Octopus.Mobile", static p => TKCode.Arc.Generated.OctopusMobile.ArcGeneratedAssets.AddTo(p))
                    .WithTheme(MobilePreferences.Current.ApplyStartupTheme));

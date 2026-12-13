@@ -124,6 +124,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     private volatile bool _isLoadingHistory;
     private volatile string? _loadingSessionId;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _knownChildSessionIds = new(StringComparer.Ordinal);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _detachedSessionIds = new(StringComparer.Ordinal);
     private readonly object _terminalTrackingGate = new();
     private readonly Dictionary<string, AgentOwnedTerminalState> _agentOwnedTerminals = [];
     private readonly Dictionary<int, HashSet<string>> _turnTerminalIds = [];
@@ -456,17 +457,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 if (tryResumeAfterLoad && init.AgentCapabilities.SessionCapabilities.SupportsResume)
                 {
-                    var resumeParams = (JsonObject)baseParams.DeepClone();
-                    resumeParams["sessionId"] = resumeSessionId;
-                    if (init.UsesV2WireFormat)
-                    {
-                        resumeParams["replayFrom"] = new JsonObject { ["type"] = "start" };
-                        Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
-                        _loadingSessionId = resumeSessionId;
-                        _isLoadingHistory = true;
-                    }
+                    var retryDelays = _options.SessionBusyRetryDelays ?? DefaultSessionBusyRetryDelays;
+                    var attempt = 0;
                     while (true)
                     {
+                        var resumeParams = (JsonObject)baseParams.DeepClone();
+                        resumeParams["sessionId"] = resumeSessionId;
+                        if (init.UsesV2WireFormat)
+                        {
+                            resumeParams["replayFrom"] = new JsonObject { ["type"] = "start" };
+                            Emit(new AcpReplayResetEvent { IsReplay = true, SessionId = resumeSessionId });
+                            _loadingSessionId = resumeSessionId;
+                            _isLoadingHistory = true;
+                        }
                         try
                         {
                             var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
@@ -478,10 +481,26 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                             {
                                 currentMcpServers = fallbackServers;
                                 baseParams["mcpServers"] = currentMcpServers.DeepClone();
-                                resumeParams["mcpServers"] = currentMcpServers.DeepClone();
                                 continue;
                             }
-                            if (IsSessionBusyError(ex) || IsNonFallbackLoadError(ex) || _peer.IsClosed)
+                            if (IsSessionBusyError(ex))
+                            {
+                                if (attempt < retryDelays.Count && !_peer.IsClosed)
+                                {
+                                    var delay = retryDelays[attempt++];
+                                    Emit(new AcpDiagnosticEvent(
+                                        $"session/resume reported active writer for '{resumeSessionId}'; retrying ({attempt}/{retryDelays.Count})..."));
+                                    if (delay > TimeSpan.Zero)
+                                    {
+                                        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                                    }
+                                    continue;
+                                }
+                                var enrichedBusy = EnrichRpcError(ex);
+                                Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedBusy.Code}): {enrichedBusy.Message}"));
+                                throw enrichedBusy;
+                            }
+                            if (IsNonFallbackLoadError(ex) || _peer.IsClosed)
                             {
                                 var enrichedResume = EnrichRpcError(ex);
                                 Emit(new AcpDiagnosticEvent($"session/resume failed for '{resumeSessionId}' (code {enrichedResume.Code}): {enrichedResume.Message}"));
@@ -612,7 +631,32 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
 
         var raw = await _peer.RequestAsync("session/fork", req, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-        return AcpProtocolParser.ParseSessionStart("fork", null, raw, _options.Dialect);
+        var forked = AcpProtocolParser.ParseSessionStart("fork", null, raw, _options.Dialect);
+
+        // This runtime only owns its primary session; the caller loads the forked session in a separate
+        // process/tab. Close the newly opened fork handle here so agents with single-writer session locks
+        // (such as codex-acp) release the writer lock and do not leak an orphaned open session.
+        if (!string.IsNullOrWhiteSpace(forked.SessionId)
+            && !string.Equals(forked.SessionId, sourceId, StringComparison.Ordinal)
+            && !string.Equals(forked.SessionId, _started?.SessionId, StringComparison.Ordinal))
+        {
+            _detachedSessionIds[forked.SessionId] = 0;
+            _knownChildSessionIds.TryRemove(forked.SessionId, out _);
+            if (init.AgentCapabilities.SessionCapabilities.SupportsClose)
+            {
+                try
+                {
+                    await CloseSessionAsync(forked.SessionId, cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is AcpException or IOException or ObjectDisposedException)
+                {
+                    Emit(new AcpDiagnosticEvent(
+                        $"session/close after session/fork failed for '{forked.SessionId}': {ex.Message}"));
+                }
+            }
+        }
+
+        return forked;
     }
 
     public async Task CloseSessionAsync(string? sessionId = null, CancellationToken cancellationToken = default)
@@ -1939,6 +1983,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         {
             if (_options.Dialect.TryTranslateNotification(method, parameters) is { } translated)
             {
+                if (!string.IsNullOrEmpty(translated.SessionId) && _detachedSessionIds.ContainsKey(translated.SessionId))
+                {
+                    return;
+                }
                 if (translated is AcpPromptSuggestionsUpdatedEvent promptSuggestions)
                 {
                     var targetSessionId = promptSuggestions.SessionId;
@@ -1967,6 +2015,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (string.IsNullOrEmpty(kind)) return;
 
         var sessionId = AcpProtocolParser.TryStr(env, "sessionId") ?? _started?.SessionId;
+        if (!string.IsNullOrEmpty(sessionId) && _detachedSessionIds.ContainsKey(sessionId))
+        {
+            return;
+        }
         var isChildSession = IsChildSessionId(sessionId);
 
         // During session/load the agent replays the prior conversation; forward it tagged as replay so the

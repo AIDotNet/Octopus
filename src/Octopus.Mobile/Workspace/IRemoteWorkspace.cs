@@ -254,6 +254,12 @@ public partial interface IRemoteWorkspace
         string orderNo,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new CoWorkRechargeOrderResult(false, null, "cowork_unavailable"));
+
+    /// <summary>Immediately cancels any stuck dial and triggers a fresh reconnect attempt for <paramref name="hostId"/>.</summary>
+    Task ReconnectHostAsync(string hostId) => Task.CompletedTask;
+
+    /// <summary>Notifies the workspace that the OS network path changed (Wi-Fi/Cellular/VPN transition).</summary>
+    void OnNetworkChanged() { }
 }
 
 public enum PairingOutcome

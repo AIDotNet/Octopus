@@ -70,6 +70,8 @@
         <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />
         <PackageReference Include="TKCode.Arc.Icons.Lucide" />
         <PackageReference Include="TKCode.Arc.Themes.Corners" />
+        <PackageReference Include="TKCode.Arc.Video" />
+        <PackageReference Include="TKCode.Arc.Video.Native" />
         <PackageReference Include="CommunityToolkit.Mvvm" />
         <PackageReference Include="Svg.Skia" />
         <PackageReference Include="SkiaSharp.Skottie" />

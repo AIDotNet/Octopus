@@ -691,7 +691,7 @@ public sealed partial class BotHomeViewModel
                 open: open,
                 isImage: true);
         }
-        if (VideoExtensions.Contains(ext))
+        if (Common.MobileFileLinks.IsVideoExtension(entry.Name) || VideoExtensions.Contains(ext))
         {
             return new BotSpaceItemViewModel(
                 entry.Name,

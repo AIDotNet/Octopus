@@ -16,6 +16,12 @@ public class FileKindsTests
     [InlineData("old.bmp", FileKind.Image)]
     [InlineData("favicon.ico", FileKind.Image)]
     [InlineData("logo.svg", FileKind.Image)]
+    [InlineData("demo.mp4", FileKind.Video)]
+    [InlineData("recording.MOV", FileKind.Video)]
+    [InlineData("clip.webm", FileKind.Video)]
+    [InlineData("movie.mkv", FileKind.Video)]
+    [InlineData("preview.m4v", FileKind.Video)]
+    [InlineData("sample.avi", FileKind.Video)]
     public void The_extension_decides_for_markdown_and_pictures(string name, FileKind kind) =>
         Assert.Equal(kind, FileKinds.FromExtension(name));
 

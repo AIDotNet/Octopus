@@ -21,6 +21,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
         services.AddSingleton<ISleepInhibitor>(_ => new WindowsSleepInhibitor());
+        services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();
         services.AddSingleton<ISecretStore>(_ => new WindowsSecretStore());
         services.AddSingleton<ITrashService, WindowsTrashService>();
         services.AddSingleton<Updates.IUpdateInstaller>(_ => new WindowsUpdateInstaller());

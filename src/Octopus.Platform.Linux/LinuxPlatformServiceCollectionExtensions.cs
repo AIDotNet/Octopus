@@ -23,6 +23,7 @@ public static class LinuxPlatformServiceCollectionExtensions
         services.AddSingleton<IMemoryTrimmer, LinuxMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new LinuxAutoStartService());
         services.AddSingleton<ISleepInhibitor>(sp => new LinuxSleepInhibitor(sp.GetRequiredService<IExecutableLocator>()));
+        services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();
         services.AddSingleton<ISecretStore>(sp => new LinuxSecretStore(sp.GetRequiredService<IProcessRunner>(), sp.GetRequiredService<IExecutableLocator>()));
         services.AddSingleton<ITrashService>(_ => new LinuxTrashService());
         services.AddSingleton<Updates.IUpdateInstaller>(_ => new LinuxUpdateInstaller());

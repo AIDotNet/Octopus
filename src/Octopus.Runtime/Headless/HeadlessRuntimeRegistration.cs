@@ -362,7 +362,8 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IHostWorkspaceRuntime>(),
             sp.GetService<RelayAccess>(),
             hello: HeadlessHostHello.Build(),
-            isDark: static () => true));
+            isDark: static () => true,
+            appNapInhibitor: sp.GetService<IAppNapInhibitor>()));
         services.AddSingleton<HeadlessRuntimeBootstrapper>();
 
         return services;

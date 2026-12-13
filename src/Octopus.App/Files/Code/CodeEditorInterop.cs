@@ -144,16 +144,16 @@ internal static class CodeEditorInterop
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_View")]
     [return: UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")]
-    private static extern Control? GetEditorViewCore(CodeEditor editor);
+    private static extern object? GetEditorViewCore(CodeEditor editor);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_GutterLeadingPadding")]
     private static extern double GetGutterLeadingPaddingCore(
-        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] Control view);
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetMouseTargetAt")]
     [return: UnsafeAccessorType("TKCode.Arc.CodeEditorMouseTarget, TKCode.Arc.Editor.Controls")]
     private static extern object GetMouseTargetAtCore(
-        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] Control view,
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view,
         Point point);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Detail")]
@@ -356,7 +356,7 @@ internal static class CodeEditorInterop
         return new GutterColumnHandle(column, registration);
     }
 
-    internal static Control? GetEditorView(CodeEditor editor) => GetEditorViewCore(editor);
+    internal static Control? GetEditorView(CodeEditor editor) => GetEditorViewCore(editor) as Control;
 
     internal static double GetGutterLeadingPadding(CodeEditor editor)
     {
@@ -367,8 +367,7 @@ internal static class CodeEditorInterop
     internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber)
     {
         modelLineNumber = 0;
-        var view = GetEditorViewCore(editor);
-        if (view is null) return false;
+        if (GetEditorViewCore(editor) is not Control view) return false;
         var point = e.GetPosition(view);
         var target = GetMouseTargetAtCore(view, point);
         if (!string.Equals(GetMouseTargetDetailCore(target), BreakpointGutterColumnId, StringComparison.Ordinal))

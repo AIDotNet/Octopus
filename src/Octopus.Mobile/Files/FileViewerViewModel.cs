@@ -10,6 +10,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using TKCode.Arc;
 
 namespace Octopus.Mobile.Files;
 
@@ -30,6 +31,9 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     /// <summary>The largest image file read for mobile preview (10 MB).</summary>
     public const long MaxImageBytes = 10 * 1024 * 1024;
 
+    /// <summary>The largest video file streamed to local cache for mobile playback (100 MB).</summary>
+    public const long MaxVideoBytes = FileDownloading.MaxDownloadBytes;
+
     /// <summary>Longest decoded image side kept in memory on mobile so high-res photos never OOM.</summary>
     public const int MaxDecodedImageSide = 2048;
 
@@ -39,11 +43,16 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     /// <summary>A longer line is cut (minified files).</summary>
     public const int MaxLineLength = 1000;
 
+    private static int s_videoCacheSwept;
+
     private readonly IRemoteWorkspace _workspace;
     private readonly INavigator _navigator;
     private readonly Action<Uri> _openBrowser;
     private readonly bool _openInEditMode;
     private CancellationTokenSource? _downloadCts;
+    private CancellationTokenSource? _videoLoadCts;
+    private string? _videoTempDir;
+    private string? _videoTempFile;
     private string _savedText = "";
     private bool _hasLoadedText;
     private bool _disposed;
@@ -52,6 +61,9 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
 
     /// <summary>Supplies the page's <see cref="TopLevel"/> for platform save pickers &amp; clipboard; set by <see cref="FileViewerPage"/>.</summary>
     public Func<TopLevel?>? TopLevelProvider { get; set; }
+
+    /// <summary>Optional view hook run before <see cref="Back"/> pops the page (for example exiting video full screen); returns true when handled.</summary>
+    public Func<bool>? HandleBackBeforeClose { get; set; }
 
     /// <summary>Raised with a short feedback line after save, download, rename, copy, or failure.</summary>
     public event Action<string>? ToastRequested;
@@ -122,6 +134,15 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial long FileSizeBytes { get; private set; }
     [ObservableProperty] public partial double ZoomScale { get; private set; } = 1.0;
 
+    // Video playback state
+    [ObservableProperty] public partial bool IsVideo { get; private set; }
+    [ObservableProperty] public partial VideoSource? VideoSource { get; private set; }
+    [ObservableProperty] public partial int VideoWidth { get; private set; }
+    [ObservableProperty] public partial int VideoHeight { get; private set; }
+    [ObservableProperty] public partial TimeSpan VideoDuration { get; private set; }
+    [ObservableProperty] public partial string? VideoFormatName { get; private set; }
+    [ObservableProperty] public partial string? VideoLoadingLabel { get; private set; }
+
     // Download state
     [ObservableProperty] public partial bool IsDownloading { get; private set; }
     [ObservableProperty] public partial string? DownloadingLabel { get; private set; }
@@ -135,6 +156,10 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     public bool HasMessage => Message is not null;
     public bool IsCapped => CappedText is not null && ShowCodeLines;
     public bool ShowImage => IsImage && !HasMessage && ImageBitmap is not null;
+    public bool ShowVideo => IsVideo && !HasMessage && VideoSource is not null;
+    public string LoadingLabel => !string.IsNullOrEmpty(VideoLoadingLabel)
+        ? VideoLoadingLabel
+        : MobileLangResources.Get(MobileLangResourceKind.LoadingFile);
     public bool IsZoomFit => ImageViewport?.IsFit ?? true;
     public bool CanZoomIn => ImageViewport?.CanZoomIn ?? false;
     public bool CanZoomOut => ImageViewport?.CanZoomOut ?? false;
@@ -142,19 +167,19 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         ? MobileLangResources.Get(MobileLangResourceKind.FileImageZoomFit)
         : $"{(int)Math.Round(ZoomScale * 100)}%";
 
-    public bool CanEdit => !IsLoading && !IsImage && !HasMessage && _hasLoadedText && _workspace.SupportsFiles(Project.Host);
+    public bool CanEdit => !IsLoading && !IsImage && !IsVideo && !HasMessage && _hasLoadedText && _workspace.SupportsFiles(Project.Host);
     public bool ShowEditButton => CanEdit && !IsEditing;
     public bool IsDirty => IsEditing && !string.Equals(EditorText, _savedText, StringComparison.Ordinal);
     public bool CanSave => IsEditing && IsDirty && !IsSaving;
     public bool ShowEditor => IsEditing && !ShowMarkdownPreview;
-    public bool ShowMarkdownPreview => !IsImage && !HasMessage && IsMarkdownFile && IsMarkdownPreview;
-    public bool ShowCodeLines => !IsImage && !HasMessage && !IsEditing && !ShowMarkdownPreview;
-    public bool ShowWrapButton => !IsImage && !ShowMarkdownPreview;
-    public bool ShowPreviewToggle => !IsImage && !HasMessage && IsMarkdownFile;
+    public bool ShowMarkdownPreview => !IsImage && !IsVideo && !HasMessage && IsMarkdownFile && IsMarkdownPreview;
+    public bool ShowCodeLines => !IsImage && !IsVideo && !HasMessage && !IsEditing && !ShowMarkdownPreview;
+    public bool ShowWrapButton => !IsImage && !IsVideo && !ShowMarkdownPreview;
+    public bool ShowPreviewToggle => !IsImage && !IsVideo && !HasMessage && IsMarkdownFile;
     public bool ShowViewToolbar => !IsEditing;
     public bool ShowEditToolbar => IsEditing;
     public bool CanDownload => !IsDownloading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
-    public bool CanCopyContent => _hasLoadedText && !IsImage && !HasMessage;
+    public bool CanCopyContent => _hasLoadedText && !IsImage && !IsVideo && !HasMessage;
     public bool CanManageFile => !IsLoading && !_loadFailed && _workspace.SupportsFiles(Project.Host);
     public bool ShowMessageDownloadButton => HasMessage && !_loadFailed && _workspace.SupportsFiles(Project.Host);
     public bool ShowRetryButton => HasMessage && _loadFailed && !IsLoading;
@@ -185,6 +210,16 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
                 {
                     ImageFormatName,
                     $"{ImageWidth}×{ImageHeight}",
+                    FileSizeBytes > 0 ? CodeLines.Size(FileSizeBytes) : null,
+                }.Where(part => !string.IsNullOrEmpty(part)));
+            }
+            if (IsVideo)
+            {
+                return string.Join(" · ", new[]
+                {
+                    VideoFormatName,
+                    VideoWidth > 0 && VideoHeight > 0 ? $"{VideoWidth}×{VideoHeight}" : null,
+                    VideoDuration > TimeSpan.Zero ? FormatDuration(VideoDuration) : null,
                     FileSizeBytes > 0 ? CodeLines.Size(FileSizeBytes) : null,
                 }.Where(part => !string.IsNullOrEmpty(part)));
             }
@@ -232,6 +267,10 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
             if (MobileFileLinks.IsImageExtension(Path))
             {
                 await LoadImageAsync();
+            }
+            else if (MobileFileLinks.IsVideoExtension(Path))
+            {
+                await LoadVideoAsync();
             }
             else
             {
@@ -283,6 +322,107 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         ReplaceViewport(new MobileImageViewport(ImageWidth, ImageHeight));
         ZoomScale = ImageViewport!.Scale;
         NotifyViewProperties();
+    }
+
+    private async Task LoadVideoAsync()
+    {
+        CancelVideoLoad();
+        ClearVideoCache();
+
+        using var cts = new CancellationTokenSource();
+        _videoLoadCts = cts;
+        VideoLoadingLabel = MobileLangResources.Get(MobileLangResourceKind.FileVideoLoading);
+
+        var fileName = FileDownloading.SanitizeFileName(Title);
+        var cacheRoot = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "octopus-mobile-video");
+        SweepOrphanedVideoCachesOnce(cacheRoot);
+        var tempDir = System.IO.Path.Combine(cacheRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        var tempFile = System.IO.Path.Combine(tempDir, fileName);
+
+        try
+        {
+            var lastReportedPercent = -1;
+            var progress = new DirectProgress<double>(fraction =>
+            {
+                var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
+                // Throttle UI thread dispatches to whole-percentage steps instead of posting on every stream chunk.
+                if (Interlocked.Exchange(ref lastReportedPercent, percent) == percent) return;
+                void Apply()
+                {
+                    if (!IsLoading || _disposed) return;
+                    VideoLoadingLabel = percent > 0
+                        ? MobileLangResources.Format(MobileLangResourceKind.FileVideoLoadingPercent, percent)
+                        : MobileLangResources.Get(MobileLangResourceKind.FileVideoLoading);
+                }
+                if (Dispatcher.UIThread.CheckAccess()) Apply();
+                else Dispatcher.UIThread.Post(Apply);
+            });
+
+            RemoteFileDownloadResult download;
+            await using (var stream = new FileStream(tempFile, FileMode.Create, FileAccess.Write, FileShare.Read, 65536, useAsync: true))
+            {
+                download = await _workspace.DownloadFileAsync(Project, Path, stream, MaxVideoBytes, progress, cts.Token);
+                await stream.FlushAsync(cts.Token);
+            }
+
+            if (_disposed)
+            {
+                TryDeleteDirectory(tempDir);
+                return;
+            }
+
+            if (download.Kind == RemoteFileBytesKind.TooLarge)
+            {
+                TryDeleteDirectory(tempDir);
+                Message = string.Format(MobileLangResources.Get(MobileLangResourceKind.FileTooLarge), CodeLines.Size(download.Size), CodeLines.Size(MaxVideoBytes));
+                return;
+            }
+
+            if (download.Size <= 0)
+            {
+                TryDeleteDirectory(tempDir);
+                Message = MobileLangResources.Get(MobileLangResourceKind.FileVideoInvalid);
+                return;
+            }
+
+            _videoTempDir = tempDir;
+            _videoTempFile = tempFile;
+            FileSizeBytes = download.Size;
+            VideoFormatName = System.IO.Path.GetExtension(Path).TrimStart('.').ToUpperInvariant();
+            VideoWidth = 0;
+            VideoHeight = 0;
+            VideoDuration = TimeSpan.Zero;
+            IsVideo = true;
+            VideoSource = VideoSource.FromFile(tempFile);
+            NotifyViewProperties();
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteDirectory(tempDir);
+        }
+        catch (IOException)
+        {
+            TryDeleteDirectory(tempDir);
+            throw;
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _videoLoadCts, null, cts);
+            VideoLoadingLabel = null;
+        }
+    }
+
+    /// <summary>Records video resolution and duration reported by <see cref="VideoPlayer"/> once loaded.</summary>
+    public void UpdateVideoInfo(int width, int height, TimeSpan duration)
+    {
+        if (_disposed || !IsVideo) return;
+        VideoWidth = width;
+        VideoHeight = height;
+        VideoDuration = duration > TimeSpan.Zero ? duration : TimeSpan.Zero;
+        OnPropertyChanged(nameof(MetaText));
+        OnPropertyChanged(nameof(HasMetaText));
+        OnPropertyChanged(nameof(Subtitle));
     }
 
     private async Task LoadTextAsync()
@@ -377,6 +517,10 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void Back()
     {
+        if (HandleBackBeforeClose?.Invoke() == true)
+        {
+            return;
+        }
         if (IsDirty)
         {
             _pendingExitAfterDiscard = true;
@@ -539,6 +683,10 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
             Path = nextPath;
             Title = nextName;
             IsMarkdownFile = MobileFileLinks.IsMarkdownExtension(nextPath);
+            if (IsVideo)
+            {
+                VideoFormatName = System.IO.Path.GetExtension(nextPath).TrimStart('.').ToUpperInvariant();
+            }
             if (IsMarkdownFile && _hasLoadedText)
             {
                 MarkdownText = IsEditing ? EditorText : _savedText;
@@ -635,28 +783,39 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanDownload));
         try
         {
-            var progress = new DirectProgress<double>(fraction =>
+            string? notice;
+            if (IsVideo && _videoTempFile is { Length: > 0 } cachedVideo && File.Exists(cachedVideo))
             {
-                void Apply()
+                // Reuse the local file already streamed for playback instead of transferring it a second time.
+                notice = await FileDownloading.SaveLocalFileAsync(cachedVideo, Path, TopLevelProvider?.Invoke(), cts.Token);
+            }
+            else
+            {
+                var lastReportedPercent = -1;
+                var progress = new DirectProgress<double>(fraction =>
                 {
-                    if (!IsDownloading) return;
-                    DownloadProgress = fraction;
                     var percent = (int)Math.Round(Math.Clamp(fraction, 0, 1) * 100);
-                    DownloadingLabel = percent > 0
-                        ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloadingPercent), Title, percent)
-                        : string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), Title);
-                }
-                if (Dispatcher.UIThread.CheckAccess()) Apply();
-                else Dispatcher.UIThread.Post(Apply);
-            });
+                    if (Interlocked.Exchange(ref lastReportedPercent, percent) == percent) return;
+                    void Apply()
+                    {
+                        if (!IsDownloading) return;
+                        DownloadProgress = fraction;
+                        DownloadingLabel = percent > 0
+                            ? string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloadingPercent), Title, percent)
+                            : string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloading), Title);
+                    }
+                    if (Dispatcher.UIThread.CheckAccess()) Apply();
+                    else Dispatcher.UIThread.Post(Apply);
+                });
 
-            var notice = await FileDownloading.DownloadAndSaveAsync(
-                _workspace,
-                Project,
-                Path,
-                TopLevelProvider?.Invoke(),
-                progress,
-                cts.Token);
+                notice = await FileDownloading.DownloadAndSaveAsync(
+                    _workspace,
+                    Project,
+                    Path,
+                    TopLevelProvider?.Invoke(),
+                    progress,
+                    cts.Token);
+            }
             if (!string.IsNullOrEmpty(notice) && !_disposed)
             {
                 ToastRequested?.Invoke(notice);
@@ -702,8 +861,78 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         CancelDownload();
+        CancelVideoLoad();
+        VideoSource = null;
+        ClearVideoCache();
         ReplaceViewport(null);
         ReplaceBitmap(null);
+    }
+
+    private void CancelVideoLoad()
+    {
+        var cts = Interlocked.Exchange(ref _videoLoadCts, null);
+        if (cts is null) return;
+        try { cts.Cancel(); }
+        catch (ObjectDisposedException) { }
+    }
+
+    private void ClearVideoCache()
+    {
+        _videoTempFile = null;
+        var dir = Interlocked.Exchange(ref _videoTempDir, null);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            TryDeleteDirectory(dir);
+        }
+    }
+
+    private static void SweepOrphanedVideoCachesOnce(string cacheRoot)
+    {
+        if (Interlocked.Exchange(ref s_videoCacheSwept, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                if (!Directory.Exists(cacheRoot)) return;
+                var cutoff = DateTime.UtcNow.AddHours(-12);
+                foreach (var dir in Directory.EnumerateDirectories(cacheRoot))
+                {
+                    if (Directory.GetLastWriteTimeUtc(dir) < cutoff)
+                    {
+                        TryDeleteDirectory(dir);
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        });
+    }
+
+    private static string FormatDuration(TimeSpan duration)
+    {
+        if (duration <= TimeSpan.Zero) return "0:00";
+        var totalSeconds = (long)duration.TotalSeconds;
+        var hours = totalSeconds / 3600;
+        var minutes = (totalSeconds % 3600) / 60;
+        var seconds = totalSeconds % 60;
+        return hours > 0
+            ? $"{hours}:{minutes:00}:{seconds:00}"
+            : $"{minutes}:{seconds:00}";
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 
     private void ReplaceViewport(MobileImageViewport? next)
@@ -733,6 +962,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasMetaText));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(ShowImage));
+        OnPropertyChanged(nameof(ShowVideo));
+        OnPropertyChanged(nameof(LoadingLabel));
         OnPropertyChanged(nameof(ShowMarkdownPreview));
         OnPropertyChanged(nameof(ShowCodeLines));
         OnPropertyChanged(nameof(ShowEditor));
@@ -803,6 +1034,8 @@ public sealed partial class FileViewerViewModel : ObservableObject, IDisposable
     }
 
     partial void OnRenameErrorChanged(string? value) => OnPropertyChanged(nameof(HasRenameError));
+    partial void OnVideoLoadingLabelChanged(string? value) => OnPropertyChanged(nameof(LoadingLabel));
+    partial void OnVideoSourceChanged(VideoSource? value) => OnPropertyChanged(nameof(ShowVideo));
 }
 
 /// <summary>What the file viewer and the diff page share: lines cut to size, numbers, sizes in words.</summary>

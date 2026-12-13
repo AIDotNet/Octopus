@@ -22,6 +22,7 @@ public sealed class MobileRemote : IDisposable
     private readonly MobileCoWorkService _cowork;
     private readonly RemoteWorkspace _workspace;
     private readonly RemotePushSyncCoordinator _pushSync;
+    private readonly CancellationTokenSource _keepFreshCts = new();
     private readonly Lazy<Task<DeviceIdentity>> _identity;
 
     /// <param name="deviceName">What this phone calls itself to the service and to hosts ("Ada's iPhone").</param>
@@ -68,6 +69,11 @@ public sealed class MobileRemote : IDisposable
             },
             isSignedIn: () => _session.Account is not null);
         _session.Changed += OnSessionChangedForPush;
+        _ = Task.Run(async () =>
+        {
+            await _session.LoadAsync().ConfigureAwait(false);
+            await _session.KeepFreshAsync(TimeSpan.FromHours(12), _keepFreshCts.Token).ConfigureAwait(false);
+        });
     }
 
     private void OnSessionChangedForPush() => _pushSync.SyncNowAsync().SafeFireAndForget("PUSH");
@@ -113,6 +119,8 @@ public sealed class MobileRemote : IDisposable
 
     public void Dispose()
     {
+        _keepFreshCts.Cancel();
+        _keepFreshCts.Dispose();
         _session.Changed -= OnSessionChangedForPush;
         _pushSync.Dispose();
         _workspace.Dispose();

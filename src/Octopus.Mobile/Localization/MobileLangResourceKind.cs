@@ -18,6 +18,8 @@ public enum MobileLangResourceKind
     LinkLan,
     LinkRelay,
     LinkOffline,
+    LinkConnecting,
+    LinkTapToReconnect,
     ProjectCount,
     LastSeen,
     Pair,
@@ -1624,4 +1626,8 @@ public enum MobileLangResourceKind
     // Native ACP composer follow-up prompt suggestions (Codex, Claude Code, Grok, Qwen Code).
     ConversationAcceptPromptSuggestion,
     ConversationPromptSuggestionFill,
+    FilesTypeVideo,
+    FileVideoLoading,
+    FileVideoLoadingPercent,
+    FileVideoInvalid,
 }

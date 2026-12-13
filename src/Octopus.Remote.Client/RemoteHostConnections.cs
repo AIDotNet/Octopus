@@ -20,8 +20,10 @@ public enum RemoteHostState
 public class RemoteHostConnections : IDisposable
 {
     private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(10);
-    /// <summary>Longer budget for relay dials so a hibernated Octopus Cloud host has time to wake (design/cloud/01 §8.3).</summary>
-    private static readonly TimeSpan RelayConnectLimit = TimeSpan.FromSeconds(65);
+    /// <summary>Budget for normal desktop relay dials (tunnel alloc + WS connect + E2E handshake + hello).</summary>
+    private static readonly TimeSpan DesktopRelayConnectLimit = TimeSpan.FromSeconds(15);
+    /// <summary>Longer budget for Octopus Cloud relay dials so a hibernated cloud host has time to wake (design/cloud/01 §8.3).</summary>
+    private static readonly TimeSpan CloudRelayConnectLimit = TimeSpan.FromSeconds(65);
     /// <summary>The scheme of "this host, through the relay": <c>octopus-relay://&lt;device id&gt;</c>.</summary>
     public const string RelayScheme = "octopus-relay";
     /// <summary>How long each further way to a host waits for the ones before it: the direct ones get a head start over the relay.</summary>
@@ -36,6 +38,7 @@ public class RemoteHostConnections : IDisposable
     private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal);
     private readonly Lazy<PairedPeerStore> _hosts;
     private CancellationTokenSource _retryWake = new();
+    private bool _retriesPaused;
     private bool _disposed;
     private bool _followPairedHosts;
 
@@ -43,6 +46,7 @@ public class RemoteHostConnections : IDisposable
     {
         public RemoteHostClient? Client;
         public Task<RemoteHostClient>? Connecting;
+        public CancellationTokenSource? ConnectingCts;
         public string? Error;
         public IReadOnlyList<AgentMessage> Agents = [];
         public bool AgentsLoading;
@@ -98,7 +102,7 @@ public class RemoteHostConnections : IDisposable
         catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
         {
             // The token may only have run out a moment ago: once more with one made anew. Refused again, this computer is signed out.
-            relay = await _relay.GetAsync(true, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer was signed out of the relay. Sign in again in the settings.", e);
+            relay = await _relay.GetAsync(true, relay.Token, cancellationToken).ConfigureAwait(false) ?? throw new IOException("This computer was signed out of the relay. Sign in again in the settings.", e);
             return await RelayDialer.ConnectAsync(relay, address.Host, progress => CloudHostWaking?.Invoke(address.Host, progress), cancellationToken).ConfigureAwait(false);
         }
     }
@@ -391,6 +395,99 @@ public class RemoteHostConnections : IDisposable
     }
 
     /// <summary>
+    /// Forces an immediate reconnect for a paired host: if an existing dial is stuck in flight it is cancelled, if a
+    /// live client is unresponsive it is dropped, and a fresh dial starts immediately without waiting for backoff.
+    /// </summary>
+    public async Task<RemoteHostClient> ReconnectAsync(string hostId)
+    {
+        RemoteHostClient? activeClient = null;
+        CancellationTokenSource? stuckCts = null;
+        Task<RemoteHostClient>? oldConnecting = null;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_links.TryGetValue(hostId, out var existing))
+            {
+                activeClient = existing.Client;
+                if (activeClient is null && existing.Connecting is not null)
+                {
+                    stuckCts = existing.ConnectingCts;
+                    oldConnecting = existing.Connecting;
+                    existing.Connecting = null;
+                    existing.ConnectingCts = null;
+                }
+            }
+        }
+
+        if (activeClient is not null)
+        {
+            try
+            {
+                using var pingCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await activeClient.PingAsync(pingCts.Token).ConfigureAwait(false);
+                return activeClient;
+            }
+            catch (Exception)
+            {
+                OnLost(hostId, activeClient);
+                _ = Task.Run(() => activeClient.DisposeAsync().AsTask());
+            }
+        }
+
+        if (stuckCts is not null)
+        {
+            try { stuckCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+        if (oldConnecting is not null)
+        {
+            _ = oldConnecting.ContinueWith(static t =>
+            {
+                if (t.IsCompletedSuccessfully) _ = t.Result.DisposeAsync().AsTask();
+                else _ = t.Exception;
+            }, TaskScheduler.Default);
+        }
+
+        WakeRetries();
+        return await ConnectAsync(hostId).ConfigureAwait(false);
+    }
+
+    /// <summary>Pauses background retry loops while the app is suspended/backgrounded on mobile.</summary>
+    public void PauseRetries()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _retriesPaused = true;
+        }
+    }
+
+    /// <summary>Resumes background retry loops and wakes any sleeping retry immediately.</summary>
+    public void ResumeRetries()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _retriesPaused = false;
+        }
+        WakeRetries();
+    }
+
+    private void WakeRetries()
+    {
+        CancellationTokenSource oldWake;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            oldWake = _retryWake;
+            _retryWake = new CancellationTokenSource();
+        }
+        try { oldWake.Cancel(); }
+        catch (ObjectDisposedException) { }
+        finally { oldWake.Dispose(); }
+    }
+
+    /// <summary>
     /// Pairs with a host: <paramref name="target"/> is where it listens (<c>192.168.1.5:47600</c>, <c>ws://…</c>), then
     /// <paramref name="onPending"/> gets the six digits to compare with the ones on the host; or a pairing link, which
     /// needs no comparing. Returns the host, now remembered. Throws <see cref="HandshakeException"/> when the host
@@ -560,15 +657,26 @@ public class RemoteHostConnections : IDisposable
 
     private async Task<RemoteHostClient> ConnectCloudCoreAsync(string hostId, Link link)
     {
+        using var connectCts = new CancellationTokenSource(CloudRelayConnectLimit);
+        lock (_gate)
+        {
+            if (link.Closed)
+            {
+                connectCts.Cancel();
+            }
+            else
+            {
+                link.ConnectingCts = connectCts;
+            }
+        }
         try
         {
             var identity = await _identity().ConfigureAwait(false);
             var address = RelayAddress(hostId);
-            using var limit = new CancellationTokenSource(RelayConnectLimit);
             IMessageTransport transport;
             try
             {
-                transport = await Dial(address, limit.Token).ConfigureAwait(false);
+                transport = await Dial(address, connectCts.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -589,7 +697,7 @@ public class RemoteHostConnections : IDisposable
                     PeerExpectation.WithDeviceId(hostId),
                     _hello,
                     new ConnectOptions(),
-                    limit.Token).ConfigureAwait(false);
+                    connectCts.Token).ConfigureAwait(false);
             }
             catch (Exception e) when (e is RemoteException or System.Net.WebSockets.WebSocketException)
             {
@@ -602,23 +710,38 @@ public class RemoteHostConnections : IDisposable
         }
         catch (Exception e)
         {
+            bool retry;
             lock (_gate)
             {
-                link.Connecting = null;
+                if (ReferenceEquals(link.ConnectingCts, connectCts))
+                {
+                    link.Connecting = null;
+                    link.ConnectingCts = null;
+                }
                 link.Error = e.Message;
+                retry = link.Wanted && !link.Retrying && !link.Closed && !_disposed && _links.ContainsKey(hostId);
+                if (retry) link.Retrying = true;
             }
+            if (retry) _ = RetryAsync(hostId, link);
             StateChanged?.Invoke(hostId);
             throw;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(link.ConnectingCts, connectCts)) link.ConnectingCts = null;
+            }
         }
     }
 
     /// <summary>Ends every connection and stops asking for the hosts; who is paired is kept. Connecting again starts over.</summary>
     public async Task DisconnectAllAsync()
     {
-        List<(string Id, RemoteHostClient? Client, Task<RemoteHostClient>? Connecting)> links;
+        List<(string Id, RemoteHostClient? Client, Task<RemoteHostClient>? Connecting, CancellationTokenSource? ConnectingCts)> links;
         lock (_gate)
         {
-            links = new List<(string, RemoteHostClient?, Task<RemoteHostClient>?)>(_links.Count);
+            links = new List<(string, RemoteHostClient?, Task<RemoteHostClient>?, CancellationTokenSource?)>(_links.Count);
             foreach (var (id, link) in _links)
             {
                 link.Wanted = false;
@@ -626,12 +749,19 @@ public class RemoteHostConnections : IDisposable
                 link.Closed = true;
                 var client = link.Client;
                 link.Client = null;
-                links.Add((id, client, link.Connecting));
+                var cts = link.ConnectingCts;
+                link.ConnectingCts = null;
+                links.Add((id, client, link.Connecting, cts));
             }
             _links.Clear();
         }
-        foreach (var (id, _, _) in links) StateChanged?.Invoke(id);
-        foreach (var (_, initialClient, connecting) in links)
+        foreach (var (id, _, _, cts) in links)
+        {
+            try { cts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+            StateChanged?.Invoke(id);
+        }
+        foreach (var (_, initialClient, connecting, _) in links)
         {
             var client = initialClient;
             if (client is null && connecting is not null)
@@ -653,6 +783,7 @@ public class RemoteHostConnections : IDisposable
     public async Task DisconnectAsync(string hostId)
     {
         Task<RemoteHostClient>? connecting;
+        CancellationTokenSource? connectingCts;
         RemoteHostClient? client;
         lock (_gate)
         {
@@ -663,7 +794,11 @@ public class RemoteHostConnections : IDisposable
             client = link.Client;
             link.Client = null;
             connecting = link.Connecting;
+            connectingCts = link.ConnectingCts;
+            link.ConnectingCts = null;
         }
+        try { connectingCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
         StateChanged?.Invoke(hostId);
         // A connection being made is taken when it arrives, so that it can be closed too.
         if (client is null && connecting is not null)
@@ -705,13 +840,14 @@ public class RemoteHostConnections : IDisposable
     }
 
     /// <summary>
-    /// Wakes sleeping retry loops and probes every currently connected host with a short ping.
-    /// Any connection that became half-open while the device was suspended or changed networks is dropped immediately
-    /// so callers reconnect without waiting for OS TCP timeouts or long retry backoffs.
+    /// Wakes sleeping retry loops, optionally cancels stuck in-flight dials, and probes every currently connected host
+    /// with a short ping. Any connection that became half-open while suspended or changing networks is dropped right
+    /// away so callers reconnect without waiting for OS TCP timeouts or long retry backoffs.
     /// </summary>
-    public async Task ProbeAndReconnectAsync(TimeSpan? pingTimeout = null)
+    public async Task ProbeAndReconnectAsync(TimeSpan? pingTimeout = null, bool cancelStuckConnecting = true)
     {
         List<(string HostId, RemoteHostClient Client)> active;
+        List<CancellationTokenSource> stuckDials = [];
         CancellationTokenSource oldWake;
         lock (_gate)
         {
@@ -719,8 +855,23 @@ public class RemoteHostConnections : IDisposable
             active = [.. _links
                 .Where(pair => pair.Value.Client is not null)
                 .Select(pair => (pair.Key, pair.Value.Client!))];
+            if (cancelStuckConnecting)
+            {
+                foreach (var link in _links.Values)
+                {
+                    if (link.Client is null && link.ConnectingCts is { } cts)
+                    {
+                        stuckDials.Add(cts);
+                    }
+                }
+            }
             oldWake = _retryWake;
             _retryWake = new CancellationTokenSource();
+        }
+        foreach (var cts in stuckDials)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
         try { oldWake.Cancel(); }
         catch (ObjectDisposedException) { }
@@ -749,13 +900,20 @@ public class RemoteHostConnections : IDisposable
     public void Dispose()
     {
         List<RemoteHostClient> clients;
+        List<CancellationTokenSource> connectingCts;
         CancellationTokenSource wake;
         lock (_gate)
         {
             _disposed = true;
             clients = [.. _links.Values.Select(link => link.Client).OfType<RemoteHostClient>()];
+            connectingCts = [.. _links.Values.Select(link => link.ConnectingCts).OfType<CancellationTokenSource>()];
             _links.Clear();
             wake = _retryWake;
+        }
+        foreach (var cts in connectingCts)
+        {
+            try { cts.Cancel(); }
+            catch (ObjectDisposedException) { }
         }
         try { wake.Cancel(); }
         catch (ObjectDisposedException) { }
@@ -767,17 +925,30 @@ public class RemoteHostConnections : IDisposable
     {
         // Off the caller's thread: the first await may be the keystore.
         await Task.Yield();
+        using var all = new CancellationTokenSource();
+        lock (_gate)
+        {
+            if (link.Closed)
+            {
+                all.Cancel();
+            }
+            else
+            {
+                link.ConnectingCts = all;
+            }
+        }
         try
         {
             var host = Hosts.Find(hostId) ?? throw new IOException("This computer is not paired with that host.");
             var key = host.Key() ?? throw new IOException("The host's stored key is unreadable; pair with it again.");
+            var isCloudPeer = string.Equals(host.Via, PairedVia.Account, StringComparison.Ordinal);
+            var relayLimit = isCloudPeer ? CloudRelayConnectLimit : DesktopRelayConnectLimit;
             var identity = await _identity().ConfigureAwait(false);
             // Every way to the host: the addresses it was reached at before, then the relay when this computer uses one.
             // They are tried side by side, each a little after the one before it, and the first to answer is taken: a
             // laptop away from home does not sit out a dead local address before the relay gets its turn.
             var ways = host.Addresses.ToList().Select(text => (Text: (string?)text, Address: ParseAddress(text))).Where(way => way.Address is { Scheme: not RelayScheme }).ToList();
             if (_relay is not null && await _relay.IsUsableAsync().ConfigureAwait(false)) ways.Add((null, RelayAddress(hostId)));
-            using var all = new CancellationTokenSource();
             var attempts = ways.Select((way, index) => AttemptAsync(way.Address!, way.Text, index)).ToList();
             Exception? last = null;
             while (attempts.Count > 0)
@@ -815,9 +986,14 @@ public class RemoteHostConnections : IDisposable
             {
                 try
                 {
-                    if (index > 0) await Task.Delay(Stagger * index, all.Token).ConfigureAwait(false);
+                    if (index > 0)
+                    {
+                        // Cap relay stagger at one Stagger interval so multiple stale LAN IPs never delay off-LAN relay dials by seconds.
+                        var delay = address.Scheme == RelayScheme ? Stagger : Stagger * index;
+                        await Task.Delay(delay, all.Token).ConfigureAwait(false);
+                    }
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(all.Token);
-                    limit.CancelAfter(address.Scheme == RelayScheme ? RelayConnectLimit : ConnectLimit);
+                    limit.CancelAfter(address.Scheme == RelayScheme ? relayLimit : ConnectLimit);
                     var transport = await Dial(address, limit.Token).ConfigureAwait(false);
                     var client = await RemoteHostClient.ConnectAsync(transport, identity, Description, PeerExpectation.Paired(key), _hello, null, limit.Token).ConfigureAwait(false);
                     return (client, text, address);
@@ -834,14 +1010,25 @@ public class RemoteHostConnections : IDisposable
             bool retry;
             lock (_gate)
             {
-                link.Connecting = null;
+                if (ReferenceEquals(link.ConnectingCts, all))
+                {
+                    link.Connecting = null;
+                    link.ConnectingCts = null;
+                }
                 link.Error = e.Message;
-                retry = link.Wanted && !link.Retrying && !_disposed && _links.ContainsKey(hostId);
+                retry = link.Wanted && !link.Retrying && !link.Closed && !_disposed && _links.ContainsKey(hostId);
                 if (retry) link.Retrying = true;
             }
             if (retry) _ = RetryAsync(hostId, link);
             StateChanged?.Invoke(hostId);
             throw;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(link.ConnectingCts, all)) link.ConnectingCts = null;
+            }
         }
     }
 
@@ -1017,43 +1204,57 @@ public class RemoteHostConnections : IDisposable
     // Again and again, with longer pauses, until it works or the host is no longer wanted: never gives up by itself.
     private async Task RetryAsync(string hostId, Link link)
     {
-        for (var attempt = 0; ; attempt++)
+        try
         {
-            CancellationToken wakeToken;
+            for (var attempt = 0; ; attempt++)
+            {
+                CancellationToken wakeToken;
+                bool paused;
+                lock (_gate)
+                {
+                    if (_disposed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link) || link.Client is not null || link.Closed)
+                    {
+                        return;
+                    }
+                    paused = _retriesPaused;
+                    wakeToken = _retryWake.Token;
+                }
+                try
+                {
+                    var delay = paused ? Timeout.InfiniteTimeSpan : RetryPauses[Math.Min(attempt, RetryPauses.Length - 1)];
+                    await Task.Delay(delay, wakeToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    // Woken by foreground resume, network change, user tap, or disposal: reset backoff and retry immediately.
+                    attempt = 0;
+                }
+                Task<RemoteHostClient> connecting;
+                lock (_gate)
+                {
+                    if (_disposed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link) || link.Client is not null || link.Closed)
+                    {
+                        return;
+                    }
+                    if (_retriesPaused) continue;
+                    connecting = link.Connecting ??= ConnectCoreAsync(hostId, link);
+                }
+                try
+                {
+                    await connecting.ConfigureAwait(false);
+                    return; // Adopt cleared Retrying
+                }
+                catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException or HttpRequestException or System.Security.Authentication.AuthenticationException or InvalidOperationException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+        finally
+        {
             lock (_gate)
             {
-                if (_disposed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link) || link.Client is not null)
-                {
-                    link.Retrying = false;
-                    return;
-                }
-                wakeToken = _retryWake.Token;
+                link.Retrying = false;
             }
-            try
-            {
-                await Task.Delay(RetryPauses[Math.Min(attempt, RetryPauses.Length - 1)], wakeToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                // Woken by foreground resume or disposal: reset backoff and try right away if still alive.
-                attempt = 0;
-            }
-            Task<RemoteHostClient> connecting;
-            lock (_gate)
-            {
-                if (_disposed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link) || link.Client is not null)
-                {
-                    link.Retrying = false;
-                    return;
-                }
-                connecting = link.Connecting ??= ConnectCoreAsync(hostId, link);
-            }
-            try
-            {
-                await connecting.ConfigureAwait(false);
-                return; // Adopt cleared Retrying
-            }
-            catch (Exception e) when (e is IOException or ObjectDisposedException) { }
         }
     }
 }

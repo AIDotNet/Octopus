@@ -214,7 +214,12 @@ public sealed class WebSocketListener : IAsyncDisposable
             var response = $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n";
             await stream.WriteAsync(Encoding.ASCII.GetBytes(response), deadline.Token).ConfigureAwait(false);
             Stream effectiveStream = remainder is { Length: > 0 } ? new PrefixedStream(remainder, stream) : stream;
-            var socket = WebSocket.CreateFromStream(effectiveStream, new WebSocketCreationOptions { IsServer = true, KeepAliveInterval = KeepAlive });
+            var socket = WebSocket.CreateFromStream(effectiveStream, new WebSocketCreationOptions
+            {
+                IsServer = true,
+                KeepAliveInterval = KeepAlive,
+                KeepAliveTimeout = KeepAlive,
+            });
             var accepted = new AcceptedTransport(new WebSocketTransport(socket, client), remote);
             if (!_ready.Writer.TryWrite(accepted)) await accepted.Transport.DisposeAsync().ConfigureAwait(false); // nobody is accepting fast enough
         }

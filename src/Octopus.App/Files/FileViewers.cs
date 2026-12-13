@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Octopus.App.Files.Code;
 using Octopus.App.Files.Documents;
 using Octopus.App.Files.Images;
+using Octopus.App.Files.Videos;
 
 namespace Octopus.App.Files;
 
@@ -19,6 +20,7 @@ public static class FileViewers
         new(FileKind.Code, c => new CodeViewerModel(c), m => new CodeViewerView { DataContext = m }),
         new(FileKind.Markdown, c => new MarkdownViewerModel(c), m => new MarkdownViewerView { DataContext = m }),
         new(FileKind.Image, c => new ImageViewerModel(c), m => new ImageViewerView { DataContext = m }),
+        new(FileKind.Video, c => new VideoViewerModel(c), m => new VideoViewerView { DataContext = m }),
     ];
 
     public static FileViewerDescriptor For(FileKind kind) => All.First(d => d.Kind == kind);

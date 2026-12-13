@@ -3008,5 +3008,31 @@
     <unit id="PermissionAutoDesc"><segment><source>Automatically approve safe edits and commands.</source><target state="translated">自动批准安全的文件修改与命令。</target></segment></unit>
     <unit id="PermissionDontAskDesc"><segment><source>Proceed without interactive approval prompts.</source><target state="translated">不再弹出交互式审批确认。</target></segment></unit>
     <unit id="PermissionFullDesc"><segment><source>Unrestricted access to files and shell commands.</source><target state="translated">完全访问权限，无限制执行命令与文件修改。</target></segment></unit>
+    <unit id="VideoFileEmpty"><segment><source>This video file is empty.</source><target state="translated">该视频文件为空。</target></segment></unit>
+    <unit id="VideoLoopOn"><segment><source>Loop playback: on</source><target state="translated">循环播放：开启</target></segment></unit>
+    <unit id="VideoLoopOff"><segment><source>Loop playback: off</source><target state="translated">循环播放：关闭</target></segment></unit>
+    <unit id="MentionPickerHeaderTitle"><segment><source>Mention</source><target state="translated">引用上下文</target></segment></unit>
+    <unit id="MentionPickerSearchHeader"><segment><source>Search "@{0}"</source><target state="translated">搜索 "@{0}"</target></segment></unit>
+    <unit id="MentionPickerBackTip"><segment><source>Back to categories</source><target state="translated">返回分类目录</target></segment></unit>
+    <unit id="MentionPickerCategorySessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionPickerCategoryFiles"><segment><source>Files</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionPickerCategoryAgents"><segment><source>Local Agents</source><target state="translated">本机智能体</target></segment></unit>
+    <unit id="MentionPickerCategoryDevices"><segment><source>Remote Devices</source><target state="translated">远程设备</target></segment></unit>
+    <unit id="MentionPickerCategoryPlugins"><segment><source>Plugins</source><target state="translated">插件上下文</target></segment></unit>
+    <unit id="MentionPickerBadgeSession"><segment><source>Session</source><target state="translated">会话</target></segment></unit>
+    <unit id="MentionPickerBadgeFile"><segment><source>File</source><target state="translated">文件</target></segment></unit>
+    <unit id="MentionPickerBadgeAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="MentionPickerBadgeDevice"><segment><source>Device</source><target state="translated">设备</target></segment></unit>
+    <unit id="MentionPickerBadgePlugin"><segment><source>Plugin</source><target state="translated">插件</target></segment></unit>
+    <unit id="MentionPickerSectionSuggested"><segment><source>Suggested</source><target state="translated">常用推荐</target></segment></unit>
+    <unit id="MentionPickerSectionBrowse"><segment><source>Browse</source><target state="translated">按类别浏览</target></segment></unit>
+    <unit id="MentionPickerDeviceNewBranchShort"><segment><source>New branch</source><target state="translated">新建分支</target></segment></unit>
+    <unit id="MentionPickerDeviceCountSummary"><segment><source>{0} devices · {1}</source><target state="translated">{0} 台设备 · {1}</target></segment></unit>
+    <unit id="MentionPickerItemCount"><segment><source>{0} items</source><target state="translated">共 {0} 项</target></segment></unit>
+    <unit id="MentionPickerEmptyCategory"><segment><source>No matches in this category</source><target state="translated">当前类别下没有匹配项</target></segment></unit>
+    <unit id="MentionPickerSearchAllAction"><segment><source>Search all categories</source><target state="translated">在全部类别中搜索</target></segment></unit>
+    <unit id="MentionPickerFooterRoot"><segment><source>↑↓ Navigate · Enter Insert or open · Type to search</source><target state="translated">↑↓ 选择 · Enter 插入或进入 · 直接输入全局搜索</target></segment></unit>
+    <unit id="MentionPickerFooterCategory"><segment><source>↑↓ Navigate · Enter Insert · ← Back · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · ← 返回 · Esc 关闭</target></segment></unit>
+    <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · Esc 关闭</target></segment></unit>
   </file>
 </xliff>

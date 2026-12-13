@@ -91,6 +91,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
             .UseOctopusMobile()
             .AfterSetup(_ =>
             {
+                TKCode.Arc.ArcVideo.Backend = AndroidVideoBackend.Instance;
                 Diagnostics.MobileDiagnostics.AttachDispatcher();
                 Avalonia.Threading.Dispatcher.UIThread.Post(HookAndroidKeyboardInset, Avalonia.Threading.DispatcherPriority.Loaded);
             });
@@ -232,6 +233,9 @@ public sealed class MainActivity : AvaloniaMainActivity
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
 
+    private global::Android.Net.ConnectivityManager? _connectivityManager;
+    private global::Android.Net.ConnectivityManager.NetworkCallback? _networkCallback;
+
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
@@ -241,6 +245,7 @@ public sealed class MainActivity : AvaloniaMainActivity
             _prefsSubscribed = true;
             MobilePreferences.Current.Changed += OnPreferencesChanged;
         }
+        RegisterNetworkCallback();
         ApplySystemBarAppearance();
         DispatchDeepLink(Intent);
     }
@@ -261,12 +266,58 @@ public sealed class MainActivity : AvaloniaMainActivity
 
     protected override void OnDestroy()
     {
+        UnregisterNetworkCallback();
         if (_prefsSubscribed)
         {
             _prefsSubscribed = false;
             MobilePreferences.Current.Changed -= OnPreferencesChanged;
         }
         base.OnDestroy();
+    }
+
+    private void RegisterNetworkCallback()
+    {
+        if (_networkCallback is not null || !OperatingSystem.IsAndroidVersionAtLeast(24)) return;
+        try
+        {
+            if (GetSystemService(ConnectivityService) is not global::Android.Net.ConnectivityManager manager) return;
+            var callback = new NetworkChangeCallback();
+            manager.RegisterDefaultNetworkCallback(callback);
+            _connectivityManager = manager;
+            _networkCallback = callback;
+        }
+        catch (Exception e) when (e is Java.Lang.SecurityException or Java.Lang.RuntimeException)
+        {
+        }
+    }
+
+    private void UnregisterNetworkCallback()
+    {
+        if (_connectivityManager is { } manager && _networkCallback is { } callback)
+        {
+            try { manager.UnregisterNetworkCallback(callback); }
+            catch (Exception e) when (e is Java.Lang.IllegalArgumentException or Java.Lang.RuntimeException) { }
+            callback.Dispose();
+        }
+        _networkCallback = null;
+        _connectivityManager = null;
+    }
+
+    private sealed class NetworkChangeCallback : global::Android.Net.ConnectivityManager.NetworkCallback
+    {
+        private int _seenInitial;
+
+        public override void OnAvailable(global::Android.Net.Network network)
+        {
+            if (Interlocked.Exchange(ref _seenInitial, 1) == 0) return;
+            MobileHost.NotifyNetworkChanged();
+        }
+
+        public override void OnLost(global::Android.Net.Network network)
+        {
+            if (Volatile.Read(ref _seenInitial) == 0) return;
+            MobileHost.NotifyNetworkChanged();
+        }
     }
 
     private void OnPreferencesChanged()

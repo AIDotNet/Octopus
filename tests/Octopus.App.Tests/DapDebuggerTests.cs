@@ -1,10 +1,15 @@
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.IO.Pipelines;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Octopus.App.Composition;
 using Octopus.App.Debug;
@@ -589,6 +594,68 @@ public class DapDebuggerTests
         // Toggling off removes breakpoint.
         Assert.False(h.CodeView.ToggleBreakpointAtLine(6));
         Assert.Empty(bpStore.GetForFile(h.Directory, h.Path));
+
+        // Clicking inside the editor and breakpoint gutter exercises GetEditorView / GetGutterLeadingPadding / GetMouseTargetAt.
+        var view = CodeEditorInterop.GetEditorView(h.CodeEditor);
+        Assert.NotNull(view);
+        var leadingPadding = CodeEditorInterop.GetGutterLeadingPadding(h.CodeEditor);
+        Assert.True(leadingPadding >= 0);
+
+        var viewOrigin = view!.TranslatePoint(default, h.Window);
+        Assert.NotNull(viewOrigin);
+        var linePos = CodeEditorInterop.GetScrolledLinePosition(h.CodeEditor, 6);
+        Assert.NotNull(linePos);
+        var gutterPoint = new Point(
+            viewOrigin!.Value.X + (CodeEditorInterop.BreakpointGutterColumnWidth / 2.0),
+            viewOrigin.Value.Y + linePos!.Value.Top + (linePos.Value.Height / 2.0));
+        h.Window.MouseDown(gutterPoint, MouseButton.Left);
+        h.Window.MouseUp(gutterPoint, MouseButton.Left);
+        Frames.Pump();
+        Assert.Contains(bpStore.GetForFile(h.Directory, h.Path), bp => bp.Line == 6);
+
+        // Clicking the text body does not throw or toggle breakpoints.
+        var textPoint = new Point(viewOrigin.Value.X + 180, gutterPoint.Y);
+        h.Window.MouseDown(textPoint, MouseButton.Left);
+        h.Window.MouseUp(textPoint, MouseButton.Left);
+        Frames.Pump();
+        Assert.Single(bpStore.GetForFile(h.Directory, h.Path));
+
+        // Clean up toggle and settings.
+        settings.Update(s => s.Experiments.Debugger = false);
+    }
+
+    [Fact]
+    public void UnsafeAccessorType_attributes_in_app_assembly_only_target_object_types()
+    {
+        var violations = new List<string>();
+        var assembly = typeof(CodeEditorInterop).Assembly;
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+
+        foreach (var type in assembly.GetTypes())
+        {
+            foreach (var method in type.GetMethods(flags))
+            {
+                if (method.ReturnParameter.GetCustomAttribute<UnsafeAccessorTypeAttribute>() is not null
+                    && method.ReturnType != typeof(object))
+                {
+                    violations.Add($"{type.FullName}.{method.Name} return type is {method.ReturnType.FullName} (must be System.Object)");
+                }
+
+                foreach (var param in method.GetParameters())
+                {
+                    if (param.GetCustomAttribute<UnsafeAccessorTypeAttribute>() is not null)
+                    {
+                        var expected = param.ParameterType.IsByRef ? typeof(object).MakeByRefType() : typeof(object);
+                        if (param.ParameterType != expected)
+                        {
+                            violations.Add($"{type.FullName}.{method.Name}({param.Name}) parameter type is {param.ParameterType.FullName} (must be {expected.FullName})");
+                        }
+                    }
+                }
+            }
+        }
+
+        Assert.Empty(violations);
     }
 
     [AvaloniaFact]

@@ -29,6 +29,7 @@ internal static class Program
                 .AfterSetup(_ =>
                 {
                     Services.StartupTrace.Log("avalonia:after-setup");
+                    TKCode.Arc.ArcVideoNative.Use();
                     Services.LinuxRenderingOptions.StartRuntimeGraphicsProbe();
                     Services.CrashLog.AttachDispatcher();
                 })

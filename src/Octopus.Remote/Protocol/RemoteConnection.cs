@@ -18,6 +18,10 @@ public sealed class RemoteConnection : IAsyncDisposable
     private const int HighPriorityJsonMaxBytes = 4 * 1024;
     /// <summary>Maximum time a single frame send may block on a stalled/zombie socket before the connection is declared dead.</summary>
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(15);
+    /// <summary>Default idle interval before sending an application-layer <see cref="FrameType.Ping"/>.</summary>
+    public static readonly TimeSpan DefaultHeartbeatInterval = TimeSpan.FromSeconds(15);
+    /// <summary>Default maximum silence from the peer before declaring the connection dead.</summary>
+    public static readonly TimeSpan DefaultReceiveIdleTimeout = TimeSpan.FromSeconds(40);
     private delegate Task<byte[]> RequestHandler(JsonElement parameters, CancellationToken cancellationToken);
 
     private SecureChannel _channel;
@@ -40,9 +44,22 @@ public sealed class RemoteConnection : IAsyncDisposable
     private volatile int _maxChunkBytes = RemoteMethods.StreamChunkBytes;
     private volatile int _maxPayloadBytes = SecureChannel.MaxMessageLength;
     private long _lastRttTicks;
+    private long _lastReceivedTick = Environment.TickCount64;
     private int _migrationCount;
 
     public RemoteConnection(SecureChannel channel) => _channel = channel;
+
+    /// <summary>
+    /// How long the connection may remain silent before sending a <see cref="FrameType.Ping"/> keepalive.
+    /// Set to <see cref="Timeout.InfiniteTimeSpan"/> or <see cref="TimeSpan.Zero"/> to disable the background watchdog.
+    /// </summary>
+    public TimeSpan HeartbeatInterval { get; set; } = DefaultHeartbeatInterval;
+
+    /// <summary>
+    /// Maximum time with zero incoming frames from the peer before the watchdog tears down the connection.
+    /// Only active when <see cref="HeartbeatInterval"/> is positive and <see cref="ReceiveIdleTimeout"/> &gt; <see cref="HeartbeatInterval"/>.
+    /// </summary>
+    public TimeSpan ReceiveIdleTimeout { get; set; } = DefaultReceiveIdleTimeout;
 
     /// <summary>The device at the other end.</summary>
     public DevicePublicKey Peer => Volatile.Read(ref _channel).Peer;
@@ -110,7 +127,15 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>Begins receiving. Everything registered before this is in place for the first message.</summary>
     public void Start()
     {
-        if (Interlocked.Exchange(ref _started, 1) == 0) _ = Task.Run(ReceiveLoopAsync);
+        if (Interlocked.Exchange(ref _started, 1) == 0)
+        {
+            Volatile.Write(ref _lastReceivedTick, Environment.TickCount64);
+            _ = Task.Run(ReceiveLoopAsync);
+            if (HeartbeatInterval > TimeSpan.Zero && HeartbeatInterval != Timeout.InfiniteTimeSpan)
+            {
+                _ = Task.Run(HeartbeatLoopAsync);
+            }
+        }
     }
 
     /// <summary>
@@ -179,7 +204,8 @@ public sealed class RemoteConnection : IAsyncDisposable
     public async Task<TimeSpan> PingAsync(CancellationToken cancellationToken = default)
     {
         var stamp = Stopwatch.GetTimestamp();
-        while (!_pings.TryAdd(stamp, new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously)))
+        var waiter = new TaskCompletionSource<TimeSpan>(TaskCreationOptions.RunContinuationsAsynchronously);
+        while (!_pings.TryAdd(stamp, waiter))
         {
             stamp++;
         }
@@ -190,7 +216,7 @@ public sealed class RemoteConnection : IAsyncDisposable
             var header = new FrameHeader(FrameType.Ping, FrameFlags.Droppable | FrameFlags.HighPriority, 0);
             await SendFrameAsync(header, payload, cancellationToken).ConfigureAwait(false);
             if (_closed.IsCancellationRequested) throw new IOException("The connection ended.");
-            return await _pings[stamp].Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await waiter.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -333,33 +359,20 @@ public sealed class RemoteConnection : IAsyncDisposable
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                CancellationTokenSource? transientLimit = null;
-                CancellationTokenSource sendLimit;
-                if (!cancellationToken.CanBeCanceled)
+                // Never pass a caller's CancellationToken into SecureChannel.SendAsync: once AES-GCM Seal()
+                // increments the outgoing record counter, cancelling mid-write would desynchronize both sides' nonces.
+                if (_reusableSendCts is null || !_reusableSendCts.TryReset())
                 {
-                    if (_reusableSendCts is null || !_reusableSendCts.TryReset())
-                    {
-                        _reusableSendCts?.Dispose();
-                        _reusableSendCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
-                    }
-                    sendLimit = _reusableSendCts;
+                    _reusableSendCts?.Dispose();
+                    _reusableSendCts = CancellationTokenSource.CreateLinkedTokenSource(_closed.Token);
                 }
-                else
-                {
-                    // A caller can drop a queued request, but interrupting an encrypted record mid-write
-                    // can invalidate the shared connection's record sequence for every other caller.
-                    transientLimit = header.Type == FrameType.Request
-                        ? CancellationTokenSource.CreateLinkedTokenSource(_closed.Token)
-                        : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closed.Token);
-                    sendLimit = transientLimit;
-                }
-
+                var sendLimit = _reusableSendCts;
                 sendLimit.CancelAfter(SendTimeout);
                 try
                 {
                     await Volatile.Read(ref _channel).SendAsync(buffer.AsMemory(0, length), sendLimit.Token).ConfigureAwait(false);
                 }
-                catch (OperationCanceledException) when (!_closed.IsCancellationRequested && (header.Type == FrameType.Request || !cancellationToken.IsCancellationRequested))
+                catch (OperationCanceledException) when (!_closed.IsCancellationRequested)
                 {
                     // Stalled/half-open socket (e.g. after mobile backgrounding): tear down the dead connection so callers reconnect.
                     _ = Task.Run(() => DisposeAsync().AsTask());
@@ -367,15 +380,8 @@ public sealed class RemoteConnection : IAsyncDisposable
                 }
                 finally
                 {
-                    if (transientLimit is not null)
-                    {
-                        transientLimit.Dispose();
-                    }
-                    else
-                    {
-                        // Disarm timeout timer before returning to idle so TimerQueue has no active entry.
-                        sendLimit.CancelAfter(Timeout.InfiniteTimeSpan);
-                    }
+                    // Disarm timeout timer before returning to idle so TimerQueue has no active entry.
+                    sendLimit.CancelAfter(Timeout.InfiniteTimeSpan);
                 }
             }
             finally
@@ -427,6 +433,7 @@ public sealed class RemoteConnection : IAsyncDisposable
                     break;
                 }
 
+                Volatile.Write(ref _lastReceivedTick, Environment.TickCount64);
                 if (!FrameHeader.TryRead(message, out var header)) throw new IOException("A frame is too short.");
                 var payload = message.AsMemory(FrameHeader.Length);
                 if (header.Flags.HasFlag(FrameFlags.Compressed))
@@ -456,9 +463,12 @@ public sealed class RemoteConnection : IAsyncDisposable
                         if (payload.Length >= 8)
                         {
                             var sentStamp = BinaryPrimitives.ReadInt64LittleEndian(payload.Span);
-                            var rtt = Stopwatch.GetElapsedTime(sentStamp);
-                            Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, rtt.Ticks));
-                            if (_pings.TryRemove(sentStamp, out var waiter)) waiter.TrySetResult(rtt);
+                            if (_pings.TryRemove(sentStamp, out var waiter))
+                            {
+                                var rtt = Stopwatch.GetElapsedTime(sentStamp);
+                                Interlocked.Exchange(ref _lastRttTicks, Math.Max(1, rtt.Ticks));
+                                waiter.TrySetResult(rtt);
+                            }
                         }
                         break;
                     case FrameType.Output or FrameType.Record or FrameType.Input or FrameType.Ack or FrameType.Snapshot
@@ -483,6 +493,39 @@ public sealed class RemoteConnection : IAsyncDisposable
         try { await EndReceiving().DisposeAsync().ConfigureAwait(false); }
         catch { }
         Finish(end);
+    }
+
+    private async Task HeartbeatLoopAsync()
+    {
+        var interval = HeartbeatInterval;
+        var idleTimeout = ReceiveIdleTimeout;
+        if (interval <= TimeSpan.Zero || interval == Timeout.InfiniteTimeSpan) return;
+
+        using var timer = new PeriodicTimer(interval);
+        try
+        {
+            while (await timer.WaitForNextTickAsync(_closed.Token).ConfigureAwait(false))
+            {
+                var silentMs = Environment.TickCount64 - Volatile.Read(ref _lastReceivedTick);
+                if (idleTimeout > interval && silentMs >= idleTimeout.TotalMilliseconds)
+                {
+                    await DisposeAsync().ConfigureAwait(false);
+                    return;
+                }
+
+                if (silentMs >= interval.TotalMilliseconds * 0.75)
+                {
+                    var payload = new byte[8];
+                    BinaryPrimitives.WriteInt64LittleEndian(payload, Stopwatch.GetTimestamp());
+                    var header = new FrameHeader(FrameType.Ping, FrameFlags.Droppable | FrameFlags.HighPriority, 0);
+                    await SendFrameAsync(header, payload, _closed.Token).ConfigureAwait(false);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or RemoteException)
+        {
+            // Connection closed or send timed out (SendFrameAsync already initiates disposal on timeout).
+        }
     }
 
     private async Task<bool> WaitForReplacementAsync(SecureChannel previous)

@@ -89,7 +89,8 @@ internal static class ShellModule
             sp.GetRequiredService<Octopus.App.Remote.RemoteIdentityProvider>(),
             sp.GetRequiredService<Octopus.App.Remote.IHostWorkspaceRuntime>(),
             sp.GetService<Octopus.App.Remote.RelayAccess>(),
-            isDark: static () => Avalonia.Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark));
+            isDark: static () => Avalonia.Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark,
+            appNapInhibitor: sp.GetService<Octopus.Platform.IAppNapInhibitor>()));
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
         services.AddSingleton<Octopus.App.Remote.TeamSyncService>();

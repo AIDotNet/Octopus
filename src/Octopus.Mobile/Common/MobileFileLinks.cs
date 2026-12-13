@@ -18,6 +18,11 @@ public static class MobileFileLinks
         ".md", ".markdown", ".mdx",
     };
 
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".ogv", ".mpeg", ".mpg", ".3gp",
+    };
+
     public static bool IsWebUrl(string? url)
     {
         if (string.IsNullOrWhiteSpace(url)) return false;
@@ -40,6 +45,13 @@ public static class MobileFileLinks
         if (string.IsNullOrWhiteSpace(path)) return false;
         var ext = Path.GetExtension(StripLocationSuffix(path));
         return ext.Length > 0 && MarkdownExtensions.Contains(ext);
+    }
+
+    public static bool IsVideoExtension(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var ext = Path.GetExtension(StripLocationSuffix(path));
+        return ext.Length > 0 && VideoExtensions.Contains(ext);
     }
 
     /// <summary>

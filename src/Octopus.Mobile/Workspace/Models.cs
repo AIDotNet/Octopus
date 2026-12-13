@@ -62,6 +62,12 @@ public sealed partial class RemoteHost : ObservableObject
     public string Id { get; }
     [ObservableProperty] public partial string Name { get; set; }
     [ObservableProperty] public partial HostLink Link { get; set; }
+    /// <summary>True when the relay service currently reports this computer online (even while the E2E tunnel is still connecting).</summary>
+    [ObservableProperty] public partial bool IsAccountOnline { get; set; }
+    /// <summary>True while an E2E tunnel dial or reconnect attempt is in flight.</summary>
+    [ObservableProperty] public partial bool IsConnecting { get; set; }
+    /// <summary>Most recent transport or handshake error while disconnected; null once connected.</summary>
+    [ObservableProperty] public partial string? ConnectionError { get; set; }
     /// <summary>False for a computer of the account this phone has not been allowed on yet.</summary>
     [ObservableProperty] public partial bool IsPaired { get; set; }
     /// <summary>When the host was last reachable; shown while it is offline.</summary>

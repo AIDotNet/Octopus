@@ -20,6 +20,7 @@ public enum FileVisualKind
     Config,
     Code,
     Image,
+    Video,
     Text,
     Other,
 }
@@ -256,7 +257,7 @@ public sealed partial class FilesViewModel : ObservableObject, IDisposable
             ToastRequested?.Invoke(MobileLangResources.Format(MobileLangResourceKind.FilesCreatedToast, name));
             await RefreshSilentlyAsync();
 
-            if (isFile && string.IsNullOrEmpty(initialContent) && !MobileFileLinks.IsImageExtension(name))
+            if (isFile && string.IsNullOrEmpty(initialContent) && !MobileFileLinks.IsImageExtension(name) && !MobileFileLinks.IsVideoExtension(name))
             {
                 _navigator.ShowFileForEdit(Project, targetPath, CurrentLocationLabel());
             }
@@ -608,13 +609,14 @@ public sealed partial class FileRowViewModel : ObservableObject
     public bool IsDirectory => _entry.IsDirectory;
     public bool IsHidden => _entry.IsHidden || _entry.Name.StartsWith('.');
     public bool CanDownload => !_entry.IsDirectory;
-    public bool CanEdit => !_entry.IsDirectory && !MobileFileLinks.IsImageExtension(_entry.Name);
+    public bool CanEdit => !_entry.IsDirectory && !MobileFileLinks.IsImageExtension(_entry.Name) && !MobileFileLinks.IsVideoExtension(_entry.Name);
     public FileVisualKind VisualKind { get; }
     public bool IsFolderKind => VisualKind == FileVisualKind.Folder;
     public bool IsMarkdownKind => VisualKind == FileVisualKind.Markdown;
     public bool IsConfigKind => VisualKind == FileVisualKind.Config;
     public bool IsCodeKind => VisualKind == FileVisualKind.Code;
     public bool IsImageKind => VisualKind == FileVisualKind.Image;
+    public bool IsVideoKind => VisualKind == FileVisualKind.Video;
     public string TypeLabel { get; }
     public IBrush IconTint { get; }
 
@@ -622,6 +624,7 @@ public sealed partial class FileRowViewModel : ObservableObject
     {
         FileVisualKind.Folder => ArcIcons.Folder,
         FileVisualKind.Image => ArcIcons.Image,
+        FileVisualKind.Video => ArcIcons.FilePlay,
         FileVisualKind.Config => ArcIcons.SlidersHorizontal,
         FileVisualKind.Code => ArcIcons.Terminal,
         _ => ArcIcons.FileText,
@@ -641,6 +644,7 @@ public sealed partial class FileRowViewModel : ObservableObject
         if (entry.IsDirectory) return FileVisualKind.Folder;
         var name = entry.Name;
         if (MobileFileLinks.IsImageExtension(name)) return FileVisualKind.Image;
+        if (MobileFileLinks.IsVideoExtension(name)) return FileVisualKind.Video;
         if (MobileFileLinks.IsMarkdownExtension(name)) return FileVisualKind.Markdown;
         var ext = System.IO.Path.GetExtension(name).ToLowerInvariant();
         if (ext is ".json" or ".yaml" or ".yml" or ".toml" or ".ini" or ".env" or ".config" or ".props" or ".targets" or ".editorconfig"
@@ -667,6 +671,7 @@ public sealed partial class FileRowViewModel : ObservableObject
         {
             FileVisualKind.Markdown => MobileLangResources.Get(MobileLangResourceKind.FilesTypeMarkdown),
             FileVisualKind.Image => string.IsNullOrEmpty(ext) ? MobileLangResources.Get(MobileLangResourceKind.FilesTypeImage) : $"{ext} · {MobileLangResources.Get(MobileLangResourceKind.FilesTypeImage)}",
+            FileVisualKind.Video => string.IsNullOrEmpty(ext) ? MobileLangResources.Get(MobileLangResourceKind.FilesTypeVideo) : $"{ext} · {MobileLangResources.Get(MobileLangResourceKind.FilesTypeVideo)}",
             FileVisualKind.Config => string.IsNullOrEmpty(ext) ? MobileLangResources.Get(MobileLangResourceKind.FilesTypeConfig) : $"{ext} · {MobileLangResources.Get(MobileLangResourceKind.FilesTypeConfig)}",
             FileVisualKind.Code => string.IsNullOrEmpty(ext) ? MobileLangResources.Get(MobileLangResourceKind.FilesTypeCode) : ext,
             FileVisualKind.Text => string.IsNullOrEmpty(ext) ? MobileLangResources.Get(MobileLangResourceKind.FilesTypeText) : ext,
@@ -681,6 +686,7 @@ public sealed partial class FileRowViewModel : ObservableObject
         FileVisualKind.Config => SolidColorBrush.Parse("#10B981"),
         FileVisualKind.Code => SolidColorBrush.Parse("#8B5CF6"),
         FileVisualKind.Image => SolidColorBrush.Parse("#EC4899"),
+        FileVisualKind.Video => SolidColorBrush.Parse("#A855F7"),
         _ => SolidColorBrush.Parse("#94A3B8"),
     };
 }

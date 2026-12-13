@@ -10,6 +10,8 @@
     <unit id="LinkLan"><segment><source>Local network</source><target state="translated">局域网</target></segment></unit>
     <unit id="LinkRelay"><segment><source>Relay</source><target state="translated">中转</target></segment></unit>
     <unit id="LinkOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="LinkConnecting"><segment><source>Connecting…</source><target state="translated">正在连接…</target></segment></unit>
+    <unit id="LinkTapToReconnect"><segment><source>Online · Tap to connect</source><target state="translated">已在线 · 点按连接</target></segment></unit>
     <unit id="ProjectCount"><segment><source>{0} projects</source><target state="translated">{0} 个项目</target></segment></unit>
     <unit id="LastSeen"><segment><source>Last online: {0}</source><target state="translated">上次在线：{0}</target></segment></unit>
     <unit id="Pair"><segment><source>Pair</source><target state="translated">配对</target></segment></unit>
@@ -1570,5 +1572,9 @@
     <unit id="SettingsSystemToolsRefreshed"><segment><source>Widget &amp; control snapshot refreshed</source><target state="translated">已刷新小组件与控制中心状态</target></segment></unit>
     <unit id="ConversationAcceptPromptSuggestion"><segment><source>Accept prompt suggestion</source><target state="translated">填入建议提示词</target></segment></unit>
     <unit id="ConversationPromptSuggestionFill"><segment><source>Use</source><target state="translated">填入</target></segment></unit>
+    <unit id="FilesTypeVideo"><segment><source>Video</source><target state="translated">视频</target></segment></unit>
+    <unit id="FileVideoLoading"><segment><source>Preparing video…</source><target state="translated">正在缓冲视频…</target></segment></unit>
+    <unit id="FileVideoLoadingPercent"><segment><source>Preparing video ({0}%)…</source><target state="translated">正在缓冲视频 ({0}%)…</target></segment></unit>
+    <unit id="FileVideoInvalid"><segment><source>This video file is empty or cannot be played.</source><target state="translated">该视频文件为空或无法播放。</target></segment></unit>
   </file>
 </xliff>

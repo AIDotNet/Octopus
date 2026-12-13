@@ -301,7 +301,7 @@ public sealed partial class ScrollIntoViewTests
 
                 var mentionList = view.GetVisualDescendants()
                     .OfType<ItemsControl>()
-                    .FirstOrDefault(ic => ReferenceEquals(ic.ItemsSource, vm.FilteredFiles));
+                    .FirstOrDefault(ic => ReferenceEquals(ic.ItemsSource, vm.MentionPicker.Rows));
                 Assert.NotNull(mentionList);
 
                 var scrollArea = mentionList!.FindAncestorOfType<ScrollArea>();
@@ -310,7 +310,7 @@ public sealed partial class ScrollIntoViewTests
                     $"Expected mention popup to overflow viewport (extent={scrollArea.Extent.Height}, viewport={scrollArea.Viewport.Height}).");
                 Assert.Equal(0, scrollArea.Offset.Y, 1);
 
-                var buttons = mentionList.GetVisualDescendants().OfType<Button>().ToList();
+                var buttons = mentionList.GetVisualDescendants().OfType<Button>().Where(b => b.IsVisible).ToList();
                 Assert.Equal(18, buttons.Count);
 
                 // Move down to the last item.

@@ -1951,48 +1951,11 @@
                     </common:SmoothCollapse.ContentTemplate>
                 </common:SmoothCollapse>
 
-                <!-- Inline '@' Unified Mention Picker (active sessions, agents to delegate, and workspace files) -->
+                <!-- Inline '@' Two-Level Unified Mention Picker (sessions, files, local agents, remote devices, plugins) -->
                 <common:SmoothCollapse IsExpanded="{Binding IsFilePopupOpen}" LazyData="{Binding}">
                     <common:SmoothCollapse.ContentTemplate>
                         <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
-                            <Border Margin="0,5,0,0"
-                                    Background="{arc:ArcDesignTokenResource Surface}"
-                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="4"
-                                    MaxHeight="210">
-                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
-                                    <ItemsControl ItemsSource="{Binding FilteredFiles}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="gui:FileMentionSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
-                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
-                                                        Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).InsertFileMentionCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
-                                                        <Panel VerticalAlignment="Center">
-                                                            <common:AgentIcon IsVisible="{Binding HasAgentIcon}" AgentId="{Binding AgentId}" AgentName="{Binding RelativePath}" Size="13" VerticalAlignment="Center" />
-                                                            <lucide:LucideIcon IsVisible="{Binding IsFile}" Kind="FileCode" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                                                        </Panel>
-                                                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}"
-                                                                   FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="2" Classes="hint" IsVisible="{Binding HasSubtitle}"
-                                                                   Text="{Binding Subtitle}" FontSize="10.5" MaxWidth="280"
-                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                        <Border Grid.Column="3" IsVisible="{Binding HasKindBadge}"
-                                                                Padding="5,0" CornerRadius="4"
-                                                                Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding KindBadge}" FontSize="10" FontWeight="SemiBold"
-                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                        </Border>
-                                                    </Grid>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </arc:ScrollArea>
-                            </Border>
+                            <gui:MentionPickerView DataContext="{Binding MentionPicker}" />
                         </DataTemplate>
                     </common:SmoothCollapse.ContentTemplate>
                 </common:SmoothCollapse>

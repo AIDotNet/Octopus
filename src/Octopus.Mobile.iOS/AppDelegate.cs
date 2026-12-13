@@ -16,6 +16,8 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
     private NSObject? _sceneDidActivateObserver;
     private NSObject? _windowDidBecomeVisibleObserver;
     private NSObject? _memoryWarningObserver;
+    private Network.NWPathMonitor? _networkMonitor;
+    private bool _networkPathSeen;
     private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
     private CancellationTokenSource? _backgroundGraceCts;
     private bool _themeSubscribed;
@@ -53,6 +55,7 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
         });
         _windowDidBecomeVisibleObserver ??= UIWindow.Notifications.ObserveDidBecomeVisible((_, _) => ApplyNativeInterfaceStyle());
         _memoryWarningObserver ??= UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) => Diagnostics.MobileDiagnostics.NoteMemoryWarning("iOS.DidReceiveMemoryWarning"));
+        StartNetworkMonitor();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
@@ -63,6 +66,7 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
             .UseOctopusMobile()
             .AfterSetup(_ =>
             {
+                TKCode.Arc.ArcVideo.Backend = IosVideoBackend.Instance;
                 Diagnostics.MobileDiagnostics.AttachDispatcher();
                 ApplyNativeInterfaceStyle();
                 if (MobileHost.PushTokens is IosPushTokenProvider)
@@ -71,6 +75,33 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
                         UIApplication.SharedApplication.RegisterForRemoteNotifications());
                 }
             });
+    }
+
+    private void StartNetworkMonitor()
+    {
+        if (_networkMonitor is not null) return;
+        try
+        {
+            var monitor = new Network.NWPathMonitor();
+            monitor.SetQueue(CoreFoundation.DispatchQueue.DefaultGlobalQueue);
+            monitor.SnapshotHandler = path =>
+            {
+                if (!_networkPathSeen)
+                {
+                    _networkPathSeen = true;
+                    return;
+                }
+                if (path.Status == Network.NWPathStatus.Satisfied)
+                {
+                    MobileHost.NotifyNetworkChanged();
+                }
+            };
+            monitor.Start();
+            _networkMonitor = monitor;
+        }
+        catch (Exception)
+        {
+        }
     }
 
     [Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]

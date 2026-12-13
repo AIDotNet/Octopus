@@ -37,6 +37,9 @@
         <PackageVersion Include="TKCode.Arc.Terminal" Version="$(ArcVersion)" />
         <!-- Touch-first controls for the phone app (src/Octopus.Mobile). -->
         <PackageVersion Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
+        <!-- Video playback controls (VideoPlayer, VideoSurface) and desktop native system backends (AVFoundation, Media Foundation, GStreamer). -->
+        <PackageVersion Include="TKCode.Arc.Video" Version="$(ArcVersion)" />
+        <PackageVersion Include="TKCode.Arc.Video.Native" Version="$(ArcVersion)" />
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
         <PackageVersion Include="Jaunt" Version="1.0.5" />

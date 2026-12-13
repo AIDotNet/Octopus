@@ -392,6 +392,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     public bool HasQuotes => Quotes.Count > 0;
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
+    private MentionPickerViewModel? _mentionPicker;
+    public MentionPickerViewModel MentionPicker => _mentionPicker ??= new MentionPickerViewModel(InsertMention);
     public ObservableCollection<AgentSwitchChoiceViewModel> SwitchableAgents { get; } = [];
 
     [ObservableProperty]
@@ -809,7 +811,18 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         NotifyPromptSuggestionPresentationChanged();
     }
 
-    partial void OnIsMentionPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
+    partial void OnIsMentionPopupOpenChanged(bool value)
+    {
+        if (!value)
+        {
+            _mentionPicker?.Reset();
+        }
+        else if (MentionPicker.Rows.Count == 0 && MentionSuggestions.Count > 0)
+        {
+            MentionPicker.Update(MentionSuggestions, "", preserveCategory: false);
+        }
+        NotifyPromptSuggestionPresentationChanged();
+    }
 
     partial void OnIsCommandPopupOpenChanged(bool value) => NotifyPromptSuggestionPresentationChanged();
 
@@ -1298,15 +1311,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             for (var i = 0; i < FilteredCommands.Count; i++) FilteredCommands[i].IsSelected = i == commandNext;
             return true;
         }
-        if (!IsMentionPopupOpen || MentionSuggestions.Count == 0) return false;
-        var current = -1;
-        for (var i = 0; i < MentionSuggestions.Count; i++)
-        {
-            if (MentionSuggestions[i].IsSelected) { current = i; break; }
-        }
-        var next = current < 0 ? 0 : (current + delta + MentionSuggestions.Count) % MentionSuggestions.Count;
-        for (var i = 0; i < MentionSuggestions.Count; i++) MentionSuggestions[i].IsSelected = i == next;
-        return true;
+        if (!IsMentionPopupOpen) return false;
+        return MentionPicker.MoveSelection(delta);
     }
 
     public bool CommitSelectedPickerItem()
@@ -1316,11 +1322,16 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             InsertSlashCommand(FilteredCommands.FirstOrDefault(s => s.IsSelected) ?? FilteredCommands[0]);
             return true;
         }
-        if (!IsMentionPopupOpen || MentionSuggestions.Count == 0) return false;
-        var chosen = MentionSuggestions.FirstOrDefault(s => s.IsSelected) ?? MentionSuggestions[0];
-        InsertMention(chosen);
-        return true;
+        if (!IsMentionPopupOpen) return false;
+        return MentionPicker.CommitSelected();
     }
+
+    /// <summary>Drills into the highlighted category row inside the open <c>@</c> mention picker.</summary>
+    public bool TryDrillMentionCategory() => IsMentionPopupOpen && MentionPicker.TryDrillIntoSelected();
+
+    /// <summary>Returns from a Level-2 mention category back to the root menu when no query characters remain.</summary>
+    public bool TryGoBackMentionCategory() =>
+        IsMentionPopupOpen && MentionPicker.IsInCategory && string.IsNullOrEmpty(MentionPicker.Query) && MentionPicker.TryGoBack();
 
     [RelayCommand]
     private void InsertMention(FileMentionSuggestion? suggestion)
@@ -1495,17 +1506,20 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             Ui(() =>
             {
                 if (ct.IsCancellationRequested || _disposed) return;
+                var wasOpen = IsMentionPopupOpen;
                 MentionSuggestions.Clear();
                 for (var i = 0; i < result.Targets.Count; i++)
                 {
                     var t = result.Targets[i];
                     var display = string.IsNullOrWhiteSpace(t.Detail) ? t.Name : $"{t.Name} ({t.Detail})";
-                    var item = new FileMentionSuggestion(t.Kind, t.TargetId, display, t.AgentId, t.Subtitle)
+                    var status = string.Equals(t.Kind, "session", StringComparison.Ordinal) ? t.Subtitle : null;
+                    var item = new FileMentionSuggestion(t.Kind, t.TargetId, display, t.AgentId, t.Subtitle, status, t.Aliases)
                     {
                         IsSelected = i == 0,
                     };
                     MentionSuggestions.Add(item);
                 }
+                MentionPicker.Update(MentionSuggestions, query, preserveCategory: wasOpen);
                 IsMentionPopupOpen = MentionSuggestions.Count > 0;
             });
         }
@@ -2958,6 +2972,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         _mentionCts?.Cancel();
         _mentionCts?.Dispose();
+        _mentionPicker?.Reset();
         try { _uploadCts?.Cancel(); }
         catch (ObjectDisposedException) { }
         var client = _client;

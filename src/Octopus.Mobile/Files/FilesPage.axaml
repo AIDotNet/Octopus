@@ -162,7 +162,8 @@
                                                 Classes.markdown="{Binding IsMarkdownKind}"
                                                 Classes.config="{Binding IsConfigKind}"
                                                 Classes.code="{Binding IsCodeKind}"
-                                                Classes.image="{Binding IsImageKind}">
+                                                Classes.image="{Binding IsImageKind}"
+                                                Classes.video="{Binding IsVideoKind}">
                                             <arc:ArcGlyph Data="{Binding Icon}"
                                                           Size="17"
                                                           Foreground="{Binding IconTint}"

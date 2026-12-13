@@ -507,9 +507,12 @@ public sealed class ItemOpener(
             }
         }
 
+        var maxCopyBytes = Files.FileKinds.FromExtension(remotePath) == Files.FileKind.Video
+            ? RemoteFiles.MaxVideoCopyBytes
+            : RemoteFiles.MaxCopyBytes;
         try
         {
-            var copy = await remote.CopyAsync(tree, host, remotePath);
+            var copy = await remote.CopyAsync(tree, host, remotePath, maxCopyBytes);
             if (openHtmlInWebPreview && ReferenceEquals(project, projects.Current) && OpenWebPreview(copy) is { } previewItem)
             {
                 return previewItem;
@@ -537,7 +540,7 @@ public sealed class ItemOpener(
         catch (Exception e) when (e is SshCommandException or IOException)
         {
             var reason = e is SshFileTooLargeException or Octopus.FileSystem.RemoteFileTooLargeException
-                ? AppLangResources.Format(AppLangResourceKind.RemoteFileTooLarge, RemoteFiles.MaxCopyBytes / (1024 * 1024))
+                ? AppLangResources.Format(AppLangResourceKind.RemoteFileTooLarge, maxCopyBytes / (1024 * 1024))
                 : e.Message;
             await dialogs.ConfirmAsync(
                 AppLangResources.Get(AppLangResourceKind.RemoteOpenFailed),

@@ -199,10 +199,23 @@ public class App : Application
             // connected in the background.
             var remoteProjects = AppHost.Get<Remote.RemoteProjects>();
             if (projects.Current is { RemoteHost: { } remoteHost }) _ = Task.Run(() => remoteProjects.ConnectQuietlyAsync(remoteHost));
+            // Keep relay refresh tokens alive at the app level so StartInTray (--background) stays signed in even
+            // when MainWindow / AccountViewModel is never created.
+            var relayKeepFreshCts = new CancellationTokenSource();
+            var relayAccess = AppHost.Get<Remote.RelayAccess>();
+            _ = Task.Run(async () =>
+            {
+                await relayAccess.LoadAsync().ConfigureAwait(false);
+                await relayAccess.KeepFreshAsync(TimeSpan.FromHours(1), relayKeepFreshCts.Token).ConfigureAwait(false);
+            });
+            // Probe outbound remote connections whenever OS network path or sleep/wake changes occur.
+            var remoteHostRuntime = AppHost.Get<Remote.RemoteHostRuntime>();
+            var remoteClientRuntime = AppHost.Get<Remote.RemoteClientRuntime>();
+            remoteHostRuntime.SystemConnectivityChanged += () => _ = Task.Run(() => remoteClientRuntime.ProbeAndReconnectAsync());
             // Remote access that was left on listens again from the start; off, nothing of it is even created.
             if (settingsStore.Current.Remote is { LanEnabled: true } or { RelayHostEnabled: true })
             {
-                _ = Task.Run(AppHost.Get<Remote.RemoteHostRuntime>().ApplyAsync);
+                _ = Task.Run(remoteHostRuntime.ApplyAsync);
             }
             // Automatically prewarm/start the user's Octopus Cloud machine when signed in (default on).
             AppHost.Get<Remote.CloudAutoStartService>().Start();
@@ -255,6 +268,8 @@ public class App : Application
             desktop.Exit += (_, _) =>
             {
                 StartupTrace.Log("desktop:exit");
+                relayKeepFreshCts.Cancel();
+                relayKeepFreshCts.Dispose();
                 AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Dispose();
                 protocolServer.Dispose();
                 // No ssh process of a tunnel outlives the app (an installer that starts now may replace the files they run from).

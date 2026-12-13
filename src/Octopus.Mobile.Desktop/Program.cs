@@ -31,7 +31,11 @@ internal static class Program
         AppBuilder.Configure<MobileApp>()
                   .UsePlatformDetect()
                   .UseOctopusMobile()
-                  .AfterSetup(_ => Diagnostics.MobileDiagnostics.AttachDispatcher())
+                  .AfterSetup(_ =>
+                  {
+                      TKCode.Arc.ArcVideoNative.Use();
+                      Diagnostics.MobileDiagnostics.AttachDispatcher();
+                  })
                   .LogToTrace();
 
     private static string ResolveDataDirectory() =>
