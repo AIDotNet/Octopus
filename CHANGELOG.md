@@ -2,6 +2,19 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3053 — 2026-12-14
+
+### 新功能与改进
+
+- **Bot 定时巡检自动压缩上下文与超时保护**（#351）：补齐无头会话（`HeadlessAcpConversation`）的上下文用量与压缩事件追踪；在 Bot「计划」设置中新增「自动压缩上下文」开关与「自动压缩阈值」（默认 80%，支持 50%～95%）；定时巡检前达阈值自动 `/compact` 压缩，遇到上下文超限报错自动紧急压缩并重试一次，`/compact` 不可用/失败/超时时自动回退重置新会话，同时为单次巡检增加超时中止保护，避免后续定时任务堆积卡死。
+- **桌面端任务完成系统通知、外部程序打开文件与终端行间距**（#349）：新增桌面端系统通知抽象与 macOS 原生通知后端，支持项目智能体任务完成提醒（`Working → Idle` / `Done`）与托盘/未聚焦状态提醒，并在 **设置 → 通用 → 通知** 新增完整开关；文件树右键、文件顶部栏与文件标签页右键新增「使用外部程序打开」入口；新增终端 **行间距**（`LineHeight`，默认 `1.0`，范围 `0.8`～`2.5`）配置项。
+
+### 修复
+
+- **Windows 内置 WebView2 原生子窗口创建失败**（#350）：新增 `src/Octopus.App/app.manifest` 声明 Windows 10/11 `supportedOS` 与 `longPathAware` 并接入 `<ApplicationManifest>`，修复 Windows DirectComposition 顶层窗口下内嵌 WebView2 及原生视频控件无法创建子窗口的问题。
+- **云主机/无头远程终端交互式命令卡住**（#346）：在 `HeadlessTerminalSession` 宿主侧新增 `HeadlessVtResponder` 实时跟踪光标并应答 DSR（`CSI 6 n`/`5 n`）、DA1/DA2、OSC 10/11、Kitty 键盘与 DECRQM 查询，修复 `gh auth login` 等交互式 CLI 无响应问题；同步串行化 PTY 写入并修复环形缓冲起始位置偏移。
+- **远程文件树 Git 状态未生效**（#347）：新增 OS 无关跨平台路径归一化匹配 `RealPath.RelativeCrossPlatform`，修复远程/云主机项目在跨 OS 或符号链接根路径下的 Git 状态着色与父目录标记失效，并补齐 `RemoteGitService` 云主机 `ConnectCloudAsync` 回退。
+
 ## 1.0.3052 — 2026-12-14
 
 ### 新功能与改进
