@@ -2,6 +2,19 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3052 — 2026-12-14
+
+### 新功能与改进
+
+- **输入框 `@` 功能面板两级重构**：本地对话与远端桌面对话统一采用共享 `MentionPickerView` 两级菜单——刚输入 `@` 时仅展示高频「常用推荐」（运行中会话优先 + 工作区文件）与按「会话 → 文件 → 本机智能体 → 远程设备 → 插件上下文」排序的分类目录，支持 `Enter` / `Tab` / `→` 钻入二级分类、`←` / `Backspace` 返回以及远程设备按设备名二次分组；输入关键词后自动切换为跨分类分组全局搜索，并统一补齐中英文徽章与分类视觉区分。
+- **桌面端与移动端视频文件预览**：新增内置视频文件查看器（`VideoViewerView` / `VideoViewerModel`），支持桌面端流式播放、自动识别同目录 `.vtt`/`.srt` 外挂字幕、循环播放开关与分辨率/时长/体积信息栏；移动端同步新增 Android / iOS 原生视频播放后端与远端视频下载预览。
+- **Relay 实时在线状态流与断线重连加固**：新增基于 SSE 的 `RelayPresenceStream`（`GET /v1/presence`）实时推送宿主上下线状态，优化 `RelayClient`、`RemoteHostConnections` 与移动端前台切回的快速重连机制，并在 macOS 上引入 `MacAppNapInhibitor` 防止菜单栏后台驻留时网络与定时器被系统节流。
+
+### 修复
+
+- **ACP 会话 `session/fork` 与 `session/resume` 写入锁冲突**：`session/fork` 创建分支后及时关闭当前进程内多余的分支句柄以释放单写入锁（如 `codex-acp`），`session/resume` 遇到会话忙碌错误时自动退避重试。
+- **输入框插件上下文 `@` 引用**：修复插件上下文建议条目构造参数错位（错误将详情传入 `AgentId`）以及插入附件时 `Kind` 固定为 `"file"` 导致插件上下文未生效的问题。
+
 ## 1.0.3051 — 2026-12-13
 
 ### 新功能与改进
