@@ -1,3 +1,4 @@
+using System.Xml.Linq;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.Platform.Windows;
 
@@ -138,6 +139,38 @@ public sealed class WindowsWebViewTests
         {
             Assert.Equal(0u, WindowsWebViewCom.Release(comPtr));
         }
+    }
+
+    [Fact]
+    public void DesktopApp_DeclaresWindows10SupportedOsManifestForNativeChildWindows()
+    {
+        var repoRoot = FindRepoRoot();
+        var csprojPath = Path.Combine(repoRoot, "src", "Octopus.App", "Octopus.App.csproj");
+        var manifestPath = Path.Combine(repoRoot, "src", "Octopus.App", "app.manifest");
+
+        Assert.True(File.Exists(manifestPath), "Windows WebView2 NativeControlHost requires src/Octopus.App/app.manifest.");
+
+        var csproj = XDocument.Load(csprojPath);
+        Assert.Contains(
+            csproj.Descendants().Where(e => e.Name.LocalName == "ApplicationManifest"),
+            e => string.Equals(e.Value.Trim(), "app.manifest", StringComparison.OrdinalIgnoreCase));
+
+        var manifest = XDocument.Load(manifestPath);
+        Assert.Contains(
+            manifest.Descendants().Where(e => e.Name.LocalName == "supportedOS"),
+            e => string.Equals(e.Attribute("Id")?.Value, "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string FindRepoRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "Octopus.slnx")))
+            {
+                return dir.FullName;
+            }
+        }
+        throw new DirectoryNotFoundException("Could not locate Octopus.slnx above test output directory.");
     }
 
     private sealed class StubAppPaths(string cacheDir) : IAppPaths

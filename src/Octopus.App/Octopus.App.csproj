@@ -4,6 +4,8 @@
         <AssemblyName>Octopus</AssemblyName>
         <!-- The exe's own icon: explorer, the taskbar and the task manager. Rebuilt from /icon.png by tools/generate-icons.py. -->
         <ApplicationIcon>Assets/Icon/octopus.ico</ApplicationIcon>
+        <!-- Required on Windows so DirectComposition windows can host native child HWNDs such as WebView2 (#350). -->
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <RootNamespace>Octopus.App</RootNamespace>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
