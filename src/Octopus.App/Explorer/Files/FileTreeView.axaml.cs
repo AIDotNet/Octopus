@@ -65,6 +65,7 @@ public partial class FileTreeView : UserControl
         MenuFactory.Attach(Tree,
         [
             new(AppLangResources.Get(AppLangResourceKind.ExplorerOpen), _model.OpenContextCommand, Glyph: ArcIcons.FileText),
+            new(AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal), _model.OpenExternalContextCommand, Glyph: Lucide.Geometry(LucideIconKind.ExternalLink)),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff), _model.ShowDiffContextCommand, Glyph: Lucide.Geometry(LucideIconKind.FileDiff)),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerReveal), _model.RevealContextCommand, SeparatorBefore: true, Glyph: ArcIcons.FolderOpen),
             new(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), _model.CopyContextPathCommand, Glyph: ArcIcons.Copy),

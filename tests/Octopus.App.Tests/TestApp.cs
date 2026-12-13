@@ -189,6 +189,7 @@ public static class TestApp
             services.AddSingleton(p => (FakeDialogService)p.GetRequiredService<IDialogService>());
             services.Replace(ServiceDescriptor.Singleton<IAppIcon, NoAppIcon>()); // never touch the real Dock
             services.Replace(ServiceDescriptor.Singleton<IWindowGlass, NoWindowGlass>()); // never touch native windows in headless tests
+            services.Replace(ServiceDescriptor.Singleton<ISystemNotificationService, NoSystemNotificationService>()); // never pop real OS notifications in headless tests
             services.Replace(ServiceDescriptor.Singleton<IAutoStartService, FakeAutoStartService>()); // never touch real OS login items
             services.AddSingleton(p => (FakeAutoStartService)p.GetRequiredService<IAutoStartService>());
             services.Replace(ServiceDescriptor.Singleton<ISleepInhibitor, FakeSleepInhibitor>()); // never hold real OS sleep assertions

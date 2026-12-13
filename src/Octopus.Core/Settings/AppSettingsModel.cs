@@ -17,6 +17,7 @@ public sealed class AppSettingsModel
     public AgentSettings Agents { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
+    public NotificationSettings Notifications { get; set; } = new();
     public StartupSettings Startup { get; set; } = new();
     public PowerSettings Power { get; set; } = new();
     public RemoteSettings Remote { get; set; } = new();
@@ -512,12 +513,37 @@ public sealed class RightPanelSettings
     public string Tab { get; set; } = "files";
 }
 
+public sealed class NotificationSettings
+{
+    /// <summary>Send OS-level notifications (e.g. macOS Notification Center) when agents finish or need attention (#349).</summary>
+    public bool SystemNotificationsEnabled { get; set; } = true;
+    /// <summary>Notify when an agent task completes (#349).</summary>
+    public bool NotifyOnTaskComplete { get; set; } = true;
+    /// <summary>Notify when an agent pauses waiting for permission or input (#349).</summary>
+    public bool NotifyOnWaiting { get; set; } = true;
+    /// <summary>Only emit OS notifications while the Octopus window is not focused (#349).</summary>
+    public bool OnlyWhenUnfocused { get; set; } = true;
+    /// <summary>Play the default system sound for OS notifications (#349).</summary>
+    public bool PlaySound { get; set; } = true;
+}
+
 public sealed class TerminalSettings
 {
+    public const double DefaultLineHeight = 1.0;
+    public const double MinLineHeight = 0.8;
+    public const double MaxLineHeight = 2.5;
+
     /// <summary>Null is the platform's default monospace stack.</summary>
     public string? FontFamily { get; set; }
     public double FontSize { get; set; } = 13;
+    /// <summary>Cell height multiplier relative to font metrics (0.8–2.5, default 1.0) (#349).</summary>
+    public double LineHeight { get; set; } = DefaultLineHeight;
     public int ScrollbackLines { get; set; } = 10_000;
+
+    public static double NormalizeLineHeight(double value) =>
+        double.IsNaN(value) || double.IsInfinity(value) || value <= 0
+            ? DefaultLineHeight
+            : Math.Round(Math.Clamp(value, MinLineHeight, MaxLineHeight), 2);
     /// <summary>Absolute path of the shell; null detects the user's shell.</summary>
     public string? Shell { get; set; }
     /// <summary>Agents that were open come back when the app starts. Off: every start begins without them (files stay).</summary>

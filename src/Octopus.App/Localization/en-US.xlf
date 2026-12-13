@@ -3035,5 +3035,20 @@
     <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source></segment></unit>
     <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source></segment></unit>
     <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source></segment></unit>
+    <unit id="ExplorerOpenExternal"><segment><source>Open with default app</source></segment></unit>
+    <unit id="SettingsTerminalLineHeight"><segment><source>Line height</source></segment></unit>
+    <unit id="SettingsTerminalLineHeightHint"><segment><source>Cell height multiplier relative to font size (0.8–2.5).</source></segment></unit>
+    <unit id="SettingsNotificationsGroup"><segment><source>Notifications</source></segment></unit>
+    <unit id="SettingsSystemNotifications"><segment><source>System notifications</source></segment></unit>
+    <unit id="SettingsSystemNotificationsHint"><segment><source>Send desktop system notifications when tasks finish or need your attention.</source></segment></unit>
+    <unit id="SettingsNotifyOnTaskComplete"><segment><source>Notify when tasks complete</source></segment></unit>
+    <unit id="SettingsNotifyOnTaskCompleteHint"><segment><source>Show a notification when an agent finishes a turn.</source></segment></unit>
+    <unit id="SettingsNotifyOnWaiting"><segment><source>Notify when waiting for input</source></segment></unit>
+    <unit id="SettingsNotifyOnWaitingHint"><segment><source>Show a notification when an agent pauses for approval or input.</source></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocused"><segment><source>Only when window is unfocused</source></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocusedHint"><segment><source>Skip OS banners while you are actively working inside Octopus.</source></segment></unit>
+    <unit id="SettingsNotifyPlaySound"><segment><source>Notification sound</source></segment></unit>
+    <unit id="SettingsNotifyPlaySoundHint"><segment><source>Play the default system sound with desktop notifications.</source></segment></unit>
+    <unit id="AgentCompletedToast"><segment><source>{0} finished its task</source></segment></unit>
   </file>
 </xliff>

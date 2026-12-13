@@ -19,6 +19,11 @@
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerCopyPath}">
                     <lucide:LucideIcon Kind="Copy" Size="14" />
                 </arc:Button>
+                <arc:Button x:Name="OpenExternalButton" Classes="icon" Variant="Ghost" Click="OnOpenExternalClick"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerOpenExternal}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerOpenExternal}">
+                    <lucide:LucideIcon Kind="ExternalLink" Size="14" />
+                </arc:Button>
                 <arc:Button x:Name="RevealButton" Classes="icon" Variant="Ghost" Click="OnRevealClick"
                             AutomationProperties.Name="{l:AppLangResource RevealInFileManager}"
                             arc:Tooltip.Tip="{l:AppLangResource RevealInFileManager}">

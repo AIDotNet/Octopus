@@ -16,6 +16,7 @@ public static class LinuxPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, UnixLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(_ => new LinuxTerminalEnvironment());
         services.AddSingleton<IFileOpener, LinuxFileOpener>();
+        services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
         services.AddSingleton<IWebViewFactory>(_ => new UnsupportedWebViewFactory(

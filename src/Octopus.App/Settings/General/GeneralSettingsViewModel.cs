@@ -135,6 +135,61 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public bool HasCacheDetail => !string.IsNullOrEmpty(CacheUsageDetail);
     public bool HasCacheNotice => !string.IsNullOrEmpty(CacheNotice);
     public bool CanClearCache => !IsClearingCache && !IsLoadingCacheUsage && (CacheDiskBytes > 0 || CacheMemoryBytes > 0);
+
+    public bool SystemNotificationsEnabled
+    {
+        get => _settings.Current.Notifications.SystemNotificationsEnabled;
+        set
+        {
+            if (value == _settings.Current.Notifications.SystemNotificationsEnabled) return;
+            _settings.Update(s => s.Notifications.SystemNotificationsEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnTaskComplete
+    {
+        get => _settings.Current.Notifications.NotifyOnTaskComplete;
+        set
+        {
+            if (value == _settings.Current.Notifications.NotifyOnTaskComplete) return;
+            _settings.Update(s => s.Notifications.NotifyOnTaskComplete = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnWaiting
+    {
+        get => _settings.Current.Notifications.NotifyOnWaiting;
+        set
+        {
+            if (value == _settings.Current.Notifications.NotifyOnWaiting) return;
+            _settings.Update(s => s.Notifications.NotifyOnWaiting = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnlyWhenUnfocused
+    {
+        get => _settings.Current.Notifications.OnlyWhenUnfocused;
+        set
+        {
+            if (value == _settings.Current.Notifications.OnlyWhenUnfocused) return;
+            _settings.Update(s => s.Notifications.OnlyWhenUnfocused = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyPlaySound
+    {
+        get => _settings.Current.Notifications.PlaySound;
+        set
+        {
+            if (value == _settings.Current.Notifications.PlaySound) return;
+            _settings.Update(s => s.Notifications.PlaySound = value);
+            OnPropertyChanged();
+        }
+    }
     public string ClearCacheButtonText => AppLangResources.Get(IsClearingCache
         ? AppLangResourceKind.SettingsCacheClearing
         : AppLangResourceKind.SettingsCacheClear);

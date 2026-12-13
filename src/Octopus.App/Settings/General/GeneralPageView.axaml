@@ -69,6 +69,33 @@
             </arc:SettingsRow>
         </arc:SettingsGroup>
 
+        <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsNotificationsGroup}">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsSystemNotifications}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsSystemNotificationsHint}">
+                <arc:Switch x:Name="SystemNotificationsSwitch" IsChecked="{Binding SystemNotificationsEnabled, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnTaskComplete}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnTaskCompleteHint}">
+                <arc:Switch x:Name="NotifyOnTaskCompleteSwitch" IsChecked="{Binding NotifyOnTaskComplete, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnWaiting}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnWaitingHint}">
+                <arc:Switch x:Name="NotifyOnWaitingSwitch" IsChecked="{Binding NotifyOnWaiting, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnlyWhenUnfocused}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnlyWhenUnfocusedHint}">
+                <arc:Switch x:Name="NotifyOnlyWhenUnfocusedSwitch"
+                            IsChecked="{Binding NotifyOnlyWhenUnfocused, Mode=TwoWay}"
+                            IsEnabled="{Binding SystemNotificationsEnabled}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyPlaySound}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyPlaySoundHint}">
+                <arc:Switch x:Name="NotifyPlaySoundSwitch"
+                            IsChecked="{Binding NotifyPlaySound, Mode=TwoWay}"
+                            IsEnabled="{Binding SystemNotificationsEnabled}" />
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
         <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsCacheGroup}">
             <arc:SettingsRow Header="{l:AppLangResource SettingsCacheUsage}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsCacheUsageHint}">

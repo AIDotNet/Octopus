@@ -87,6 +87,19 @@
                                  Label="{l:AppLangResource SettingsFontSize}"
                                  IsLabelVisible="False" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsTerminalLineHeight}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsTerminalLineHeightHint}">
+                <arc:NumberField x:Name="TerminalLineHeightField"
+                                 Value="{Binding LineHeight, Mode=TwoWay}"
+                                 Minimum="0.8"
+                                 Maximum="2.5"
+                                 Step="0.05"
+                                 Size="Small"
+                                 HorizontalAlignment="Left"
+                                 Width="140"
+                                 Label="{l:AppLangResource SettingsTerminalLineHeight}"
+                                 IsLabelVisible="False" />
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsScrollback}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsScrollbackHint}">
                 <arc:NumberField Value="{Binding ScrollbackLines, Mode=TwoWay}"

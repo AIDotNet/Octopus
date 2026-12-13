@@ -190,6 +190,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial string? TerminalFontFamily { get; set; }
     [ObservableProperty] public partial double TerminalFontSize { get; set; }
+    [ObservableProperty] public partial double TerminalLineHeight { get; set; } = Octopus.Core.Settings.TerminalSettings.DefaultLineHeight;
     [ObservableProperty] public partial int ScrollbackLines { get; set; }
     [ObservableProperty] public partial bool ConfirmMultilinePaste { get; set; }
     [ObservableProperty] public partial bool EnableInlineImages { get; set; } = true;
@@ -341,6 +342,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         var terminal = _settings.Current.Terminal;
         TerminalFontFamily = string.IsNullOrWhiteSpace(terminal.FontFamily) ? null : terminal.FontFamily;
         TerminalFontSize = terminal.FontSize;
+        TerminalLineHeight = Octopus.Core.Settings.TerminalSettings.NormalizeLineHeight(terminal.LineHeight);
         ScrollbackLines = terminal.ScrollbackLines;
         ConfirmMultilinePaste = terminal.ConfirmMultilinePaste;
         EnableInlineImages = terminal.EnableInlineImages;

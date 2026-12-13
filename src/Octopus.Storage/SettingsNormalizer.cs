@@ -10,9 +10,11 @@ internal static class SettingsNormalizer
         settings.Appearance ??= new();
         settings.Sidebar ??= new();
         settings.Terminal ??= new();
+        settings.Terminal.LineHeight = TerminalSettings.NormalizeLineHeight(settings.Terminal.LineHeight);
         settings.Agents ??= new();
         settings.Updates ??= new();
         settings.Tray ??= new();
+        settings.Notifications ??= new();
         settings.Startup ??= new();
         settings.Power ??= new();
         settings.Power.PreventSleep = PreventSleepModes.Normalize(settings.Power.PreventSleep);

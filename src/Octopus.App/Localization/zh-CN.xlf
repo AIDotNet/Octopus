@@ -3036,5 +3036,20 @@
     <unit id="MentionPickerFooterSearch"><segment><source>↑↓ Navigate · Enter Insert · Esc Close</source><target state="translated">↑↓ 选择 · Enter 插入 · Esc 关闭</target></segment></unit>
     <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
     <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source><target state="translated">自动压缩阈值</target></segment></unit>
+    <unit id="ExplorerOpenExternal"><segment><source>Open with default app</source><target state="translated">使用外部程序打开</target></segment></unit>
+    <unit id="SettingsTerminalLineHeight"><segment><source>Line height</source><target state="translated">行间距</target></segment></unit>
+    <unit id="SettingsTerminalLineHeightHint"><segment><source>Cell height multiplier relative to font size (0.8–2.5).</source><target state="translated">终端单元格高度相对于字号的倍数（0.8–2.5）。</target></segment></unit>
+    <unit id="SettingsNotificationsGroup"><segment><source>Notifications</source><target state="translated">通知</target></segment></unit>
+    <unit id="SettingsSystemNotifications"><segment><source>System notifications</source><target state="translated">系统通知</target></segment></unit>
+    <unit id="SettingsSystemNotificationsHint"><segment><source>Send desktop system notifications when tasks finish or need your attention.</source><target state="translated">在任务完成或需要审批时发送操作系统桌面通知。</target></segment></unit>
+    <unit id="SettingsNotifyOnTaskComplete"><segment><source>Notify when tasks complete</source><target state="translated">任务完成时通知</target></segment></unit>
+    <unit id="SettingsNotifyOnTaskCompleteHint"><segment><source>Show a notification when an agent finishes a turn.</source><target state="translated">智能体完成一轮任务时提醒。</target></segment></unit>
+    <unit id="SettingsNotifyOnWaiting"><segment><source>Notify when waiting for input</source><target state="translated">等待审批或输入时通知</target></segment></unit>
+    <unit id="SettingsNotifyOnWaitingHint"><segment><source>Show a notification when an agent pauses for approval or input.</source><target state="translated">智能体暂停等待权限审批或回答问题时提醒。</target></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocused"><segment><source>Only when window is unfocused</source><target state="translated">仅在窗口未聚焦时发送系统通知</target></segment></unit>
+    <unit id="SettingsNotifyOnlyWhenUnfocusedHint"><segment><source>Skip OS banners while you are actively working inside Octopus.</source><target state="translated">当前正在使用 Octopus 窗口时不弹出系统横幅。</target></segment></unit>
+    <unit id="SettingsNotifyPlaySound"><segment><source>Notification sound</source><target state="translated">通知提示音</target></segment></unit>
+    <unit id="SettingsNotifyPlaySoundHint"><segment><source>Play the default system sound with desktop notifications.</source><target state="translated">发送系统通知时播放默认提示音。</target></segment></unit>
+    <unit id="AgentCompletedToast"><segment><source>{0} finished its task</source><target state="translated">{0} 已完成任务</target></segment></unit>
   </file>
 </xliff>

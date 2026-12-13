@@ -34,15 +34,34 @@ public partial class FileHeaderBar : UserControl
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == FolderProperty) FolderRun.Text = Folder;
-        else if (change.Property == FileNameProperty) NameRun.Text = FileName;
-        else if (change.Property == TrailingProperty) TrailingHost.Content = Trailing;
-        else if (change.Property == RevealPathProperty) RevealButton.IsVisible = RevealPath.Length > 0;
+        if (change.Property == FolderProperty)
+        {
+            FolderRun.Text = Folder;
+        }
+        else if (change.Property == FileNameProperty)
+        {
+            NameRun.Text = FileName;
+        }
+        else if (change.Property == TrailingProperty)
+        {
+            TrailingHost.Content = Trailing;
+        }
+        else if (change.Property == RevealPathProperty)
+        {
+            var hasLocal = RevealPath.Length > 0;
+            RevealButton.IsVisible = hasLocal;
+            OpenExternalButton.IsVisible = hasLocal;
+        }
     }
 
     private async void OnCopyClick(object? sender, RoutedEventArgs e)
     {
         if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard) await clipboard.SetTextAsync(CopyText);
+    }
+
+    private void OnOpenExternalClick(object? sender, RoutedEventArgs e)
+    {
+        if (RevealPath.Length > 0) AppHost.Get<IFileOpener>().Open(RevealPath);
     }
 
     private void OnRevealClick(object? sender, RoutedEventArgs e)

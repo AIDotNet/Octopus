@@ -145,6 +145,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     {
         OpenContextCommand.NotifyCanExecuteChanged();
         ShowDiffContextCommand.NotifyCanExecuteChanged();
+        OpenExternalContextCommand.NotifyCanExecuteChanged();
         RevealContextCommand.NotifyCanExecuteChanged();
         CopyContextPathCommand.NotifyCanExecuteChanged();
         CopyContextRelativePathCommand.NotifyCanExecuteChanged();
@@ -465,6 +466,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     partial void OnIsRemoteChanged(bool value)
     {
         RevealProjectCommand.NotifyCanExecuteChanged();
+        OpenExternalContextCommand.NotifyCanExecuteChanged();
         RevealContextCommand.NotifyCanExecuteChanged();
     }
 
@@ -513,6 +515,14 @@ public sealed partial class FileTreeViewModel : ObservableObject
         }
         change = null;
         return false;
+    }
+
+    private bool CanOpenExternalContext() => ContextNode is { IsDirectory: false } && !IsRemote;
+
+    [RelayCommand(CanExecute = nameof(CanOpenExternalContext))]
+    private void OpenExternalContext()
+    {
+        if (ContextNode is { IsDirectory: false } node) _opener.Open(node.FullPath);
     }
 
     [RelayCommand(CanExecute = nameof(CanRevealContext))]

@@ -38,6 +38,9 @@ public sealed class TerminalControl : Decorator
     public static readonly StyledProperty<double> FontSizeProperty =
         AvaloniaProperty.Register<TerminalControl, double>(nameof(FontSize), 13);
 
+    public static readonly StyledProperty<double> LineHeightProperty =
+        AvaloniaProperty.Register<TerminalControl, double>(nameof(LineHeight), 1.0);
+
     public static readonly StyledProperty<int> ScrollbackLinesProperty =
         AvaloniaProperty.Register<TerminalControl, int>(nameof(ScrollbackLines), 10_000);
 
@@ -270,6 +273,7 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>Terminal font size in DIP. Changing it recomputes the grid.</summary>
     public double FontSize { get => GetValue(FontSizeProperty); set => SetValue(FontSizeProperty, value); }
+    public double LineHeight { get => GetValue(LineHeightProperty); set => SetValue(LineHeightProperty, value); }
 
     /// <summary>Scrollback limit in lines. Read when the process starts.</summary>
     public int ScrollbackLines { get => GetValue(ScrollbackLinesProperty); set => SetValue(ScrollbackLinesProperty, value); }
@@ -726,6 +730,11 @@ public sealed class TerminalControl : Decorator
         else if (change.Property == FontSizeProperty)
         {
             _view.FontSize = FontSize;
+            RefitGrid();
+        }
+        else if (change.Property == LineHeightProperty)
+        {
+            _view.LineHeight = Math.Clamp(LineHeight, 0.8, 2.5);
             RefitGrid();
         }
         else if (change.Property == EnableInlineImagesProperty

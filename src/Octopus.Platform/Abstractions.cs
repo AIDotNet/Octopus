@@ -173,3 +173,17 @@ public interface IFileOpener
     /// </summary>
     bool OpenUrl(string url);
 }
+
+/// <summary>Sends OS-level desktop notifications (for example macOS Notification Center) when agents finish or need input (#349).</summary>
+public interface ISystemNotificationService
+{
+    void Send(string title, string body, bool playSound = true);
+}
+
+/// <summary>No-op fallback for headless hosts and platforms without an OS notification backend wired yet.</summary>
+public sealed class NoSystemNotificationService : ISystemNotificationService
+{
+    public void Send(string title, string body, bool playSound = true)
+    {
+    }
+}

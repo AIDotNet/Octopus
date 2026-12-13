@@ -16,6 +16,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<ILoginEnvironment, UnixLoginEnvironment>();
         services.AddSingleton<ITerminalEnvironment>(sp => new MacTerminalEnvironment(sp.GetRequiredService<IProcessRunner>()));
         services.AddSingleton<IFileOpener, MacFileOpener>();
+        services.AddSingleton<ISystemNotificationService, MacSystemNotificationService>();
         services.AddSingleton<IAppIcon, MacAppIcon>();
         services.AddSingleton<IWindowGlass, MacWindowGlass>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();

@@ -131,6 +131,7 @@
         <Grid Grid.Row="1">
         <term:TerminalControl x:Name="Terminal"
                               FontSize="{Binding TerminalFontSize}"
+                              LineHeight="{Binding TerminalLineHeight}"
                               ScrollbackLines="{Binding ScrollbackLines}"
                               ConfirmMultilinePaste="{Binding ConfirmMultilinePaste}"
                               EnableInlineImages="{Binding EnableInlineImages}"
