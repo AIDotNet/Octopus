@@ -52,7 +52,9 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
 {
     private async Task<GitCallReply> CallAsync(string method, GitCallArguments arguments, CancellationToken cancellationToken)
     {
-        var client = await runtime.ConnectAsync(hostId).ConfigureAwait(false);
+        var client = await (runtime.Hosts.Find(hostId) is not null
+            ? runtime.ConnectAsync(hostId)
+            : runtime.ConnectCloudAsync(hostId)).ConfigureAwait(false);
         var json = await client.GitAsync(method, JsonSerializer.Serialize(arguments, RemoteGitJsonContext.Default.GitCallArguments), cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Deserialize(json, RemoteGitJsonContext.Default.GitCallReply) ?? new GitCallReply();
     }

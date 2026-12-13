@@ -334,4 +334,52 @@ public sealed class FileTreeGitStatusTests
             Dispatcher.UIThread.RunJobs();
         }
     }
+
+    [Fact]
+    public void RealPath_RelativeCrossPlatform_handles_windows_and_posix_remote_paths()
+    {
+        Assert.Equal("src/App.cs", RealPath.RelativeCrossPlatform(@"C:\Users\dev\repo", @"c:\users\dev\repo\src\App.cs"));
+        Assert.Equal("src/App.cs", RealPath.RelativeCrossPlatform("/workspace/repo", "/workspace/repo/src/App.cs"));
+        Assert.Equal("file.txt", RealPath.RelativeCrossPlatform("/workspace/repo/", "/workspace/repo/file.txt"));
+        Assert.Null(RealPath.RelativeCrossPlatform("/workspace/repo", "/workspace/repo-other/file.txt"));
+        Assert.Null(RealPath.RelativeCrossPlatform(@"C:\repo\apps\web", @"C:\repo\apps\api\Program.cs"));
+    }
+
+    [AvaloniaFact]
+    public async Task ApplyGitStatus_decorates_remote_windows_and_symlinked_linux_file_trees()
+    {
+        using var fixture = new ExplorerFixture();
+        fixture.Write("src/App.cs", "class App {}");
+        fixture.Write("README.md", "hello");
+
+        var tree = AppHost.Get<FileTreeViewModel>();
+        tree.Load(fixture.Root);
+        await tree.ReadAheadIdle;
+
+        // 1. Remote Windows host paths (fails local Path.GetRelativePath on macOS/Linux clients without RelativeCrossPlatform).
+        var winChanges = new List<GitChange>
+        {
+            new("src/App.cs", @"C:\Users\dev\repo\src\App.cs", GitChangeKind.Modified, false),
+            new("README.md", @"c:\users\dev\repo\README.md", GitChangeKind.Added, true),
+        };
+        tree.ApplyGitStatus(new GitStatus("main", null, null, 0, 0, winChanges), @"C:\Users\dev\repo", @"C:\Users\dev\repo");
+        Assert.True(tree.Roots.Single(n => n.Name == "src").HasChangedDescendant);
+        Assert.Equal(GitChangeKind.Added, tree.Roots.Single(n => n.Name == "README.md").GitKind);
+
+        // 2. Remote symlinked root (projectRealPath is /workspace/repo while git reports /mnt/data/repo).
+        var symlinkChanges = new List<GitChange>
+        {
+            new("README.md", "/mnt/data/repo/README.md", GitChangeKind.Modified, false),
+        };
+        tree.ApplyGitStatus(new GitStatus("main", null, null, 0, 0, symlinkChanges), "/workspace/repo", "/mnt/data/repo");
+        Assert.Equal(GitChangeKind.Modified, tree.Roots.Single(n => n.Name == "README.md").GitKind);
+
+        // 3. Monorepo subdirectory project must NOT leak sibling changes via repo-relative fallback.
+        var monorepoChanges = new List<GitChange>
+        {
+            new("other/README.md", "/repo/other/README.md", GitChangeKind.Modified, false),
+        };
+        tree.ApplyGitStatus(new GitStatus("main", null, null, 0, 0, monorepoChanges), "/repo/apps/web", "/repo");
+        Assert.Null(tree.Roots.Single(n => n.Name == "README.md").GitKind);
+    }
 }

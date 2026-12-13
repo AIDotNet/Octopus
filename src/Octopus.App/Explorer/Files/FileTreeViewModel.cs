@@ -531,7 +531,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private void CopyContextRelativePath()
     {
         if (ContextNode is { } node && Root is not null)
-            CopyRequested?.Invoke(this, RealPath.Relative(Root, node.FullPath) ?? node.FullPath);
+        {
+            CopyRequested?.Invoke(this, node.RelativePath ?? RealPath.RelativeCrossPlatform(Root, node.FullPath) ?? node.FullPath);
+        }
     }
 
     // ---- file operations of the context menu: this computer's files, or the files of the SSH host ----
@@ -903,9 +905,12 @@ public sealed partial class FileTreeViewModel : ObservableObject
         {
             var markUntracked = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked) <= UntrackedMarkLimit;
             // The unstaged side wins when a file has both: it is what the person still has to deal with.
+            var useRepoRelativeFallback = repoRoot is not null
+                && RealPath.RelativeCrossPlatform(repoRoot, projectRealPath) is null;
             foreach (var change in status.Changes.OrderBy(c => c.IsStaged ? 0 : 1))
             {
-                if (RealPath.Relative(projectRealPath, change.FullPath) is not { } relative) continue;
+                var relative = ResolveChangeRelativePath(projectRealPath, change, useRepoRelativeFallback);
+                if (string.IsNullOrEmpty(relative) || relative == ".") continue;
                 if (!change.IsDirectory) changesByPath[relative] = change;
                 if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
                 files[relative] = change.Kind;
@@ -923,6 +928,17 @@ public sealed partial class FileTreeViewModel : ObservableObject
 
         ReapplyGitDecorations();
         ShowDiffContextCommand.NotifyCanExecuteChanged();
+    }
+
+    private static string? ResolveChangeRelativePath(string projectRealPath, GitChange change, bool useRepoRelativeFallback)
+    {
+        var relative = RealPath.RelativeCrossPlatform(projectRealPath, change.FullPath);
+        if (!string.IsNullOrEmpty(relative)) return relative;
+        if (useRepoRelativeFallback && !string.IsNullOrWhiteSpace(change.Path))
+        {
+            return change.Path.Replace('\\', '/').TrimStart('/');
+        }
+        return null;
     }
 
     private void ReapplyGitDecorations()

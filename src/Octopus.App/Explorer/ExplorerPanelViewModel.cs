@@ -1482,7 +1482,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             Git.SetRepository(null);
             Files.Load(null);
             Search.SetRoot(null);
-            _projectRealPath = RealPath.Resolve(path);
+            // Remote paths belong to the host OS: never resolve them with local RealPath.Resolve (#347).
+            _projectRealPath = path;
             ProjectPath = path;
         }
         _remoteTree = tree;
@@ -1507,6 +1508,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             UpdateBusy();
         }
         if (version != Volatile.Read(ref _version)) return;
+        _projectRealPath = root;
         _watch = tree.Watch(root, OnDirectoryChanged);
         Files.Load(root, tree);
         RemoteStatus = tree.Status;

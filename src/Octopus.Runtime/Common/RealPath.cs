@@ -39,4 +39,44 @@ public static class RealPath
         }
         return relative.Replace('\\', '/');
     }
+
+    /// <summary>
+    /// Computes <paramref name="path"/> relative to <paramref name="root"/> using OS-agnostic slash normalization so
+    /// remote Linux/macOS/Windows paths match correctly regardless of the desktop client's OS (#347).
+    /// Returns an empty string when equal, or null when <paramref name="path"/> lies outside <paramref name="root"/>.
+    /// </summary>
+    public static string? RelativeCrossPlatform(string root, string path)
+    {
+        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(path)) return null;
+        var normRoot = NormalizeSlashes(root);
+        var normPath = NormalizeSlashes(path);
+        var comparison = IsWindowsStylePath(normRoot) || IsWindowsStylePath(normPath)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
+        if (string.Equals(normPath, normRoot, comparison)) return "";
+
+        var prefix = normRoot.EndsWith('/') ? normRoot : normRoot + "/";
+        if (!normPath.StartsWith(prefix, comparison)) return null;
+        var relative = normPath[prefix.Length..].TrimStart('/');
+        return relative.Length == 0 ? "" : relative;
+    }
+
+    private static string NormalizeSlashes(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        if (normalized.Length > 1 && normalized.EndsWith('/'))
+        {
+            // Keep POSIX root "/" and Windows drive roots like "C:/".
+            if (!(normalized.Length == 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':'))
+            {
+                normalized = normalized.TrimEnd('/');
+            }
+        }
+        return normalized;
+    }
+
+    private static bool IsWindowsStylePath(string normalized) =>
+        (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
+        || normalized.StartsWith("//", StringComparison.Ordinal);
 }
