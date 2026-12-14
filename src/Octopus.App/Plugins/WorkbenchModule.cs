@@ -1068,6 +1068,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 },
             }, supportsRecycling: true),
         };
+        list.Classes.Add("plugin-list");
         var dialog = new Dialog
         {
             Title = call.String("title") ?? "",

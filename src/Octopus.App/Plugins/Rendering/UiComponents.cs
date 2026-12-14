@@ -2938,6 +2938,7 @@ internal sealed class ListComponent : IUiComponent
             SelectionMode = SelectionMode.Single,
             ItemTemplate = new FuncDataTemplate<ListRow>((row, _) => Row(row, renderer), supportsRecycling: false),
         };
+        list.Classes.Add("plugin-list");
         list.SelectionChanged += (_, _) =>
         {
             if (!Equals(state.Extra, "applying") && list.SelectedItem is ListRow row) renderer.Fire(state, "onSelect", JsonValue.Create(row.Id));
@@ -3170,13 +3171,48 @@ internal sealed class TableComponent : IUiComponent
         if (Str(state.Props, "emptyText") is { } emptyText) table.EmptyMessage = emptyText;
         if (Str(state.Props, "caption") is { } caption) table.Caption = caption;
 
+        var rawRows = Arr(state.Props, "rows");
+        List<TableRow> rows = [with(capacity: Math.Min(rawRows?.Count ?? 0, 5000))];
+        if (rawRows is not null)
+        {
+            foreach (var item in rawRows)
+            {
+                if (item is not JsonObject r) continue;
+                rows.Add(new TableRow(r["id"], r["cells"] as JsonArray ?? []));
+                if (rows.Count == 5000) break;
+            }
+        }
+
+        var explicitMinWidth = Num(state.Props, "minWidth");
+        var hasExplicitColumnWidths = columns.Any(static c => ParseColumnWidth(c["width"]) is not null);
+        double[]? autoWidths = null;
+        if (explicitMinWidth is null && !hasExplicitColumnWidths && columns.Count >= 4)
+        {
+            autoWidths = EstimateColumnWidths(columns, rows);
+        }
+
         var minWidthKey = TableTokens.Key(TableTokenKind.MinTableWidth);
         var compactBpKey = TableTokens.Key(TableTokenKind.CompactBreakpoint);
-        if (Num(state.Props, "minWidth") is { } minWidth)
+        if (explicitMinWidth is { } minWidth)
         {
             table.Resources[minWidthKey] = Math.Clamp(minWidth, 240, 4000);
             // Let wide analytics tables scroll horizontally instead of collapsing into two-line compact rows prematurely.
             table.Resources[compactBpKey] = 360.0;
+        }
+        else if (autoWidths is not null)
+        {
+            var total = 0.0;
+            for (var i = 0; i < autoWidths.Length; i++) total += autoWidths[i];
+            if (total > 560)
+            {
+                table.Resources[minWidthKey] = Math.Clamp(total, 560, 4000);
+                table.Resources[compactBpKey] = 360.0;
+            }
+            else
+            {
+                table.Resources.Remove(minWidthKey);
+                table.Resources.Remove(compactBpKey);
+            }
         }
         else
         {
@@ -3215,19 +3251,20 @@ internal sealed class TableComponent : IUiComponent
                 {
                     col.Width = width;
                 }
+                else if (autoWidths is not null)
+                {
+                    col.Width = new GridLength(autoWidths[i], GridUnitType.Pixel);
+                }
                 table.Columns.Add(col);
             }
             state.Extra = signature;
         }
-        var rawRows = Arr(state.Props, "rows");
-        List<TableRow> rows = [with(capacity: Math.Min(rawRows?.Count ?? 0, 5000))];
-        if (rawRows is not null)
+        else if (autoWidths is not null && table.Columns.Count == autoWidths.Length)
         {
-            foreach (var item in rawRows)
+            for (var i = 0; i < autoWidths.Length; i++)
             {
-                if (item is not JsonObject r) continue;
-                rows.Add(new TableRow(r["id"], r["cells"] as JsonArray ?? []));
-                if (rows.Count == 5000) break;
+                var desired = new GridLength(autoWidths[i], GridUnitType.Pixel);
+                if (table.Columns[i].Width != desired) table.Columns[i].Width = desired;
             }
         }
         // Only a real change (or new columns, whose cells are read from the rows again): new rows rebuild every row.
@@ -3245,6 +3282,26 @@ internal sealed class TableComponent : IUiComponent
             }
         }
         if (!sameRows) table.ItemsSource = rows;
+    }
+
+    private static double[] EstimateColumnWidths(List<JsonObject> columns, List<TableRow> rows)
+    {
+        var widths = new double[columns.Count];
+        var sampleCount = Math.Min(rows.Count, 30);
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var format = Str(columns[i], "format");
+            var maxChars = (Str(columns[i], "title") ?? "").Length;
+            for (var r = 0; r < sampleCount; r++)
+            {
+                if (rows[r].Cells.Count <= i) continue;
+                var len = Display(rows[r].Cells[i], format).Length;
+                if (len > maxChars) maxChars = len;
+            }
+            // Cap wide columns (e.g. JSON blobs) so they cannot starve sibling columns down to ellipses.
+            widths[i] = Math.Clamp(Math.Max(96, maxChars * 8 + 28), 96, 260);
+        }
+        return widths;
     }
 
     private static GridLength? ParseColumnWidth(JsonNode? node) => node switch
