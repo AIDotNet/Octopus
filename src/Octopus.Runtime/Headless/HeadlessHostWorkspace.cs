@@ -892,85 +892,59 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         return Task.FromResult<IDisposable>(watcher);
     }
 
-    public Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request)
+    public async Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request)
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var sep = Path.DirectorySeparatorChar.ToString();
-        var roots = DriveInfo.GetDrives()
-            .Where(static d => d.IsReady)
-            .Select(static d => new BrowseEntryMessage { Name = d.Name, Path = d.RootDirectory.FullName })
-            .ToList();
-
-        if (request.ListRoots && OperatingSystem.IsWindows())
+        IReadOnlyList<FolderBrowseProject> projects;
+        lock (_projectsGate)
         {
-            return Task.FromResult(new BrowseFolderResultMessage
-            {
-                Path = "",
-                Parent = null,
-                Separator = sep,
-                Home = home,
-                Roots = roots,
-                Entries = roots,
-            });
+            projects = [.. ActiveProjectsLocked()
+                .Where(ProjectLocation.IsOnThisComputer)
+                .Select(static p => new FolderBrowseProject(p.Name, p.Path))];
         }
-
-        var target = string.IsNullOrWhiteSpace(request.Path) ? home : Path.GetFullPath(request.Path.Trim());
-        while (!Directory.Exists(target) && request.FallbackToParent)
-        {
-            var parent = Directory.GetParent(target);
-            if (parent is null)
-            {
-                target = home;
-                break;
-            }
-            target = parent.FullName;
-        }
-
-        if (!Directory.Exists(target))
-        {
-            throw new RemoteException(RemoteMethods.NotFound, $"Directory not found: {target}");
-        }
-
-        var entries = new List<BrowseEntryMessage>();
+        var browser = new LocalFolderBrowser(Environment.MachineName, () => projects);
         try
         {
-            foreach (var dir in Directory.EnumerateDirectories(target).OrderBy(static d => d, StringComparer.OrdinalIgnoreCase))
+            var page = await browser.BrowseAsync(request.Path, request.ListRoots, request.FallbackToParent).ConfigureAwait(false);
+            return new BrowseFolderResultMessage
             {
-                var name = Path.GetFileName(dir);
-                entries.Add(new BrowseEntryMessage
-                {
-                    Name = name,
-                    Path = dir,
-                    IsHidden = name.StartsWith('.'),
-                });
-            }
+                Path = page.CurrentPath,
+                Parent = page.ParentPath,
+                Separator = page.Separator,
+                Home = page.HomePath,
+                Roots = [.. page.Roots.Select(ToBrowseEntry)],
+                Entries = [.. page.Entries.Select(ToBrowseEntry)],
+            };
         }
-        catch (UnauthorizedAccessException)
-        {
-        }
-
-        return Task.FromResult(new BrowseFolderResultMessage
-        {
-            Path = target,
-            Parent = Directory.GetParent(target)?.FullName,
-            Separator = sep,
-            Home = home,
-            Roots = roots,
-            Entries = entries,
-        });
+        catch (DirectoryNotFoundException e) { throw new RemoteException(RemoteMethods.NotFound, e.Message); }
+        catch (ArgumentException e) { throw new RemoteException(RemoteProtocol.InvalidParams, e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RemoteException(RemoteMethods.NotAllowed, e.Message); }
     }
 
-    public Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request)
+    public async Task<string> BrowseCreateDirectoryAsync(CreateBrowseFolderMessage request)
     {
-        if (string.IsNullOrWhiteSpace(request.ParentPath) || string.IsNullOrWhiteSpace(request.Name))
+        var browser = new LocalFolderBrowser(Environment.MachineName);
+        try
         {
-            throw new RemoteException(RemoteMethods.NotAllowed, "Parent path and folder name are required.");
+            return await browser.CreateFolderAsync(request.ParentPath, request.Name).ConfigureAwait(false);
         }
-
-        var combined = Path.GetFullPath(Path.Combine(request.ParentPath, request.Name.Trim()));
-        Directory.CreateDirectory(combined);
-        return Task.FromResult(combined);
+        catch (DirectoryNotFoundException e) { throw new RemoteException(RemoteMethods.NotFound, e.Message); }
+        catch (ArgumentException e) { throw new RemoteException(RemoteProtocol.InvalidParams, e.Message); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new RemoteException(RemoteMethods.NotAllowed, e.Message); }
     }
+
+    private static BrowseEntryMessage ToBrowseEntry(FolderBrowseEntry entry) => new()
+    {
+        Name = entry.Name,
+        Path = entry.Path,
+        IsHidden = entry.IsHidden,
+        IsExistingProject = entry.IsExistingProject,
+        Kind = entry.Kind switch
+        {
+            FolderEntryKind.Drive => "drive",
+            FolderEntryKind.Home => "home",
+            _ => "folder",
+        },
+    };
 
     public async Task<string> GitAsync(string method, string arguments)
     {

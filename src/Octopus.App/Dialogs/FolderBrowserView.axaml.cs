@@ -123,7 +123,7 @@ public partial class FolderBrowserView : UserControl
     /// <summary>Opens the browser against <paramref name="browser"/>, starting at <paramref name="initialPath"/> (or home).</summary>
     public Task OpenAsync(IFolderBrowser browser, string? initialPath = null)
     {
-        CancelPending();
+        CancelPendingCore();
         _browser = browser;
         _page = null;
         _rows.Clear();
@@ -140,6 +140,16 @@ public partial class FolderBrowserView : UserControl
 
     /// <summary>Stops any in-flight remote or local listing when closing the browser view.</summary>
     public void CancelPending()
+    {
+        CancelPendingCore();
+        if (_isLoading)
+        {
+            _isLoading = false;
+            UpdateControlsState();
+        }
+    }
+
+    private void CancelPendingCore()
     {
         var previous = Interlocked.Exchange(ref _loadCts, null);
         if (previous is null) return;
@@ -167,7 +177,7 @@ public partial class FolderBrowserView : UserControl
     public Task NavigateAsync(string? path, bool listRoots = false, bool fallbackToParent = false, string? selectAfterPath = null)
     {
         if (_browser is null) return Task.CompletedTask;
-        CancelPending();
+        CancelPendingCore();
         var cts = new CancellationTokenSource();
         _loadCts = cts;
         _lastRequestedPath = path;
@@ -198,14 +208,21 @@ public partial class FolderBrowserView : UserControl
         }
         catch (OperationCanceledException)
         {
+            if (ReferenceEquals(_loadCts, cts))
+            {
+                _isLoading = false;
+                UpdateControlsState();
+            }
             return;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e)
         {
+            // Surface any unexpected OS or runtime failure (e.g. SecurityException, COMException) in the error overlay
+            // instead of leaving the spinner stuck indefinitely.
             if (cts.IsCancellationRequested || !ReferenceEquals(_loadCts, cts)) return;
             _isLoading = false;
             _hasError = true;
-            ErrorText.Text = e.Message;
+            ErrorText.Text = string.IsNullOrWhiteSpace(e.Message) ? e.GetType().Name : e.Message;
             UpdateControlsState();
         }
         finally
@@ -321,9 +338,9 @@ public partial class FolderBrowserView : UserControl
             // Reload the directory and highlight the newly created folder so the user can either enter or pick it immediately.
             await NavigateAsync(_page.CurrentPath, listRoots: false, fallbackToParent: false, selectAfterPath: createdPath);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is not OperationCanceledException)
         {
-            NewFolderError.Text = e.Message;
+            NewFolderError.Text = string.IsNullOrWhiteSpace(e.Message) ? e.GetType().Name : e.Message;
             NewFolderError.IsVisible = true;
         }
         finally
