@@ -2,6 +2,13 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3056 — 2026-12-14
+
+### 新功能与改进
+
+- **Orca 与 T3 Code 一键导入**：新增只读、幂等的一键迁移引擎与桌面端预览导入弹窗，支持跨平台自动探测本机 Orca（含多 Profile 及 `profile_state_document_parts` 增量分片优先合并）与 T3 Code（兼容 V1 `state.sqlite` 与 V2 `statev2.sqlite`），一键迁入本地项目、项目分组、已有 Git Worktree（原位接管并自动反查分支）、运行脚本（`hookSettings` / `orca.yaml` / `scripts_json` / `t3.json`）、近 14 天带原生会话 ID 的活跃智能体会话（侧边栏懒加载续聊）、Orca Bot（含 `SOUL.md` / `MEMORY.md` / `memory/`）及可选偏好设置；同步接入 **设置 → 通用**、**设置搜索**、**首次启动引导**、**Classic/Codex 侧边栏** 及 CLI 命令 `octopus import detect|orca|t3code`。
+- **云主机基础镜像与发布流程维护**：更新云主机基础镜像至 `2026.12.14` 并固定最新 Claude Code / Codex 版本；云主机发布工作流跳过已发布 Release 包的重复上传。
+
 ## 1.0.3055 — 2026-12-14
 
 ### 新功能与改进
