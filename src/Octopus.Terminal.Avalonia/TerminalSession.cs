@@ -516,6 +516,21 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         return new TapRegistration(this, tap);
     }
 
+    /// <summary>
+    /// Attaches a lightweight live output observer without allocating a reconnect history ring or encoding a snapshot.
+    /// Used by plugin <c>terminals.onDidWriteData</c> subscribers so live streaming adds zero extra ring-buffer memory.
+    /// </summary>
+    public IDisposable TapLiveOutput(ITerminalTap tap)
+    {
+        ArgumentNullException.ThrowIfNull(tap);
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _taps.Add(tap);
+        }
+        return new TapRegistration(this, tap);
+    }
+
     /// <summary>True when the foreground process is not the program that was started (a shell running something).</summary>
     public async Task<bool> HasRunningChildAsync()
     {

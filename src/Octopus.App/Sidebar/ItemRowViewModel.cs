@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using TKCode.Arc.Icons.Lucide;
@@ -118,6 +120,29 @@ public sealed partial class ItemRowViewModel : ObservableObject
     /// <summary>The agent stopped to ask the user (a question, a permission request): a yellow dot.</summary>
     [ObservableProperty] public partial bool IsWaiting { get; set; }
     /// <summary>The agent's turn failed: a red dot.</summary>
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPluginBadge))]
+    public partial string? PluginBadge { get; private set; }
+
+    [ObservableProperty] public partial IBrush? PluginBadgeBrush { get; private set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPluginDot))]
+    public partial bool PluginDot { get; private set; }
+
+    [ObservableProperty] public partial string? PluginDecorationTip { get; private set; }
+
+    public bool HasPluginBadge => !string.IsNullOrEmpty(PluginBadge);
+    public bool HasPluginDot => PluginDot && !HasPluginBadge;
+
+    public void ApplyPluginDecoration(PluginItemDecoration? decoration)
+    {
+        PluginBadge = decoration?.Badge;
+        PluginBadgeBrush = decoration?.ColorBrush;
+        PluginDot = decoration?.Dot == true;
+        PluginDecorationTip = decoration?.Tooltip;
+    }
     [ObservableProperty] public partial bool HasError { get; set; }
     /// <summary>A turn finished while the user was elsewhere: a green dot until the tab is viewed.</summary>
     [ObservableProperty] public partial bool IsDone { get; set; }

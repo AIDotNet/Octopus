@@ -27,9 +27,12 @@ public static class PluginStartup
         {
             var manager = AppHost.Get<PluginManager>();
             _ = AppHost.Get<PluginWorkbench>(); // sets the manager's view opener
+            manager.AppCommands = AppHost.Get<PluginAppCommandExecutor>();
             var projects = AppHost.Get<IProjectService>();
             var workbench = AppHost.Get<WorkbenchModule>();
             var context = AppHost.Get<AppProjectContext>();
+            var contextService = AppHost.Get<PluginContextService>();
+            var keybindings = AppHost.Get<PluginKeybindingsService>();
 
             var windowAccessor = AppHost.Get<IWindowAccessor>();
             Avalonia.Controls.Window? window = null;
@@ -53,6 +56,13 @@ public static class PluginStartup
                     ["projectId"] = projects.Current?.Id,
                 };
                 workbench.SetAppState(state);
+                var currentProj = projects.Current;
+                var activeItem = currentProj?.ActiveItemId is { } aid ? currentProj.Items.FirstOrDefault(i => i.Id == aid) : null;
+                contextService.SetHost("project.hasOpen", JsonValue.Create(currentProj is not null));
+                contextService.SetHost("project.id", currentProj is not null ? JsonValue.Create(currentProj.Id) : null);
+                contextService.SetHost("device.kind", JsonValue.Create(currentProj?.RemoteHost is { Length: > 0 } ? "remote" : currentProj?.SshHost is { Length: > 0 } ? "ssh" : "local"));
+                contextService.SetHost("terminal.active", JsonValue.Create(activeItem?.Kind == Octopus.Core.Projects.ProjectItemKind.Terminal));
+                contextService.SetHost("app.appearance", JsonValue.Create(ArcTheme.Manager.IsDark ? "dark" : "light"));
                 return state;
             }
 
@@ -68,6 +78,7 @@ public static class PluginStartup
                 }
             }
             void OnWindowKeyDown(object? _, Avalonia.Input.KeyEventArgs __) => lastInput = DateTimeOffset.Now;
+            void OnWindowBubbleKeyDown(object? _, Avalonia.Input.KeyEventArgs e) => keybindings.TryHandleKeyDown(e);
             void OnWindowPointerPressed(object? _, Avalonia.Input.PointerPressedEventArgs __) => lastInput = DateTimeOffset.Now;
 
             void AttachWindow(Avalonia.Controls.Window? candidate, bool broadcast)
@@ -79,6 +90,7 @@ public static class PluginStartup
                     window.Deactivated -= OnWindowActivatedOrDeactivated;
                     window.PropertyChanged -= OnWindowPropertyChanged;
                     window.RemoveHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown);
+                    window.RemoveHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowBubbleKeyDown);
                     window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed);
                 }
                 window = candidate;
@@ -89,6 +101,7 @@ public static class PluginStartup
                     window.Deactivated += OnWindowActivatedOrDeactivated;
                     window.PropertyChanged += OnWindowPropertyChanged;
                     window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowBubbleKeyDown, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: false);
                     window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
                 }
                 if (broadcast)

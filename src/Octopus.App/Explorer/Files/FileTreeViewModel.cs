@@ -3,8 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Files;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.FileSystem;
 using Octopus.Git;
@@ -56,6 +58,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private const int BatchReplaceThreshold = 32;
 
     private readonly BatchObservableCollection<FileNodeViewModel> _roots = [];
+    private PluginDecorationsService? _pluginDecorations;
 
     public FileTreeViewModel(
         IFileTreeService service,
@@ -72,6 +75,63 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _service = service;
         _opener = opener;
         _paths = paths;
+        TryAttachPluginDecorations();
+    }
+
+    public void DisposePluginDecorations()
+    {
+        if (_pluginDecorations is null) return;
+        _pluginDecorations.FileDecorationsInvalidated -= OnPluginFileDecorationsInvalidated;
+        _pluginDecorations = null;
+    }
+
+    private void TryAttachPluginDecorations()
+    {
+        if (_pluginDecorations is not null) return;
+        if (AppHost.Services.GetService(typeof(PluginDecorationsService)) is PluginDecorationsService service)
+        {
+            _pluginDecorations = service;
+            _pluginDecorations.FileDecorationsInvalidated += OnPluginFileDecorationsInvalidated;
+        }
+    }
+
+    private void OnPluginFileDecorationsInvalidated(string? directory)
+    {
+        if (Root is null) return;
+        if (_pluginDecorations is not { HasFileProviders: true })
+        {
+            foreach (var node in _nodes.Values) node.ApplyPluginDecoration(null);
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            _ = RefreshPluginFileDecorationsForDirectoryAsync(directory, _generation);
+            return;
+        }
+        _ = RefreshPluginFileDecorationsForDirectoryAsync(Root, _generation);
+        foreach (var dirNode in _nodes.Values.Where(n => n.IsDirectory && n.IsLoaded).Take(64).ToList())
+        {
+            _ = RefreshPluginFileDecorationsForDirectoryAsync(dirNode.FullPath, _generation);
+        }
+    }
+
+    private async Task RefreshPluginFileDecorationsForDirectoryAsync(string directory, int generation)
+    {
+        TryAttachPluginDecorations();
+        if (_pluginDecorations is not { HasFileProviders: true } service) return;
+        var map = await service.GetFileDecorationsAsync(directory);
+        UiContext.Run(() =>
+        {
+            if (generation != _generation) return;
+            var children = string.Equals(Path.TrimEndingDirectorySeparator(directory), Path.TrimEndingDirectorySeparator(Root ?? ""), StringComparison.OrdinalIgnoreCase)
+                ? (IEnumerable<FileNodeViewModel>)_roots
+                : (_nodes.TryGetValue(directory, out var dirNode) ? dirNode.BatchChildren : []);
+            foreach (var child in children)
+            {
+                var key = Path.TrimEndingDirectorySeparator(child.FullPath);
+                child.ApplyPluginDecoration(map.TryGetValue(key, out var dec) ? dec : null);
+            }
+        });
     }
 
     /// <summary>The project folder; null when there is none.</summary>
@@ -1077,6 +1137,10 @@ public sealed partial class FileTreeViewModel : ObservableObject
         {
             var parentRows = ParentRowsOf(parent);
             if (parentRows.Count > 0) parentRows.NotifyReset();
+        }
+        if (_pluginDecorations is { HasFileProviders: true } && (parent?.FullPath ?? Root) is { Length: > 0 } loadedDir)
+        {
+            _ = RefreshPluginFileDecorationsForDirectoryAsync(loadedDir, _generation);
         }
         return hasChildrenChanged;
     }

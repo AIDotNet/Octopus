@@ -51,6 +51,7 @@ public partial class FileHeaderBar : UserControl
             var hasLocal = RevealPath.Length > 0;
             RevealButton.IsVisible = hasLocal;
             OpenExternalButton.IsVisible = hasLocal;
+            HeaderActionsSlot.FilePath = hasLocal ? RevealPath : null;
         }
     }
 

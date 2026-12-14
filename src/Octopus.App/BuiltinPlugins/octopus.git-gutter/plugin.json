@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "id": "octopus.git-gutter",
+  "name": "Git Gutter",
+  "version": "1.0.0",
+  "description": "Displays live Git change bars (added, modified, deleted) in the code editor gutter with inline hunk preview, undoable revert, and single-hunk staging.",
+  "publisher": "Octopus",
+  "icon": "lucide:git-commit-vertical",
+  "engines": { "api": 0, "engine": ">=2.5.0" },
+  "main": "main.js",
+  "builtin": true,
+  "localized": {
+    "zh-CN": {
+      "name": "Git 编辑器行变更指示器",
+      "description": "在代码编辑器侧边栏实时显示 Git 新增/修改竖条与删除标记，点击可预览旧代码、撤销块或暂存单个变更块。"
+    }
+  },
+  "activation": ["onEditor"],
+  "permissions": {
+    "git": "read",
+    "textEditor": ["decorate", "write"]
+  },
+  "contributes": {
+    "configuration": {
+      "properties": {
+        "octopus.git-gutter.enabled": {
+          "type": "bool",
+          "default": true,
+          "label": "Enable Git gutter markers",
+          "description": "Show live Git diff indicators beside line numbers in code editors.",
+          "localized": {
+            "zh-CN": {
+              "label": "启用 Git 侧边栏变更标记",
+              "description": "在代码编辑器行号右侧实时显示 Git 行级增删改标记。"
+            }
+          }
+        },
+        "octopus.git-gutter.base": {
+          "type": "enum",
+          "default": "HEAD",
+          "options": ["HEAD", "INDEX"],
+          "label": "Comparison base",
+          "description": "Compare the editor buffer against HEAD (all uncommitted changes) or INDEX (unstaged changes only).",
+          "localized": {
+            "zh-CN": {
+              "label": "对比基准",
+              "description": "选择对比 HEAD（全部未提交改动）或 INDEX（仅未暂存改动）。"
+            }
+          }
+        },
+        "octopus.git-gutter.showUntracked": {
+          "type": "bool",
+          "default": false,
+          "label": "Highlight untracked files",
+          "description": "Mark every line of newly created untracked files as added.",
+          "localized": {
+            "zh-CN": {
+              "label": "标记未跟踪的新文件",
+              "description": "将尚未 git add 的新文件所有行显示为绿色新增条。"
+            }
+          }
+        }
+      }
+    }
+  }
+}

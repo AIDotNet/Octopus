@@ -5,6 +5,7 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:files="using:Octopus.App.Files"
              xmlns:code="using:Octopus.App.Files.Code"
+             xmlns:plugins="using:Octopus.App.Plugins"
              x:Class="Octopus.App.Files.Code.CodeViewerView"
              x:DataType="code:CodeViewerModel">
     <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,Auto,*">
@@ -65,6 +66,8 @@
 
         <!-- One strip at a time under the bar: read-only notice (with convert to UTF-8), disk conflict, save failure, or Go-To-Line bar. -->
         <StackPanel Grid.Row="1">
+            <plugins:PluginSlot x:Name="EditorBannerSlot" SlotId="editor.banner" Orientation="Vertical"
+                                Spacing="4" Margin="12,6,12,0" FilePath="{Binding Path}" />
             <arc:Alert Margin="12,8,12,0" Tone="Info" Title="{l:AppLangResource MdReadOnlyTitle}"
                        IsVisible="{Binding BannerIsInfo}">
                 <StackPanel Spacing="8">
@@ -184,6 +187,9 @@
             <code:DebugEditorGutterOverlay x:Name="DebugOverlay"
                                            IsVisible="{Binding ShowCodeEditor}"
                                            IsHitTestVisible="False" />
+            <code:PluginEditorGutterOverlay x:Name="PluginOverlay"
+                                            IsVisible="{Binding ShowCodeEditor}"
+                                            IsHitTestVisible="False" />
             <code:CodeSurface x:Name="Fallback"
                               IsVisible="{Binding ShowReadOnlyFallback}"
                               Text="{Binding Text}"

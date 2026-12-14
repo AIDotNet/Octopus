@@ -3,11 +3,12 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:term="using:Octopus.Terminal.Avalonia"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:vm="using:Octopus.App.Terminals"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              x:Class="Octopus.App.Terminals.TerminalTabView"
              x:DataType="vm:TerminalTabViewModel">
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*">
         <!-- Shown for worktree workspace tabs and sandboxed tabs: sandbox badge, mapped ports, branch, path, and linked task. -->
         <Border Grid.Row="0" IsVisible="{Binding HasContextBar}"
                 Padding="10,4"
@@ -128,7 +129,9 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1">
+        <plugins:PluginSlot Grid.Row="1" SlotId="terminal.header.actions" Orientation="Horizontal" Spacing="4"
+                            Margin="10,3,10,3" HorizontalAlignment="Right" ItemId="{Binding Item.Id}" />
+        <Grid Grid.Row="2">
         <term:TerminalControl x:Name="Terminal"
                               FontSize="{Binding TerminalFontSize}"
                               LineHeight="{Binding TerminalLineHeight}"

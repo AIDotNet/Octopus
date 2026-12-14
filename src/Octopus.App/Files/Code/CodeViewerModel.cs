@@ -36,7 +36,10 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>Below this many characters the unsaved state follows every keystroke exactly; above it, after a pause.</summary>
     private const int ExactDirtyLimit = 64_000;
 
+    private static long s_nextEditorId;
+
     private int _version;
+    private int _contentVersion;
     private int _dirtyVersion;
     private CodeFileText _document = CodeFileText.Empty;
     private byte[]? _diskHash;
@@ -60,6 +63,12 @@ public sealed partial class CodeViewerModel : FileViewerModel
         UseDebugger = ComputeUseDebugger(UseCodeEditor);
         if (context.Settings is { } settings) settings.Changed += OnSettingsChanged;
     }
+
+    /// <summary>Stable identifier for this editor view model instance (exposed via <c>octopus.textEditor</c>).</summary>
+    public string EditorInstanceId { get; } = $"ed-{Interlocked.Increment(ref s_nextEditorId)}";
+
+    /// <summary>Monotonically increasing content version for plugin concurrency guards.</summary>
+    public int ContentVersion => Volatile.Read(ref _contentVersion);
 
     /// <summary>The short identifier used for display metadata; plain text when unknown.</summary>
     public string Language { get; }
@@ -134,6 +143,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? GoToLineOpened;
     public event Action<int, int?, int?>? GoToLineRequested;
     public event Action? PreviewHtmlRequested;
+    public event Action<int>? DocumentSaved;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
@@ -527,6 +537,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         _baseline = loadedText;
         _editorLoading = false;
+        Interlocked.Increment(ref _contentVersion);
         IsDirty = _convertedToUtf8PendingSave;
         OnDocumentModifiedForInlineAi();
     }
@@ -535,6 +546,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public void EditorChanged()
     {
         if (_editorLoading || _baseline is null || !IsEditing) return;
+        Interlocked.Increment(ref _contentVersion);
         OnDocumentModifiedForInlineAi();
         if (Banner == CodeBanner.SaveFailed) SetBanner(CodeBanner.None, "");
         if (Text.Length <= ExactDirtyLimit)
@@ -589,6 +601,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     // ---- saving --------------------------------------------------------------------------------------------------
 
+    /// <summary>Optional asynchronous hook run before flushing edits to disk (e.g., plugin <c>textEditor.onWillSave</c>).</summary>
+    public Func<Task>? BeforeSaveAsync { get; set; }
+
     [RelayCommand(CanExecute = nameof(IsDirty))]
     private Task SaveDocumentAsync() => SaveAsync();
 
@@ -611,7 +626,11 @@ public sealed partial class CodeViewerModel : FileViewerModel
         {
             return false;
         }
-        // Re-read in case the user kept editing while deciding.
+        if (BeforeSaveAsync is { } beforeSave)
+        {
+            await beforeSave();
+        }
+        // Re-read in case the user or a will-save plugin edited while deciding.
         current = read();
         var bytes = _document.Encode(current);
         // A file on an SSH / remote host: write to the host first so a failure leaves edits intact locally.
@@ -644,6 +663,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
         EditorText = current;
         IsDirty = false;
         SetBanner(CodeBanner.None, "");
+        DocumentSaved?.Invoke(ContentVersion);
         return true;
     }
 }

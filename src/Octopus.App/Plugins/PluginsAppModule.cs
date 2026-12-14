@@ -98,7 +98,20 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, ProjectsModule>();
         services.AddSingleton<IPluginApiModule, DevicesModule>();
         services.AddSingleton<IPluginApiModule, SystemMetricsModule>();
-        services.AddSingleton<IPluginApiModule, GitModule>();
+        services.AddSingleton<PluginContextService>();
+        services.AddSingleton<PluginTextEditorService>(p => new PluginTextEditorService(
+            new Lazy<PluginManager>(() => p.GetRequiredService<PluginManager>()),
+            new Lazy<PluginWorkbench>(() => p.GetRequiredService<PluginWorkbench>()),
+            p.GetRequiredService<PluginContextService>()));
+        services.AddSingleton<IPluginTextEditorBufferProvider>(p => p.GetRequiredService<PluginTextEditorService>());
+        services.AddSingleton<GitModule>();
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<GitModule>());
+        services.AddSingleton(p => new PluginAppCommandExecutor(
+            p.GetRequiredService<Octopus.Git.IGitService>(),
+            p.GetRequiredService<GitModule>(),
+            p.GetRequiredService<IPluginProjectContext>(),
+            p.GetRequiredService<PluginTextEditorService>(),
+            p));
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
         services.AddSingleton(p => new ProcessModule(
             p.GetRequiredService<IExecutableLocator>(),
@@ -130,7 +143,12 @@ internal static class PluginsAppModule
             p.GetRequiredService<IPluginRuntimeFactory>(),
             p.GetServices<IPluginApiModule>(),
             p.GetRequiredService<PluginPaths>(),
-            consent: p.GetRequiredService<IPluginConsent>()));
+            consent: p.GetRequiredService<IPluginConsent>())
+        {
+            AppCommands = p.GetRequiredService<PluginAppCommandExecutor>(),
+        });
+        services.AddSingleton<PluginKeybindingsService>();
+        services.AddSingleton<PluginWebviewAssetServer>();
         services.AddSingleton<PluginWorkbench>();
         services.AddSingleton<PluginIndicators>();
         services.AddSingleton<PluginStatusBar>();
@@ -144,6 +162,10 @@ internal static class PluginsAppModule
         services.AddSingleton<PluginOverlays>();
         services.AddSingleton<PluginComposerService>();
         services.AddSingleton<PluginTimelineService>();
+        services.AddSingleton<PluginDecorationsService>();
+        services.AddSingleton<PluginSlotsService>();
+        services.AddSingleton<PluginCustomEditorService>();
+        services.AddSingleton<PluginTerminalService>();
         services.AddSingleton<PluginMarketplaceClient>();
         services.AddSingleton<PluginDeepLinkInstaller>();
         services.AddSingleton(_ => new PluginSkillInstaller(BuiltinSkillDirectory()));
@@ -491,6 +513,10 @@ internal static class PermissionText
             "terminal.read" => PluginText.Get("读取终端内容", "Read terminal output"),
             "terminal.write" => PluginText.Get("向终端输入", "Type into terminals"),
             "terminal.create" => PluginText.Get("新建终端", "Create terminals"),
+            "textEditor.decorate" => PluginText.Get("在代码编辑器侧边栏和行内添加状态标记与视图卡片", "Add gutter markers, line decorations, and inline views in code editors"),
+            "textEditor.read" => PluginText.Get("读取已打开的代码编辑器内容与选区", "Read open code editor contents and selections"),
+            "textEditor.write" => PluginText.Get("修改已打开的代码编辑器文本", "Edit text in open code editors"),
+            "webview" => PluginText.Get("在沙箱 WebView 中显示插件自带的 HTML 页面", "Render bundled HTML pages in a sandboxed WebView"),
             "net" => PluginText.Get($"访问网络：{List(details)}", $"Network: {List(details)}"),
             "shell.open" => PluginText.Get($"在浏览器中打开 {List(details)}", $"Open {List(details)} in the browser"),
             "process.run" => PluginText.Get($"运行程序：{List(details)}", $"Run programs: {List(details)}"),
@@ -504,6 +530,8 @@ internal static class PermissionText
             "agents.sessions.control" => PluginText.Get("向运行中的智能体会话发送提示词或取消执行", "Send prompts to or cancel running agent sessions"),
             "agents.context" => PluginText.Get("向对话输入框提供自定义 @上下文引用", "Provide custom @mention context items to the agent composer"),
             "agents.approval" => PluginText.Get("在智能体执行高风险工具前进行安全审核或拦截", "Audit or guard agent tool approval requests"),
+            "agents.promptIntercept" => PluginText.Get("在发送用户提示词给智能体前拦截、改写或补充上下文", "Intercept, rewrite, or augment prompts before sending to agents"),
+            "agents.toolMiddleware" => PluginText.Get("在智能体调用工具前后进行拦截、审核或观测", "Intercept, guard, or observe agent tool calls before and after execution"),
             "mcp.tools" => PluginText.Get("向智能体暴露插件内置的 MCP 工具", "Expose plugin-hosted JS MCP tools to agents"),
             "mcp.servers" => PluginText.Get("在启动智能体时注入外部 stdio/HTTP MCP 服务器", "Inject external stdio/HTTP MCP servers when launching agents"),
             "unsafeEval" => PluginText.Get("运行动态生成的代码", "Run generated code"),

@@ -3,11 +3,12 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectPanelView"
              x:DataType="vm:ProjectPanelViewModel"
              UseLayoutRounding="True">
-    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto" Background="Transparent">
+    <Grid x:Name="PanelRoot" RowDefinitions="Auto,Auto,*,Auto,Auto" Background="Transparent">
         <!-- Option B device echo pill: complements the circular rail badge with the full device name & status. -->
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="4" IsVisible="{Binding ShowDeviceHeader}" Margin="10,8,10,0">
             <Button x:Name="DeviceEchoButton" Grid.Column="0" Classes="row" HorizontalAlignment="Left" Padding="6,3"
@@ -398,5 +399,9 @@
                 </ItemsControl>
             </ScrollViewer>
         </Border>
+
+        <!-- Unified plugin sidebar footer slot (zero height when empty) -->
+        <plugins:PluginSlot Grid.Row="4" SlotId="sidebar.footer" Orientation="Vertical"
+                            Spacing="4" Margin="8,4,8,8" />
     </Grid>
 </UserControl>

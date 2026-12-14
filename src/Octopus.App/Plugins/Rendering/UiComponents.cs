@@ -82,6 +82,7 @@ internal static class UiComponents
         map["LineChart"] = new LineChartComponent();
         map["Sparkline"] = new SparklineComponent();
         map["JsonView"] = new JsonViewComponent();
+        map["Canvas"] = new CanvasComponent();
         map["Button"] = new ButtonComponent(icon: false);
         map["IconButton"] = new ButtonComponent(icon: true);
         map["Input"] = new TextFieldComponent<Input>();

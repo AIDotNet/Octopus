@@ -25,9 +25,18 @@ public static class PluginApi
     /// <item><c>2.2.0</c>: Host-managed external binaries (<c>contributes.binaries</c>, <c>process.binaries</c>), supervised long-lived child processes (<c>process.spawn</c>), and <c>ui.qrCode</c>/<c>ui.image</c> components.</item>
     /// <item><c>2.3.0</c>: Notification replacement/persistence options and <c>notifications.dismiss</c>.</item>
     /// <item><c>2.4.0</c>: Dialog sizing options (<c>width</c>, <c>height</c>, <c>maxHeight</c>) on <c>ui.showDialog</c>.</item>
+    /// <item><c>2.5.0</c>: Built-in code editor primitives (<c>textEditor</c> documents, decorations, gutter markers, ViewZones),
+    /// Git structured hunks/object reader/change events (<c>git.show</c>, <c>git.diffHunks</c>, <c>git.onDidChange</c>, <c>octopus.git.stageHunk</c>),
+    /// and workspace <c>decorations.*</c> host integration.</item>
+    /// <item><c>2.6.0</c>: Sandboxed <c>webview</c> renderer for views/panels/editors, interactive <c>ui.canvas</c> and layout props,
+    /// unified workbench <c>slots</c> (<c>contributes.slots</c>), custom file editors (<c>editors.register</c> + <c>document.*</c>),
+    /// and live <c>terminals.*</c> host integration.</item>
+    /// <item><c>2.7.0</c>: Built-in <c>octopus.*</c> command catalog, <c>context.*</c> keys and <c>contributes.keybindings</c>,
+    /// circuit-broken pipeline interceptors (<c>textEditor.onWillSave</c>, <c>composer.onWillSendPrompt</c>, <c>agents.registerToolMiddleware</c>),
+    /// and cross-plugin service interop (<c>plugins.exports</c> + <c>extensionDependencies</c>).</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 4, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 7, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

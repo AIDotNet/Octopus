@@ -59,19 +59,30 @@ public sealed record PluginSlashCommandEntry(
 /// <summary>Optional draft mutation returned by a plugin slash command handler (never auto-sends).</summary>
 public sealed record PluginSlashCommandResult(string? InsertText = null, string? ReplaceText = null, bool ClearInput = false);
 
+/// <summary>Result of evaluating all <c>composer.onWillSendPrompt</c> interceptors before sending a prompt.</summary>
+public sealed record WillSendPromptOutcome(
+    string Prompt,
+    bool Cancelled = false,
+    string? CancelReason = null,
+    string? CancelledByPlugin = null);
+
 /// <summary>
-/// Manages plugin-contributed composer toolbar actions (<c>composer.createAction</c>) and custom slash commands
-/// (<c>composer.registerSlashCommand</c>). Caps per-plugin actions at <see cref="MaxActionsPerPlugin"/> and drops
-/// everything cleanly when a plugin stops.
+/// Manages plugin-contributed composer toolbar actions (<c>composer.createAction</c>), custom slash commands
+/// (<c>composer.registerSlashCommand</c>), and circuit-broken <c>composer.onWillSendPrompt</c> interceptors.
 /// </summary>
 public sealed class PluginComposerService
 {
     public const int MaxActionsPerPlugin = 3;
+    public const int MaxWillSendHooksPerPlugin = 4;
+    public const int MaxPromptLength = 512 * 1024;
+    public const int WillSendCircuitBreakerLimit = 3;
     private static readonly TimeSpan SlashCommandTimeout = TimeSpan.FromSeconds(5);
+    public static readonly TimeSpan WillSendPromptTimeout = TimeSpan.FromMilliseconds(300);
 
     private static volatile PluginComposerService? s_current;
 
     private readonly ConcurrentDictionary<(string PluginId, string CommandId), PluginSlashCommandEntry> _slashCommands = new();
+    private readonly ConcurrentDictionary<(string PluginId, string HookId), WillSendHook> _willSendHooks = new();
     private volatile IReadOnlyList<PluginSlashCommandEntry> _slashSnapshot = [];
 
     public PluginComposerService()
@@ -192,6 +203,95 @@ public sealed class PluginComposerService
         return null;
     }
 
+    // ---------------------------------------------------------------- onWillSendPrompt interceptor (300 ms circuit breaker)
+
+    public void RegisterWillSendPrompt(PluginHost plugin, string hookId, string handlerKey)
+    {
+        if (!plugin.Grants.Has("agents.promptIntercept"))
+        {
+            plugin.Write(PluginLogLevel.Warn, "composer.onWillSendPrompt requires \"agents.promptIntercept\" permission.");
+            return;
+        }
+        var count = _willSendHooks.Keys.Count(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal));
+        if (count >= MaxWillSendHooksPerPlugin && !_willSendHooks.ContainsKey((plugin.Id, hookId)))
+        {
+            plugin.Write(PluginLogLevel.Warn, $"composer.onWillSendPrompt limit ({MaxWillSendHooksPerPlugin}) exceeded.");
+            return;
+        }
+        _willSendHooks[(plugin.Id, hookId)] = new WillSendHook(plugin, hookId, handlerKey);
+    }
+
+    public void UnregisterWillSendPrompt(PluginHost plugin, string hookId) =>
+        _willSendHooks.TryRemove((plugin.Id, hookId), out _);
+
+    /// <summary>
+    /// Evaluates registered <c>composer.onWillSendPrompt</c> interceptors before sending a user prompt.
+    /// Zero overhead when empty; enforces a 300 ms hard timeout per hook and trips a session circuit-breaker
+    /// after 3 consecutive timeouts.
+    /// </summary>
+    public async Task<WillSendPromptOutcome> EvaluateWillSendPromptAsync(
+        string itemId,
+        string agentId,
+        string? projectId,
+        string? projectPath,
+        string prompt,
+        CancellationToken ct = default)
+    {
+        if (_willSendHooks.IsEmpty) return new WillSendPromptOutcome(prompt);
+
+        var current = prompt;
+        foreach (var hook in _willSendHooks.Values)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (hook.Plugin.State != PluginHostState.Running || !hook.Plugin.Grants.Has("agents.promptIntercept")) continue;
+            if (hook.ConsecutiveTimeouts >= WillSendCircuitBreakerLimit) continue;
+
+            var payload = new JsonObject
+            {
+                ["itemId"] = itemId,
+                ["agentId"] = agentId,
+                ["projectId"] = projectId,
+                ["projectPath"] = projectPath,
+                ["prompt"] = current,
+            };
+
+            try
+            {
+                var json = await hook.Plugin.InvokeAsync(hook.HandlerKey, new JsonArray(payload), WillSendPromptTimeout, ct).ConfigureAwait(false);
+                hook.ResetTimeouts();
+                if (string.IsNullOrWhiteSpace(json) || json == "null") continue;
+                if (JsonNode.Parse(json) is not JsonObject obj) continue;
+
+                if (Bool(obj, "cancel") == true)
+                {
+                    return new WillSendPromptOutcome(current, Cancelled: true, CancelReason: Str(obj, "reason"), CancelledByPlugin: PluginWorkbench.NameOf(hook.Plugin));
+                }
+                if (Str(obj, "prompt") is { } rewritten)
+                {
+                    current = rewritten.Length > MaxPromptLength ? rewritten[..MaxPromptLength] : rewritten;
+                }
+                if (Str(obj, "appendContext") is { Length: > 0 } extra)
+                {
+                    var combined = $"{current}\n\n{extra}";
+                    current = combined.Length > MaxPromptLength ? combined[..MaxPromptLength] : combined;
+                }
+            }
+            catch (TimeoutException)
+            {
+                var strikes = hook.RecordTimeout();
+                hook.Plugin.Write(PluginLogLevel.Warn, strikes >= WillSendCircuitBreakerLimit
+                    ? $"composer.onWillSendPrompt timed out ({WillSendPromptTimeout.TotalMilliseconds:F0} ms) {strikes} times; muted for this session."
+                    : $"composer.onWillSendPrompt timed out after {WillSendPromptTimeout.TotalMilliseconds:F0} ms; skipped.");
+            }
+            catch (Exception e) when (e is PluginInvokeException or OperationCanceledException or JsonException)
+            {
+                hook.Plugin.Write(PluginLogLevel.Warn, $"composer.onWillSendPrompt: {e.Message}");
+            }
+        }
+
+        return new WillSendPromptOutcome(current);
+    }
+
     public void RemoveAll(PluginHost plugin)
     {
         Dispatcher.UIThread.Post(() =>
@@ -206,7 +306,24 @@ public sealed class PluginComposerService
         {
             removedSlash |= _slashCommands.TryRemove(key, out _);
         }
+        foreach (var key in _willSendHooks.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+        {
+            _willSendHooks.TryRemove(key, out _);
+        }
         if (removedSlash) RebuildSlashSnapshot();
+    }
+
+    private sealed class WillSendHook(PluginHost plugin, string hookId, string handlerKey)
+    {
+        private int _consecutiveTimeouts;
+
+        public PluginHost Plugin { get; } = plugin;
+        public string HookId { get; } = hookId;
+        public string HandlerKey { get; } = handlerKey;
+        public int ConsecutiveTimeouts => Volatile.Read(ref _consecutiveTimeouts);
+
+        public int RecordTimeout() => Interlocked.Increment(ref _consecutiveTimeouts);
+        public void ResetTimeouts() => Volatile.Write(ref _consecutiveTimeouts, 0);
     }
 
     private void RebuildSlashSnapshot()

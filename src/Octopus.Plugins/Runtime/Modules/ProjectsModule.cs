@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.Core.Projects;
 using Octopus.Git;
+using Octopus.Plugins.Manifests;
 
 namespace Octopus.Plugins.Runtime.Modules;
 
@@ -154,9 +155,29 @@ public sealed class ProjectsModule : IPluginApiModule
     }
 }
 
-/// <summary><c>octopus.git</c>: read-only state of the current project's repository (the <c>git</c> permission).</summary>
-public sealed class GitModule(IGitService git, IPluginProjectContext projects) : IPluginApiModule
+/// <summary>Live buffer snapshot of an open code editor, supplied by the desktop host for zero-round-trip diffing.</summary>
+public sealed record PluginTextEditorBufferSnapshot(string Path, int Version, string Text, bool IsDirty, bool IsRemote);
+
+/// <summary>Read-only bridge allowing host modules (e.g. <see cref="GitModule"/>) to inspect an open editor buffer in C#.</summary>
+public interface IPluginTextEditorBufferProvider
 {
+    PluginTextEditorBufferSnapshot? TryReadBuffer(string editorId);
+}
+
+/// <summary><c>octopus.git</c>: read-only state, object access, structured hunks, and change events of the repository (the <c>git</c> permission).</summary>
+public sealed class GitModule(IGitService git, IPluginProjectContext projects, IPluginTextEditorBufferProvider? editorBuffers = null) : IPluginApiModule
+{
+    private const int MaxCachedBaseEntries = 64;
+    private const long MaxCachedBaseChars = 8 * 1024 * 1024;
+    private const int MaxDiskBytes = 2 * 1024 * 1024;
+
+    private readonly ConcurrentDictionary<string, JsonObject> _last = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<PluginHost, byte> _changeListeners = new();
+    private readonly Lock _cacheLock = new();
+    private readonly Dictionary<BaseCacheKey, BaseCacheEntry> _baseCache = [];
+    private long _cacheTotalChars;
+    private long _cacheTouchSeq;
+
     public void Register(PluginApiRouter router)
     {
         router.Sync("git.state", call =>
@@ -233,44 +254,436 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects) :
             }
             return PluginReply.OfText(text.ToString());
         });
+        router.Request("git.show", ShowObjectAsync);
+        router.Request("git.diffHunks", DiffHunksAsync);
     }
 
-    private readonly ConcurrentDictionary<string, JsonObject> _last = new(StringComparer.Ordinal);
+    public void Subscribed(PluginHost plugin, PluginSubscription subscription)
+    {
+        if (subscription.Event == "git.changed")
+        {
+            _changeListeners[plugin] = 0;
+        }
+    }
+
+    public void Reset(PluginHost plugin) => _changeListeners.TryRemove(plugin, out _);
+
+    /// <summary>Clears cached base blobs for <paramref name="repositoryRoot"/> (or all repositories when null).</summary>
+    public void InvalidateBaseCache(string? repositoryRoot = null)
+    {
+        lock (_cacheLock)
+        {
+            if (repositoryRoot is null)
+            {
+                _baseCache.Clear();
+                _cacheTotalChars = 0;
+                return;
+            }
+            var normalized = PackagePath.RealPath(repositoryRoot);
+            var toRemove = _baseCache.Keys.Where(k => string.Equals(k.RepoRoot, normalized, PathComparison)).ToList();
+            foreach (var key in toRemove)
+            {
+                if (_baseCache.Remove(key, out var removed))
+                {
+                    _cacheTotalChars = Math.Max(0, _cacheTotalChars - (removed.Result.Text?.Length ?? 0));
+                }
+            }
+        }
+    }
+
+    /// <summary>Notifies subscribed plugins (coalesced per repository root) that repository state changed.</summary>
+    public void NotifyChanged(string repositoryRoot, string? projectId, string? branch, string reason, IReadOnlyList<string>? paths = null)
+    {
+        if (string.IsNullOrWhiteSpace(repositoryRoot)) return;
+        var root = PackagePath.RealPath(repositoryRoot);
+        InvalidateBaseCache(root);
+        if (branch is not null)
+        {
+            _last[root] = new JsonObject { ["root"] = root, ["branch"] = branch };
+        }
+        if (_changeListeners.IsEmpty) return;
+
+        var pathArray = new JsonArray();
+        if (paths is not null)
+        {
+            foreach (var path in paths.Take(64))
+            {
+                pathArray.Add((JsonNode?)JsonValue.Create(path));
+            }
+        }
+        var payload = new JsonObject
+        {
+            ["root"] = root,
+            ["projectId"] = projectId,
+            ["branch"] = branch ?? ReadHeadBranch(root),
+            ["reason"] = reason,
+            ["paths"] = pathArray,
+        };
+        foreach (var plugin in _changeListeners.Keys)
+        {
+            if (!plugin.Grants.Has("git")) continue;
+            plugin.EmitCoalesced("git.changed", payload.DeepClone(), coalesceScope: root);
+        }
+    }
+
+    private async Task<PluginReply> ShowObjectAsync(PluginCall call, CancellationToken ct)
+    {
+        call.Plugin.Grants.Require("git");
+        var gitRef = call.RequiredString("ref");
+        var rawPath = call.RequiredString("path");
+        var maxBytes = (int)Math.Clamp(call.Long("maxBytes") ?? MaxDiskBytes, 1024, MaxDiskBytes);
+
+        var (repoRoot, relativePath, _) = await ResolveRepoPathAsync(rawPath, ct).ConfigureAwait(false);
+        var result = await ReadBaseObjectCachedAsync(repoRoot, gitRef, relativePath, maxBytes, ct).ConfigureAwait(false);
+        return result.Status switch
+        {
+            GitObjectReadStatus.Found => PluginReply.OfText(result.Text ?? ""),
+            GitObjectReadStatus.NotFound => PluginReply.Of((JsonNode?)null),
+            GitObjectReadStatus.Binary => throw new PluginApiException("Binary", "Git object is binary."),
+            GitObjectReadStatus.TooLarge => throw new PluginApiException("TooLarge", "Git object exceeds maxBytes."),
+            _ => throw PluginApiException.Invalid("Invalid git ref or path."),
+        };
+    }
+
+    private async Task<PluginReply> DiffHunksAsync(PluginCall call, CancellationToken ct)
+    {
+        call.Plugin.Grants.Require("git");
+        var rawPath = call.RequiredString("path");
+        var rawBase = call.String("base")?.Trim();
+        var baseRef = string.Equals(rawBase, "INDEX", StringComparison.OrdinalIgnoreCase) ? "INDEX" : "HEAD";
+        var editorId = call.String("editorId")?.Trim();
+        var includeRemoved = call.Bool("includeRemovedLines");
+
+        var (repoRoot, relativePath, fullPath) = await ResolveRepoPathAsync(rawPath, ct).ConfigureAwait(false);
+        var baseObj = await ReadBaseObjectCachedAsync(repoRoot, baseRef, relativePath, MaxDiskBytes, ct).ConfigureAwait(false);
+        if (baseObj.Status == GitObjectReadStatus.Binary)
+        {
+            return PluginReply.Of(BuildHunksJson(tracked: true, isBinary: true, version: null, hunks: []));
+        }
+        if (baseObj.Status == GitObjectReadStatus.TooLarge)
+        {
+            return PluginReply.Of(BuildHunksJson(tracked: true, isBinary: false, version: null, hunks: [], truncated: true));
+        }
+        if (baseObj.Status == GitObjectReadStatus.InvalidSpec)
+        {
+            throw PluginApiException.Invalid("Invalid git base or path.");
+        }
+
+        var tracked = baseObj.Status == GitObjectReadStatus.Found;
+        var baseText = tracked ? baseObj.Text ?? "" : null;
+
+        string currentText;
+        int? version = null;
+        if (!string.IsNullOrEmpty(editorId) && editorBuffers?.TryReadBuffer(editorId) is { } buffer && !buffer.IsRemote)
+        {
+            var normalizedBufferPath = NormalizeComparePath(buffer.Path);
+            var normalizedTargetPath = NormalizeComparePath(fullPath);
+            if (string.Equals(normalizedBufferPath, normalizedTargetPath, PathComparison))
+            {
+                currentText = buffer.Text;
+                version = buffer.Version;
+            }
+            else
+            {
+                var disk = await ReadCurrentDiskTextAsync(fullPath, ct).ConfigureAwait(false);
+                if (disk.IsBinary) return PluginReply.Of(BuildHunksJson(tracked, isBinary: true, version: null, hunks: []));
+                if (disk.TooLarge) return PluginReply.Of(BuildHunksJson(tracked, isBinary: false, version: null, hunks: [], truncated: true));
+                currentText = disk.Text;
+            }
+        }
+        else
+        {
+            var disk = await ReadCurrentDiskTextAsync(fullPath, ct).ConfigureAwait(false);
+            if (disk.IsBinary) return PluginReply.Of(BuildHunksJson(tracked, isBinary: true, version: null, hunks: []));
+            if (disk.TooLarge) return PluginReply.Of(BuildHunksJson(tracked, isBinary: false, version: null, hunks: [], truncated: true));
+            currentText = disk.Text;
+        }
+
+        var hunks = GitLineDiff.ComputeHunks(baseText, currentText, includeRemovedLines: includeRemoved);
+        return PluginReply.Of(BuildHunksJson(tracked, isBinary: false, version, hunks));
+    }
+
+    private static JsonObject BuildHunksJson(
+        bool tracked,
+        bool isBinary,
+        int? version,
+        IReadOnlyList<GitLineHunk> hunks,
+        bool truncated = false)
+    {
+        var array = new JsonArray();
+        foreach (var hunk in hunks)
+        {
+            var item = new JsonObject
+            {
+                ["kind"] = hunk.Kind switch
+                {
+                    GitLineHunkKind.Added => "added",
+                    GitLineHunkKind.Modified => "modified",
+                    _ => "deleted",
+                },
+                ["startLine"] = hunk.StartLine,
+                ["endLine"] = hunk.EndLine,
+                ["oldStartLine"] = hunk.OldStartLine,
+                ["oldEndLine"] = hunk.OldEndLine,
+            };
+            if (hunk.RemovedLines is { Count: > 0 } removed)
+            {
+                var lines = new JsonArray();
+                foreach (var line in removed)
+                {
+                    lines.Add((JsonNode?)JsonValue.Create(line));
+                }
+                item["removedLines"] = lines;
+            }
+            array.Add((JsonNode)item);
+        }
+
+        var result = new JsonObject
+        {
+            ["tracked"] = tracked,
+            ["isBinary"] = isBinary,
+            ["hunks"] = array,
+        };
+        if (version is { } v) result["version"] = v;
+        if (truncated) result["truncated"] = true;
+        return result;
+    }
+
+    private async Task<GitObjectReadResult> ReadBaseObjectCachedAsync(
+        string repoRoot,
+        string gitRef,
+        string relativePath,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        var normalizedRoot = PackagePath.RealPath(repoRoot);
+        var isCacheableRef = string.Equals(gitRef, "HEAD", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(gitRef, "INDEX", StringComparison.OrdinalIgnoreCase);
+        var cacheKey = new BaseCacheKey(normalizedRoot, relativePath, gitRef.ToUpperInvariant());
+        var stamp = isCacheableRef ? ReadGitBaseStamp(normalizedRoot, cacheKey.GitRef) : null;
+
+        if (stamp is not null)
+        {
+            lock (_cacheLock)
+            {
+                if (_baseCache.TryGetValue(cacheKey, out var cached)
+                    && string.Equals(cached.Stamp, stamp, StringComparison.Ordinal)
+                    && cached.MaxBytes >= maxBytes)
+                {
+                    cached.LastTouch = Interlocked.Increment(ref _cacheTouchSeq);
+                    return cached.Result;
+                }
+            }
+        }
+
+        var fresh = await git.ReadObjectTextAsync(normalizedRoot, gitRef, relativePath, maxBytes, ct).ConfigureAwait(false);
+        if (stamp is not null && fresh.Status is GitObjectReadStatus.Found or GitObjectReadStatus.NotFound or GitObjectReadStatus.Binary)
+        {
+            StoreBaseCache(cacheKey, new BaseCacheEntry(stamp, maxBytes, fresh, Interlocked.Increment(ref _cacheTouchSeq)));
+        }
+        return fresh;
+    }
+
+    private void StoreBaseCache(BaseCacheKey key, BaseCacheEntry entry)
+    {
+        var entryChars = entry.Result.Text?.Length ?? 0;
+        if (entryChars > MaxCachedBaseChars / 2) return;
+
+        lock (_cacheLock)
+        {
+            if (_baseCache.TryGetValue(key, out var existing))
+            {
+                _cacheTotalChars = Math.Max(0, _cacheTotalChars - (existing.Result.Text?.Length ?? 0));
+            }
+            _baseCache[key] = entry;
+            _cacheTotalChars += entryChars;
+
+            while (_baseCache.Count > MaxCachedBaseEntries || _cacheTotalChars > MaxCachedBaseChars)
+            {
+                BaseCacheKey? oldestKey = null;
+                var oldestTouch = long.MaxValue;
+                foreach (var pair in _baseCache)
+                {
+                    if (pair.Value.LastTouch < oldestTouch)
+                    {
+                        oldestTouch = pair.Value.LastTouch;
+                        oldestKey = pair.Key;
+                    }
+                }
+                if (oldestKey is null) break;
+                if (_baseCache.Remove(oldestKey, out var evicted))
+                {
+                    _cacheTotalChars = Math.Max(0, _cacheTotalChars - (evicted.Result.Text?.Length ?? 0));
+                }
+            }
+        }
+    }
+
+    private async Task<(string RepoRoot, string RelativePath, string FullPath)> ResolveRepoPathAsync(string rawPath, CancellationToken ct)
+    {
+        var trimmed = rawPath.Trim();
+        if (trimmed.Length == 0) throw PluginApiException.Invalid("Path is required.");
+
+        if (Path.IsPathRooted(trimmed))
+        {
+            var fullPath = PackagePath.RealPath(trimmed);
+            // Match against current project and its worktrees first, then any known local project (supports merged workspaces).
+            var candidateRoots = new List<string>();
+            void AddProjectCandidates(PluginProjectInfo project)
+            {
+                if (!string.Equals(project.LocationKind, "local", StringComparison.OrdinalIgnoreCase)) return;
+                if (!candidateRoots.Contains(project.Path, PathComparer)) candidateRoots.Add(project.Path);
+                if (project.WorkspacePaths is null) return;
+                foreach (var wsPath in project.WorkspacePaths)
+                {
+                    if (!string.IsNullOrWhiteSpace(wsPath) && !candidateRoots.Contains(wsPath, PathComparer))
+                    {
+                        candidateRoots.Add(wsPath);
+                    }
+                }
+            }
+            if (projects.Current is { } current) AddProjectCandidates(current);
+            foreach (var proj in projects.All) AddProjectCandidates(proj);
+
+            foreach (var projectPath in candidateRoots)
+            {
+                var repoRoot = await git.FindRepositoryRootAsync(projectPath, ct).ConfigureAwait(false);
+                if (repoRoot is null) continue;
+                var fullRoot = PackagePath.RealPath(repoRoot);
+                if (PackagePath.IsInside(fullRoot, fullPath))
+                {
+                    var rel = Path.GetRelativePath(fullRoot, fullPath).Replace('\\', '/');
+                    return (fullRoot, rel, fullPath);
+                }
+            }
+            throw new PluginApiException("NotFound", "Path is outside any tracked git repository.");
+        }
+
+        var root = await RootAsync(ct).ConfigureAwait(false);
+        var fullRepoRoot = PackagePath.RealPath(root);
+        var combined = PackagePath.RealPath(Path.Combine(fullRepoRoot, trimmed.Replace('/', Path.DirectorySeparatorChar)));
+        if (!PackagePath.IsInside(fullRepoRoot, combined))
+        {
+            throw PluginApiException.Invalid("Path escapes the repository root.");
+        }
+        var relative = Path.GetRelativePath(fullRepoRoot, combined).Replace('\\', '/');
+        return (fullRepoRoot, relative, combined);
+    }
+
+    private static async Task<(string Text, bool IsBinary, bool TooLarge)> ReadCurrentDiskTextAsync(string fullPath, CancellationToken ct)
+    {
+        try
+        {
+            var info = new FileInfo(fullPath);
+            if (!info.Exists) return ("", false, false);
+            if (info.Length > MaxDiskBytes) return ("", false, true);
+            var bytes = await File.ReadAllBytesAsync(fullPath, ct).ConfigureAwait(false);
+            if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, 8192)) >= 0) return ("", true, false);
+            var offset = bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF ? 3 : 0;
+            return (System.Text.Encoding.UTF8.GetString(bytes, offset, bytes.Length - offset), false, false);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return ("", false, false);
+        }
+    }
+
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+
+    private static StringComparer PathComparer =>
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+
+    private static string NormalizeComparePath(string path) =>
+        Path.TrimEndingDirectorySeparator(PackagePath.RealPath(path));
+
+    /// <summary>Computes a zero-subprocess filesystem stamp for HEAD or INDEX to validate cached base blobs.</summary>
+    internal static string? ReadGitBaseStamp(string repoRoot, string baseRef)
+    {
+        try
+        {
+            var gitDir = ResolveGitDirectory(repoRoot);
+            if (gitDir is null) return null;
+
+            if (string.Equals(baseRef, "INDEX", StringComparison.OrdinalIgnoreCase))
+            {
+                var indexPath = Path.Combine(gitDir, "index");
+                if (!File.Exists(indexPath)) return "index:missing";
+                var info = new FileInfo(indexPath);
+                return $"index:{info.LastWriteTimeUtc.Ticks}:{info.Length}";
+            }
+
+            var headPath = Path.Combine(gitDir, "HEAD");
+            if (!File.Exists(headPath)) return null;
+            var headText = File.ReadAllText(headPath).Trim();
+            if (!headText.StartsWith("ref:", StringComparison.Ordinal))
+            {
+                return $"detached:{headText}";
+            }
+
+            var refRel = headText[4..].Trim().Replace('/', Path.DirectorySeparatorChar);
+            var commonDir = ResolveCommonGitDirectory(gitDir);
+            var refPath = Path.Combine(commonDir, refRel);
+            var packedRefsPath = Path.Combine(commonDir, "packed-refs");
+            var refStamp = File.Exists(refPath) ? File.ReadAllText(refPath).Trim() : "missing";
+            var packedStamp = File.Exists(packedRefsPath) ? new FileInfo(packedRefsPath).LastWriteTimeUtc.Ticks.ToString() : "0";
+            return $"head:{headText}:{refStamp}:{packedStamp}";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal static string? ResolveGitDirectory(string startPath)
+    {
+        for (var directory = new DirectoryInfo(startPath); directory is not null; directory = directory.Parent)
+        {
+            var dotGit = Path.Combine(directory.FullName, ".git");
+            if (Directory.Exists(dotGit))
+            {
+                return dotGit;
+            }
+            if (File.Exists(dotGit))
+            {
+                const string prefix = "gitdir:";
+                foreach (var line in File.ReadLines(dotGit))
+                {
+                    if (!line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    var target = line[prefix.Length..].Trim();
+                    if (target.Length > 0) return Path.GetFullPath(Path.Combine(directory.FullName, target));
+                    break;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static string ResolveCommonGitDirectory(string gitDir)
+    {
+        var commondirFile = Path.Combine(gitDir, "commondir");
+        if (File.Exists(commondirFile))
+        {
+            var rel = File.ReadAllText(commondirFile).Trim();
+            if (rel.Length > 0) return Path.GetFullPath(Path.Combine(gitDir, rel));
+        }
+        return gitDir;
+    }
 
     /// <summary>Reads <c>.git/HEAD</c> (including a worktree's gitdir file) without spawning git.</summary>
     internal static string? ReadHeadBranch(string projectPath)
     {
         try
         {
-            for (var directory = new DirectoryInfo(projectPath); directory is not null; directory = directory.Parent)
-            {
-                var dotGit = Path.Combine(directory.FullName, ".git");
-                string? gitDirectory = null;
-                if (Directory.Exists(dotGit))
-                {
-                    gitDirectory = dotGit;
-                }
-                else if (File.Exists(dotGit))
-                {
-                    const string prefix = "gitdir:";
-                    foreach (var line in File.ReadLines(dotGit))
-                    {
-                        if (!line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                        var target = line[prefix.Length..].Trim();
-                        if (target.Length > 0) gitDirectory = Path.GetFullPath(Path.Combine(directory.FullName, target));
-                        break;
-                    }
-                }
-
-                if (gitDirectory is null) continue;
-                var head = Path.Combine(gitDirectory, "HEAD");
-                if (!File.Exists(head)) continue;
-                var text = File.ReadAllText(head).Trim();
-                const string refPrefix = "ref: refs/heads/";
-                if (text.StartsWith(refPrefix, StringComparison.Ordinal)) return text[refPrefix.Length..];
-                // Detached HEAD: show the short commit hash instead of a branch name.
-                return text.Length >= 7 ? text[..7] : null;
-            }
+            var gitDirectory = ResolveGitDirectory(projectPath);
+            if (gitDirectory is null) return null;
+            var head = Path.Combine(gitDirectory, "HEAD");
+            if (!File.Exists(head)) return null;
+            var text = File.ReadAllText(head).Trim();
+            const string refPrefix = "ref: refs/heads/";
+            if (text.StartsWith(refPrefix, StringComparison.Ordinal)) return text[refPrefix.Length..];
+            // Detached HEAD: show the short commit hash instead of a branch name.
+            return text.Length >= 7 ? text[..7] : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -281,9 +694,24 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects) :
     private async Task<string> RootAsync(PluginCall call, CancellationToken ct)
     {
         call.Plugin.Grants.Require("git");
+        return await RootAsync(ct).ConfigureAwait(false);
+    }
+
+    private async Task<string> RootAsync(CancellationToken ct)
+    {
         var project = projects.Current ?? throw new PluginApiException("NotFound", "There is no current project.");
         return await git.FindRepositoryRootAsync(project.Path, ct).ConfigureAwait(false)
             ?? throw new PluginApiException("NotFound", "The current project is not in a git repository.");
+    }
+
+    private sealed record BaseCacheKey(string RepoRoot, string RelativePath, string GitRef);
+
+    private sealed class BaseCacheEntry(string stamp, int maxBytes, GitObjectReadResult result, long lastTouch)
+    {
+        public string Stamp { get; } = stamp;
+        public int MaxBytes { get; } = maxBytes;
+        public GitObjectReadResult Result { get; } = result;
+        public long LastTouch { get; set; } = lastTouch;
     }
 }
 

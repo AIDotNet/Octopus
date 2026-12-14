@@ -42,7 +42,11 @@ public partial class FileTabView : UserControl, ITabContent
         {
             previous.DataContext = null;
         }
-        Content = Model is { } model ? FileViewers.For(model.Kind).CreateView(model.Viewer) : null;
+        Content = Model is { } model
+            ? model.Viewer is Plugins.PluginCustomEditorModel custom
+                ? new Plugins.PluginCustomEditorView { DataContext = custom }
+                : FileViewers.For(model.Kind).CreateView(model.Viewer)
+            : null;
     }
 
     private async void OnKeyDown(object? sender, KeyEventArgs e)

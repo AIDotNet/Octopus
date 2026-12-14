@@ -221,6 +221,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
     private PluginHost? _plugin;
     private UiRenderer? _renderer;
     private Control? _rendered;
+    private PluginWebviewHostControl? _webviewHost;
     private bool _opening;
     private bool _open;
     private bool _disposed;
@@ -244,6 +245,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
     {
         if (_panelVisible == visible) return;
         _panelVisible = visible;
+        _webviewHost?.SetHostVisible(visible);
         if (visible && !_open && !_opening && !_disposed)
         {
             _ = OpenAsync();
@@ -279,6 +281,26 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
                     $"octopus.panels.register('{_panelId}', …) was not called in activate().");
                 return;
             }
+            PluginWebviewHostControl? pendingWebview = null;
+            if (item.Contribution.Renderer == ViewRendererKind.Webview)
+            {
+                if (_workbench.Webviews is null || string.IsNullOrWhiteSpace(item.Contribution.Entry))
+                {
+                    ShowError(PluginText.Get("WebView 渲染器不可用。", "The WebView renderer is unavailable."), item.Contribution.Entry);
+                    return;
+                }
+                try
+                {
+                    var session = _workbench.Webviews.CreateSession(plugin, InstanceId, item.Contribution.Entry);
+                    pendingWebview = new PluginWebviewHostControl(session);
+                    pendingWebview.SetHostVisible(_panelVisible);
+                }
+                catch (PluginApiException e)
+                {
+                    ShowError(PluginText.Get("无法打开 WebView 面板。", "Unable to open WebView panel."), e.Message);
+                    return;
+                }
+            }
             _plugin = plugin;
             _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
             _workbench.Attach(plugin.Id, InstanceId, this);
@@ -300,14 +322,48 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
                 ["visible"] = _panelVisible,
                 ["size"] = SizeOf(Bounds.Size),
             };
-            var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("panel"), JsonValue.Create(_panelId), context), OpenTimeout);
-            var result = JsonNode.Parse(json) as JsonObject;
-            _open = true;
-            Render(result?["tree"]);
-            // Visibility may have changed while opening.
-            if (!_panelVisible)
+            if (pendingWebview is not null)
             {
-                _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(false)));
+                context["webview"] = new JsonObject
+                {
+                    ["baseUrl"] = pendingWebview.Session.BaseUri.AbsoluteUri,
+                    ["supported"] = pendingWebview.IsNativeWebView,
+                };
+            }
+            try
+            {
+                var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("panel"), JsonValue.Create(_panelId), context), OpenTimeout);
+                var result = JsonNode.Parse(json) as JsonObject;
+                _open = true;
+                if (pendingWebview is not null)
+                {
+                    DisposeWebview();
+                    _webviewHost = pendingWebview;
+                    pendingWebview = null;
+                    if (_webviewHost.IsNativeWebView)
+                    {
+                        UiRenderer.DisposeTree(_rendered);
+                        _rendered = null;
+                        _host.Child = _webviewHost;
+                    }
+                    else
+                    {
+                        Render(result?["tree"]);
+                    }
+                }
+                else
+                {
+                    Render(result?["tree"]);
+                }
+                // Visibility may have changed while opening.
+                if (!_panelVisible)
+                {
+                    _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(false)));
+                }
+            }
+            finally
+            {
+                pendingWebview?.Dispose();
             }
         }
         catch (PluginInvokeException e) { ShowError(PluginText.Get("面板打开失败。", "The panel failed to open."), e.Message); }
@@ -355,10 +411,24 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
 
     private void Render(JsonNode? tree)
     {
+        if (_webviewHost is { IsNativeWebView: true }) return;
         if (_renderer is null) return;
         var previous = _rendered;
         _rendered = _renderer.Render(tree, previous);
+        if (_webviewHost is not null)
+        {
+            _webviewHost.SetFallbackContent(_rendered);
+            if (!ReferenceEquals(_host.Child, _webviewHost)) _host.Child = _webviewHost;
+            return;
+        }
         if (!ReferenceEquals(_host.Child, _rendered)) _host.Child = _rendered;
+    }
+
+    private void DisposeWebview()
+    {
+        if (_webviewHost is null) return;
+        _webviewHost.Dispose();
+        _webviewHost = null;
     }
 
     private void OnHostChanged(object? sender, PluginHost host)
@@ -371,6 +441,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
             {
                 case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open && host.Id == _plugin?.Id:
                     _open = false;
+                    DisposeWebview();
                     _workbench.Detach(host.Id, InstanceId, this);
                     if (host.State == PluginHostState.Crashed) ShowLoading();
                     else ShowError(PluginText.Get("插件已停止。", "The plugin stopped."), host.LastError);
@@ -437,6 +508,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
             _workbench.Detach(plugin.Id, InstanceId, this);
             _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)));
         }
+        DisposeWebview();
         UiRenderer.DisposeTree(_rendered);
         _rendered = null;
     }

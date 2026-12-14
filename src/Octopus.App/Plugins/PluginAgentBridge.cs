@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.Acp.Protocol;
@@ -44,6 +45,9 @@ public sealed class PluginAgentBridge
     private static readonly TimeSpan ContextQueryTimeout = TimeSpan.FromSeconds(2.5);
     private static readonly TimeSpan ContextResolveTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan ApprovalHookTimeout = TimeSpan.FromSeconds(3);
+    public static readonly TimeSpan ToolMiddlewareTimeout = TimeSpan.FromMilliseconds(300);
+    public const int MaxToolMiddlewaresPerPlugin = 4;
+    public const int ToolMiddlewareCircuitBreakerLimit = 3;
     private const int MaxTrackedRemoteSessions = 512;
 
     private sealed class RemoteSessionTracker
@@ -67,6 +71,7 @@ public sealed class PluginAgentBridge
     private readonly TimeProvider _time;
     private readonly Lock _remoteGate = new();
     private readonly Dictionary<string, RemoteSessionTracker> _remoteSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<(string PluginId, string MiddlewareId), ToolMiddlewareEntry> _toolMiddlewares = new();
 
     public PluginAgentBridge(
         PluginManager manager,
@@ -168,7 +173,8 @@ public sealed class PluginAgentBridge
             ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
 
-    public void NotifyToolCalled(string itemId, string agentId, string toolName, string? toolKind, string? status) =>
+    public void NotifyToolCalled(string itemId, string agentId, string toolName, string? toolKind, string? status)
+    {
         ToolCalled?.Invoke(this, new JsonObject
         {
             ["itemId"] = itemId,
@@ -178,6 +184,18 @@ public sealed class PluginAgentBridge
             ["status"] = status,
             ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
         });
+
+        if (!_toolMiddlewares.IsEmpty && status is not null
+            && (status.Equals("completed", StringComparison.OrdinalIgnoreCase)
+                || status.Equals("done", StringComparison.OrdinalIgnoreCase)
+                || status.Equals("failed", StringComparison.OrdinalIgnoreCase)
+                || status.Equals("error", StringComparison.OrdinalIgnoreCase)))
+        {
+            var succeeded = !status.Equals("failed", StringComparison.OrdinalIgnoreCase) && !status.Equals("error", StringComparison.OrdinalIgnoreCase);
+            var projectPath = _projects?.FindProjectOf(itemId)?.Path;
+            _ = NotifyToolAfterAsync(itemId, agentId, projectPath, toolName, toolKind, succeeded);
+        }
+    }
 
     // ---------------------------------------------------------------- remote session lifecycle tracking
 
@@ -531,7 +549,15 @@ public sealed class PluginAgentBridge
         if (_tabs is null || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(prompt)) return false;
         var vm = _tabs.GetOpenAgentGuis().FirstOrDefault(v => string.Equals(((ICollabSessionBridge)v).ItemId, itemId, StringComparison.Ordinal));
         if (vm is not ICollabSessionBridge bridge) return false;
-        return await bridge.DeliverCollabPromptAsync(prompt, cancellationToken: ct).ConfigureAwait(false);
+        var effectivePrompt = prompt;
+        if (PluginComposerService.Current is { } composer)
+        {
+            var project = _projects?.FindProjectOf(itemId);
+            var outcome = await composer.EvaluateWillSendPromptAsync(itemId, vm.AgentId, project?.Id, project?.Path, prompt, ct).ConfigureAwait(false);
+            if (outcome.Cancelled) return false;
+            effectivePrompt = outcome.Prompt;
+        }
+        return await bridge.DeliverCollabPromptAsync(effectivePrompt, cancellationToken: ct).ConfigureAwait(false);
     }
 
     public async Task<bool> CancelSessionAsync(string itemId)
@@ -803,6 +829,157 @@ public sealed class PluginAgentBridge
         return null;
     }
 
+    // ---------------------------------------------------------------- tool middleware (before/after, 300 ms circuit breaker)
+
+    public void RegisterToolMiddleware(PluginHost plugin, string middlewareId, string? beforeKey, string? afterKey)
+    {
+        if (!plugin.Grants.Has("agents.toolMiddleware"))
+        {
+            plugin.Write(PluginLogLevel.Warn, $"agents.registerToolMiddleware(\"{middlewareId}\"): requires \"agents.toolMiddleware\" permission.");
+            return;
+        }
+        var count = _toolMiddlewares.Keys.Count(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal));
+        if (count >= MaxToolMiddlewaresPerPlugin && !_toolMiddlewares.ContainsKey((plugin.Id, middlewareId)))
+        {
+            plugin.Write(PluginLogLevel.Warn, $"agents.registerToolMiddleware(\"{middlewareId}\"): limit of {MaxToolMiddlewaresPerPlugin} middlewares exceeded.");
+            return;
+        }
+        _toolMiddlewares[(plugin.Id, middlewareId)] = new ToolMiddlewareEntry(plugin, middlewareId, beforeKey, afterKey);
+    }
+
+    public void UnregisterToolMiddleware(PluginHost plugin, string middlewareId) =>
+        _toolMiddlewares.TryRemove((plugin.Id, middlewareId), out _);
+
+    public void RemoveAll(PluginHost plugin)
+    {
+        foreach (var key in _toolMiddlewares.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+        {
+            _toolMiddlewares.TryRemove(key, out _);
+        }
+    }
+
+    public async Task<PluginApprovalVerdict> EvaluateToolBeforeAsync(
+        string itemId,
+        string agentId,
+        string? projectPath,
+        string? toolName,
+        string? toolKind,
+        string? rawInputJson,
+        CancellationToken ct = default)
+    {
+        if (_toolMiddlewares.IsEmpty) return PluginApprovalVerdict.None;
+
+        PluginApprovalVerdict? askVerdict = null;
+        var req = new JsonObject
+        {
+            ["itemId"] = itemId,
+            ["agentId"] = agentId,
+            ["projectPath"] = projectPath,
+            ["toolName"] = toolName ?? "",
+            ["toolKind"] = toolKind,
+            ["input"] = rawInputJson,
+        };
+
+        foreach (var mw in _toolMiddlewares.Values)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (mw.BeforeKey is null || mw.Plugin.State != PluginHostState.Running || !mw.Plugin.Grants.Has("agents.toolMiddleware")) continue;
+            if (mw.ConsecutiveTimeouts >= ToolMiddlewareCircuitBreakerLimit) continue;
+
+            try
+            {
+                var json = await mw.Plugin.InvokeAsync(mw.BeforeKey, new JsonArray(req.DeepClone()), ToolMiddlewareTimeout, ct).ConfigureAwait(false);
+                mw.ResetTimeouts();
+                if (string.IsNullOrWhiteSpace(json) || json == "null") continue;
+                if (JsonNode.Parse(json) is not JsonObject obj) continue;
+                var decision = obj["decision"]?.GetValue<string>()?.Trim().ToLowerInvariant();
+                var reason = obj["reason"]?.GetValue<string>();
+                if (decision == "deny")
+                {
+                    return new PluginApprovalVerdict("deny", reason, PluginWorkbench.NameOf(mw.Plugin));
+                }
+                if (decision == "ask" && askVerdict is null)
+                {
+                    askVerdict = new PluginApprovalVerdict("ask", reason, PluginWorkbench.NameOf(mw.Plugin));
+                }
+            }
+            catch (TimeoutException)
+            {
+                var strikes = mw.RecordTimeout();
+                mw.Plugin.Write(PluginLogLevel.Warn, strikes >= ToolMiddlewareCircuitBreakerLimit
+                    ? $"toolMiddleware.before \"{mw.MiddlewareId}\" timed out {strikes} times; muted for this session."
+                    : $"toolMiddleware.before \"{mw.MiddlewareId}\" timed out after {ToolMiddlewareTimeout.TotalMilliseconds:F0} ms; skipped.");
+            }
+            catch (Exception ex) when (ex is PluginInvokeException or OperationCanceledException or JsonException)
+            {
+                mw.Plugin.Write(PluginLogLevel.Warn, $"toolMiddleware.before \"{mw.MiddlewareId}\": {ex.Message}");
+            }
+        }
+        return askVerdict ?? PluginApprovalVerdict.None;
+    }
+
+    public async Task NotifyToolAfterAsync(
+        string itemId,
+        string agentId,
+        string? projectPath,
+        string toolName,
+        string? toolKind,
+        bool succeeded,
+        double? durationMs = null,
+        string? outputSummary = null,
+        CancellationToken ct = default)
+    {
+        if (_toolMiddlewares.IsEmpty) return;
+
+        var ev = new JsonObject
+        {
+            ["itemId"] = itemId,
+            ["agentId"] = agentId,
+            ["projectPath"] = projectPath,
+            ["toolName"] = toolName,
+            ["toolKind"] = toolKind,
+            ["succeeded"] = succeeded,
+            ["outputSummary"] = outputSummary,
+        };
+        if (durationMs is { } ms) ev["durationMs"] = ms;
+
+        foreach (var mw in _toolMiddlewares.Values)
+        {
+            if (ct.IsCancellationRequested) break;
+            if (mw.AfterKey is null || mw.Plugin.State != PluginHostState.Running || !mw.Plugin.Grants.Has("agents.toolMiddleware")) continue;
+            if (mw.ConsecutiveTimeouts >= ToolMiddlewareCircuitBreakerLimit) continue;
+
+            try
+            {
+                await mw.Plugin.InvokeAsync(mw.AfterKey, new JsonArray(ev.DeepClone()), ToolMiddlewareTimeout, ct).ConfigureAwait(false);
+                mw.ResetTimeouts();
+            }
+            catch (TimeoutException)
+            {
+                mw.RecordTimeout();
+                mw.Plugin.Write(PluginLogLevel.Warn, $"toolMiddleware.after \"{mw.MiddlewareId}\" timed out after {ToolMiddlewareTimeout.TotalMilliseconds:F0} ms.");
+            }
+            catch (Exception ex) when (ex is PluginInvokeException or OperationCanceledException)
+            {
+                mw.Plugin.Write(PluginLogLevel.Warn, $"toolMiddleware.after \"{mw.MiddlewareId}\": {ex.Message}");
+            }
+        }
+    }
+
+    private sealed class ToolMiddlewareEntry(PluginHost plugin, string middlewareId, string? beforeKey, string? afterKey)
+    {
+        private int _consecutiveTimeouts;
+
+        public PluginHost Plugin { get; } = plugin;
+        public string MiddlewareId { get; } = middlewareId;
+        public string? BeforeKey { get; } = beforeKey;
+        public string? AfterKey { get; } = afterKey;
+        public int ConsecutiveTimeouts => Volatile.Read(ref _consecutiveTimeouts);
+
+        public int RecordTimeout() => Interlocked.Increment(ref _consecutiveTimeouts);
+        public void ResetTimeouts() => Volatile.Write(ref _consecutiveTimeouts, 0);
+    }
+
     // ---------------------------------------------------------------- tool approval hooks (guardrails / audit)
 
     public async Task<PluginApprovalVerdict> EvaluateApprovalHooksAsync(
@@ -815,6 +992,12 @@ public sealed class PluginAgentBridge
         CancellationToken ct = default)
     {
         PluginApprovalVerdict? askVerdict = null;
+        if (!_toolMiddlewares.IsEmpty)
+        {
+            var mwVerdict = await EvaluateToolBeforeAsync(itemId, agentId, projectPath, toolTitle, toolKind, rawInputJson, ct).ConfigureAwait(false);
+            if (mwVerdict.IsDeny) return mwVerdict;
+            if (mwVerdict.IsAsk) askVerdict = mwVerdict;
+        }
         var req = new JsonObject
         {
             ["itemId"] = itemId,

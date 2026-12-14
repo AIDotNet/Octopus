@@ -119,6 +119,14 @@ public sealed partial class ProjectChipViewModel(
     [NotifyPropertyChangedFor(nameof(ActivityStatusText), nameof(AccessibleName), nameof(AccessibleHelpText))]
     public partial bool NeedsInput { get; set; }
 
+    /// <summary>Aggregated badge count contributed by plugins via <c>decorations.setProjectBadge</c>.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPluginBadge), nameof(PluginBadgeText))]
+    public partial int PluginBadgeCount { get; set; }
+
+    public bool HasPluginBadge => PluginBadgeCount > 0;
+    public string PluginBadgeText => PluginBadgeCount > 99 ? "99+" : PluginBadgeCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>An agent of the project ended a turn with an error.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ActivityStatusText), nameof(AccessibleName), nameof(AccessibleHelpText))]

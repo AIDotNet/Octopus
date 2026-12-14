@@ -84,6 +84,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Remote.RemoteProjects? _remoteProjects;
     private readonly Windows.IDetachedWindowService? _detachedWindows;
     private readonly PluginSidebarService? _pluginSidebar;
+    private readonly PluginDecorationsService? _pluginDecorations;
     private readonly WorkbenchLayoutService? _layout;
     private readonly ICollabFanOutLauncher? _fanOut;
     private readonly Activity.ISessionTelemetryService? _telemetry;
@@ -184,6 +185,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _remoteProjects = remoteProjects;
         _detachedWindows = detachedWindows;
         _pluginSidebar = pluginSidebar;
+        _pluginDecorations = Composition.AppHost.Services.GetService(typeof(PluginDecorationsService)) as PluginDecorationsService;
         _layout = layout;
         _fanOut = fanOut;
         _telemetry = telemetry;
@@ -195,6 +197,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _accounts?.Changed += OnRebuildEvent;
         _providers?.Changed += OnRebuildEvent;
         _pluginSidebar?.Changed += OnPluginSectionsChanged;
+        _pluginDecorations?.ItemDecorationChanged += OnPluginItemDecorationChanged;
         _layout?.Changed += OnPluginSectionsChanged;
         _agentProfileSignature = AgentProfileSignature();
         _settings?.Changed += OnSettingsChanged;
@@ -312,11 +315,26 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e) => UiContext.Run(RequestRebuild);
 
+    private void OnPluginItemDecorationChanged(string itemId)
+    {
+        if (_disposed) return;
+        var decoration = _pluginDecorations?.GetItemDecoration(itemId);
+        foreach (var top in Items)
+        {
+            if (top.FindRecursive(itemId) is { } row)
+            {
+                row.ApplyPluginDecoration(decoration);
+                return;
+            }
+        }
+    }
+
     public void Dispose()
     {
         _disposed = true;
         ArcLanguage.Changed -= OnLanguageChanged;
         _pluginSidebar?.Changed -= OnPluginSectionsChanged;
+        _pluginDecorations?.ItemDecorationChanged -= OnPluginItemDecorationChanged;
         _layout?.Changed -= OnPluginSectionsChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
         _collab?.Changed -= OnCollabChanged;
@@ -1049,6 +1067,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 ApplyWorkingDirectory(project, item, itemWs, row);
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
+                row.ApplyPluginDecoration(_pluginDecorations?.GetItemDecoration(item.Id));
                 row.Subagents = GetOrSyncSubagentList(item.Id);
                 rowsById[item.Id] = row;
                 orderedRows.Add(row);

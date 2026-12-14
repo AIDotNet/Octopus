@@ -1620,6 +1620,12 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         ChangeCount = CountChanges(status);
         if (_projectRealPath is { } realPath) Files.ApplyGitStatus(status, realPath, Git.RepositoryRoot);
+        if (Git.RepositoryRoot is { Length: > 0 } repoRoot
+            && Composition.AppHost.Services.GetService(typeof(Octopus.Plugins.Runtime.Modules.GitModule)) is Octopus.Plugins.Runtime.Modules.GitModule gitModule)
+        {
+            var changedPaths = status?.Changes.Select(c => c.Path).Distinct(StringComparer.Ordinal).Take(64).ToList();
+            gitModule.NotifyChanged(repoRoot, _projectService?.Current?.Id, status?.Branch, "worktree", changedPaths);
+        }
     }
 
     public void Dispose()
@@ -1640,5 +1646,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         Sessions.Dispose();
         // It listens to the projects and the tunnels, which live longer than the panel.
         Tunnels.Dispose();
+        Files.DisposePluginDecorations();
     }
 }

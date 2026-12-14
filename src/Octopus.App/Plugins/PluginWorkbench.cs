@@ -39,9 +39,15 @@ public sealed class PluginWorkbench
     private readonly IItemOpener _opener;
     private readonly IPickerService _pickers;
 
-    public PluginWorkbench(PluginManager manager, IProjectService projects, IItemOpener opener, IPickerService pickers)
+    public PluginWorkbench(
+        PluginManager manager,
+        IProjectService projects,
+        IItemOpener opener,
+        IPickerService pickers,
+        PluginWebviewAssetServer? webviews = null)
     {
         Manager = manager;
+        Webviews = webviews;
         _projects = projects;
         _opener = opener;
         _pickers = pickers;
@@ -53,6 +59,7 @@ public sealed class PluginWorkbench
     }
 
     public PluginManager Manager { get; }
+    public PluginWebviewAssetServer? Webviews { get; }
 
     // ---------------------------------------------------------------- surfaces
 

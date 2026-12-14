@@ -35,6 +35,16 @@ internal static class CodeEditorInterop
 
     internal const double BreakpointGutterColumnWidth = 18;
 
+    /// <summary>Gutter column id for plugin decorations placed before line numbers.</summary>
+    internal const string PluginBeforeGutterColumnId = "octopus.plugins.gutter.before";
+    internal const double PluginBeforeGutterColumnOrder = -100;
+    internal const double PluginBeforeGutterColumnWidth = 14;
+
+    /// <summary>Gutter column id for plugin decorations placed after line numbers (flush at gutter right edge).</summary>
+    internal const string PluginAfterGutterColumnId = "octopus.plugins.gutter.after";
+    internal const double PluginAfterGutterColumnOrder = 500;
+    internal const double PluginAfterGutterColumnWidth = 8;
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetAction")]
     [return: UnsafeAccessorType("TKCode.Arc.CodeEditorAction, TKCode.Arc.Editor.Controls")]
     private static extern object? GetActionCore(CodeEditor editor, string id);
@@ -52,6 +62,12 @@ internal static class CodeEditorInterop
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetSelection")]
     internal static extern void SetSelection(CodeEditor editor, TextSelection selection, string source);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SetSelections")]
+    internal static extern void SetSelections(CodeEditor editor, IReadOnlyList<TextSelection> selections, string source);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "PushUndoStop")]
+    private static extern bool PushUndoStopCore(CodeEditor editor);
 
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     [return: UnsafeAccessorType("TKCode.Arc.Editor.Commands.ReplaceCommand, TKCode.Arc.Editor")]
@@ -150,6 +166,18 @@ internal static class CodeEditorInterop
     private static extern double GetGutterLeadingPaddingCore(
         [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_GutterWidth")]
+    private static extern double GetGutterWidthCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_GutterPadding")]
+    private static extern double GetGutterPaddingCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_OverviewRulerWidth")]
+    private static extern double GetOverviewRulerWidthCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorView, TKCode.Arc.Editor.Controls")] object view);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetMouseTargetAt")]
     [return: UnsafeAccessorType("TKCode.Arc.CodeEditorMouseTarget, TKCode.Arc.Editor.Controls")]
     private static extern object GetMouseTargetAtCore(
@@ -166,6 +194,9 @@ internal static class CodeEditorInterop
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetScrolledVisiblePosition")]
     private static extern (double Top, double Left, double Height)? GetScrolledVisiblePositionCore(CodeEditor editor, TextPosition position);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetTopForLineNumber")]
+    private static extern double GetTopForLineNumberCore(CodeEditor editor, int lineNumber);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "add_DidLayoutChange")]
     private static extern void AddDidLayoutChangeCore(CodeEditor editor, Action<Size> handler);
@@ -343,15 +374,20 @@ internal static class CodeEditorInterop
         return widget is not null && IsWidgetReplaceVisibleCore(widget);
     }
 
-    internal static GutterColumnHandle RegisterBreakpointGutterColumn(CodeEditor editor, bool isVisible)
+    internal static GutterColumnHandle RegisterBreakpointGutterColumn(CodeEditor editor, bool isVisible) =>
+        RegisterGutterColumn(editor, BreakpointGutterColumnId, BreakpointGutterColumnOrder, BreakpointGutterColumnWidth, isVisible, new Cursor(StandardCursorType.Hand));
+
+    internal static GutterColumnHandle RegisterGutterColumn(
+        CodeEditor editor,
+        string id,
+        double order,
+        double width,
+        bool isVisible,
+        Cursor? cursor = null)
     {
         var gutter = GetGutterCore(editor);
-        var column = CreateGutterColumnCore(
-            BreakpointGutterColumnId,
-            BreakpointGutterColumnOrder,
-            BreakpointGutterColumnWidth,
-            isVisible);
-        SetGutterColumnCursorCore(column, new Cursor(StandardCursorType.Hand));
+        var column = CreateGutterColumnCore(id, order, width, isVisible);
+        if (cursor is not null) SetGutterColumnCursorCore(column, cursor);
         var registration = AddGutterColumnCore(gutter, column);
         return new GutterColumnHandle(column, registration);
     }
@@ -364,13 +400,76 @@ internal static class CodeEditorInterop
         return view is null ? 0 : GetGutterLeadingPaddingCore(view);
     }
 
-    internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber)
+    internal static double GetGutterWidth(CodeEditor editor)
+    {
+        var view = GetEditorViewCore(editor);
+        return view is null ? 0 : GetGutterWidthCore(view);
+    }
+
+    internal static double GetGutterPadding(CodeEditor editor)
+    {
+        var view = GetEditorViewCore(editor);
+        return view is null ? 0 : GetGutterPaddingCore(view);
+    }
+
+    internal static double GetOverviewRulerWidth(CodeEditor editor)
+    {
+        var view = GetEditorViewCore(editor);
+        return view is null ? 0 : GetOverviewRulerWidthCore(view);
+    }
+
+    internal static int GetModelLineCount(CodeEditor editor)
+    {
+        var model = GetModelCore(editor);
+        return model is null ? 0 : GetLineCountCore(model);
+    }
+
+    internal static string GetModelLineContent(CodeEditor editor, int lineNumber)
+    {
+        var model = GetModelCore(editor);
+        if (model is null || lineNumber < 1) return "";
+        var count = GetLineCountCore(model);
+        return lineNumber > count ? "" : GetLineContentCore(model, lineNumber);
+    }
+
+    internal static bool ExecuteEdits(CodeEditor editor, string source, IReadOnlyList<(TextRange Range, string Text)> edits, bool pushUndoStop)
+    {
+        if (editor.IsReadOnly || edits.Count == 0) return false;
+        var model = GetModelCore(editor);
+        if (model is null) return false;
+        if (pushUndoStop) _ = PushUndoStopCore(editor);
+        // Apply edits in reverse document order so earlier ranges stay valid without shifting.
+        var ordered = edits
+            .OrderByDescending(e => e.Range.StartLineNumber)
+            .ThenByDescending(e => e.Range.StartColumn)
+            .ToList();
+        foreach (var (rawRange, text) in ordered)
+        {
+            var lineCount = Math.Max(1, GetLineCountCore(model));
+            var sl = Math.Clamp(rawRange.StartLineNumber, 1, lineCount);
+            var el = Math.Clamp(rawRange.EndLineNumber, sl, lineCount);
+            var startMaxCol = GetLineContentCore(model, sl).Length + 1;
+            var endMaxCol = GetLineContentCore(model, el).Length + 1;
+            var sc = Math.Clamp(rawRange.StartColumn, 1, startMaxCol);
+            var ec = Math.Clamp(rawRange.EndColumn, sl == el ? sc : 1, endMaxCol);
+            var clampedRange = new TextRange(sl, sc, el, ec);
+            var command = CreateReplaceCommandCore(clampedRange, text, insertsAutoWhitespace: false);
+            ExecuteActionHostCommandCore(null, editor, source, command);
+        }
+        if (pushUndoStop) _ = PushUndoStopCore(editor);
+        return true;
+    }
+
+    internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber) =>
+        TryHitTestGutterColumn(editor, e, BreakpointGutterColumnId, out modelLineNumber);
+
+    internal static bool TryHitTestGutterColumn(CodeEditor editor, PointerEventArgs e, string columnId, out int modelLineNumber)
     {
         modelLineNumber = 0;
         if (GetEditorViewCore(editor) is not Control view) return false;
         var point = e.GetPosition(view);
         var target = GetMouseTargetAtCore(view, point);
-        if (!string.Equals(GetMouseTargetDetailCore(target), BreakpointGutterColumnId, StringComparison.Ordinal))
+        if (!string.Equals(GetMouseTargetDetailCore(target), columnId, StringComparison.Ordinal))
         {
             return false;
         }
@@ -380,18 +479,33 @@ internal static class CodeEditorInterop
         return true;
     }
 
-    internal static (double Top, double Left, double Height)? GetScrolledLinePosition(CodeEditor editor, int lineNumber)
+    internal static double GetTopForLineNumber(CodeEditor editor, int lineNumber)
+    {
+        if (lineNumber < 1) return 0;
+        try
+        {
+            return GetTopForLineNumberCore(editor, lineNumber);
+        }
+        catch (Exception)
+        {
+            return 0;
+        }
+    }
+
+    internal static (double Top, double Left, double Height)? GetScrolledLinePosition(CodeEditor editor, int lineNumber, int column = 1)
     {
         if (lineNumber < 1) return null;
         try
         {
-            return GetScrolledVisiblePositionCore(editor, new TextPosition(lineNumber, 1));
+            return GetScrolledVisiblePositionCore(editor, new TextPosition(lineNumber, Math.Max(1, column)));
         }
         catch (Exception)
         {
             return null;
         }
     }
+
+    internal static PluginViewZoneHost CreatePluginViewZoneHost(CodeEditor editor) => new(editor);
 
     internal static void SubscribeDidLayoutChange(CodeEditor editor, Action<Size> handler) =>
         AddDidLayoutChangeCore(editor, handler);
@@ -531,6 +645,61 @@ internal static class CodeEditorInterop
         }
     }
 
+    internal sealed class PluginViewZoneHost(CodeEditor editor) : IDisposable
+    {
+        private readonly Dictionary<string, string> _zoneIds = new(StringComparer.Ordinal);
+        private int _disposed;
+
+        public void SetZone(string key, int afterLineNumber, double heightInLines, Control control)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            var accessor = CreateZoneAccessorCore(editor);
+            if (_zoneIds.TryGetValue(key, out var existingId))
+            {
+                RemoveZoneCore(accessor, existingId);
+            }
+
+            var zone = CreateViewZoneCore();
+            SetViewZoneAfterLineNumberCore(zone, Math.Max(0, afterLineNumber));
+            SetViewZoneHeightInLinesCore(zone, Math.Clamp(heightInLines, 1, 24));
+            SetViewZoneControlCore(zone, control);
+            SetViewZoneShowInHiddenAreasCore(zone, true);
+
+            var newId = AddZoneCore(accessor, zone);
+            _zoneIds[key] = newId;
+            ApplyViewZonesCore(editor);
+            LayoutWidgetsCore(editor);
+        }
+
+        public void RemoveZone(string key)
+        {
+            if (!_zoneIds.Remove(key, out var existingId)) return;
+            var accessor = CreateZoneAccessorCore(editor);
+            RemoveZoneCore(accessor, existingId);
+            ApplyViewZonesCore(editor);
+            LayoutWidgetsCore(editor);
+        }
+
+        public void ClearAll()
+        {
+            if (_zoneIds.Count == 0) return;
+            var accessor = CreateZoneAccessorCore(editor);
+            foreach (var id in _zoneIds.Values)
+            {
+                RemoveZoneCore(accessor, id);
+            }
+            _zoneIds.Clear();
+            ApplyViewZonesCore(editor);
+            LayoutWidgetsCore(editor);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            try { ClearAll(); } catch (Exception) { }
+        }
+    }
+
     internal sealed class GutterColumnHandle(object column, IDisposable registration) : IDisposable
     {
         private int _disposed;
@@ -548,6 +717,8 @@ internal static class CodeEditorInterop
                 }
             }
         }
+
+        public void SetCursor(Cursor? cursor) => SetGutterColumnCursorCore(column, cursor);
 
         public void Invalidate() => InvalidateGutterColumnCore(column);
 

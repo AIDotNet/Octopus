@@ -4,6 +4,7 @@
              xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:vm="using:Octopus.App.Files"
              x:Class="Octopus.App.Files.DiffTabView"
              x:DataType="vm:DiffTabViewModel">
@@ -43,6 +44,8 @@
                     <arc:Button Variant="Secondary" Size="Small" IsVisible="{Binding HasActivePrForDiff}"
                                 Command="{Binding TogglePrReviewCommand}"
                                 Content="{Binding PrReviewToggleLabel}" />
+                    <plugins:PluginSlot SlotId="diff.header.actions" Orientation="Horizontal" Spacing="4"
+                                        VerticalAlignment="Center" FilePath="{Binding Request.FullPath}" />
                 </StackPanel>
             </vm:FileHeaderBar.Trailing>
         </vm:FileHeaderBar>

@@ -264,6 +264,24 @@
                         <Ellipse Width="7" Height="7" VerticalAlignment="Center" IsVisible="{Binding IsDone}"
                                  Fill="{arc:ArcDesignTokenResource Success}"
                                  arc:Tooltip.Tip="{l:AppLangResource ItemDoneTip}" />
+                        <Border IsVisible="{Binding HasPluginBadge}"
+                                VerticalAlignment="Center"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                BorderThickness="1"
+                                CornerRadius="4"
+                                Padding="4,0"
+                                arc:Tooltip.Tip="{Binding PluginDecorationTip}">
+                            <TextBlock Text="{Binding PluginBadge}"
+                                       Foreground="{Binding PluginBadgeBrush}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="10" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" />
+                        </Border>
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                 IsVisible="{Binding HasPluginDot}"
+                                 Fill="{Binding PluginBadgeBrush}"
+                                 arc:Tooltip.Tip="{Binding PluginDecorationTip}" />
                         <StackPanel x:Name="RowHoverActions" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                             <Button x:Name="PopoutItemButton"
                                     Classes="item-popout-btn"

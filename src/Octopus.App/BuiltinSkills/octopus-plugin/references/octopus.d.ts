@@ -75,7 +75,14 @@ declare module 'octopus' {
     disabled?: boolean;
     width?: number | 'fill';
     height?: number | 'fill';
+    minWidth?: number;
+    maxWidth?: number;
+    minHeight?: number;
+    maxHeight?: number;
     grow?: number;
+    alignSelf?: 'start' | 'center' | 'end' | 'stretch';
+    opacity?: number;
+    cursor?: 'default' | 'pointer' | 'text' | 'move' | 'crosshair';
     margin?: number | [number, number];
     padding?: number | [number, number];
     tooltip?: string;
@@ -137,6 +144,21 @@ declare module 'octopus' {
     onUnitStatusChange?: (unitId: string, status: string) => void;
   }
 
+  export interface CanvasPointerEvent {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    button?: 'left' | 'right' | 'middle';
+  }
+
+  export interface CanvasProps extends CommonUiProps {
+    coords?: 'pixels' | 'relative';
+    ops?: CanvasDrawOp[];
+    onClick?: (e: CanvasPointerEvent) => void;
+    onHover?: (e: CanvasPointerEvent) => void;
+  }
+
   export const ui: Readonly<{
     node(type: string, props?: Record<string, unknown>, children?: UiNode[]): UiNode;
     state<T>(initial: T): { get(): T; set(value: T): void };
@@ -177,6 +199,7 @@ declare module 'octopus' {
     lineChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
     sparkline(props?: CommonUiProps & { values: number[]; color?: string }): UiNode;
     jsonView(props?: CommonUiProps & { value: unknown }): UiNode;
+    canvas(props?: CanvasProps): UiNode;
     button(props: ButtonProps): UiNode;
     iconButton(props: ButtonProps): UiNode;
     input(props?: CommonUiProps & { label?: string; value?: string; rev?: string; placeholder?: string; onChange?: (value: string) => void; onSubmit?: (value: string) => void }): UiNode;
@@ -284,7 +307,9 @@ declare module 'octopus' {
     | { op: 'line'; x1: number; y1: number; x2: number; y2: number; color: string; strokeWidth?: number; opacity?: number }
     | { op: 'path'; d: string; fill?: string; stroke?: string; strokeWidth?: number; opacity?: number }
     | { op: 'linearGradientRect'; x: number; y: number; width: number; height: number; radius?: number; x0?: number; y0?: number; x1?: number; y1?: number; stops: Array<{ color: string; offset: number }>; opacity?: number }
-    | { op: 'radialGlow'; x: number; y: number; radius: number; color: string; opacity?: number };
+    | { op: 'radialGlow'; x: number; y: number; radius: number; color: string; opacity?: number }
+    | { op: 'text'; x: number; y: number; text: string; color?: string; fontSize?: number; bold?: boolean; align?: 'left' | 'center' | 'right'; opacity?: number }
+    | { op: 'arc'; x: number; y: number; radius: number; startAngle: number; sweepAngle: number; stroke?: string; strokeWidth?: number; fill?: string; opacity?: number };
 
   export type OverlayLayerSpec =
     | {
@@ -347,9 +372,25 @@ declare module 'octopus' {
     clearInput?: boolean;
   }
 
+  export interface WillSendPromptEvent {
+    itemId: string;
+    agentId: string;
+    projectId: string | null;
+    projectPath: string | null;
+    prompt: string;
+  }
+
+  export interface WillSendPromptResult {
+    prompt?: string;
+    appendContext?: string;
+    cancel?: boolean;
+    reason?: string;
+  }
+
   export const composer: Readonly<{
     createAction(id: string): IndicatorHandle;
     registerSlashCommand(id: string, handler: (ctx: ComposerSlashContext) => string | ComposerSlashResult | void | Promise<string | ComposerSlashResult | void>): Disposable;
+    onWillSendPrompt(listener: (ev: WillSendPromptEvent) => WillSendPromptResult | void | Promise<WillSendPromptResult | void>): Disposable;
   }>;
 
   export interface TimelineContext {
@@ -384,8 +425,69 @@ declare module 'octopus' {
     onDidWake: EventListener<void>;
   }>;
 
-  export const views: Readonly<{ register(id: string, provider: Record<string, unknown>): Disposable }>;
-  export const panels: Readonly<{ register(id: string, provider: Record<string, unknown>): Disposable; setBadge(id: string, text?: string | null, options?: { color?: string; tooltip?: string }): void; open(id: string): Promise<void> }>;
+  export interface WebviewHandle {
+    readonly isSupported: boolean;
+    postMessage(message: unknown): void;
+    onDidReceiveMessage: EventListener<unknown>;
+    asWebviewUri(relativePath: string): string;
+  }
+
+  export interface ViewContext {
+    readonly instanceId: string;
+    readonly project?: Record<string, unknown>;
+    readonly state?: unknown;
+    readonly webview?: WebviewHandle;
+    invalidate(): void;
+    saveState(): void;
+    setTitle(title: string): void;
+    setIcon(icon: string): void;
+    setBadge(badge: string | number | null): void;
+    setDirty(dirty: boolean): void;
+    readonly visible: boolean;
+    onDidChangeVisibility: EventListener<boolean>;
+    readonly size: { class: 'compact' | 'regular' | 'wide'; width: number; height: number };
+    onDidResize: EventListener<{ class: 'compact' | 'regular' | 'wide'; width: number; height: number }>;
+    onDidFocus: EventListener<void>;
+  }
+
+  export interface FileDocument {
+    readonly path: string;
+    readonly name: string;
+    readonly size: number;
+    readonly isBinary: boolean;
+    readText(options?: { encoding?: string }): Promise<string>;
+    readBytes(offset?: number, length?: number): Promise<Uint8Array>;
+    writeText(text: string): Promise<void>;
+    writeBytes(bytes: Uint8Array): Promise<void>;
+    onDidChangeOnDisk: EventListener<{ path: string; size: number }>;
+    onDidRename: EventListener<{ oldPath: string; newPath: string }>;
+  }
+
+  export interface SlotContext {
+    readonly instanceId: string;
+    readonly slot: string;
+    readonly projectId?: string | null;
+    readonly projectPath?: string | null;
+    readonly filePath?: string | null;
+    readonly itemId?: string | null;
+    invalidate(): void;
+  }
+
+  export interface SlotHandle extends Disposable {
+    refresh(): void;
+  }
+
+  export const views: Readonly<{ register(id: string, provider: { open(ctx: ViewContext): unknown }): Disposable }>;
+  export const editors: Readonly<{ register(id: string, provider: { open(doc: FileDocument, ctx: ViewContext): unknown }): Disposable }>;
+  export const panels: Readonly<{ register(id: string, provider: { open(ctx: ViewContext): unknown }): Disposable; setBadge(id: string, text?: string | null, options?: { color?: string; tooltip?: string }): void; open(id: string): Promise<void> }>;
+  export const slots: Readonly<{
+    register(
+      id: string,
+      impl:
+        | ((ctx: SlotContext) => UiNode | { render(): UiNode; dispose?(): void } | null | undefined | Promise<UiNode | { render(): UiNode; dispose?(): void } | null | undefined>)
+        | { render(ctx: SlotContext): UiNode | { render(): UiNode; dispose?(): void } | null | undefined | Promise<UiNode | { render(): UiNode; dispose?(): void } | null | undefined>; dispose?(): void },
+    ): SlotHandle;
+  }>;
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
   export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void> }>;
   export const projects: Readonly<Record<string, unknown>>;
@@ -462,6 +564,13 @@ declare module 'octopus' {
     registerLaunchContributor(id: string, impl: ((ctx: Record<string, unknown>) => unknown) | { contribute(ctx: Record<string, unknown>): unknown }): Disposable;
     registerContextProvider(id: string, impl: { query(text: string, ctx: Record<string, unknown>): unknown; resolve(itemId: string, ctx: Record<string, unknown>): unknown }): Disposable;
     registerApprovalHook(id: string, impl: ((req: Record<string, unknown>) => unknown) | { evaluate(req: Record<string, unknown>): unknown }): Disposable;
+    registerToolMiddleware(
+      id: string,
+      impl: {
+        before?: (req: ToolMiddlewareBeforeRequest) => ToolMiddlewareBeforeResult | void | Promise<ToolMiddlewareBeforeResult | void>;
+        after?: (ev: ToolMiddlewareAfterEvent) => void | Promise<void>;
+      },
+    ): Disposable;
   }>;
 
   export interface SessionStartedEvent {
@@ -536,7 +645,203 @@ declare module 'octopus' {
   export const mcp: Readonly<Record<string, unknown>>;
   export const channels: Readonly<Record<string, unknown>>;
   export const fs: Readonly<Record<string, unknown>>;
-  export const git: Readonly<Record<string, unknown>>;
+  export interface GitDiffHunk {
+    kind: 'added' | 'modified' | 'deleted';
+    startLine: number;
+    endLine: number;
+    oldStartLine: number;
+    oldEndLine: number;
+    removedLines?: string[];
+  }
+
+  export interface GitDiffHunksOptions {
+    base?: 'HEAD' | 'INDEX';
+    editorId?: string;
+    includeRemovedLines?: boolean;
+  }
+
+  export interface GitDiffHunksResult {
+    tracked: boolean;
+    isBinary: boolean;
+    version?: number;
+    truncated?: boolean;
+    hunks: GitDiffHunk[];
+  }
+
+  export interface GitChangedEvent {
+    root: string;
+    projectId: string | null;
+    branch: string | null;
+    reason: 'head' | 'index' | 'worktree' | 'manual' | string;
+    paths: string[];
+  }
+
+  export const git: Readonly<{
+    readonly root: string | undefined;
+    readonly branch: string | undefined;
+    status(): Promise<Array<{ path: string; status: string; staged: boolean }>>;
+    branches(projectIds: string[]): Promise<Record<string, string>>;
+    log(options?: { limit?: number }): Promise<Array<{ hash: string; subject: string; author: string; time: number }>>;
+    diff(path: string, options?: { staged?: boolean }): Promise<string>;
+    show(ref: string, path: string, options?: { maxBytes?: number }): Promise<string | null>;
+    diffHunks(path: string, options?: GitDiffHunksOptions): Promise<GitDiffHunksResult>;
+    onDidChange: EventListener<GitChangedEvent>;
+  }>;
+
+  export interface TextEditorPosition {
+    line: number;
+    column: number;
+  }
+
+  export interface TextEditorRange {
+    startLine: number;
+    startColumn: number;
+    endLine: number;
+    endColumn: number;
+  }
+
+  export interface TextEditorSelection extends TextEditorRange {
+    reversed?: boolean;
+  }
+
+  export interface TextEditorInfo {
+    readonly id: string;
+    readonly projectId: string | null;
+    readonly path: string;
+    readonly languageId: string;
+    readonly version: number;
+    readonly lineCount: number;
+    readonly isDirty: boolean;
+    readonly isReadOnly: boolean;
+    readonly isRemote: boolean;
+    readonly selections: readonly TextEditorSelection[];
+    readonly visibleRange: { startLine: number; endLine: number } | null;
+  }
+
+  export interface TextEditorContentChangedEvent {
+    editorId: string;
+    path: string;
+    version: number;
+    lineCount: number;
+    isDirty: boolean;
+    affectedLines?: { startLine: number; endLine: number };
+  }
+
+  export interface TextEditorSelectionChangedEvent {
+    editorId: string;
+    path: string;
+    selections: TextEditorSelection[];
+  }
+
+  export interface TextEditorEdit {
+    range: TextEditorRange;
+    text: string;
+  }
+
+  export interface TextEditorGutterStyle {
+    position?: 'beforeLineNumbers' | 'afterLineNumbers';
+    order?: number;
+    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text';
+    placement?: 'line' | 'afterLine' | 'beforeLine';
+    color?: string;
+    width?: number;
+    radius?: number;
+    icon?: string;
+    clickable?: boolean;
+  }
+
+  export interface TextEditorInlineTextStyle {
+    position?: 'before' | 'after';
+    color?: string;
+    background?: string;
+    fontStyle?: 'normal' | 'italic' | 'bold';
+    opacity?: number;
+    marginLeftEm?: number;
+    cornerRadius?: number;
+  }
+
+  export interface TextEditorDecorationTypeOptions {
+    gutter?: TextEditorGutterStyle;
+    lineBackground?: string;
+    background?: string;
+    border?: string;
+    borderThickness?: number;
+    foreground?: string;
+    fontStyle?: 'normal' | 'italic' | 'bold';
+    opacity?: number;
+    underline?: { kind: 'solid' | 'squiggly' | 'dotted' | 'dashed'; color?: string };
+    inlineText?: TextEditorInlineTextStyle;
+    overviewRuler?: { color: string; lane?: 'left' | 'center' | 'right' | 'full' };
+  }
+
+  export interface TextEditorDecorationEntry {
+    id?: string;
+    startLine: number;
+    endLine?: number;
+    startColumn?: number;
+    endColumn?: number;
+    hoverText?: string;
+    gutterText?: string;
+    inlineText?: string;
+    data?: unknown;
+  }
+
+  export interface TextEditorDecorationTypeHandle extends Disposable {
+    readonly id: string;
+  }
+
+  export interface TextEditorGutterClickEvent {
+    editorId: string;
+    path: string;
+    typeId: string;
+    entryId: string | null;
+    line: number;
+    button: 'left' | 'right';
+    data?: unknown;
+  }
+
+  export interface TextEditorViewZoneSpec {
+    id: string;
+    afterLine: number;
+    heightInLines?: number;
+    render(): UiNode;
+  }
+
+  export interface TextEditorWillSaveEvent {
+    editorId: string;
+    path: string;
+    languageId: string;
+    version: number;
+    reason: 'manual' | 'auto' | string;
+  }
+
+  export const textEditor: Readonly<{
+    readonly active: TextEditorInfo | undefined;
+    list(): Promise<TextEditorInfo[]>;
+    getText(editorId: string): Promise<{ version: number; text: string }>;
+    getLines(editorId: string, startLine: number, endLine: number): Promise<{ version: number; lines: string[] }>;
+    revealLine(editorId: string, line: number, options?: { column?: number; center?: boolean }): Promise<void>;
+    setSelections(editorId: string, selections: TextEditorSelection[]): Promise<void>;
+    applyEdits(
+      editorId: string,
+      edits: TextEditorEdit[],
+      options?: { expectedVersion?: number; undoStop?: boolean },
+    ): Promise<{ applied: boolean; version: number; reason?: string }>;
+    createDecorationType(options: TextEditorDecorationTypeOptions): TextEditorDecorationTypeHandle;
+    setDecorations(editorId: string, type: TextEditorDecorationTypeHandle | string, entries: TextEditorDecorationEntry[]): void;
+    clearDecorations(editorId?: string): void;
+    setViewZone(editorId: string, spec: TextEditorViewZoneSpec): Disposable;
+    removeViewZone(editorId: string, zoneId: string): void;
+    onDidOpen: EventListener<TextEditorInfo>;
+    onDidClose: EventListener<{ editorId: string; path: string }>;
+    onDidChangeActive: EventListener<TextEditorInfo | undefined>;
+    onDidChangeContent: EventListener<TextEditorContentChangedEvent>;
+    onDidSave: EventListener<{ editorId: string; path: string; version: number }>;
+    onDidChangeSelection: EventListener<TextEditorSelectionChangedEvent>;
+    onDidClickGutter: EventListener<TextEditorGutterClickEvent>;
+    onWillSave(listener: (ev: TextEditorWillSaveEvent) => TextEditorEdit[] | void | Promise<TextEditorEdit[] | void>): Disposable;
+  }>;
+
   export const net: Readonly<Record<string, unknown>>;
   export const process: Readonly<Record<string, unknown>>;
   export const secrets: Readonly<Record<string, unknown>>;
@@ -563,8 +868,117 @@ declare module 'octopus' {
   }>;
   export const shell: Readonly<{ open(target: string): Promise<void>; revealInFileManager(path: string): Promise<void> }>;
   export const system: Readonly<Record<string, unknown>>;
-  export const terminals: Readonly<Record<string, unknown>>;
+  export interface TerminalInfo {
+    readonly id: string;
+    readonly projectId: string;
+    readonly title: string;
+    readonly cwd: string | null;
+    readonly isActive: boolean;
+    readonly isRunning: boolean;
+  }
+
+  export interface TerminalDataEvent {
+    itemId: string;
+    data: string;
+    truncated?: boolean;
+  }
+
+  export interface TerminalLinkMatch {
+    startIndex: number;
+    length: number;
+    tooltip?: string;
+    url?: string;
+    filePath?: string;
+    line?: number;
+    column?: number;
+  }
+
+  export const terminals: Readonly<{
+    list(): Promise<TerminalInfo[]>;
+    onDidOpen: EventListener<TerminalInfo>;
+    onDidClose: EventListener<{ id: string; projectId: string }>;
+    onDidChangeTitle: EventListener<{ id: string; title: string }>;
+    onDidChangeCwd: EventListener<{ id: string; cwd: string }>;
+    onDidRunCommand: EventListener<{ id: string; command: string; exitCode?: number }>;
+    onDidBell: EventListener<{ id: string }>;
+    onDidWriteData(listener: (ev: TerminalDataEvent) => void): Disposable;
+    onDidWriteData(itemId: string, listener: (ev: TerminalDataEvent) => void): Disposable;
+    getScreenText(itemId: string, options?: { lines?: number }): Promise<string>;
+    sendText(itemId: string, text: string, options?: { enter?: boolean }): Promise<boolean>;
+    create(options?: { title?: string; cwd?: string; command?: string; projectId?: string }): Promise<TerminalInfo>;
+    registerLinkProvider(
+      id: string,
+      impl:
+        | ((line: string, ctx: { itemId: string; cwd?: string | null }) => TerminalLinkMatch[] | Promise<TerminalLinkMatch[]>)
+        | { provideLinks(line: string, ctx: { itemId: string; cwd?: string | null }): TerminalLinkMatch[] | Promise<TerminalLinkMatch[]> },
+    ): Disposable;
+  }>;
   export const layout: Readonly<Record<string, unknown>>;
   export const scheduler: Readonly<Record<string, unknown>>;
-  export const decorations: Readonly<Record<string, unknown>>;
+
+  export interface FileDecoration {
+    badge?: string;
+    color?: string;
+    tooltip?: string;
+    propagate?: boolean;
+  }
+
+  export interface ItemDecoration {
+    badge?: string;
+    color?: string;
+    dot?: boolean;
+    tooltip?: string;
+  }
+
+  export const decorations: Readonly<{
+    registerFileDecorationProvider(provider: {
+      provide(directory: string): Record<string, FileDecoration> | Promise<Record<string, FileDecoration>>;
+    }): Disposable & { refresh(directory?: string): void };
+    setItemDecoration(itemId: string, decoration: ItemDecoration | null): void;
+    setProjectBadge(projectId: string, count: number | null): void;
+  }>;
+
+  export const context: Readonly<{
+    get(key: string): unknown;
+    set(key: string, value: unknown): void;
+    onDidChange: EventListener<{ key: string; value: unknown }>;
+  }>;
+
+  export interface ToolMiddlewareBeforeRequest {
+    itemId: string;
+    agentId: string;
+    projectPath: string | null;
+    toolName: string;
+    toolKind: string | null;
+    input: string | null;
+  }
+
+  export interface ToolMiddlewareBeforeResult {
+    decision?: 'allow' | 'deny' | 'ask';
+    reason?: string;
+  }
+
+  export interface ToolMiddlewareAfterEvent {
+    itemId: string;
+    agentId: string;
+    projectPath: string | null;
+    toolName: string;
+    toolKind: string | null;
+    succeeded: boolean;
+    durationMs?: number;
+    outputSummary?: string | null;
+  }
+
+  export interface PluginExportSummary {
+    readonly id: string;
+    readonly name: string;
+    readonly version: string;
+    readonly active: boolean;
+    readonly exportMethods: readonly string[];
+  }
+
+  export const plugins: Readonly<{
+    list(): Promise<PluginExportSummary[]>;
+    getExports<T extends Record<string, (...args: unknown[]) => Promise<unknown>> = Record<string, (...args: unknown[]) => Promise<unknown>>>(pluginId: string): Promise<Readonly<T> | undefined>;
+  }>;
 }

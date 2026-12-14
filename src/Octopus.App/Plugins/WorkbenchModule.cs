@@ -63,6 +63,13 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private PluginOverlays? Overlays => services.GetService<PluginOverlays>();
     private PluginComposerService? ComposerService => services.GetService<PluginComposerService>();
     private PluginTimelineService? TimelineService => services.GetService<PluginTimelineService>();
+    private PluginTextEditorService? TextEditorService => services.GetService<PluginTextEditorService>();
+    private PluginDecorationsService? DecorationsService => services.GetService<PluginDecorationsService>();
+    private PluginWebviewAssetServer? Webviews => services.GetService<PluginWebviewAssetServer>();
+    private PluginSlotsService? SlotsService => services.GetService<PluginSlotsService>();
+    private PluginCustomEditorService? CustomEditors => services.GetService<PluginCustomEditorService>();
+    private PluginTerminalService? TerminalsService => services.GetService<PluginTerminalService>();
+    private PluginContextService? ContextService => services.GetService<PluginContextService>();
     private PluginMcpServer? PluginMcp => services.GetService<PluginMcpServer>();
     private PluginAgentBridge? PluginAgents => services.GetService<PluginAgentBridge>();
     private WorkbenchLayoutService? Layout => services.GetService<WorkbenchLayoutService>();
@@ -82,6 +89,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         });
         router.Notify("view.error", call => Workbench.Post(call.Plugin.Id, call.RequiredString("instanceId"), s => s.Error(call.String("message") ?? "")));
         router.Notify("view.saveState", call => Workbench.Post(call.Plugin.Id, call.RequiredString("instanceId"), s => s.SaveState(Take(call, "state"))));
+        router.Notify("webview.postMessage", call => Webviews?.PostMessage(call.Plugin.Id, call.RequiredString("instanceId"), Take(call, "message")));
 
         // ui
         router.Notify("ui.toast", Toast);
@@ -422,6 +430,10 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Notify("composer.action.remove", call => ComposerService?.RemoveAction(call.Plugin, call.RequiredString("id")));
         router.Notify("composer.slash.register", call => ComposerService?.RegisterSlashCommand(call.Plugin, call.RequiredString("id")));
         router.Notify("composer.slash.unregister", call => ComposerService?.UnregisterSlashCommand(call.Plugin, call.RequiredString("id")));
+        router.Notify("composer.willSendPrompt.register", call => ComposerService?.RegisterWillSendPrompt(call.Plugin, call.RequiredString("id"), call.RequiredString("key")));
+        router.Notify("composer.willSendPrompt.unregister", call => ComposerService?.UnregisterWillSendPrompt(call.Plugin, call.RequiredString("id")));
+        router.Notify("agents.toolMiddleware.register", call => PluginAgents?.RegisterToolMiddleware(call.Plugin, call.RequiredString("id"), call.String("beforeKey"), call.String("afterKey")));
+        router.Notify("agents.toolMiddleware.unregister", call => PluginAgents?.UnregisterToolMiddleware(call.Plugin, call.RequiredString("id")));
 
         // timeline slots: per-message action buttons & inline declarative cards
         router.Notify("timeline.action.register", call => TimelineService?.RegisterAction(call.Plugin, call.RequiredString("id")));
@@ -429,6 +441,156 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Notify("timeline.card.register", call => TimelineService?.RegisterCard(call.Plugin, call.RequiredString("id")));
         router.Notify("timeline.card.unregister", call => TimelineService?.UnregisterCard(call.Plugin, call.RequiredString("id")));
         router.Notify("timeline.card.refresh", call => TimelineService?.RefreshCards(call.Plugin, call.String("id")));
+
+        // built-in code editor primitives (Engine >= 2.5.0)
+        router.Sync("textEditor.active", call => TextEditorService?.ReadActiveSync(call.Plugin) ?? "null");
+        router.Request("textEditor.list", (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            return Task.FromResult(PluginReply.Of(service.ListEditors(call.Plugin)));
+        });
+        router.Request("textEditor.getText", async (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            return PluginReply.Of(await service.GetTextAsync(call.Plugin, call.RequiredString("editorId")).ConfigureAwait(false));
+        });
+        router.Request("textEditor.getLines", async (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            var startLine = (int)(call.Long("startLine") ?? 0);
+            var endLine = (int)(call.Long("endLine") ?? 0);
+            return PluginReply.Of(await service.GetLinesAsync(call.Plugin, call.RequiredString("editorId"), startLine, endLine).ConfigureAwait(false));
+        });
+        router.Request("textEditor.revealLine", async (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            var line = (int)(call.Long("line") ?? 0);
+            var col = call.Long("column") is { } c ? (int?)c : null;
+            await service.RevealLineAsync(call.Plugin, call.RequiredString("editorId"), line, col, call.Bool("center", fallback: true)).ConfigureAwait(false);
+            return PluginReply.Empty;
+        });
+        router.Request("textEditor.setSelections", async (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            await service.SetSelectionsAsync(call.Plugin, call.RequiredString("editorId"), call["selections"] as JsonArray).ConfigureAwait(false);
+            return PluginReply.Empty;
+        });
+        router.Request("textEditor.applyEdits", async (call, _) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            var expectedVersion = call.Long("expectedVersion") is { } v ? (int?)v : null;
+            var result = await service.ApplyEditsAsync(
+                call.Plugin,
+                call.RequiredString("editorId"),
+                call["edits"] as JsonArray,
+                expectedVersion,
+                call.Bool("undoStop", fallback: true)).ConfigureAwait(false);
+            return PluginReply.Of(result);
+        });
+        router.Notify("textEditor.decorationType.create", call =>
+            TextEditorService?.CreateDecorationType(call.Plugin, call.RequiredString("id"), call["options"] as JsonObject));
+        router.Notify("textEditor.decorationType.dispose", call =>
+            TextEditorService?.DisposeDecorationType(call.Plugin, call.RequiredString("id")));
+        router.Notify("textEditor.decorations.set", call =>
+            TextEditorService?.SetDecorations(call.Plugin, call.RequiredString("editorId"), call.RequiredString("typeId"), call["entries"] as JsonArray));
+        router.Notify("textEditor.decorations.clear", call =>
+            TextEditorService?.ClearDecorations(call.Plugin, call.String("editorId")));
+        router.Notify("textEditor.viewZone.set", call =>
+        {
+            var height = call["heightInLines"] is JsonValue hv && hv.TryGetValue<double>(out var hd) && double.IsFinite(hd) ? (double?)hd : null;
+            TextEditorService?.SetViewZone(
+                call.Plugin,
+                call.RequiredString("editorId"),
+                call.RequiredString("zoneId"),
+                call.RequiredString("instanceId"),
+                (int)(call.Long("afterLine") ?? 0),
+                height,
+                Take(call, "tree"));
+        });
+        router.Notify("textEditor.viewZone.remove", call =>
+            TextEditorService?.RemoveViewZone(call.Plugin, call.RequiredString("editorId"), call.RequiredString("zoneId")));
+        router.Notify("textEditor.willSave.register", call =>
+            TextEditorService?.RegisterWillSave(call.Plugin, call.RequiredString("id"), call.RequiredString("key")));
+        router.Notify("textEditor.willSave.unregister", call =>
+            TextEditorService?.UnregisterWillSave(call.Plugin, call.RequiredString("id")));
+
+        // workspace decorations: file tree badges, sidebar item badges/dots, project rail counts (Engine >= 2.5.0)
+        router.Notify("decorations.files.register", call =>
+            DecorationsService?.RegisterFileProvider(call.Plugin, call.RequiredString("key")));
+        router.Notify("decorations.files.unregister", call =>
+            DecorationsService?.UnregisterFileProvider(call.Plugin, call.RequiredString("key")));
+        router.Notify("decorations.files.refresh", call =>
+            DecorationsService?.RefreshFileProvider(call.Plugin, call.RequiredString("key"), call.String("directory")));
+        router.Notify("decorations.item", call =>
+            DecorationsService?.SetItemDecoration(call.Plugin, call.RequiredString("itemId"), call["decoration"] as JsonObject));
+        router.Notify("decorations.project", call =>
+            DecorationsService?.SetProjectBadge(call.Plugin, call.RequiredString("projectId"), call.Long("count") is { } c ? (int?)c : null));
+
+        // unified workbench slots (Engine >= 2.6.0)
+        router.Notify("slots.register", call => SlotsService?.Register(call.Plugin, call.RequiredString("id")));
+        router.Notify("slots.unregister", call => SlotsService?.Unregister(call.Plugin, call.RequiredString("id")));
+        router.Notify("slots.refresh", call => SlotsService?.Refresh(call.Plugin, call.String("id")));
+
+        // custom file editor document I/O (Engine >= 2.6.0, scoped to the opened document instance)
+        router.Request("document.readText", async (call, ct) =>
+        {
+            var svc = CustomEditors ?? throw PluginApiException.Unsupported("document");
+            var text = await svc.ReadTextAsync(call.Plugin, call.RequiredString("instanceId"), call.String("encoding"), ct).ConfigureAwait(false);
+            return text.Length > 0 ? PluginReply.OfText(text) : PluginReply.Of("");
+        });
+        router.Request("document.readBytes", async (call, ct) =>
+        {
+            var svc = CustomEditors ?? throw PluginApiException.Unsupported("document");
+            var offset = call.Long("offset");
+            var length = call.Long("length") is { } l ? (int?)Math.Min(l, int.MaxValue) : null;
+            var b64 = await svc.ReadBytesBase64Async(call.Plugin, call.RequiredString("instanceId"), offset, length, ct).ConfigureAwait(false);
+            return b64.Length > 0 ? PluginReply.OfText(b64) : PluginReply.Of("");
+        });
+        router.Request("document.writeText", async (call, ct) =>
+        {
+            var svc = CustomEditors ?? throw PluginApiException.Unsupported("document");
+            await svc.WriteTextAsync(call.Plugin, call.RequiredString("instanceId"), call.Text, ct).ConfigureAwait(false);
+            return PluginReply.Empty;
+        });
+        router.Request("document.writeBytes", async (call, ct) =>
+        {
+            var svc = CustomEditors ?? throw PluginApiException.Unsupported("document");
+            await svc.WriteBytesBase64Async(call.Plugin, call.RequiredString("instanceId"), call.Text, ct).ConfigureAwait(false);
+            return PluginReply.Empty;
+        });
+
+        // live terminal host integration (Engine >= 2.6.0)
+        router.Request("terminals.list", (call, _) =>
+        {
+            var svc = TerminalsService ?? throw PluginApiException.Unsupported("terminals");
+            return Task.FromResult(PluginReply.Of(svc.List(call.Plugin)));
+        });
+        router.Request("terminals.screenText", (call, _) =>
+        {
+            var svc = TerminalsService ?? throw PluginApiException.Unsupported("terminals");
+            var lines = call.Long("lines") is { } l ? (int?)Math.Clamp(l, 1, PluginTerminalService.MaxScreenTextLines) : null;
+            var screen = svc.GetScreenText(call.Plugin, call.RequiredString("itemId"), lines);
+            return Task.FromResult(screen.Length > 0 ? PluginReply.OfText(screen) : PluginReply.Of(""));
+        });
+        router.Request("terminals.sendText", (call, _) =>
+        {
+            var svc = TerminalsService ?? throw PluginApiException.Unsupported("terminals");
+            var text = call.Text.Length > 0 ? call.Text : call.String("text") ?? "";
+            return Task.FromResult(PluginReply.Of(svc.SendText(call.Plugin, call.RequiredString("itemId"), text, call.Bool("enter"))));
+        });
+        router.Request("terminals.create", async (call, _) =>
+        {
+            var svc = TerminalsService ?? throw PluginApiException.Unsupported("terminals");
+            return PluginReply.Of(await svc.CreateAsync(call.Plugin, call.Args as JsonObject).ConfigureAwait(false));
+        });
+        router.Notify("terminals.links.register", call =>
+            TerminalsService?.RegisterLinkProvider(call.Plugin, call.RequiredString("id"), call.RequiredString("key")));
+        router.Notify("terminals.links.unregister", call =>
+            TerminalsService?.UnregisterLinkProvider(call.Plugin, call.RequiredString("id")));
+
+        // reactive workbench context keys (Engine >= 2.7.0)
+        router.Sync("context.get", call => ContextService?.Get(call.RequiredString("key"))?.ToJsonString() ?? "null");
+        router.Notify("context.set", call => ContextService?.SetPluginKey(call.Plugin, call.RequiredString("key"), Take(call, "value")));
 
         // agents — serialize launches and wait for the UI frame's tab creation to settle before resolving (#289)
         router.Request("agents.launch", (call, ct) =>
@@ -497,6 +659,34 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 agents.ToolCalled += (_, p) => Broadcast("sessions.toolCalled", p);
             }
         }
+        else if (subscription.Event.StartsWith("textEditor.", StringComparison.Ordinal))
+        {
+            TextEditorService?.Subscribed(plugin, subscription);
+        }
+        else if (subscription.Event.StartsWith("terminals.", StringComparison.Ordinal))
+        {
+            TerminalsService?.Subscribed(plugin, subscription);
+        }
+        else if (subscription.Event == "context.changed")
+        {
+            ContextService?.Subscribed(plugin, subscription);
+        }
+    }
+
+    public void Unsubscribed(PluginHost plugin, PluginSubscription subscription)
+    {
+        if (subscription.Event.StartsWith("textEditor.", StringComparison.Ordinal))
+        {
+            TextEditorService?.Unsubscribed(plugin, subscription);
+        }
+        else if (subscription.Event.StartsWith("terminals.", StringComparison.Ordinal))
+        {
+            TerminalsService?.Unsubscribed(plugin, subscription);
+        }
+        else if (subscription.Event == "context.changed")
+        {
+            ContextService?.Unsubscribed(plugin, subscription);
+        }
     }
 
     public void Reset(PluginHost plugin)
@@ -514,7 +704,15 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         Themes.Forget(plugin.Id);
         Overlays?.RemoveAll(plugin.Id);
         ComposerService?.RemoveAll(plugin);
+        PluginAgents?.RemoveAll(plugin);
         TimelineService?.RemoveAll(plugin);
+        TextEditorService?.RemoveAll(plugin);
+        DecorationsService?.RemoveAll(plugin);
+        Webviews?.RemoveAll(plugin);
+        SlotsService?.RemoveAll(plugin);
+        CustomEditors?.RemoveAll(plugin);
+        TerminalsService?.RemoveAll(plugin);
+        ContextService?.RemoveAll(plugin);
         foreach (var key in _progress.Keys.Where(k => k.Plugin == plugin.Id).ToList())
         {
             if (_progress.TryRemove(key, out var toast)) Dispatcher.UIThread.Post(() => DismissToast(toast));
