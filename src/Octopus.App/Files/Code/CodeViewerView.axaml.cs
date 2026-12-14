@@ -181,6 +181,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
             _didLayoutSubscribed = true;
         }
+        SyncLanguageServer();
         SyncDebuggerState();
         SyncPluginEditorRegistration();
     }

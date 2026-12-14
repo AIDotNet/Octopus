@@ -9,6 +9,7 @@ using Octopus.App.Plugins;
 using Octopus.App.Plugins.Marketplace;
 using Octopus.App.Services;
 using Octopus.App.Shell;
+using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using Octopus.Platform;
 using TKCode.Arc.Icons.Lucide;
@@ -28,7 +29,8 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
         ProjectItemKind kind,
         bool isActive,
         Action<string, string> activate,
-        Action<string, string?>? rename = null)
+        Action<string, string?>? rename = null,
+        Func<string, Task>? close = null)
     {
         ProjectId = projectId;
         ProjectName = projectName;
@@ -37,11 +39,13 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
         Kind = kind;
         IsActive = isActive;
         _rename = rename;
+        CanClose = close is not null;
         ActivateCommand = new RelayCommand(() => activate(ProjectId, ItemId));
         BeginRenameCommand = new RelayCommand(() =>
         {
             if (CanRename) IsRenaming = true;
         });
+        CloseCommand = new AsyncRelayCommand(() => close is not null ? close(ItemId) : Task.CompletedTask);
     }
 
     public string ProjectId { get; }
@@ -50,8 +54,12 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
     [ObservableProperty] public partial string Title { get; set; }
     public ProjectItemKind Kind { get; }
     public bool CanRename => _rename is not null && Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal;
+    public bool CanClose { get; }
+    public bool ShowCloseButton => CanClose && !IsRenaming;
     [ObservableProperty] public partial bool IsActive { get; set; }
-    [ObservableProperty] public partial bool IsRenaming { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowCloseButton))]
+    public partial bool IsRenaming { get; set; }
     public LucideIconKind IconKind => Kind switch
     {
         ProjectItemKind.Terminal => LucideIconKind.Terminal,
@@ -63,6 +71,7 @@ public sealed partial class CodexSessionItemViewModel : ObservableObject
 
     public IRelayCommand ActivateCommand { get; }
     public IRelayCommand BeginRenameCommand { get; }
+    public IAsyncRelayCommand CloseCommand { get; }
 
     public void CommitRename(string? newTitle)
     {
@@ -197,6 +206,7 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
     private readonly PluginMenus? _pluginMenus;
     private readonly PluginSidebarService? _pluginSidebar;
     private readonly Windows.IDetachedWindowService? _detachedWindows;
+    private readonly IWorkspaceCommands? _workspace;
 
     private readonly HashSet<string> _collapsedProjects = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedPluginSections = new(StringComparer.Ordinal);
@@ -239,7 +249,8 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         PluginMarketplaceViewModel? marketplace = null,
         PluginMenus? pluginMenus = null,
         PluginSidebarService? pluginSidebar = null,
-        Windows.IDetachedWindowService? detachedWindows = null)
+        Windows.IDetachedWindowService? detachedWindows = null,
+        IWorkspaceCommands? workspace = null)
     {
         _projects = projects;
         _layout = layout;
@@ -253,6 +264,7 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
         _pluginMenus = pluginMenus;
         _pluginSidebar = pluginSidebar;
         _detachedWindows = detachedWindows;
+        _workspace = workspace;
 
         _projects.Changed += OnProjectsChanged;
         _layout.Changed += OnLayoutChanged;
@@ -616,6 +628,13 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
 
     private void RenameSession(string itemId, string? newTitle) => _projects.RenameItem(itemId, newTitle);
 
+    private Task CloseSessionAsync(string itemId)
+    {
+        if (_workspace is not null) return _workspace.CloseItemAsync(itemId);
+        _projects.RemoveItem(itemId);
+        return Task.CompletedTask;
+    }
+
     private static void UpdateNodeSelection(CodexProjectNodeViewModel node, string? currentId, string? activeItemId)
     {
         var isCurrent = string.Equals(node.Id, currentId, StringComparison.Ordinal);
@@ -675,11 +694,11 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
                 }
                 var isActive = string.Equals(currentId, project.Id, StringComparison.Ordinal)
                     && string.Equals(project.ActiveItemId, item.Id, StringComparison.Ordinal);
-                var vm = new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession);
+                var vm = new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession, CloseSessionAsync);
                 sessions.Add(vm);
                 if (!project.IsHidden && recent.Count < 8)
                 {
-                    recent.Add(new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession));
+                    recent.Add(new CodexSessionItemViewModel(project.Id, project.Name, item.Id, item.DisplayTitle, item.Kind, isActive, ActivateSession, RenameSession, CloseSessionAsync));
                 }
             }
 

@@ -80,6 +80,10 @@ public partial class CodexSidebarView : UserControl
         {
             entries.Add(new(AppLangResources.Get(AppLangResourceKind.Rename), row.BeginRenameCommand, Glyph: ArcIcons.Pencil));
         }
+        if (row.CanClose)
+        {
+            entries.Add(new(AppLangResources.Get(AppLangResourceKind.CloseItem), row.CloseCommand, IsDestructive: true, Glyph: ArcIcons.X));
+        }
         MenuFactory.Attach(control, entries);
     }
 
