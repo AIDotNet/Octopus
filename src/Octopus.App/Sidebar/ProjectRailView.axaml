@@ -257,6 +257,12 @@
                                 arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Right">
                         <lucide:LucideIcon Kind="Plus" Size="{DynamicResource OctopusTopIconSize}" />
                     </arc:Button>
+                    <arc:Button Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
+                                Command="{Binding ImportExternalCommand}"
+                                AutomationProperties.Name="{l:AppLangResource ExternalImportTooltip}"
+                                arc:Tooltip.Tip="{l:AppLangResource ExternalImportTooltip}" arc:Tooltip.Side="Right">
+                        <lucide:LucideIcon Kind="FolderInput" Size="{DynamicResource OctopusTopIconSize}" />
+                    </arc:Button>
                 </StackPanel>
             </Panel>
         </ScrollViewer>

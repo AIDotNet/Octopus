@@ -87,13 +87,22 @@
                                  VerticalContentAlignment="Center" />
                     </Grid>
                 </Border>
-                <arc:Button Grid.Column="1" Classes="icon" Variant="Ghost" Size="Small"
-                            Width="30" Height="30"
-                            Command="{Binding AddProjectCommand}"
-                            AutomationProperties.Name="{l:AppLangResource NewProject}"
-                            arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Bottom">
-                    <lucide:LucideIcon Kind="Plus" Size="14" />
-                </arc:Button>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                    <arc:Button Classes="icon" Variant="Ghost" Size="Small"
+                                Width="30" Height="30"
+                                Command="{Binding ImportExternalCommand}"
+                                AutomationProperties.Name="{l:AppLangResource ExternalImportTooltip}"
+                                arc:Tooltip.Tip="{l:AppLangResource ExternalImportTooltip}" arc:Tooltip.Side="Bottom">
+                        <lucide:LucideIcon Kind="FolderInput" Size="14" />
+                    </arc:Button>
+                    <arc:Button Classes="icon" Variant="Ghost" Size="Small"
+                                Width="30" Height="30"
+                                Command="{Binding AddProjectCommand}"
+                                AutomationProperties.Name="{l:AppLangResource NewProject}"
+                                arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Bottom">
+                        <lucide:LucideIcon Kind="Plus" Size="14" />
+                    </arc:Button>
+                </StackPanel>
             </Grid>
 
             <!-- Ordered customizable sections -->

@@ -34,7 +34,8 @@ public sealed class DialogService(
     IProjectService? projects = null,
     PathComparer? pathComparer = null,
     ISandboxStore? sandboxStore = null,
-    WebViewAirspaceCoordinator? airspace = null) : IDialogService
+    WebViewAirspaceCoordinator? airspace = null,
+    Octopus.Runtime.Import.IExternalImportService? externalImport = null) : IDialogService
 {
     public async Task<Octopus.Core.Projects.TunnelSpec?> AskTunnelAsync(Octopus.Core.Projects.TunnelSpec? initial, string host)
     {
@@ -918,6 +919,80 @@ public sealed class DialogService(
                 dialog.Close(true);
             };
             dialog.Opened += (_, _) => _ = model.LoadAsync();
+
+            await dialog.ShowAsync(windows.Window);
+            return summary;
+        });
+
+    public Task<Octopus.Core.Import.ExternalImportResult?> ShowExternalImportAsync(
+        Octopus.Core.Import.ExternalImportSourceKind? initialSource = null) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is null || externalImport is null)
+            {
+                return null;
+            }
+            using var airspaceLease = airspace?.Suppress("dialog-external-import");
+            using var model = new Octopus.App.Import.ExternalImportDialogViewModel(externalImport, pickers, initialSource);
+            var view = new Octopus.App.Import.ExternalImportDialogView(model);
+            Octopus.Core.Import.ExternalImportResult? summary = null;
+
+            var cancelButton = new TKCode.Arc.Button
+            {
+                Content = AppLangResources.Get(AppLangResourceKind.Cancel),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+            };
+            var importButton = new TKCode.Arc.Button
+            {
+                Content = model.ImportButtonText,
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                IsEnabled = false,
+            };
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Spacing = 8,
+            };
+            actions.Children.Add(cancelButton);
+            actions.Children.Add(importButton);
+
+            var dialog = new Dialog
+            {
+                Size = ControlSize.Large,
+                Title = AppLangResources.Get(AppLangResourceKind.ExternalImportTitle),
+                Description = AppLangResources.Get(AppLangResourceKind.ExternalImportDescription),
+                Content = view,
+                Actions = actions,
+            };
+            dialog.Resources[DialogSurfaceTokens.Key(DialogSurfaceTokenKind.PanelWidthLG)] = 700.0;
+
+            void SyncButtons()
+            {
+                importButton.Content = model.ImportButtonText;
+                importButton.IsEnabled = model.CanImport;
+                importButton.IsLoading = model.IsImporting;
+                cancelButton.IsEnabled = !model.IsImporting;
+            }
+
+            model.StateChanged += (_, _) => Dispatcher.UIThread.Post(SyncButtons);
+            cancelButton.Click += (_, _) => dialog.Close(false);
+            importButton.Click += async (_, _) =>
+            {
+                if (!model.CanImport)
+                {
+                    return;
+                }
+                var executed = await model.ExecuteImportAsync();
+                if (executed is not null)
+                {
+                    summary = executed;
+                    dialog.Close(true);
+                }
+            };
+            dialog.Opened += (_, _) => _ = model.InitializeAsync();
 
             await dialog.ShowAsync(windows.Window);
             return summary;

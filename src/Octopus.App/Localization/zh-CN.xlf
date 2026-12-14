@@ -3111,5 +3111,44 @@
     <unit id="SessionMcpPendingReconnectHint"><segment><source>Changes take effect after reconnecting the session.</source><target state="translated">更改将在重连会话后生效。</target></segment></unit>
     <unit id="SessionMcpApplyAndReconnect"><segment><source>Apply &amp; Reconnect</source><target state="translated">应用并重连</target></segment></unit>
     <unit id="SessionMcpTerminalReadOnlyHint"><segment><source>CLI terminal sessions inject MCP servers at launch. Start a new session to change them.</source><target state="translated">终端会话在启动时注入 MCP，如需调整请新建会话。</target></segment></unit>
+    <unit id="ExternalImportTitle"><segment><source>Import from Orca or T3 Code</source><target state="translated">从 Orca / T3 Code 一键导入</target></segment></unit>
+    <unit id="ExternalImportDescription"><segment><source>Bring over your projects, git worktrees, run scripts, recent 14-day agent sessions, and Orca bots in one click.</source><target state="translated">一键迁入项目、Git Worktree、运行脚本、近 14 天活跃 Agent 会话以及 Orca Bot。</target></segment></unit>
+    <unit id="ExternalImportAction"><segment><source>Import from Orca / T3 Code</source><target state="translated">从 Orca / T3 Code 导入</target></segment></unit>
+    <unit id="ExternalImportTooltip"><segment><source>Import from Orca / T3 Code</source><target state="translated">从 Orca / T3 Code 一键导入</target></segment></unit>
+    <unit id="ExternalImportSettingsHeader"><segment><source>Import from other tools</source><target state="translated">从其他工具导入</target></segment></unit>
+    <unit id="ExternalImportSettingsTip"><segment><source>Read-only one-click import of projects, worktrees, run scripts, recent 14-day agent sessions, and Orca bots without modifying the original tool.</source><target state="translated">只读一键导入 Orca / T3 Code 的项目、Worktree、运行脚本、近 14 天活跃会话与 Orca Bot，不会修改原工具任何数据。</target></segment></unit>
+    <unit id="ExternalImportFromOrca"><segment><source>Import from Orca…</source><target state="translated">从 Orca 导入…</target></segment></unit>
+    <unit id="ExternalImportFromT3Code"><segment><source>Import from T3 Code…</source><target state="translated">从 T3 Code 导入…</target></segment></unit>
+    <unit id="ExternalImportDetectedOrca"><segment><source>Orca detected</source><target state="translated">已检测到 Orca</target></segment></unit>
+    <unit id="ExternalImportDetectedT3Code"><segment><source>T3 Code detected</source><target state="translated">已检测到 T3 Code</target></segment></unit>
+    <unit id="ExternalImportRescan"><segment><source>Rescan</source><target state="translated">重新扫描</target></segment></unit>
+    <unit id="ExternalImportDataDirectory"><segment><source>Detected data directory</source><target state="translated">数据目录</target></segment></unit>
+    <unit id="ExternalImportPathNotDetected"><segment><source>Not detected automatically</source><target state="translated">未自动检测到</target></segment></unit>
+    <unit id="ExternalImportChooseFolder"><segment><source>Choose folder…</source><target state="translated">选择目录…</target></segment></unit>
+    <unit id="ExternalImportProfile"><segment><source>Profile</source><target state="translated">配置文件</target></segment></unit>
+    <unit id="ExternalImportReadOnlyNotice"><segment><source>Read-only import: Octopus never modifies or deletes Orca or T3 Code files, databases, or worktrees.</source><target state="translated">只读安全导入：Octopus 不会修改或删除 Orca / T3 Code 的任何文件、数据库或 Worktree 目录。</target></segment></unit>
+    <unit id="ExternalImportEmptyTitle"><segment><source>No importable data found</source><target state="translated">未找到可导入的数据</target></segment></unit>
+    <unit id="ExternalImportEmptyHint"><segment><source>Install or open Orca / T3 Code first, or choose a custom data directory above.</source><target state="translated">请确认本机已使用过 Orca / T3 Code，或在上方手动选择其数据目录。</target></segment></unit>
+    <unit id="ExternalImportCategoriesHeader"><segment><source>Include in import</source><target state="translated">导入内容</target></segment></unit>
+    <unit id="ExternalImportOptionGroups"><segment><source>Project groups ({0})</source><target state="translated">项目分组 ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionWorktrees"><segment><source>Git worktrees ({0})</source><target state="translated">Git Worktree ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionScripts"><segment><source>Run scripts ({0})</source><target state="translated">运行脚本 ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionSessions"><segment><source>Active agent sessions ({0}, last {1}d)</source><target state="translated">活跃会话 ({0}，近 {1} 天)</target></segment></unit>
+    <unit id="ExternalImportOptionBots"><segment><source>Orca bots ({0})</source><target state="translated">Orca Bot ({0})</target></segment></unit>
+    <unit id="ExternalImportOptionSettings"><segment><source>Preferences (terminal, cleanup, CLI paths)</source><target state="translated">偏好设置（终端、清理策略、CLI 路径）</target></segment></unit>
+    <unit id="ExternalImportProjectsHeader"><segment><source>Projects ({0} on disk / {1} total)</source><target state="translated">项目（磁盘存在 {0} / 共 {1} 个）</target></segment></unit>
+    <unit id="ExternalImportBotsHeader"><segment><source>Bots (SOUL.md &amp; MEMORY.md)</source><target state="translated">Bot（含 SOUL.md 与 MEMORY.md）</target></segment></unit>
+    <unit id="ExternalImportSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
+    <unit id="ExternalImportDeselectAll"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="ExternalImportMetaWorktrees"><segment><source>{0} worktree(s)</source><target state="translated">{0} 个 Worktree</target></segment></unit>
+    <unit id="ExternalImportMetaScripts"><segment><source>{0} script(s)</source><target state="translated">{0} 个脚本</target></segment></unit>
+    <unit id="ExternalImportMetaSessions"><segment><source>{0} session(s)</source><target state="translated">{0} 个会话</target></segment></unit>
+    <unit id="ExternalImportStatusNew"><segment><source>New</source><target state="translated">新增</target></segment></unit>
+    <unit id="ExternalImportStatusExisting"><segment><source>Merge</source><target state="translated">已存在 · 合并</target></segment></unit>
+    <unit id="ExternalImportStatusMissing"><segment><source>Missing</source><target state="translated">目录缺失</target></segment></unit>
+    <unit id="ExternalImportConfirm"><segment><source>Import</source><target state="translated">开始导入</target></segment></unit>
+    <unit id="ExternalImportConfirmWithCount"><segment><source>Import ({0})</source><target state="translated">一键导入 ({0})</target></segment></unit>
+    <unit id="ExternalImportCompletedSummary"><segment><source>Imported from {0}: {1} project(s), {2} worktree(s), {3} session(s), {4} bot(s).</source><target state="translated">已从 {0} 导入：{1} 个项目、{2} 个 Worktree、{3} 个会话、{4} 个 Bot。</target></segment></unit>
+    <unit id="OnboardingProjectImportFromTools"><segment><source>One-click import from {0}</source><target state="translated">从 {0} 一键导入项目</target></segment></unit>
   </file>
 </xliff>

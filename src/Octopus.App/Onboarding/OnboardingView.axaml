@@ -807,6 +807,16 @@
                                     </StackPanel>
                                 </Button>
 
+                                <Button Classes="add-folder"
+                                        IsVisible="{Binding HasDetectedExternalTools}"
+                                        Command="{Binding ImportExternalProjectsCommand}">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <lucide:LucideIcon Kind="FolderInput" Size="16" VerticalAlignment="Center" />
+                                        <TextBlock FontWeight="Medium" VerticalAlignment="Center"
+                                                   Text="{Binding DetectedExternalToolsActionText}" />
+                                    </StackPanel>
+                                </Button>
+
                                 <arc:Alert Tone="Warning"
                                            IsVisible="{Binding ShowRemoteProjectNote}"
                                            Content="{l:AppLangResource OnboardingProjectRemoteNote}" />

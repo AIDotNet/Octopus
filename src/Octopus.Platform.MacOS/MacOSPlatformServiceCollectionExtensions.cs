@@ -9,6 +9,7 @@ public static class MacOSPlatformServiceCollectionExtensions
     public static IServiceCollection AddMacOSPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new MacAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new MacExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator, UnixExecutableLocator>();

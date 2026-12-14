@@ -222,6 +222,11 @@ public interface IDialogService
         string targetFolderDisplay,
         bool allowApplyToAll) =>
         Task.FromResult(new FileConflictDecision(FileConflictAction.Cancel, false));
+
+    /// <summary>Shows the one-click Orca / T3 Code import dialog; returns the execution summary or null if cancelled.</summary>
+    Task<Octopus.Core.Import.ExternalImportResult?> ShowExternalImportAsync(
+        Octopus.Core.Import.ExternalImportSourceKind? initialSource = null) =>
+        Task.FromResult<Octopus.Core.Import.ExternalImportResult?>(null);
 }
 
 /// <summary>User's choice when an uploaded/copied file collides with an existing destination file.</summary>

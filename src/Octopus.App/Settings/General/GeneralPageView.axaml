@@ -180,6 +180,31 @@
                     </StackPanel>
                 </arc:Button>
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource ExternalImportSettingsHeader}"
+                             settings:SettingHelp.Tip="{l:AppLangResource ExternalImportSettingsTip}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <arc:Button x:Name="ImportFromOrcaButton"
+                                Size="Small"
+                                Variant="Secondary"
+                                IsEnabled="{Binding CanImportExternalTools}"
+                                Command="{Binding ImportFromOrcaCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <lucide:LucideIcon Kind="FolderInput" Size="14" />
+                            <TextBlock Text="{l:AppLangResource ExternalImportFromOrca}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                    <arc:Button x:Name="ImportFromT3CodeButton"
+                                Size="Small"
+                                Variant="Secondary"
+                                IsEnabled="{Binding CanImportExternalTools}"
+                                Command="{Binding ImportFromT3CodeCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <lucide:LucideIcon Kind="FolderInput" Size="14" />
+                            <TextBlock Text="{l:AppLangResource ExternalImportFromT3Code}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                </StackPanel>
+            </arc:SettingsRow>
         </arc:SettingsGroup>
 
         <!-- Team Config (.octopus/team.json) Export Preview Card -->

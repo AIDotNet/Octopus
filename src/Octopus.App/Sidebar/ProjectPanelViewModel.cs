@@ -588,7 +588,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     /// <summary>Asks the view to put the project name into editing.</summary>
     public event EventHandler? RenameRequested;
 
-    partial void OnHasProjectChanged(bool value) => OnPropertyChanged(nameof(HasNoProject));
+    partial void OnHasProjectChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasNoProject));
+        OnPropertyChanged(nameof(CanImportExternal));
+    }
 
     partial void OnGroupNameChanged(string value) => OnPropertyChanged(nameof(HasGroup));
 
@@ -750,8 +754,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
+    public bool CanImportExternal => _dialogs is not null && string.Equals(_projects.ActiveDeviceKey, DeviceKeys.Local, StringComparison.Ordinal);
+
     [RelayCommand]
     private Task NewProjectAsync() => _opener.PickAndAddProjectAsync();
+
+    [RelayCommand]
+    private Task ImportExternalAsync() => _dialogs is not null ? _dialogs.ShowExternalImportAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private Task RelocateProjectAsync() =>

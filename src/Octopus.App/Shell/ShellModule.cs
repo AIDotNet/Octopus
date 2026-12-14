@@ -30,6 +30,14 @@ internal static class ShellModule
         services.AddSingleton<IProjectIconStore, ProjectIconStore>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<IProjectService, ProjectService>();
+        services.AddSingleton<Octopus.Runtime.Import.IExternalImportService>(sp => new Octopus.Runtime.Import.ExternalImportService(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<Octopus.Platform.IExternalToolPaths>(),
+            sp.GetRequiredService<Octopus.App.Common.PathComparer>(),
+            sp.GetService<Octopus.Git.IGitService>(),
+            sp.GetService<Octopus.App.Bots.IBotService>(),
+            sp.GetService<TimeProvider>()));
         services.AddSingleton<WorkbenchLayoutService>();
         services.AddSingleton<IItemLaunchService, ItemLaunchService>();
         services.AddSingleton<Octopus.App.Activity.IItemActivityService>(sp => new Octopus.App.Activity.ItemActivityService(

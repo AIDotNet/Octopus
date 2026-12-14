@@ -324,6 +324,9 @@ public sealed partial class CodexSidebarViewModel : ObservableObject, IDisposabl
     private Task AddProjectAsync() => _opener.PickAndAddProjectAsync();
 
     [RelayCommand]
+    private Task ImportExternalAsync() => _dialogs.ShowExternalImportAsync();
+
+    [RelayCommand]
     private void OpenBots()
     {
         _marketplace?.SetActive(false);

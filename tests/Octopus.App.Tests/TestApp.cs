@@ -127,6 +127,9 @@ public static class TestApp
             services.Replace(ServiceDescriptor.Singleton<IBotStore, InMemoryBotStore>());
             services.Replace(ServiceDescriptor.Singleton<IProjectScheduleStore, InMemoryProjectScheduleStore>());
             services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new TempAppPaths()));
+            // Tests never inspect the real user's Orca or T3 Code directories.
+            services.Replace(ServiceDescriptor.Singleton<IExternalToolPaths>(p =>
+                FixedExternalToolPaths.UnderRoot(((TempAppPaths)p.GetRequiredService<IAppPaths>()).Home)));
             // Tests never touch the real keychain.
             services.Replace(ServiceDescriptor.Singleton<ISecretStore, MemorySecretStore>());
             // Global-credential agents can also have token files under home; keep those inside the temporary home too.

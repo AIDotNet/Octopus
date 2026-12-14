@@ -7,9 +7,11 @@ using Octopus.Agents;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Common;
+using Octopus.Core.Import;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Runtime.Import;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
@@ -51,6 +53,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     private readonly IAgentCatalog? _agentCatalog;
     private readonly ITeamConfigService? _teamConfig;
     private readonly IProjectService? _projects;
+    private readonly IDialogService? _dialogs;
+    private readonly IExternalImportService? _externalImport;
     private Task? _refreshTask;
 
     public GeneralSettingsViewModel(
@@ -61,7 +65,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         IPickerService? pickers = null,
         IAgentCatalog? agentCatalog = null,
         ITeamConfigService? teamConfig = null,
-        IProjectService? projects = null)
+        IProjectService? projects = null,
+        IDialogService? dialogs = null,
+        IExternalImportService? externalImport = null)
     {
         _settings = settings;
         _autoStart = autoStart;
@@ -71,6 +77,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         _agentCatalog = agentCatalog;
         _teamConfig = teamConfig;
         _projects = projects;
+        _dialogs = dialogs;
+        _externalImport = externalImport;
         Languages = [.. AppLanguages.All.Select(l => new SelectOption(l.Tag.ToString(), l.Name))];
         CloseActions = BuildCloseActions();
         CacheLimits = BuildCacheLimits();
@@ -589,6 +597,35 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     {
         ClearPendingBackupLocked();
         BackupError = null;
+    }
+
+    public bool CanImportExternalTools => _dialogs is not null && _externalImport is not null;
+
+    [RelayCommand]
+    public Task ImportFromOrcaAsync() => ImportFromExternalToolAsync(ExternalImportSourceKind.Orca);
+
+    [RelayCommand]
+    public Task ImportFromT3CodeAsync() => ImportFromExternalToolAsync(ExternalImportSourceKind.T3Code);
+
+    private async Task ImportFromExternalToolAsync(ExternalImportSourceKind source)
+    {
+        if (_dialogs is null)
+        {
+            return;
+        }
+        var result = await _dialogs.ShowExternalImportAsync(source);
+        if (result is null)
+        {
+            return;
+        }
+        BackupError = null;
+        BackupNotice = AppLangResources.Format(
+            AppLangResourceKind.ExternalImportCompletedSummary,
+            ExternalImportSourceKinds.DisplayName(result.Kind),
+            result.ProjectsAdded,
+            result.WorkspacesAdded,
+            result.SessionsAdded,
+            result.BotsAdded);
     }
 
     partial void OnIsExportingTeamConfigChanged(bool value) => OnPropertyChanged(nameof(CanExportTeamConfig));

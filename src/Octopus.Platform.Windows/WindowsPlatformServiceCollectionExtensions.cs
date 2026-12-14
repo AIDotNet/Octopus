@@ -8,6 +8,7 @@ public static class WindowsPlatformServiceCollectionExtensions
     public static IServiceCollection AddWindowsPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new WindowsAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new WindowsExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator>(_ => new WindowsExecutableLocator());

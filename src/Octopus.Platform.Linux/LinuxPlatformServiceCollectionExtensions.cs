@@ -9,6 +9,7 @@ public static class LinuxPlatformServiceCollectionExtensions
     public static IServiceCollection AddLinuxPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new LinuxAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new LinuxExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator, UnixExecutableLocator>();
