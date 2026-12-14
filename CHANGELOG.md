@@ -2,6 +2,16 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3054 — 2026-12-14
+
+### 新功能与改进
+
+- **插件引擎原语体系完备化（Engine `2.5.0` → `2.7.0`）**：全面升级插件底层正交扩展能力，保持 `engines.api: 0` 向后零破坏兼容，并同步更新 `octopus.js` SDK、类型定义（`octopus.d.ts`）与参考文档：
+  - **代码编辑器与 Git 原语（`2.5.0`）**：新增 `textEditor.*`（行号前后侧边栏装饰、行/范围高亮与波浪线、概览标尺、内联 `ViewZone`、带版本乐观锁与撤销栈支持的结构化编辑）、`git.show` / `git.diffHunks`（LRU 基准缓存）/ `git.onDidChange` 与受控暂存命令 `octopus.git.stageHunk`，并打通文件树/侧边栏/项目角标的 `decorations.*` 装饰体系。
+  - **沙箱 WebView、交互画布、统一 UI 插槽、自定义编辑器与实时终端（`2.6.0`）**：新增基于 loopback HTTP + WS 桥接的沙箱 `webview` 渲染器；新增零分配可交互 `ui.canvas` 及通用布局属性；新增 `<plugins:PluginSlot />` 统一插槽（覆盖编辑器/Diff 标题栏、Explorer、侧边栏底部与终端顶部）；接通自定义文件编辑器 `editors.register` 与 `document.*` 流式读写；新增实时终端 `terminals.*`（轻量 `TapLiveOutput` 无额外 1 MiB 历史环分配 + 100ms 输出合并）。
+  - **响应式上下文、内置命令目录、快捷键、熔断管线拦截器与跨插件互操作（`2.7.0`）**：新增命名空间隔离的 `context.*` 与 `when` 表达式求值；开放 11 个内置 `octopus.*` 宿主命令与 `O(1)` 查找的 `contributes.keybindings`；新增带硬超时与 3 次熔断保护的 `textEditor.onWillSave`（500ms）、`composer.onWillSendPrompt`（300ms）与 `agents.registerToolMiddleware`（300ms）拦截器；支持 `plugins.exports` 跨插件 RPC 与 `extensionDependencies` 拓扑激活（含环检测与最大深度保护）。
+- **内置 Git 编辑器行变更指示器插件（`octopus.git-gutter`）**：默认启用、通过 `onEditor` 按需懒激活，在代码编辑器行号右侧实时显示绿色新增竖条、蓝色修改竖条、红色行间删除标记与概览标尺标记；点击标记可原地展开 `ViewZone` 预览基准旧代码，支持一键「撤销此块」（纳入编辑器 `Ctrl/Cmd+Z` 撤销栈）或「暂存此块」，并在插件设置中支持切换 `HEAD` / `INDEX` 对比基准与未跟踪文件高亮。
+
 ## 1.0.3053 — 2026-12-14
 
 ### 新功能与改进
