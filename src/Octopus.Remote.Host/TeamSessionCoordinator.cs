@@ -80,17 +80,27 @@ public sealed class TeamSessionCoordinator
         {
             if (!_sessions.TryGetValue(itemId, out var state))
             {
+                // A read-only spectator attaching to an untracked session must not claim ownership or the driver lease
+                // and lock out operators who have session.interact.
+                var canDrive = principal.HasLevel(HostRpcAccessPolicy.LevelOperator) && principal.HasPermission("session.interact");
                 state = new SessionState
                 {
                     ItemId = itemId,
                     TeamId = principal.TeamId,
-                    OwnerAccountId = principal.AccountId,
-                    OwnerDisplayName = principal.DisplayName,
-                    ActiveDriverAccountId = principal.AccountId,
-                    ActiveDriverDisplayName = principal.DisplayName,
+                    OwnerAccountId = canDrive ? principal.AccountId : "",
+                    OwnerDisplayName = canDrive ? principal.DisplayName : "",
+                    ActiveDriverAccountId = canDrive ? principal.AccountId : "",
+                    ActiveDriverDisplayName = canDrive ? principal.DisplayName : "",
                     Visibility = "team_readonly",
                 };
                 _sessions[itemId] = state;
+            }
+            else if (string.IsNullOrWhiteSpace(state.ActiveDriverAccountId)
+                && principal.HasLevel(HostRpcAccessPolicy.LevelOperator)
+                && principal.HasPermission("session.interact"))
+            {
+                state.ActiveDriverAccountId = principal.AccountId;
+                state.ActiveDriverDisplayName = principal.DisplayName;
             }
 
             state.Spectators[connectionKey] = (principal.AccountId, principal.DisplayName, principal.AccessLevel);
