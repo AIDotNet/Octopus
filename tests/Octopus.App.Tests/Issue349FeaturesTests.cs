@@ -41,6 +41,7 @@ public sealed class Issue349FeaturesTests
         var accessor = new FixedWindowAccessor(window);
         var notifier = new AgentAttentionNotifier(activity, projects, accessor, tray, bots: null, detachedWindows: null, settings: settings, systemNotifications: recorder);
         notifier.Start();
+        Assert.True(recorder.Initialized);
 
         // Transition Working -> Idle while window is unfocused (not shown): emits OS notification.
         activity.ReportStatus(item.Id, ItemActivity.Working);
@@ -48,6 +49,19 @@ public sealed class Issue349FeaturesTests
         Assert.Single(recorder.Sent);
         Assert.Equal("DemoProj", recorder.Sent[0].Title);
         Assert.True(recorder.Sent[0].PlaySound);
+        Assert.False(string.IsNullOrWhiteSpace(recorder.Sent[0].ActionId));
+
+        // Clicking the OS notification switches back to the target project and item.
+        var otherProject = projects.AddProject(dir.Root, "OtherProj");
+        var otherItem = new ProjectItem { Kind = ProjectItemKind.Agent, Title = "Codex", AgentId = "codex" };
+        projects.AddItem(otherProject, otherItem);
+        projects.SetCurrent(otherProject.Id);
+        projects.ActivateItem(otherItem.Id);
+        Assert.Equal(otherProject.Id, projects.Current?.Id);
+
+        recorder.SimulateClick(recorder.Sent[0].ActionId);
+        Assert.Equal(project.Id, projects.Current?.Id);
+        Assert.Equal(item.Id, project.ActiveItemId);
 
         // Cancelled turns must NOT notify.
         activity.ReportStatus(item.Id, ItemActivity.Working);
@@ -122,8 +136,18 @@ public sealed class Issue349FeaturesTests
 
     private sealed class RecordingNotifications : ISystemNotificationService
     {
-        public List<(string Title, string Body, bool PlaySound)> Sent { get; } = [];
-        public void Send(string title, string body, bool playSound = true) => Sent.Add((title, body, playSound));
+        public event EventHandler<string?>? Activated;
+
+        public bool Initialized { get; private set; }
+
+        public List<(string Title, string Body, bool PlaySound, string? ActionId)> Sent { get; } = [];
+
+        public void Initialize() => Initialized = true;
+
+        public void Send(string title, string body, bool playSound = true, string? actionId = null) =>
+            Sent.Add((title, body, playSound, actionId));
+
+        public void SimulateClick(string? actionId) => Activated?.Invoke(this, actionId);
     }
 
     private sealed class FixedWindowAccessor(Window window) : IWindowAccessor

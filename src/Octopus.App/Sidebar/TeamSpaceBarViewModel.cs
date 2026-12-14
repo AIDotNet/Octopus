@@ -156,6 +156,12 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial bool HasSubscriptionBadge { get; private set; }
     [ObservableProperty] public partial BadgeTone SubscriptionBadgeTone { get; private set; } = BadgeTone.Neutral;
     [ObservableProperty] public partial string MachinesHeaderText { get; private set; } = "";
+    [ObservableProperty] public partial int OnlineColleaguesCount { get; private set; }
+    [ObservableProperty] public partial int PendingApprovalsCount { get; private set; }
+    [ObservableProperty] public partial bool HasPendingApprovals { get; private set; }
+    [ObservableProperty] public partial int SharedSessionsCount { get; private set; }
+    [ObservableProperty] public partial int SelfHostedHostsCount { get; private set; }
+    [ObservableProperty] public partial string CollaborationSummaryText { get; private set; } = "";
 
     public string PersonalSpaceLabel => IsZh() ? "个人空间" : "Personal";
     public string TeamsSectionLabel => IsZh() ? "团队空间" : "Team Spaces";
@@ -308,9 +314,20 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         }
 
         HasCloudMachines = CloudMachines.Count > 0;
+        SelfHostedHostsCount = IsTeamSpace ? _teamSync.SelfHostedHosts.Count : 0;
+        OnlineColleaguesCount = IsTeamSpace ? _teamSync.OnlinePresence.Count : 0;
+        SharedSessionsCount = IsTeamSpace ? _teamSync.SharedSessions.Count : 0;
+        PendingApprovalsCount = IsTeamSpace ? _teamSync.PendingApprovals.Count + _teamSync.PendingBudgetRequests.Count : 0;
+        HasPendingApprovals = PendingApprovalsCount > 0;
+        var totalHosts = CloudMachines.Count + SelfHostedHostsCount;
         MachinesHeaderText = isZh
-            ? $"团队云主机 ({CloudMachines.Count})"
-            : $"Team Cloud ({CloudMachines.Count})";
+            ? $"团队主机 ({totalHosts})"
+            : $"Team Hosts ({totalHosts})";
+        CollaborationSummaryText = !IsTeamSpace
+            ? ""
+            : isZh
+                ? $"{OnlineColleaguesCount} 人在线 · {SharedSessionsCount} 个共享会话{(HasPendingApprovals ? $" · {PendingApprovalsCount} 项待审" : "")}"
+                : $"{OnlineColleaguesCount} online · {SharedSessionsCount} shared{(HasPendingApprovals ? $" · {PendingApprovalsCount} pending" : "")}";
 
         OnPropertyChanged(nameof(PersonalSpaceLabel));
         OnPropertyChanged(nameof(TeamsSectionLabel));

@@ -209,7 +209,7 @@
                                     PointerExited="OnLeftEdgePeekExited"
                                     AutomationProperties.Name="{l:AppLangResource ToggleSidebar}"
                                     arc:Tooltip.Tip="{l:AppLangResource ToggleSidebar}" arc:Tooltip.Side="Bottom">
-                                <Panel Width="20" Height="20">
+                                <Panel Width="20" Height="20" Background="Transparent">
                                     <lucide:LucideIcon Kind="PanelLeftOpen" Size="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     <Ellipse x:Name="CollapsedAttentionPip"
                                              Width="6" Height="6"

@@ -868,6 +868,7 @@ public sealed partial class AgentGuiTabViewModel
                     BackendRef = applyBackend ? targetBackendRaw : null,
                     AccountId = targetAccountId,
                     BackendPinned = applyBackend && !string.IsNullOrEmpty(targetBackendRaw),
+                    McpServers = _item.Launch?.McpServers is { } preservedMcps ? [.. preservedMcps] : null,
                 };
 
                 _definition = targetDefinition;

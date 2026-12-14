@@ -120,6 +120,8 @@ public sealed class BotChat
     public string? BackendRef { get; set; }
     /// <summary>Optional per-chat environment overrides.</summary>
     public Dictionary<string, string>? Env { get; set; }
+    /// <summary>Optional per-chat MCP server allowlist override; null follows global/project/agent default rules.</summary>
+    public List<string>? McpServers { get; set; }
     /// <summary>Short preview or status line shown under the chat title.</summary>
     public string? Subtitle { get; set; }
     public string? SessionId { get; set; }

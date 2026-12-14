@@ -1191,11 +1191,46 @@
                         <DataTemplate DataType="ws:ConversationUserEntry">
                             <StackPanel HorizontalAlignment="Right" MaxWidth="310" Spacing="5">
                                 <Border Classes="userBubble" IsVisible="{Binding IsPersonMessage}">
-                                    <TextBlock Text="{Binding Text}"
-                                               Foreground="{arc:ArcDesignTokenResource AccentForeground}"
-                                               FontSize="14"
-                                               LineHeight="20"
-                                               TextWrapping="Wrap" />
+                                    <StackPanel Spacing="6">
+                                        <ItemsControl ItemsSource="{Binding QuoteExcerpts}" IsVisible="{Binding HasQuotes}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="4" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="x:String">
+                                                    <Border Background="#24FFFFFF"
+                                                            CornerRadius="8"
+                                                            Padding="8,5">
+                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
+                                                            <Border Grid.Column="0"
+                                                                    Width="2.5"
+                                                                    CornerRadius="1.25"
+                                                                    Margin="0,1"
+                                                                    Background="{arc:ArcDesignTokenResource AccentForeground}"
+                                                                    Opacity="0.72" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding}"
+                                                                       Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                                                       Opacity="0.9"
+                                                                       FontSize="12.5"
+                                                                       LineHeight="17"
+                                                                       MaxLines="3"
+                                                                       TextWrapping="Wrap"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <TextBlock IsVisible="{Binding HasBodyText}"
+                                                   Text="{Binding BodyText}"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentForeground}"
+                                                   FontSize="14"
+                                                   LineHeight="20"
+                                                   TextWrapping="Wrap" />
+                                    </StackPanel>
                                 </Border>
                                 <!-- Injected by the collaboration bus (a delegated task, a peer's reply): a card naming the sender and its computer. -->
                                 <Border IsVisible="{Binding IsCollabMessage}"
@@ -2359,45 +2394,78 @@
                        MaxTilt="0"
                        SheenIntensity="0">
             <StackPanel Spacing="6">
-                <!-- Quoted message text waiting to go out with the next prompt: one card per quote, above the input. -->
-                <ItemsControl Name="QuoteStrip"
-                              ItemsSource="{Binding Quotes}"
-                              IsVisible="{Binding HasQuotes}">
-                    <ItemsControl.ItemsPanel>
-                        <ItemsPanelTemplate>
-                            <StackPanel Orientation="Vertical" Spacing="6" />
-                        </ItemsPanelTemplate>
-                    </ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="vm:ConversationQuoteItem">
-                            <Border Classes="pendingAttachChip" Padding="10,6,4,6">
-                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                    <Border Grid.Column="0" Width="3" CornerRadius="2"
-                                            Background="{arc:ArcDesignTokenResource Accent}" />
-                                    <TextBlock Grid.Column="1"
-                                               Text="{Binding Preview}"
-                                               FontSize="12.5"
-                                               MaxLines="2"
-                                               TextWrapping="Wrap"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center"
-                                               Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                    <Button Grid.Column="2"
-                                            Classes="inlineLinkBtn"
-                                            Padding="8,4"
-                                            VerticalAlignment="Center"
-                                            Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).RemoveQuoteCommand}"
-                                            CommandParameter="{Binding}"
-                                            AutomationProperties.Name="{l:MobileLangResource ConversationRemoveQuote}">
-                                        <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="12"
-                                                      Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                      VerticalAlignment="Center" />
-                                    </Button>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <!-- Quoted message text waiting to go out with the next prompt: scrollable cards above the input. -->
+                <StackPanel Spacing="5" IsVisible="{Binding HasQuotes}">
+                    <Grid IsVisible="{Binding HasMultipleQuotes}" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="2,0">
+                        <TextBlock Grid.Column="0"
+                                   Text="{Binding QuotesHeaderText}"
+                                   FontSize="11.5"
+                                   FontWeight="Medium"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1"
+                                Classes="inlineLinkBtn"
+                                Padding="4,1"
+                                Command="{Binding ClearQuotesCommand}">
+                            <TextBlock Text="{l:MobileLangResource ConversationClearQuotes}"
+                                       FontSize="11.5"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                        </Button>
+                    </Grid>
+                    <ScrollViewer MaxHeight="136"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  VerticalScrollBarVisibility="Auto">
+                        <ItemsControl Name="QuoteStrip"
+                                      ItemsSource="{Binding Quotes}"
+                                      IsVisible="{Binding HasQuotes}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Vertical" Spacing="6" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="vm:ConversationQuoteItem">
+                                    <Border Classes="pendingAttachChip" Padding="10,6,4,6">
+                                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="7">
+                                            <Border Grid.Column="0" Width="3" CornerRadius="1.5" Margin="0,1"
+                                                    Background="{arc:ArcDesignTokenResource Accent}" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding CollapsedText}"
+                                                       FontSize="12.5"
+                                                       LineHeight="17"
+                                                       MaxLines="2"
+                                                       TextWrapping="Wrap"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center"
+                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                            <Border Grid.Column="2"
+                                                    IsVisible="{Binding HasLineCount}"
+                                                    Padding="5,1"
+                                                    CornerRadius="4"
+                                                    Background="{arc:ArcDesignTokenResource Surface}"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding LineCountLabel}"
+                                                           FontSize="10.5"
+                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                            </Border>
+                                            <Button Grid.Column="3"
+                                                    Classes="inlineLinkBtn"
+                                                    Padding="8,4"
+                                                    VerticalAlignment="Center"
+                                                    Command="{Binding $parent[arcm:Page].((vm:ConversationViewModel)DataContext).RemoveQuoteCommand}"
+                                                    CommandParameter="{Binding}"
+                                                    AutomationProperties.Name="{l:MobileLangResource ConversationRemoveQuote}">
+                                                <arc:ArcGlyph Data="{x:Static arc:ArcIcons.X}" Size="12"
+                                                              Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                              VerticalAlignment="Center" />
+                                            </Button>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </StackPanel>
 
                 <!-- Staged image & file attachment chips waiting to go out with the next prompt. -->
                 <ScrollViewer Name="PendingAttachmentsStrip"

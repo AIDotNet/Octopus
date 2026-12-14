@@ -46,6 +46,15 @@ public sealed record ConversationQuoteItem(string Text)
 {
     /// <summary>One collapsed line of the quote for the card; the card clips it to two lines.</summary>
     public string Preview { get; } = QuoteText.Preview(Text, 240);
+
+    /// <summary>Line-preserving compact excerpt shown inside the composer quote card.</summary>
+    public string CollapsedText { get; } = QuoteText.Excerpt(Text, maxLines: 2, maxChars: 200);
+
+    public int LineCount { get; } = QuoteText.CountLines(Text);
+    public bool HasLineCount => LineCount > 1;
+    public string LineCountLabel => LineCount > 1
+        ? MobileLangResources.Format(MobileLangResourceKind.ConversationQuoteLineCount, LineCount)
+        : "";
 }
 
 /// <summary>
@@ -394,6 +403,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     }
     public bool HasPendingAttachments => PendingAttachments.Count > 0;
     public bool HasQuotes => Quotes.Count > 0;
+    public bool HasMultipleQuotes => Quotes.Count > 1;
+    public string QuotesHeaderText => MobileLangResources.Format(MobileLangResourceKind.ConversationQuotesCount, Quotes.Count);
     public bool HasComposerInput => !string.IsNullOrWhiteSpace(PromptText) || HasPendingAttachments || HasQuotes;
     public bool CanAttach => IsLoaded && _workspace.SupportsUpload(Session.Project.Host);
     /// <summary>True when the '+' composer menu has at least one action (attachments and/or voice input).</summary>
@@ -664,10 +675,10 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     /// <summary>Quote reply: stages <paramref name="text"/> as a card above the composer (the same text is not staged twice).</summary>
     public void AddQuote(string? text)
     {
-        text = text?.Replace("\r\n", "\n").Trim('\r', '\n');
-        if (string.IsNullOrWhiteSpace(text)) return;
-        if (Quotes.Any(q => q.Text == text)) return;
-        Quotes.Add(new ConversationQuoteItem(text));
+        var normalized = QuoteText.Normalize(text);
+        if (normalized.Length == 0) return;
+        if (Quotes.Any(q => q.Text == normalized)) return;
+        Quotes.Add(new ConversationQuoteItem(normalized));
     }
 
     [RelayCommand]
@@ -675,6 +686,9 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     {
         if (item is not null) Quotes.Remove(item);
     }
+
+    [RelayCommand]
+    private void ClearQuotes() => Quotes.Clear();
 
     [RelayCommand]
     private void RemoveAttachment(ConversationAttachmentItem? item)
@@ -781,6 +795,8 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private void OnQuotesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(HasMultipleQuotes));
+        OnPropertyChanged(nameof(QuotesHeaderText));
         OnPropertyChanged(nameof(HasComposerInput));
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(ShowComposerStop));

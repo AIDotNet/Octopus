@@ -233,6 +233,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
     public AcpInitializeResult? Initialized => _initialized;
     public string? SessionId => _started?.SessionId;
+    public IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => _started?.McpAttachments ?? [];
     public AcpSessionModeState? Modes => _modes;
     public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _configOptions;
     public AcpSessionModelState? Models => _models;
@@ -362,7 +363,10 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var init = await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var mcpServers = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion);
+        var (mcpServers, initialMcpReport) = AcpProtocolParser.SerializeMcpServersWithReport(
+            _options.McpServers,
+            init.AgentCapabilities.McpCapabilities,
+            init.ProtocolVersion);
 
         async Task<AcpSessionStartResult> OpenAsync()
         {
@@ -380,6 +384,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
             string? resumeFallbackReason = null;
             var currentMcpServers = mcpServers;
+            Dictionary<string, string> droppedMcpReasons = [with(StringComparer.OrdinalIgnoreCase)];
             if (!string.IsNullOrWhiteSpace(resumeSessionId))
             {
                 var tryResumeAfterLoad = true;
@@ -397,11 +402,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         try
                         {
                             var loaded = await _peer.RequestAsync("session/load", loadParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                            return AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded, _options.Dialect);
+                            var loadedResult = AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded, _options.Dialect);
+                            loadedResult.McpAttachments = BuildFinalMcpReport(initialMcpReport, currentMcpServers, droppedMcpReasons);
+                            return loadedResult;
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
-                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/load", out var fallbackServers))
+                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/load", droppedMcpReasons, out var fallbackServers))
                             {
                                 currentMcpServers = fallbackServers;
                                 baseParams["mcpServers"] = currentMcpServers.DeepClone();
@@ -473,11 +480,13 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         try
                         {
                             var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
-                            return AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
+                            var resumedResult = AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
+                            resumedResult.McpAttachments = BuildFinalMcpReport(initialMcpReport, currentMcpServers, droppedMcpReasons);
+                            return resumedResult;
                         }
                         catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                         {
-                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/resume", out var fallbackServers))
+                            if (TryPrepareMcpFallback(currentMcpServers, ex, "session/resume", droppedMcpReasons, out var fallbackServers))
                             {
                                 currentMcpServers = fallbackServers;
                                 baseParams["mcpServers"] = currentMcpServers.DeepClone();
@@ -530,7 +539,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
                 {
-                    if (TryPrepareMcpFallback(currentMcpServers, ex, "session/new", out var fallbackServers))
+                    if (TryPrepareMcpFallback(currentMcpServers, ex, "session/new", droppedMcpReasons, out var fallbackServers))
                     {
                         currentMcpServers = fallbackServers;
                         baseParams["mcpServers"] = currentMcpServers.DeepClone();
@@ -544,6 +553,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             }
             var startedNew = AcpProtocolParser.ParseSessionStart("new", null, created, _options.Dialect);
             startedNew.ResumeFallbackReason = resumeFallbackReason;
+            startedNew.McpAttachments = BuildFinalMcpReport(initialMcpReport, currentMcpServers, droppedMcpReasons);
             return startedNew;
         }
 
@@ -2672,6 +2682,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         JsonArray currentMcpServers,
         AcpRpcException ex,
         string rpcMethod,
+        Dictionary<string, string> droppedMcpReasons,
         out JsonArray fallbackServers)
     {
         if (currentMcpServers.Count == 0)
@@ -2684,6 +2695,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             && IsMcpServerStartupError(ex)
             && TryCreateMcpStartupFallbackServers(currentMcpServers, ex, out fallbackServers, out var failureSummary))
         {
+            RecordDroppedMcpServers(currentMcpServers, fallbackServers, droppedMcpReasons, $"MCP server startup failed: {failureSummary}");
             Emit(new AcpDiagnosticEvent(
                 $"{rpcMethod} failed to start MCP server(s) ({failureSummary}); retrying {rpcMethod} without the failed MCP server(s) " +
                 $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
@@ -2693,6 +2705,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (IsNonAbsoluteMcpCommandError(ex)
             && TryCreateNonAbsoluteMcpCommandFallbackServers(currentMcpServers, ex, out fallbackServers, out var skippedSummary))
         {
+            RecordDroppedMcpServers(currentMcpServers, fallbackServers, droppedMcpReasons, $"Rejected non-absolute command: {skippedSummary}");
             Emit(new AcpDiagnosticEvent(
                 $"{rpcMethod} rejected non-absolute MCP server command ({skippedSummary}); retrying {rpcMethod} without unresolved MCP server(s) " +
                 $"({currentMcpServers.Count} -> {fallbackServers.Count})."));
@@ -2701,6 +2714,61 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
         fallbackServers = currentMcpServers;
         return false;
+    }
+
+    private static void RecordDroppedMcpServers(
+        JsonArray before,
+        JsonArray after,
+        Dictionary<string, string> droppedReasons,
+        string reason)
+    {
+        HashSet<string> surviving = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var node in after)
+        {
+            var name = TryGetMcpServerName(node);
+            if (!string.IsNullOrEmpty(name)) surviving.Add(name);
+        }
+        foreach (var node in before)
+        {
+            var name = TryGetMcpServerName(node);
+            if (!string.IsNullOrEmpty(name) && !surviving.Contains(name))
+            {
+                droppedReasons.TryAdd(name, reason);
+            }
+        }
+    }
+
+    private static List<AcpMcpAttachmentStatus> BuildFinalMcpReport(
+        IReadOnlyList<AcpMcpAttachmentStatus> initialReport,
+        JsonArray finalMcpServers,
+        IReadOnlyDictionary<string, string> droppedReasons)
+    {
+        if (initialReport.Count == 0) return [];
+        HashSet<string> surviving = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var node in finalMcpServers)
+        {
+            var name = TryGetMcpServerName(node);
+            if (!string.IsNullOrEmpty(name)) surviving.Add(name);
+        }
+
+        var result = new List<AcpMcpAttachmentStatus>(initialReport.Count);
+        foreach (var entry in initialReport)
+        {
+            if (entry.State == AcpMcpAttachmentState.Loaded && !surviving.Contains(entry.Name))
+            {
+                droppedReasons.TryGetValue(entry.Name, out var reason);
+                result.Add(entry with
+                {
+                    State = AcpMcpAttachmentState.FailedAndDropped,
+                    Reason = reason ?? "Dropped during MCP startup fallback.",
+                });
+            }
+            else
+            {
+                result.Add(entry);
+            }
+        }
+        return result;
     }
 
     private static bool IsNonAbsoluteMcpCommandError(AcpRpcException ex)

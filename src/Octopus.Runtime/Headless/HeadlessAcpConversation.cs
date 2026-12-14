@@ -2957,11 +2957,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         var effectiveMcpServers = _teamConfig is not null
             ? _teamConfig.ResolveEffectiveMcpServers(_project, projectPath)
             : agentSettings.McpServers;
-        foreach (var cfg in _mcpInjector.ResolveForAgent(effectiveMcpServers, agentId, projectPath))
+        var sessionMcpNames = _item.Launch?.McpServers;
+        foreach (var cfg in _mcpInjector.ResolveForAgent(effectiveMcpServers, agentId, projectPath, sessionMcpNames))
         {
             if (seen.Add(cfg.Name)) list.Add(cfg);
         }
-        foreach (var cfg in agentSettings.AcpMcpServers)
+        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames);
+        foreach (var cfg in legacyAcpServers)
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {

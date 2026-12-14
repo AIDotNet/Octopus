@@ -2768,6 +2768,12 @@ public class AcpRuntimeAndPermissionTests
         Assert.Contains(diagnostics, d => d.Contains("retrying session/new", StringComparison.OrdinalIgnoreCase)
             && d.Contains("octopus-collab", StringComparison.Ordinal)
             && d.Contains("PROCESS_SPAWN_FAILED", StringComparison.Ordinal));
+        var dropped = Assert.Single(started.McpAttachments, m => m.Name == "octopus-collab");
+        Assert.Equal(AcpMcpAttachmentState.FailedAndDropped, dropped.State);
+        Assert.Contains("PROCESS_SPAWN_FAILED", dropped.Reason ?? "", StringComparison.Ordinal);
+        var surviving = Assert.Single(started.McpAttachments, m => m.Name == "healthy-tools");
+        Assert.Equal(AcpMcpAttachmentState.Loaded, surviving.State);
+        Assert.Equal(started.McpAttachments.Count, runtime.McpAttachments.Count);
     }
 
     [Fact]

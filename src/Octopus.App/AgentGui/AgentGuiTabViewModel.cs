@@ -86,6 +86,7 @@ public sealed partial class QueuedPrompt : ObservableObject
     {
         IndependentJudgeWriteAuthority = independentJudgeWriteAuthority;
         Text = text;
+        _quoteCount = QuoteText.Split(text).Quotes.Count;
         Attachments = attachments;
         CollabThreadId = collabThreadId;
         CollabTaskId = collabTaskId;
@@ -104,7 +105,12 @@ public sealed partial class QueuedPrompt : ObservableObject
         _onRemove = onRemove;
     }
 
+    private readonly int _quoteCount;
+
     public string Text { get; }
+    public int QuoteCount => _quoteCount;
+    public bool HasQuotes => _quoteCount > 0;
+    public string QuoteTooltip => AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteBadgeTip, _quoteCount);
     public IReadOnlyList<AcpPromptAttachment> Attachments { get; }
     public string? CollabThreadId { get; }
     public string? CollabTaskId { get; }
@@ -153,7 +159,9 @@ public sealed partial class QueuedPrompt : ObservableObject
         {
             if (!string.IsNullOrWhiteSpace(Text))
             {
-                return CollapseWhitespace(Text);
+                return _quoteCount > 0
+                    ? QuoteText.SingleLineSummary(Text, 200)
+                    : CollapseWhitespace(Text);
             }
             if (Attachments.Count > 0)
             {
@@ -480,6 +488,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private bool _applyingHistory;
     private UserTurnItem? _editingUserTurn;
     private string? _draftBeforeEdit;
+    private List<string>? _quotesBeforeEdit;
     private string? _latestSessionCursorId;
     private bool _initialPromptSent;
     private bool _titledFromPrompt;
@@ -863,6 +872,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void OnLanguageChanged(object? sender, LanguageChangedEventArgs e) => UiContext.Run(() =>
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+        OnPropertyChanged(nameof(QuotesHeaderText));
         OnPropertyChanged(nameof(ComposerHint));
         OnPropertyChanged(nameof(SendNowTooltip));
         OnPropertyChanged(nameof(SendButtonTooltip));
@@ -2215,6 +2226,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasErrorBanner => !string.IsNullOrWhiteSpace(ErrorBanner);
     public bool HasAttachments => Attachments.Count > 0;
     public bool HasQuotes => Quotes.Count > 0;
+    public bool HasMultipleQuotes => Quotes.Count > 1;
+    public string QuotesHeaderText => AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteCountHeader, Quotes.Count);
     public int QueuedCount => QueuedPrompts.Count;
     public bool HasQueuedPrompts => QueuedPrompts.Count > 0;
     public bool ShowResumeQueueButton => IsQueuePaused && !_permissionRestoreBlocked && Volatile.Read(ref _turnPermissionOverrideActive) == 0 && HasQueuedPrompts && !IsTurnActive && State == AgentGuiState.Ready;
@@ -2311,7 +2324,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             IsTurnActive,
             HasQueuedPrompts,
             HasLiveSession);
-    public string EffectiveComposerPlaceholder => ShowPromptSuggestion ? PromptSuggestion! : ComposerPlaceholder;
+    public string EffectiveComposerPlaceholder => ShowPromptSuggestion
+        ? PromptSuggestion!
+        : HasQuotes
+            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteComposerPlaceholder)
+            : ComposerPlaceholder;
 
     public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
     {
@@ -2795,11 +2812,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 launchedVendorSource);
 
             var additionalDirectories = ResolveAdditionalDirectories();
+            var sessionMcpOverride = _item.Launch?.McpServers;
             var effectiveMcpRecords = _teamConfig is not null
                 ? _teamConfig.ResolveEffectiveMcpServers(_project, WorkingDirectory)
                 : agentSettings.McpServers;
-            var userMcpServers = new Octopus.Agents.Mcp.McpConfigInjector().ResolveForAgent(effectiveMcpRecords, AgentId, WorkingDirectory);
-            var acpMcpServers = agentSettings.AcpMcpServers;
+            var mcpInjector = new Octopus.Agents.Mcp.McpConfigInjector();
+            var userMcpServers = mcpInjector.ResolveForAgent(effectiveMcpRecords, AgentId, WorkingDirectory, sessionMcpOverride);
+            var acpMcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpOverride);
             if (_teamConfig?.ResolveEnforcedPolicy(_project)?.BlockedMcpNames is { Count: > 0 } blockedMcpNames)
             {
                 var blockedSet = new HashSet<string>(
@@ -2807,6 +2826,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     StringComparer.OrdinalIgnoreCase);
                 acpMcpServers = [.. acpMcpServers.Where(s => !blockedSet.Contains(Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(s.Name)))];
             }
+            var mcpMetaByName = BuildPlannedMcpMetadata(effectiveMcpRecords, userMcpServers, acpMcpServers);
             var mcpServers = BotConnectorRuntime.MergeMcpServers(acpMcpServers, userMcpServers);
             if (_bots?.FindBotByBackingProjectId(_project.Id) is { } ownerBot)
             {
@@ -2824,18 +2844,21 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     return;
                 }
                 var botMcpServers = await _bots.BuildAcpMcpServersAsync(ownerBot.Id, ct).ConfigureAwait(false);
+                RegisterPlannedMcpMetadata(mcpMetaByName, botMcpServers, Octopus.Core.Mcp.SessionMcpSourceKind.BotConnector);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, botMcpServers);
                 // Bot chats only: the octopus-bot tools (schedules Octopus keeps and fires for any agent).
                 if (_botScheduleMcp is not null
                     && await _botScheduleMcp.TryBuildAcpServerConfigLeaseAsync(_item.Id, ct).ConfigureAwait(false) is { } scheduleLease)
                 {
                     botScheduleLease = scheduleLease.Lease;
+                    RegisterPlannedMcpMetadata(mcpMetaByName, [scheduleLease.Config], Octopus.Core.Mcp.SessionMcpSourceKind.BuiltIn);
                     mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [scheduleLease.Config]);
                 }
             }
             if (_collab?.TryBuildAcpMcpServerLease(_item.Id) is { } collabIssued)
             {
                 collabLease = collabIssued.Lease;
+                RegisterPlannedMcpMetadata(mcpMetaByName, [collabIssued.Config], Octopus.Core.Mcp.SessionMcpSourceKind.BuiltIn);
                 mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [collabIssued.Config]);
             }
             if (_pluginMcp is not null)
@@ -2843,16 +2866,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 var pluginExternalMcp = await _pluginMcp.ResolveExternalMcpServersAsync(AgentId, WorkingDirectory, _item.Id, ct).ConfigureAwait(false);
                 if (pluginExternalMcp.Count > 0)
                 {
+                    RegisterPlannedMcpMetadata(mcpMetaByName, pluginExternalMcp, Octopus.Core.Mcp.SessionMcpSourceKind.Plugin);
                     mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, pluginExternalMcp);
                 }
                 if (pluginLaunchAug.McpServers.Count > 0)
                 {
+                    RegisterPlannedMcpMetadata(mcpMetaByName, pluginLaunchAug.McpServers, Octopus.Core.Mcp.SessionMcpSourceKind.Plugin);
                     mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, pluginLaunchAug.McpServers);
                 }
                 var forwarderPath = Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "octopus-signal.exe" : "octopus-signal");
                 if (_pluginMcp.TryBuildAcpGatewayLease(_item.Id, AgentId, WorkingDirectory, forwarderPath) is { } pluginGateway)
                 {
                     pluginMcpLease = pluginGateway.Lease;
+                    RegisterPlannedMcpMetadata(mcpMetaByName, [pluginGateway.Config], Octopus.Core.Mcp.SessionMcpSourceKind.Plugin);
                     mcpServers = BotConnectorRuntime.MergeMcpServers(mcpServers, [pluginGateway.Config]);
                 }
             }
@@ -2986,6 +3012,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     session.AvailableCommands,
                     preserveConfiguredPermission: true);
                 _confirmedModelId = Composer.SelectedModelId;
+                ApplySessionMcpReport(
+                    started.McpAttachments.Count > 0 ? started.McpAttachments : session.McpAttachments,
+                    mcpServers,
+                    mcpMetaByName);
                 OnStatsSessionStarted(
                     started.SessionId,
                     resolvedAccountId,
@@ -3473,8 +3503,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         IsCommandPopupOpen = false;
         IsFilePopupOpen = false;
         OnPropertyChanged(nameof(HasAttachments));
-        OnPropertyChanged(nameof(HasQuotes));
-        NotifyComposerActionStateChanged();
+        NotifyQuotesChanged();
 
         if (text.Length > 0 && (_promptHistory.Count == 0 || _promptHistory[^1] != text))
         {
@@ -3691,7 +3720,15 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         Attachments.Clear();
         Quotes.Clear();
-        OnPropertyChanged(nameof(HasQuotes));
+        var parsedItem = QuoteText.Split(item.Text);
+        if (parsedItem.HasQuotes)
+        {
+            foreach (var q in parsedItem.Quotes)
+            {
+                Quotes.Add(new ComposerQuoteViewModel(q, RemoveQuote));
+            }
+        }
+        NotifyQuotesChanged();
         ClearDraftMentions();
         foreach (var att in item.Attachments)
         {
@@ -3701,7 +3738,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _draftMentions.Add(new MentionToken(att.Kind, att.Path, att.DisplayName, att.MimeType));
                 continue;
             }
-            if (att.Kind == "image" && !string.IsNullOrEmpty(att.DisplayName) && item.Text.Contains("#" + att.DisplayName, StringComparison.Ordinal))
+            if (att.Kind == "image" && !string.IsNullOrEmpty(att.DisplayName) && parsedItem.Body.Contains("#" + att.DisplayName, StringComparison.Ordinal))
             {
                 _draftMentions.Add(MentionText.BuildImageToken(att.DisplayName));
             }
@@ -3713,7 +3750,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _populatingDraftCollab = true;
         try
         {
-            InputText = item.Text;
+            InputText = parsedItem.HasQuotes ? parsedItem.Body : item.Text;
         }
         finally
         {
@@ -5386,6 +5423,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             BackendPinned = launch?.BackendPinned == true,
             AccountId = effectiveAccountId,
             BackendRef = effectiveBackendRef,
+            McpServers = launch?.McpServers is { } inheritedMcps ? [.. inheritedMcps] : null,
             Env = launch?.Env is { Count: > 0 } env ? new Dictionary<string, string>(env, StringComparer.Ordinal) : null,
             TunnelProvider = launch?.TunnelProvider,
             TunnelLoopbackBaseUrl = launch?.TunnelLoopbackBaseUrl,
@@ -5485,7 +5523,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         get
         {
             if (_editingUserTurn is not { } turn) return "";
-            var singleLine = string.Join(' ', turn.PromptText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            var singleLine = QuoteText.SingleLineSummary(turn.PromptText, 80);
             return singleLine.Length <= 80 ? singleLine : singleLine[..79] + "…";
         }
     }
@@ -5498,7 +5536,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         {
             AbandonDraftCollabTurn("The edited collaboration prompt was replaced.");
         }
-        InputText = text;
+        LoadPromptWithQuotesIntoComposer(text);
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -5516,6 +5554,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (_editingUserTurn is null)
         {
             _draftBeforeEdit = InputText;
+            _quotesBeforeEdit = Quotes.Count > 0 ? Quotes.Select(static q => q.Text).ToList() : null;
         }
         else if (!ReferenceEquals(_editingUserTurn, turn))
         {
@@ -5523,7 +5562,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         _editingUserTurn = turn;
         turn.IsBeingEdited = true;
-        InputText = turn.PromptText;
+        LoadPromptWithQuotesIntoComposer(turn.PromptText);
         OnPropertyChanged(nameof(IsEditingTurn));
         OnPropertyChanged(nameof(EditingTurnPreview));
         NotifyPromptSuggestionPresentationChanged();
@@ -5538,8 +5577,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var previous = _editingUserTurn;
         var savedDraft = _draftBeforeEdit;
+        var savedQuotes = _quotesBeforeEdit;
         _editingUserTurn = null;
         _draftBeforeEdit = null;
+        _quotesBeforeEdit = null;
         if (previous is not null)
         {
             previous.IsBeingEdited = false;
@@ -5549,9 +5590,33 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         if (restoreDraft && previous is not null)
         {
+            Quotes.Clear();
+            if (savedQuotes is { Count: > 0 })
+            {
+                foreach (var q in savedQuotes)
+                {
+                    Quotes.Add(new ComposerQuoteViewModel(q, RemoveQuote));
+                }
+            }
+            NotifyQuotesChanged();
             InputText = savedDraft ?? "";
             FocusComposerRequested?.Invoke(this, EventArgs.Empty);
         }
+    }
+
+    private void LoadPromptWithQuotesIntoComposer(string promptText)
+    {
+        var parsed = QuoteText.Split(promptText);
+        Quotes.Clear();
+        if (parsed.HasQuotes)
+        {
+            foreach (var q in parsed.Quotes)
+            {
+                Quotes.Add(new ComposerQuoteViewModel(q, RemoveQuote));
+            }
+        }
+        NotifyQuotesChanged();
+        InputText = parsed.HasQuotes ? parsed.Body : promptText;
     }
 
     private async Task SendEditedTurnAsync(
@@ -10886,13 +10951,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     [RelayCommand]
     public void QuoteSelection(string? selection)
     {
-        var text = selection?.Replace("\r\n", "\n").Trim('\r', '\n');
-        if (string.IsNullOrWhiteSpace(text)) return;
+        var text = QuoteText.Normalize(selection);
+        if (text.Length == 0) return;
         if (!Quotes.Any(q => q.Text == text))
         {
             Quotes.Add(new ComposerQuoteViewModel(text, RemoveQuote));
-            OnPropertyChanged(nameof(HasQuotes));
-            NotifyComposerActionStateChanged();
+            NotifyQuotesChanged();
         }
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -10900,7 +10964,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private void RemoveQuote(ComposerQuoteViewModel quote)
     {
         if (!Quotes.Remove(quote)) return;
+        NotifyQuotesChanged();
+    }
+
+    [RelayCommand]
+    public void ClearQuotes()
+    {
+        if (Quotes.Count == 0) return;
+        Quotes.Clear();
+        NotifyQuotesChanged();
+    }
+
+    private void NotifyQuotesChanged()
+    {
         OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(HasMultipleQuotes));
+        OnPropertyChanged(nameof(QuotesHeaderText));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
         NotifyComposerActionStateChanged();
     }
 
@@ -11186,6 +11266,20 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         launch.DraftText = null;
         launch.DraftSourceItemId = null;
 
+        var parsed = QuoteText.Split(text);
+        if (parsed.HasQuotes)
+        {
+            foreach (var q in parsed.Quotes)
+            {
+                if (!Quotes.Any(existing => existing.Text == q))
+                {
+                    Quotes.Add(new ComposerQuoteViewModel(q, RemoveQuote));
+                }
+            }
+            NotifyQuotesChanged();
+        }
+        var body = parsed.HasQuotes ? parsed.Body : text;
+
         var lead = "";
         if (!string.IsNullOrEmpty(sourceId) && _projects.FindItem(sourceId) is { } source)
         {
@@ -11195,9 +11289,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _draftMentions.Add(new MentionToken("session", source.Id, label, source.AgentId));
                 PublishMentionTokens();
             }
-            lead = label + "\n\n";
+            lead = string.IsNullOrWhiteSpace(body) ? label + " " : label + "\n\n";
         }
-        InputText = lead + text;
+        InputText = lead + body;
         ComposerCaretIndex = InputText.Length;
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }

@@ -27,6 +27,7 @@ public interface IAcpSession : IAsyncDisposable
     IReadOnlyList<AcpSessionConfigOption> ConfigOptions { get; }
     AcpSessionModelState? Models { get; }
     IReadOnlyList<AcpAvailableCommand> AvailableCommands { get; }
+    IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => [];
     IAcpDialect Dialect { get; }
     string SourceLabel { get; }
     string GetStderrSnapshot();
@@ -207,6 +208,7 @@ public sealed class AcpProcessSession : IAcpSession
     public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _runtime?.ConfigOptions ?? [];
     public AcpSessionModelState? Models => _runtime?.Models;
     public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _runtime?.AvailableCommands ?? [];
+    public IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => _runtime?.McpAttachments ?? [];
     public IAcpDialect Dialect => _dialect;
     public string SourceLabel => _plan.SourceLabel;
 
@@ -1014,6 +1016,7 @@ public sealed class AcpRemoteSession : IAcpSession
     public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _runtime?.ConfigOptions ?? [];
     public AcpSessionModelState? Models => _runtime?.Models;
     public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _runtime?.AvailableCommands ?? [];
+    public IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => _runtime?.McpAttachments ?? [];
     public IAcpDialect Dialect => _dialect;
     public string SourceLabel => _plan.SourceLabel;
 

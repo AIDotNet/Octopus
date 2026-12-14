@@ -148,6 +148,12 @@ public partial class ShellView : UserControl
         WorkspaceHost.RestoreHostedLayoutIfNeeded();
     }
 
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        UpdateInsets();
+    }
+
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
@@ -652,7 +658,9 @@ public partial class ShellView : UserControl
     private void UpdateLeftInset()
     {
         var lead = CollapsedLead.Bounds.Width;
-        if (lead <= 0 && CollapsedLead.IsVisible)
+        // Never Measure() CollapsedLead while detached: Avalonia would run ApplyStyling() without Application.Styles
+        // in scope and permanently mark _stylesApplied = true, dropping collapsed-lead-capsule / collapsed-expand-btn.
+        if (lead <= 0 && CollapsedLead.IsVisible && CollapsedLead.IsAttachedToVisualTree())
         {
             CollapsedLead.Measure(Size.Infinity);
             lead = CollapsedLead.DesiredSize.Width;

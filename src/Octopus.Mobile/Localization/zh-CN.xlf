@@ -1576,5 +1576,8 @@
     <unit id="FileVideoLoading"><segment><source>Preparing video…</source><target state="translated">正在缓冲视频…</target></segment></unit>
     <unit id="FileVideoLoadingPercent"><segment><source>Preparing video ({0}%)…</source><target state="translated">正在缓冲视频 ({0}%)…</target></segment></unit>
     <unit id="FileVideoInvalid"><segment><source>This video file is empty or cannot be played.</source><target state="translated">该视频文件为空或无法播放。</target></segment></unit>
+    <unit id="ConversationQuotesCount"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段</target></segment></unit>
+    <unit id="ConversationClearQuotes"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="ConversationQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
   </file>
 </xliff>

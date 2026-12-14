@@ -139,6 +139,21 @@ public sealed class AcpSessionModelState
     public List<AcpModelInfo> AvailableModels { get; set; } = [];
 }
 
+public enum AcpMcpAttachmentState
+{
+    Loaded,
+    SkippedUnsupportedTransport,
+    SkippedInvalidConfig,
+    FailedAndDropped,
+}
+
+public sealed record AcpMcpAttachmentStatus(
+    string Name,
+    string RequestedTransport,
+    string? EffectiveTransport,
+    AcpMcpAttachmentState State,
+    string? Reason = null);
+
 public sealed class AcpSessionStartResult
 {
     public string Kind { get; set; } = "new";
@@ -150,6 +165,8 @@ public sealed class AcpSessionStartResult
     public List<AcpAvailableCommand>? AvailableCommands { get; set; }
     /// <summary>Populated when a requested <c>session/load</c> or <c>session/resume</c> failed and fell back to <c>session/new</c>.</summary>
     public string? ResumeFallbackReason { get; set; }
+    /// <summary>Effective status of every MCP server evaluated during session startup (loaded, skipped, or dropped on fallback).</summary>
+    public List<AcpMcpAttachmentStatus> McpAttachments { get; set; } = [];
 }
 
 public sealed class AcpAvailableCommand

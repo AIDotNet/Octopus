@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Octopus.App.Bots;
 using Octopus.App.Localization;
 using Octopus.App.Services;
@@ -54,6 +55,11 @@ internal sealed class AgentAttentionNotifier(
             SeedExistingBotState();
             bots.Changed += OnBotsChanged;
         }
+        if (systemNotifications is not null)
+        {
+            systemNotifications.Initialize();
+            systemNotifications.Activated += OnSystemNotificationActivated;
+        }
     }
 
     private void SeedExistingBotState()
@@ -77,6 +83,10 @@ internal sealed class AgentAttentionNotifier(
             }
         }
     }
+
+    private static string ItemActionId(string projectId, string itemId) => $"item\n{projectId}\n{itemId}";
+    private static string BotActionId(string botId, string? chatId) =>
+        string.IsNullOrWhiteSpace(chatId) ? $"bot\n{botId}" : $"bot\n{botId}\n{chatId}";
 
     private static string WaitingToastId(string itemId) => "agent-waiting-" + itemId;
     private static string AgentDoneToastId(string itemId) => "agent-done-" + itemId;
@@ -138,7 +148,7 @@ internal sealed class AgentAttentionNotifier(
                     new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => Go(waitProject.Id, itemId)),
                     WaitingToastId(itemId));
             }
-            TrySendSystemNotification(window, waitProject.Name, msg, prefs);
+            TrySendSystemNotification(window, waitProject.Name, msg, prefs, ItemActionId(waitProject.Id, itemId));
             return;
         }
 
@@ -161,7 +171,7 @@ internal sealed class AgentAttentionNotifier(
                     new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => Go(doneProject.Id, itemId)),
                     AgentDoneToastId(itemId));
             }
-            TrySendSystemNotification(window, doneProject.Name, msg, prefs);
+            TrySendSystemNotification(window, doneProject.Name, msg, prefs, ItemActionId(doneProject.Id, itemId));
         }
     }
 
@@ -173,7 +183,7 @@ internal sealed class AgentAttentionNotifier(
             if (projects.FindItem(itemId) is { } waitItem && projects.FindProjectOf(itemId) is { } waitProject)
             {
                 var msg = AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, waitItem.DisplayTitle);
-                TrySendSystemNotification(null, waitProject.Name, msg, prefs);
+                TrySendSystemNotification(null, waitProject.Name, msg, prefs, ItemActionId(waitProject.Id, itemId));
             }
             return;
         }
@@ -183,7 +193,7 @@ internal sealed class AgentAttentionNotifier(
             && projects.FindProjectOf(itemId) is { } doneProject)
         {
             var msg = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
-            TrySendSystemNotification(null, doneProject.Name, msg, prefs);
+            TrySendSystemNotification(null, doneProject.Name, msg, prefs, ItemActionId(doneProject.Id, itemId));
         }
     }
 
@@ -201,14 +211,54 @@ internal sealed class AgentAttentionNotifier(
         catch (InvalidOperationException) { }
     }
 
-    private void TrySendSystemNotification(TopLevel? window, string title, string body, NotificationSettings? prefs = null)
+    private void TrySendSystemNotification(
+        TopLevel? window,
+        string title,
+        string body,
+        NotificationSettings? prefs = null,
+        string? actionId = null)
     {
         if (systemNotifications is null) return;
         prefs ??= settings?.Current.Notifications ?? new NotificationSettings();
         if (!prefs.SystemNotificationsEnabled) return;
         var windowFocused = window is Window { IsActive: true, IsVisible: true };
         if (prefs.OnlyWhenUnfocused && windowFocused) return;
-        systemNotifications.Send(title, body, prefs.PlaySound);
+        systemNotifications.Send(title, body, prefs.PlaySound, actionId);
+    }
+
+    private void OnSystemNotificationActivated(object? sender, string? actionId)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            HandleSystemNotificationActivated(actionId);
+            return;
+        }
+        Dispatcher.UIThread.Post(() => HandleSystemNotificationActivated(actionId));
+    }
+
+    private void HandleSystemNotificationActivated(string? actionId)
+    {
+        if (!string.IsNullOrWhiteSpace(actionId))
+        {
+            var parts = actionId.Split('\n');
+            if (parts.Length == 3 && string.Equals(parts[0], "item", StringComparison.Ordinal))
+            {
+                Go(parts[1], parts[2]);
+                return;
+            }
+            if (parts.Length is 2 or 3 && string.Equals(parts[0], "bot", StringComparison.Ordinal) && bots is not null)
+            {
+                var botId = parts[1];
+                var chatId = parts.Length == 3 ? parts[2] : null;
+                var bot = bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+                var chat = bot is not null && !string.IsNullOrWhiteSpace(chatId)
+                    ? bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal))
+                    : null;
+                GoToBotChat(botId, chat);
+                return;
+            }
+        }
+        tray.ShowWindow();
     }
 
     private void HandleBotChatActivity(
@@ -370,7 +420,7 @@ internal sealed class AgentAttentionNotifier(
             new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => GoToBotChat(bot.Id, chat)),
             Duration,
             toastId);
-        TrySendSystemNotification(window, bot.Name, message);
+        TrySendSystemNotification(window, bot.Name, message, actionId: BotActionId(bot.Id, chat?.Id));
         BotNotificationShown?.Invoke(new BotNotificationRecord(bot.Id, targetId, notificationKind, message));
     }
 

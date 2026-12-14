@@ -177,13 +177,29 @@ public interface IFileOpener
 /// <summary>Sends OS-level desktop notifications (for example macOS Notification Center) when agents finish or need input (#349).</summary>
 public interface ISystemNotificationService
 {
-    void Send(string title, string body, bool playSound = true);
+    /// <summary>Raised when the user clicks a delivered OS notification. Payload is the optional <c>actionId</c> passed to <see cref="Send"/>.</summary>
+    event EventHandler<string?>? Activated;
+
+    /// <summary>Initializes any OS notification delegate needed to receive click activations.</summary>
+    void Initialize();
+
+    void Send(string title, string body, bool playSound = true, string? actionId = null);
 }
 
 /// <summary>No-op fallback for headless hosts and platforms without an OS notification backend wired yet.</summary>
 public sealed class NoSystemNotificationService : ISystemNotificationService
 {
-    public void Send(string title, string body, bool playSound = true)
+    public event EventHandler<string?>? Activated
+    {
+        add { }
+        remove { }
+    }
+
+    public void Initialize()
+    {
+    }
+
+    public void Send(string title, string body, bool playSound = true, string? actionId = null)
     {
     }
 }

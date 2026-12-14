@@ -262,6 +262,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
         Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
+        Octopus.Remote.Host.HostAuditCollector? auditCollector = null;
         TeamConfigSyncService? teamConfigSync = null;
         Action<string, string?>? onPolicyHashObserved = null;
         try
@@ -293,6 +294,13 @@ internal static class Program
                 {
                     teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
                     teamProxy.EnsureStarted();
+                    var spoolPath = Path.Combine(paths.DataDirectory, "audit-spool.jsonl");
+                    auditCollector = new Octopus.Remote.Host.HostAuditCollector(
+                        serverUri,
+                        service.Identity.Id,
+                        options.TeamHostCredential,
+                        spoolPath);
+                    service.AuditCollector = auditCollector;
                     hostRuntime.TeamGatewayProxy = teamProxy;
                 }
 
@@ -358,6 +366,15 @@ internal static class Program
                 hostRuntime.TeamGatewayProxy = null;
             }
             teamConfigSync?.Dispose();
+            if (auditCollector is not null)
+            {
+                await auditCollector.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                auditCollector.Dispose();
+                if (ReferenceEquals(service.AuditCollector, auditCollector))
+                {
+                    service.AuditCollector = null;
+                }
+            }
             if (teamProxy is not null)
             {
                 await teamProxy.DisposeAsync().ConfigureAwait(false);

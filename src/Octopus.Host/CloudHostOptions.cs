@@ -19,6 +19,7 @@ internal sealed class CloudHostOptions
     /// <summary>When set, boots this cloud host in Team Mode (<c>design/team/04</c> §2): disables personal CoWork sync, personal auto-trust, and <c>DefaultPermission = Full</c>.</summary>
     public bool TeamMode { get; init; }
     public string? TeamId { get; init; }
+    public string? TeamHostCredential { get; init; }
     public string? SigningKeysUrl { get; init; }
 
     public static CloudHostOptions FromEnvironment()
@@ -39,6 +40,7 @@ internal sealed class CloudHostOptions
             PrintAccessPassword = Flag("OCTOPUS_CLOUD_PRINT_PASSWORD", defaultValue: false),
             TeamMode = teamMode,
             TeamId = teamId,
+            TeamHostCredential = NonEmpty("OCTOPUS_TEAM_HOST_CREDENTIAL"),
             SigningKeysUrl = NonEmpty("OCTOPUS_SERVER_SIGNING_KEYS_URL"),
         };
     }

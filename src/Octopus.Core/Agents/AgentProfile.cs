@@ -48,6 +48,16 @@ public sealed class AgentLaunchOptions
     /// <summary>Surface explicitly chosen for this launch (GUI or Terminal); null follows the profile and global default.</summary>
     public AgentSurface? Surface { get; set; }
 
+    /// <summary>
+    /// Per-session MCP server allowlist (normalized server names).
+    /// <list type="bullet">
+    /// <item><c>null</c>: follow global / project / agent default MCP assignment rules.</item>
+    /// <item>Empty list: disable all user/team/legacy-ACP MCP servers for this session.</item>
+    /// <item>Non-empty list: enable exactly these scope-eligible MCP servers for this session (still subject to team enforced blocklists).</item>
+    /// </list>
+    /// </summary>
+    public List<string>? McpServers { get; set; }
+
     /// <summary>The initial prompt. Used for the first start only and never saved.</summary>
     [JsonIgnore]
     public string? Prompt { get; set; }

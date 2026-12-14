@@ -1630,4 +1630,7 @@ public enum MobileLangResourceKind
     FileVideoLoading,
     FileVideoLoadingPercent,
     FileVideoInvalid,
+    ConversationQuotesCount,
+    ConversationClearQuotes,
+    ConversationQuoteLineCount,
 }

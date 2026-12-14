@@ -23,7 +23,7 @@ namespace Octopus.App.Remote;
 /// <item>Connects to shared team cloud machines via <see cref="TeamConnectClient"/> with ephemeral <see cref="PeerExpectation.Paired(DevicePublicKey)"/> handshakes, automatic ticket renewal, and non-retrying revocation handling.</item>
 /// </list>
 /// </summary>
-public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
+public sealed partial class TeamSyncService : ITeamProviderBridge, IDisposable
 {
     private static readonly TimeSpan[] DefaultRetryDelays =
     [

@@ -70,7 +70,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     private const int CollapsedPreviewMaxLines = 14;
 
     private string _displaySource = "";
+    private string _bodySource = "";
     private string? _collapsedPreview;
+    private IReadOnlyList<SentQuoteItemViewModel> _quotes = [];
 
     public string Text { get; private set; }
 
@@ -107,12 +109,24 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Full display text (without mention context block).</summary>
     public string DisplayText => _displaySource;
 
+    /// <summary>Quoted excerpts extracted from leading Markdown quote blocks for regular and channel user messages.</summary>
+    public IReadOnlyList<SentQuoteItemViewModel> Quotes => _quotes;
+
+    /// <summary>True when this user message carries one or more leading quoted excerpts.</summary>
+    public bool HasQuotes => _quotes.Count > 0;
+
+    /// <summary>The user-authored body text without leading quote blocks (equals <see cref="DisplayText"/> when unquoted).</summary>
+    public string BodyDisplayText => _bodySource;
+
+    /// <summary>True when there is non-empty body text to render below any quoted excerpts.</summary>
+    public bool HasBodyText => !string.IsNullOrEmpty(_bodySource);
+
     /// <summary>
     /// Text bound to the visual <c>SelectableTextBlock</c>. When collapsed and very long (e.g. multi-KB pasted logs),
     /// bounds shaping to ~14 lines so <see cref="ExpandableContent"/> still detects 8-line overflow cleanly while
     /// avoiding a massive Skia <c>TextLayout</c> until the user clicks Expand.
     /// </summary>
-    public string VisibleText => IsExpanded || _collapsedPreview is null ? _displaySource : _collapsedPreview;
+    public string VisibleText => IsExpanded || _collapsedPreview is null ? _bodySource : _collapsedPreview;
 
     partial void OnIsExpandedChanged(bool value)
     {
@@ -149,6 +163,10 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(IsChannelGuest));
         OnPropertyChanged(nameof(ChannelSourceHeader));
         OnPropertyChanged(nameof(DisplayText));
+        OnPropertyChanged(nameof(Quotes));
+        OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(BodyDisplayText));
+        OnPropertyChanged(nameof(HasBodyText));
         OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
@@ -193,7 +211,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             CollabHeader = envelope.RawHeader;
             CollabSignalSummary = envelope.Header.Length > 0 ? envelope.Header : envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
-            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            _quotes = [];
+            _bodySource = _displaySource;
+            _collapsedPreview = BuildCollapsedPreview(_bodySource);
             return;
         }
 
@@ -208,7 +228,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             _channelParsedTime ??= DateTimeOffset.Now.ToString("HH:mm");
             ChannelSourceHeader = $"{chEnv.Platform} · {chEnv.SenderName} · {_channelParsedTime}";
             _displaySource = StripMentionContextBlock(chEnv.Body);
-            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            ApplyParsedQuotes(_displaySource);
             return;
         }
 
@@ -220,8 +240,34 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         CollabHeader = "";
         CollabSignalSummary = "";
         _displaySource = StripMentionContextBlock(Text);
-        _collapsedPreview = BuildCollapsedPreview(_displaySource);
+        ApplyParsedQuotes(_displaySource);
         if (!ReferenceEquals(_displaySource, Text)) RestoreMentionChips();
+    }
+
+    private void ApplyParsedQuotes(string source)
+    {
+        var parsed = QuoteText.Split(source);
+        if (parsed.HasQuotes)
+        {
+            var previous = _quotes;
+            var next = new SentQuoteItemViewModel[parsed.Quotes.Count];
+            for (var i = 0; i < parsed.Quotes.Count; i++)
+            {
+                var q = parsed.Quotes[i];
+                var existing = i < previous.Count && string.Equals(previous[i].Text, q, StringComparison.Ordinal)
+                    ? previous[i]
+                    : null;
+                next[i] = existing ?? new SentQuoteItemViewModel(q);
+            }
+            _quotes = next;
+            _bodySource = parsed.Body;
+        }
+        else
+        {
+            _quotes = [];
+            _bodySource = source;
+        }
+        _collapsedPreview = BuildCollapsedPreview(_bodySource);
     }
 
     private static string? BuildCollapsedPreview(string text)
@@ -246,7 +292,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     public string PromptText => IsCollabMessage ? Text : _displaySource;
 
     public override string DiagnosticSummary =>
-        $"User(chars={_displaySource.Length}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
+        $"User(chars={_displaySource.Length}, quotes={_quotes.Count}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
 
     private const string MentionBlockOpen = "<octopus-mentions>";
     internal const string EditedContextOpen = "<octopus-edited-context>";
@@ -312,6 +358,10 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             OnPropertyChanged(nameof(IsChannelGuest));
             OnPropertyChanged(nameof(ChannelSourceHeader));
             OnPropertyChanged(nameof(DisplayText));
+            OnPropertyChanged(nameof(Quotes));
+            OnPropertyChanged(nameof(HasQuotes));
+            OnPropertyChanged(nameof(BodyDisplayText));
+            OnPropertyChanged(nameof(HasBodyText));
             OnPropertyChanged(nameof(VisibleText));
             OnPropertyChanged(nameof(PromptText));
             OnPropertyChanged(nameof(CanReuse));
@@ -365,24 +415,122 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 
 }
 
+/// <summary>A quoted excerpt rendered inside a sent <see cref="UserTurnItem"/> bubble, collapsible when long.</summary>
+public sealed partial class SentQuoteItemViewModel : ObservableObject
+{
+    public SentQuoteItemViewModel(string text)
+    {
+        var normalized = QuoteText.Normalize(text);
+        Text = normalized.Length > 0 ? normalized : text;
+        LineCount = QuoteText.CountLines(Text);
+        CollapsedText = QuoteText.Excerpt(Text, maxLines: 3, maxChars: 240);
+        CanExpand = LineCount > 3 || Text.Length > 200;
+    }
+
+    public string Text { get; }
+    public string CollapsedText { get; }
+    public int LineCount { get; }
+    public bool CanExpand { get; }
+    public bool HasLineCount => LineCount > 1;
+    public string LineCountLabel => LineCount > 1
+        ? AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount)
+        : "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText), nameof(ToggleLabel), nameof(ToggleTooltip))]
+    public partial bool IsExpanded { get; set; }
+
+    public string DisplayText => IsExpanded || !CanExpand ? Text : CollapsedText;
+
+    public string ToggleLabel => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseLabel)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandLabel);
+
+    public string ToggleTooltip => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseTip)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandTip);
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
+}
+
 /// <summary>A quote staged above the composer: the selected text, shown as a card and sent as a Markdown quote block ahead of the prompt.</summary>
-public sealed class ComposerQuoteViewModel
+public sealed partial class ComposerQuoteViewModel : ObservableObject
 {
     public ComposerQuoteViewModel(string text, Action<ComposerQuoteViewModel> onRemove)
     {
-        Text = text;
-        Preview = QuoteText.Preview(text, 240);
+        var normalized = QuoteText.Normalize(text);
+        Text = normalized.Length > 0 ? normalized : text;
+        (FullText, IsTruncated) = QuoteText.ClampForSend(Text);
+        Preview = QuoteText.Preview(Text, 240);
+        CollapsedText = QuoteText.Excerpt(Text, maxLines: 2, maxChars: 240);
+        LineCount = QuoteText.CountLines(Text);
+        CanExpand = LineCount > 2 || Text.Length > 140 || IsTruncated;
         RemoveCommand = new RelayCommand(() => onRemove(this));
     }
 
-    /// <summary>The selected text as copied, before the <c>&gt;</c> formatting.</summary>
+    /// <summary>The normalized selected text, before the <c>&gt;</c> formatting.</summary>
     public string Text { get; }
 
-    /// <summary>Collapsed, trimmed text for the card; the card clips it to two lines.</summary>
+    /// <summary>The exact text that will be sent (clamped to <see cref="QuoteText.MaxChars"/> with ellipsis when over limit).</summary>
+    public string FullText { get; }
+
+    /// <summary>True when <see cref="Text"/> exceeds <see cref="QuoteText.MaxChars"/> and will be truncated on send.</summary>
+    public bool IsTruncated { get; }
+
+    /// <summary>Single-line collapsed preview for compact displays and tests.</summary>
     public string Preview { get; }
 
-    public string Tooltip => Text.Length > 800 ? Text[..800] + QuoteText.Ellipsis : Text;
+    /// <summary>Line-preserving compact excerpt shown when the staged quote card is collapsed.</summary>
+    public string CollapsedText { get; }
+
+    public int LineCount { get; }
+    public bool CanExpand { get; }
+
+    public string MetaText
+    {
+        get
+        {
+            if (LineCount > 1 && IsTruncated)
+            {
+                return $"{AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount)} · {AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteTruncated)}";
+            }
+            if (LineCount > 1)
+            {
+                return AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount);
+            }
+            if (IsTruncated)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteTruncated);
+            }
+            return "";
+        }
+    }
+
+    public bool HasMeta => LineCount > 1 || IsTruncated;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Tooltip), nameof(ToggleTooltip))]
+    public partial bool IsExpanded { get; set; }
+
+    public string? Tooltip => IsExpanded
+        ? null
+        : (FullText.Length > 800 ? FullText[..800] + QuoteText.Ellipsis : FullText);
+
+    public string ToggleTooltip => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseTip)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandTip);
+
     public IRelayCommand RemoveCommand { get; }
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
 }
 
 /// <summary>A single unified-diff line inside an expanded edit tool detail view.</summary>
@@ -6612,11 +6760,17 @@ public sealed partial class CollapsedTurnItem : AgentTimelineItem
 
     private static string BuildPromptSnippet(UserTurnItem? userTurn, AssistantTurnItem? assistantTurn)
     {
-        var raw = userTurn?.DisplayText;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (userTurn is { DisplayText: { Length: > 0 } userRaw })
         {
-            raw = assistantTurn?.MarkdownText;
+            var summary = userTurn.HasQuotes
+                ? QuoteText.SingleLineSummary(userRaw, 88)
+                : ToolCallItemViewModel.ToSingleLine(userRaw) ?? "";
+            if (!string.IsNullOrWhiteSpace(summary))
+            {
+                return summary.Length <= 88 ? summary : string.Concat(summary.AsSpan(0, 87), "…");
+            }
         }
+        var raw = assistantTurn?.MarkdownText;
         if (string.IsNullOrWhiteSpace(raw))
         {
             return PluginText.Get("（历史对话轮次）", "(Historical turn)");

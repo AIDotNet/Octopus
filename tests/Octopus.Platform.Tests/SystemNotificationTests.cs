@@ -36,4 +36,37 @@ public sealed class SystemNotificationTests
         var silent = MacSystemNotificationService.BuildStartInfo("Title", "Body", playSound: false);
         Assert.DoesNotContain("sound name", silent.ArgumentList[1], StringComparison.Ordinal);
     }
+
+    [Theory]
+    [InlineData("si.octoterm.octopus", "/Applications/Octopus.app", true)]
+    [InlineData("si.octoterm.octopus", "/Applications/Octopus.app/", true)]
+    [InlineData("si.octoterm.octopus", "/Users/dev/Build/Octopus.APP", true)]
+    [InlineData(null, "/Applications/Octopus.app", false)]
+    [InlineData("", "/Applications/Octopus.app", false)]
+    [InlineData("si.octoterm.octopus", "/Users/dev/bin/Debug/net11.0", false)]
+    [InlineData("si.octoterm.octopus", null, false)]
+    public void MacSystemNotificationService_detects_app_bundle_for_native_notifications(string? bundleId, string? bundlePath, bool expected)
+    {
+        Assert.Equal(expected, MacSystemNotificationService.IsValidAppBundle(bundleId, bundlePath));
+    }
+
+    [Fact]
+    public void MacSystemNotificationService_initialize_is_safe_outside_app_bundle()
+    {
+        var service = new MacSystemNotificationService();
+        service.Initialize();
+    }
+
+    [Fact]
+    public void MacSystemNotificationService_loads_native_user_notifications_primitives_on_macos()
+    {
+        if (!OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+
+        Assert.True(MacSystemNotificationService.AreUserNotificationsClassesLoaded());
+        Assert.NotEqual(IntPtr.Zero, MacSystemNotificationService.EnsureDelegateClass());
+        Assert.NotEqual(IntPtr.Zero, MacSystemNotificationService.EnsureAuthBlock());
+    }
 }

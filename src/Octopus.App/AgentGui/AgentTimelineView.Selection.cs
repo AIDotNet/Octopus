@@ -725,7 +725,7 @@ public partial class AgentTimelineView
     {
         if (entry.UserTurn is { } user)
         {
-            var text = ResolveUserModelText(user, preferFullPrompt: true);
+            var text = user.IsCollabMessage ? user.DisplayText : user.PromptText;
             return string.IsNullOrEmpty(text) ? null : MarkdownRichHtml.FromPlainText(text, inlineIfSingleParagraph: false);
         }
         if (entry.MarkdownBlock is { } md)
@@ -939,7 +939,7 @@ public partial class AgentTimelineView
     {
         if (preferFullPrompt)
         {
-            return user.IsCollabMessage ? user.DisplayText : user.PromptText;
+            return user.IsCollabMessage ? user.DisplayText : user.BodyDisplayText;
         }
         return user.IsCollabSignal ? user.DisplayText : user.VisibleText;
     }
@@ -1333,7 +1333,7 @@ public partial class AgentTimelineView
         {
             // Controls inside expanded tool details / permission cards / work steps stay keyed by control so they
             // never collide with the enclosing turn's primary UserTurnItem or AssistantTurnItem text.
-            if (visual.DataContext is ToolCallItemViewModel or WorkStepViewModel or PermissionCardItem or UrlElicitationCardItem or PlanApprovalCardItem or DiffLineViewModel)
+            if (visual.DataContext is ToolCallItemViewModel or WorkStepViewModel or PermissionCardItem or UrlElicitationCardItem or PlanApprovalCardItem or DiffLineViewModel or SentQuoteItemViewModel)
             {
                 return new TimelineTargetKey(textBlock, TimelineTargetKind.ControlFallback);
             }
@@ -1394,7 +1394,7 @@ public partial class AgentTimelineView
                     if (user.IsRegularUserMessage || user.IsCollabTaskMessage || (user.IsCollabSignal && user.IsCollabSignalExpanded))
                     {
                         var text = ResolveUserModelText(user, preferFullPrompt: false);
-                        if (!string.IsNullOrEmpty(text))
+                        if (!string.IsNullOrEmpty(text) || user.HasQuotes)
                         {
                             AddEntry(new LogicalTarget(new TimelineTargetKey(user, TimelineTargetKind.UserText), user, null, null, null));
                         }

@@ -3051,5 +3051,65 @@
     <unit id="SettingsNotifyPlaySound"><segment><source>Notification sound</source><target state="translated">通知提示音</target></segment></unit>
     <unit id="SettingsNotifyPlaySoundHint"><segment><source>Play the default system sound with desktop notifications.</source><target state="translated">发送系统通知时播放默认提示音。</target></segment></unit>
     <unit id="AgentCompletedToast"><segment><source>{0} finished its task</source><target state="translated">{0} 已完成任务</target></segment></unit>
+    <unit id="AgentGuiQuoteLabel"><segment><source>Quote</source><target state="translated">引用</target></segment></unit>
+    <unit id="AgentGuiQuoteCountHeader"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段内容</target></segment></unit>
+    <unit id="AgentGuiQuoteClearAll"><segment><source>Clear all</source><target state="translated">全部清空</target></segment></unit>
+    <unit id="AgentGuiQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
+    <unit id="AgentGuiQuoteTruncated"><segment><source>Truncated</source><target state="translated">已截断</target></segment></unit>
+    <unit id="AgentGuiQuoteExpandTip"><segment><source>Expand quote</source><target state="translated">展开引用</target></segment></unit>
+    <unit id="AgentGuiQuoteCollapseTip"><segment><source>Collapse quote</source><target state="translated">收起引用</target></segment></unit>
+    <unit id="AgentGuiQuoteExpandLabel"><segment><source>Show more</source><target state="translated">展开</target></segment></unit>
+    <unit id="AgentGuiQuoteCollapseLabel"><segment><source>Show less</source><target state="translated">收起</target></segment></unit>
+    <unit id="AgentGuiQuoteComposerPlaceholder"><segment><source>Add a reply to the quoted text…</source><target state="translated">针对引用内容输入回复…</target></segment></unit>
+    <unit id="AgentGuiQuoteBadgeTip"><segment><source>{0} quoted excerpt(s)</source><target state="translated">包含 {0} 段引用</target></segment></unit>
+    <unit id="McpAssignSearchPlaceholder"><segment><source>Search agents…</source><target state="translated">搜索智能体…</target></segment></unit>
+    <unit id="McpAssignInstalledOnly"><segment><source>Installed only</source><target state="translated">仅显示已安装</target></segment></unit>
+    <unit id="McpAssignSelectAll"><segment><source>Select all</source><target state="translated">全选</target></segment></unit>
+    <unit id="McpAssignClearSelection"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="McpAssignSelectedCount"><segment><source>{0} selected</source><target state="translated">已选 {0} 个</target></segment></unit>
+    <unit id="McpAssignInstalledBadge"><segment><source>Installed</source><target state="translated">已安装</target></segment></unit>
+    <unit id="McpAssignNoMatch"><segment><source>No matching agents</source><target state="translated">没有匹配的智能体</target></segment></unit>
+    <unit id="McpAssignNoneSelected"><segment><source>No agents assigned</source><target state="translated">未分配智能体</target></segment></unit>
+    <unit id="McpAssignUnknownIdsHint"><segment><source>Saved custom agent IDs:</source><target state="translated">已保留的自定义智能体 ID：</target></segment></unit>
+    <unit id="LaunchMcpHeading"><segment><source>MCP Servers</source><target state="translated">MCP 服务</target></segment></unit>
+    <unit id="LaunchMcpSummaryDefault"><segment><source>Default ({0}/{1})</source><target state="translated">默认 ({0}/{1})</target></segment></unit>
+    <unit id="LaunchMcpSummaryCustom"><segment><source>Custom ({0}/{1})</source><target state="translated">已自定义 ({0}/{1})</target></segment></unit>
+    <unit id="LaunchMcpSummaryDisabled"><segment><source>All disabled (0/{0})</source><target state="translated">已全部禁用 (0/{0})</target></segment></unit>
+    <unit id="LaunchMcpResetDefault"><segment><source>Reset to default</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="LaunchMcpSearchPlaceholder"><segment><source>Filter MCP servers…</source><target state="translated">筛选 MCP 服务…</target></segment></unit>
+    <unit id="LaunchMcpGloballyDisabledTag"><segment><source>Off globally</source><target state="translated">全局未启用</target></segment></unit>
+    <unit id="LaunchMcpUnassignedTag"><segment><source>Not default</source><target state="translated">未默认分配</target></segment></unit>
+    <unit id="LaunchMcpTeamTag"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="LaunchMcpTeamCloudTag"><segment><source>Team Cloud</source><target state="translated">团队云端</target></segment></unit>
+    <unit id="LaunchMcpAcpOnlyHint"><segment><source>Per-session MCP override applies to ACP GUI sessions; terminal launch uses this agent's own config.</source><target state="translated">按会话覆写 MCP 仅对 ACP GUI 模式生效，终端模式将使用智能体自身配置。</target></segment></unit>
+    <unit id="LaunchMcpManageLink"><segment><source>Manage MCP</source><target state="translated">管理 MCP</target></segment></unit>
+    <unit id="SessionMcpButtonTip"><segment><source>Session MCP servers</source><target state="translated">查看当前会话 MCP</target></segment></unit>
+    <unit id="SessionMcpTitle"><segment><source>Session MCP Servers</source><target state="translated">会话 MCP 详情</target></segment></unit>
+    <unit id="SessionMcpManage"><segment><source>Settings</source><target state="translated">管理设置</target></segment></unit>
+    <unit id="SessionMcpSummaryLoaded"><segment><source>{0} loaded</source><target state="translated">已加载 {0}</target></segment></unit>
+    <unit id="SessionMcpSummarySkipped"><segment><source>{0} skipped</source><target state="translated">跳过 {0}</target></segment></unit>
+    <unit id="SessionMcpSummaryFailed"><segment><source>{0} failed</source><target state="translated">失败 {0}</target></segment></unit>
+    <unit id="SessionMcpOverrideBadge"><segment><source>Session override</source><target state="translated">会话自定义</target></segment></unit>
+    <unit id="SessionMcpDefaultBadge"><segment><source>Default rules</source><target state="translated">默认规则</target></segment></unit>
+    <unit id="SessionMcpEmpty"><segment><source>No MCP servers are loaded for this session.</source><target state="translated">当前会话未加载任何 MCP 服务。</target></segment></unit>
+    <unit id="SessionMcpStateLoaded"><segment><source>Loaded</source><target state="translated">已加载</target></segment></unit>
+    <unit id="SessionMcpStateSkipped"><segment><source>Unsupported</source><target state="translated">不支持传输</target></segment></unit>
+    <unit id="SessionMcpStateInvalid"><segment><source>Invalid config</source><target state="translated">配置无效</target></segment></unit>
+    <unit id="SessionMcpStateFailed"><segment><source>Failed</source><target state="translated">启动失败</target></segment></unit>
+    <unit id="SessionMcpSourceUser"><segment><source>User</source><target state="translated">用户</target></segment></unit>
+    <unit id="SessionMcpSourceTeam"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="SessionMcpSourceTeamCloud"><segment><source>Team Cloud</source><target state="translated">团队云端</target></segment></unit>
+    <unit id="SessionMcpSourceLegacyAcp"><segment><source>Legacy ACP</source><target state="translated">ACP 配置</target></segment></unit>
+    <unit id="SessionMcpSourceBot"><segment><source>Bot</source><target state="translated">Bot 连接器</target></segment></unit>
+    <unit id="SessionMcpSourceBuiltIn"><segment><source>Built-in</source><target state="translated">内置</target></segment></unit>
+    <unit id="SessionMcpSourcePlugin"><segment><source>Plugin</source><target state="translated">插件</target></segment></unit>
+    <unit id="SessionMcpInspectTools"><segment><source>Tools</source><target state="translated">查看工具</target></segment></unit>
+    <unit id="SessionMcpInspectingTools"><segment><source>Probing…</source><target state="translated">探测中…</target></segment></unit>
+    <unit id="SessionMcpToolsCount"><segment><source>{0} tool(s)</source><target state="translated">{0} 个工具</target></segment></unit>
+    <unit id="SessionMcpNoTools"><segment><source>Connected, no tools exposed.</source><target state="translated">已连接，但未暴露工具。</target></segment></unit>
+    <unit id="SessionMcpAdjustSection"><segment><source>Customize for this session</source><target state="translated">调整本会话 MCP</target></segment></unit>
+    <unit id="SessionMcpPendingReconnectHint"><segment><source>Changes take effect after reconnecting the session.</source><target state="translated">更改将在重连会话后生效。</target></segment></unit>
+    <unit id="SessionMcpApplyAndReconnect"><segment><source>Apply &amp; Reconnect</source><target state="translated">应用并重连</target></segment></unit>
+    <unit id="SessionMcpTerminalReadOnlyHint"><segment><source>CLI terminal sessions inject MCP servers at launch. Start a new session to change them.</source><target state="translated">终端会话在启动时注入 MCP，如需调整请新建会话。</target></segment></unit>
   </file>
 </xliff>

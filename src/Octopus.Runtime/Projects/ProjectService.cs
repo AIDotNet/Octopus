@@ -1357,6 +1357,20 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null)
+        {
+            return;
+        }
+        var normalized = mcpServers?.ToList();
+        item.Launch ??= new Octopus.Core.Agents.AgentLaunchOptions();
+        item.Launch.McpServers = normalized;
+        Raise(ProjectChangeKind.Items, project, item);
+    }
+
     public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
     {
         var project = Find(projectId);

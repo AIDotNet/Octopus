@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
@@ -481,7 +482,7 @@ public partial class AgentTimelineView : UserControl
                 if (isHistorical)
                 {
                     var snippet = turn.UserTurn?.DisplayText is { Length: > 0 } ut
-                        ? ToolCallItemViewModel.ToSingleLine(ut) ?? ""
+                        ? (turn.UserTurn.HasQuotes ? QuoteText.SingleLineSummary(ut, 64) : ToolCallItemViewModel.ToSingleLine(ut) ?? "")
                         : ToolCallItemViewModel.ToSingleLine(turn.AssistantTurn?.MarkdownText) ?? "";
                     if (snippet.Length > 64) snippet = string.Concat(snippet.AsSpan(0, 63), "…");
                     var anchor = turn.AnchorItem;

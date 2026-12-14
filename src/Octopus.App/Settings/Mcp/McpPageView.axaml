@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:common="using:Octopus.App.Common"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:mcp="using:Octopus.Core.Mcp"
@@ -111,12 +112,99 @@
                                Placeholder="/path/to/project" Text="{Binding EditProjectPath, Mode=TwoWay}" />
                 </Grid>
 
-                <Grid ColumnDefinitions="180,*" ColumnSpacing="8">
-                    <arc:Select Size="Small" ItemsSource="{Binding AssignModeOptions}"
-                                SelectedValue="{Binding EditAssignMode, Mode=TwoWay}" />
-                    <arc:Input Grid.Column="1" Size="Small" IsLabelVisible="False" IsVisible="{Binding IsEditSelectedAgents}"
-                               Placeholder="claude, codex, cursor, opencode" Text="{Binding EditAssignedAgentsText, Mode=TwoWay}" />
-                </Grid>
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="180,*" ColumnSpacing="8">
+                        <arc:Select Size="Small" ItemsSource="{Binding AssignModeOptions}"
+                                    SelectedValue="{Binding EditAssignMode, Mode=TwoWay}" />
+                        <TextBlock Grid.Column="1" Classes="subtitle" VerticalAlignment="Center"
+                                   IsVisible="{Binding IsEditSelectedAgents}"
+                                   Text="{Binding SelectedAgentCountSummary}" />
+                    </Grid>
+
+                    <!-- Visual multi-select agent picker (#333) -->
+                    <Border IsVisible="{Binding IsEditSelectedAgents}"
+                            Padding="10"
+                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                            Background="{arc:ArcDesignTokenResource Background}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+                                <arc:SearchField Size="Small" IsLabelVisible="False"
+                                                 Label="{l:AppLangResource McpAssignSearchPlaceholder}"
+                                                 Placeholder="{l:AppLangResource McpAssignSearchPlaceholder}"
+                                                 Text="{Binding AgentSearchQuery, Mode=TwoWay}" />
+                                <CheckBox Grid.Column="1" VerticalAlignment="Center"
+                                          FontSize="12"
+                                          IsVisible="{Binding HasInstalledAgents}"
+                                          IsChecked="{Binding ShowInstalledAgentsOnly, Mode=TwoWay}"
+                                          Content="{l:AppLangResource McpAssignInstalledOnly}" />
+                                <arc:Button Grid.Column="2" Size="Small" Variant="Ghost"
+                                            Content="{l:AppLangResource McpAssignSelectAll}"
+                                            Command="{Binding SelectAllVisibleAgentsCommand}" />
+                                <arc:Button Grid.Column="3" Size="Small" Variant="Ghost"
+                                            Content="{l:AppLangResource McpAssignClearSelection}"
+                                            Command="{Binding ClearSelectedAgentsCommand}" />
+                            </Grid>
+
+                            <arc:ScrollArea MaxHeight="200">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Classes="subtitle" Margin="4,6"
+                                               IsVisible="{Binding HasNoMatchingAgents}"
+                                               Text="{l:AppLangResource McpAssignNoMatch}" />
+                                    <ItemsControl ItemsSource="{Binding FilteredAgentChoices}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:McpAgentChoiceViewModel">
+                                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                          Margin="0,1" Padding="6,3"
+                                                          HorizontalAlignment="Stretch">
+                                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6" VerticalAlignment="Center">
+                                                        <common:AgentIcon Grid.Column="0" AgentId="{Binding Id}" AgentName="{Binding Name}" Size="15" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="Medium" VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="2" Classes="mono subtitle" FontSize="11" Text="{Binding Id}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                                        <arc:Badge Grid.Column="3" Size="Small" Tone="Success"
+                                                                   IsVisible="{Binding IsInstalled}"
+                                                                   Content="{Binding InstalledBadgeText}"
+                                                                   VerticalAlignment="Center" />
+                                                    </Grid>
+                                                </CheckBox>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </arc:ScrollArea>
+
+                            <StackPanel Spacing="4" IsVisible="{Binding HasUnknownAssignedAgents}">
+                                <TextBlock Classes="subtitle" FontSize="11" Text="{l:AppLangResource McpAssignUnknownIdsHint}" />
+                                <ItemsControl ItemsSource="{Binding UnknownAssignedAgentIds}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <Border Padding="6,2"
+                                                    CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                    BorderThickness="1">
+                                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <TextBlock Classes="mono" FontSize="11" Text="{Binding}" VerticalAlignment="Center" />
+                                                    <arc:Button Classes="icon" Variant="Ghost" Width="16" Height="16"
+                                                                Command="{Binding $parent[vm:McpPageView].((vm:McpSettingsViewModel)DataContext).RemoveUnknownAgentCommand}"
+                                                                CommandParameter="{Binding}">
+                                                        <lucide:LucideIcon Kind="X" Size="10" />
+                                                    </arc:Button>
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
 
                 <TextBlock Foreground="{arc:ArcDesignTokenResource Danger}" Text="{Binding FormError}"
                            IsVisible="{Binding HasFormError}" TextWrapping="Wrap" />

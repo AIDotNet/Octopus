@@ -16,6 +16,45 @@ using McpStatus = Octopus.Core.Mcp.McpServerStatus;
 
 namespace Octopus.App.Settings.Mcp;
 
+public sealed partial class McpAgentChoiceViewModel : ObservableObject
+{
+    private readonly Action _onChanged;
+    private bool _suppressNotification;
+
+    public McpAgentChoiceViewModel(string id, string name, bool isInstalled, bool isSelected, Action onChanged)
+    {
+        Id = id;
+        Name = name;
+        IsInstalled = isInstalled;
+        _onChanged = onChanged;
+        _suppressNotification = true;
+        IsSelected = isSelected;
+        _suppressNotification = false;
+    }
+
+    public string Id { get; }
+    public string Name { get; }
+    public bool IsInstalled { get; }
+    public string InstalledBadgeText => AppLangResources.Get(AppLangResourceKind.McpAssignInstalledBadge);
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    public void SetSelectedSilently(bool selected)
+    {
+        _suppressNotification = true;
+        IsSelected = selected;
+        _suppressNotification = false;
+    }
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (!_suppressNotification)
+        {
+            _onChanged();
+        }
+    }
+}
+
 public sealed partial class McpServerRowViewModel : ObservableObject
 {
     private readonly Action<McpServerRowViewModel> _onToggleEnabled;
@@ -23,6 +62,7 @@ public sealed partial class McpServerRowViewModel : ObservableObject
     private readonly Action<McpServerRowViewModel> _onEdit;
     private readonly Action<McpServerRowViewModel> _onDelete;
     private readonly Func<McpServerRowViewModel, string, string, Task<McpToolCallResult>> _onCallTool;
+    private readonly Func<string, string>? _resolveAgentName;
     private readonly bool _ready;
 
     public McpServerRowViewModel(
@@ -31,7 +71,8 @@ public sealed partial class McpServerRowViewModel : ObservableObject
         Func<McpServerRowViewModel, Task> onTest,
         Action<McpServerRowViewModel> onEdit,
         Action<McpServerRowViewModel> onDelete,
-        Func<McpServerRowViewModel, string, string, Task<McpToolCallResult>> onCallTool)
+        Func<McpServerRowViewModel, string, string, Task<McpToolCallResult>> onCallTool,
+        Func<string, string>? resolveAgentName = null)
     {
         Record = record;
         _onToggleEnabled = onToggleEnabled;
@@ -39,6 +80,7 @@ public sealed partial class McpServerRowViewModel : ObservableObject
         _onEdit = onEdit;
         _onDelete = onDelete;
         _onCallTool = onCallTool;
+        _resolveAgentName = resolveAgentName;
         Enabled = record.Enabled;
         Status = record.Enabled ? McpStatus.Unknown : McpStatus.Disabled;
         StatusMessage = record.Enabled ? PluginText.Get("未测试", "Not tested") : PluginText.Get("已禁用", "Disabled");
@@ -58,9 +100,33 @@ public sealed partial class McpServerRowViewModel : ObservableObject
     public string EndpointSummary => McpTransportKinds.Normalize(Record.Transport) == McpTransportKinds.Stdio
         ? $"{Record.Command} {string.Join(' ', Record.Args)}".Trim()
         : (Record.Url ?? "");
-    public string AgentAssignmentSummary => McpAssignModes.Normalize(Record.AssignMode) == McpAssignModes.All
-        ? PluginText.Get("所有智能体", "All agents")
-        : PluginText.Get($"已指定 {Record.AssignedAgentIds.Count} 个智能体", $"{Record.AssignedAgentIds.Count} agent(s)");
+    public string AgentAssignmentSummary
+    {
+        get
+        {
+            if (McpAssignModes.Normalize(Record.AssignMode) == McpAssignModes.All)
+            {
+                return PluginText.Get("所有智能体", "All agents");
+            }
+            if (Record.AssignedAgentIds.Count == 0)
+            {
+                return AppLangResources.Get(AppLangResourceKind.McpAssignNoneSelected);
+            }
+            var names = Record.AssignedAgentIds
+                .Where(static id => !string.IsNullOrWhiteSpace(id))
+                .Select(id => _resolveAgentName?.Invoke(id) ?? id)
+                .ToList();
+            if (names.Count == 0)
+            {
+                return AppLangResources.Get(AppLangResourceKind.McpAssignNoneSelected);
+            }
+            const int maxPreview = 3;
+            var preview = string.Join(", ", names.Take(maxPreview));
+            return names.Count > maxPreview
+                ? $"{preview} +{names.Count - maxPreview}"
+                : preview;
+        }
+    }
 
     [ObservableProperty] public partial bool Enabled { get; set; }
     [ObservableProperty] public partial McpStatus Status { get; set; }
@@ -187,20 +253,24 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
     private readonly IAgentCatalog _catalog;
     private readonly ITeamConfigService? _teamConfig;
     private readonly IProjectService? _projects;
+    private readonly IAgentScanner? _scanner;
     private readonly UiContext _ui = new();
+    private readonly List<McpAgentChoiceViewModel> _allAgentChoices = [];
 
     public McpSettingsViewModel(
         ISettingsStore settings,
         IMcpClient client,
         IAgentCatalog catalog,
         ITeamConfigService? teamConfig = null,
-        IProjectService? projects = null)
+        IProjectService? projects = null,
+        IAgentScanner? scanner = null)
     {
         _settings = settings;
         _client = client;
         _catalog = catalog;
         _teamConfig = teamConfig;
         _projects = projects;
+        _scanner = scanner;
 
         Templates = McpTemplateCatalog.BuiltIn;
         ConnectorTemplates = McpTemplateCatalog.AllWithBotConnectors().Where(t => t.Id.StartsWith("connector:", StringComparison.Ordinal)).Take(10).ToList();
@@ -221,11 +291,14 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
             new(McpAssignModes.Selected, PluginText.Get("仅指定智能体", "Selected agents only")),
         ];
 
+        RebuildAgentCatalogChoices();
         ReloadServers();
         ArcLanguage.Changed += OnLanguageChanged;
     }
 
     public ObservableCollection<McpServerRowViewModel> Servers { get; } = [];
+    public ObservableCollection<McpAgentChoiceViewModel> FilteredAgentChoices { get; } = [];
+    public ObservableCollection<string> UnknownAssignedAgentIds { get; } = [];
     public IReadOnlyList<McpTemplateDefinition> Templates { get; }
     public IReadOnlyList<McpTemplateDefinition> ConnectorTemplates { get; }
     public IReadOnlyList<SelectOption> TransportOptions { get; }
@@ -278,7 +351,8 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string EditUrl { get; set; } = "";
     [ObservableProperty] public partial string EditHeadersText { get; set; } = "";
     [ObservableProperty] public partial string EditAssignMode { get; set; } = McpAssignModes.All;
-    [ObservableProperty] public partial string EditAssignedAgentsText { get; set; } = "";
+    [ObservableProperty] public partial string AgentSearchQuery { get; set; } = "";
+    [ObservableProperty] public partial bool ShowInstalledAgentsOnly { get; set; }
     [ObservableProperty] public partial string FormError { get; set; } = "";
 
     public bool IsEditStdio => McpTransportKinds.Normalize(EditTransport) == McpTransportKinds.Stdio;
@@ -286,6 +360,11 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
     public bool IsEditProjectScope => McpScopes.Normalize(EditScope) == McpScopes.Project;
     public bool IsEditSelectedAgents => McpAssignModes.Normalize(EditAssignMode) == McpAssignModes.Selected;
     public bool HasFormError => FormError.Length > 0;
+    public bool HasInstalledAgents => _allAgentChoices.Any(static a => a.IsInstalled);
+    public bool HasNoMatchingAgents => FilteredAgentChoices.Count == 0;
+    public bool HasUnknownAssignedAgents => UnknownAssignedAgentIds.Count > 0;
+    public int SelectedAgentCount => _allAgentChoices.Count(static a => a.IsSelected) + UnknownAssignedAgentIds.Count;
+    public string SelectedAgentCountSummary => AppLangResources.Format(AppLangResourceKind.McpAssignSelectedCount, SelectedAgentCount);
 
     partial void OnEditTransportChanged(string value)
     {
@@ -295,7 +374,44 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
 
     partial void OnEditScopeChanged(string value) => OnPropertyChanged(nameof(IsEditProjectScope));
     partial void OnEditAssignModeChanged(string value) => OnPropertyChanged(nameof(IsEditSelectedAgents));
+    partial void OnAgentSearchQueryChanged(string value) => RefreshFilteredAgentChoices();
+    partial void OnShowInstalledAgentsOnlyChanged(bool value) => RefreshFilteredAgentChoices();
     partial void OnFormErrorChanged(string value) => OnPropertyChanged(nameof(HasFormError));
+
+    [RelayCommand]
+    private void SelectAllVisibleAgents()
+    {
+        foreach (var choice in FilteredAgentChoices)
+        {
+            choice.SetSelectedSilently(true);
+        }
+        NotifyAgentSelectionChanged();
+    }
+
+    [RelayCommand]
+    private void ClearSelectedAgents()
+    {
+        foreach (var choice in _allAgentChoices)
+        {
+            choice.SetSelectedSilently(false);
+        }
+        UnknownAssignedAgentIds.Clear();
+        NotifyAgentSelectionChanged();
+    }
+
+    [RelayCommand]
+    private void RemoveUnknownAgent(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return;
+        for (var i = UnknownAssignedAgentIds.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(UnknownAssignedAgentIds[i], id, StringComparison.OrdinalIgnoreCase))
+            {
+                UnknownAssignedAgentIds.RemoveAt(i);
+            }
+        }
+        NotifyAgentSelectionChanged();
+    }
 
     [RelayCommand]
     private void OpenAddForm()
@@ -311,7 +427,11 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
         EditUrl = "";
         EditHeadersText = "";
         EditAssignMode = McpAssignModes.All;
-        EditAssignedAgentsText = string.Join(", ", _catalog.Definitions.Take(4).Select(a => a.Id));
+        RebuildAgentCatalogChoices();
+        var defaultSelected = HasInstalledAgents
+            ? _allAgentChoices.Where(static a => a.IsInstalled).Select(static a => a.Id)
+            : _allAgentChoices.Take(4).Select(static a => a.Id);
+        ApplyAssignedAgentSelection(defaultSelected, preferInstalledFilter: HasInstalledAgents);
         FormError = "";
         IsEditorOpen = true;
     }
@@ -370,7 +490,7 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
             Headers = transport != McpTransportKinds.Stdio ? ParseKeyValues(EditHeadersText, ':') : new(StringComparer.Ordinal),
             AssignMode = McpAssignModes.Normalize(EditAssignMode),
             AssignedAgentIds = McpAssignModes.Normalize(EditAssignMode) == McpAssignModes.Selected
-                ? EditAssignedAgentsText.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+                ? CollectSelectedAgentIds()
                 : [],
         };
 
@@ -411,7 +531,8 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
                 TestServerAsync,
                 OpenEditForm,
                 DeleteServer,
-                CallToolAsync));
+                CallToolAsync,
+                ResolveAgentName));
         }
 
         if (_teamConfig is not null && _projects?.Current is { } activeProject && ProjectLocation.IsOnThisComputer(activeProject))
@@ -427,7 +548,8 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
                     TestServerAsync,
                     _ => { },
                     _ => { },
-                    CallToolAsync));
+                    CallToolAsync,
+                    ResolveAgentName));
             }
         }
         OnPropertyChanged(nameof(HasServers));
@@ -465,9 +587,128 @@ public sealed partial class McpSettingsViewModel : ObservableObject, IDisposable
         EditUrl = rec.Url ?? "";
         EditHeadersText = string.Join('\n', rec.Headers.Select(kv => $"{kv.Key}: {kv.Value}"));
         EditAssignMode = McpAssignModes.Normalize(rec.AssignMode);
-        EditAssignedAgentsText = string.Join(", ", rec.AssignedAgentIds);
+        RebuildAgentCatalogChoices();
+        ApplyAssignedAgentSelection(rec.AssignedAgentIds, preferInstalledFilter: false);
         FormError = "";
         IsEditorOpen = true;
+    }
+
+    private string ResolveAgentName(string agentId) =>
+        _catalog.Find(agentId)?.Name ?? agentId;
+
+    private void RebuildAgentCatalogChoices()
+    {
+        HashSet<string> installedIds = [with(StringComparer.OrdinalIgnoreCase)];
+        if (_scanner?.Current is { Installations: { Count: > 0 } installations })
+        {
+            foreach (var inst in installations)
+            {
+                if (!string.IsNullOrWhiteSpace(inst.AgentId))
+                {
+                    installedIds.Add(inst.AgentId);
+                }
+            }
+        }
+
+        var prevSelected = new HashSet<string>(
+            _allAgentChoices.Where(static c => c.IsSelected).Select(static c => c.Id),
+            StringComparer.OrdinalIgnoreCase);
+
+        _allAgentChoices.Clear();
+        foreach (var def in _catalog.Definitions.OrderByDescending(d => installedIds.Contains(d.Id)))
+        {
+            _allAgentChoices.Add(new McpAgentChoiceViewModel(
+                def.Id,
+                def.Name,
+                installedIds.Contains(def.Id),
+                prevSelected.Contains(def.Id),
+                NotifyAgentSelectionChanged));
+        }
+        OnPropertyChanged(nameof(HasInstalledAgents));
+        RefreshFilteredAgentChoices();
+    }
+
+    private void ApplyAssignedAgentSelection(IEnumerable<string> assignedIds, bool preferInstalledFilter)
+    {
+        var selected = new HashSet<string>(
+            assignedIds.Where(static id => !string.IsNullOrWhiteSpace(id)).Select(static id => id.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var anyUninstalledSelected = false;
+        HashSet<string> knownIds = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var choice in _allAgentChoices)
+        {
+            knownIds.Add(choice.Id);
+            var isSelected = selected.Contains(choice.Id);
+            choice.SetSelectedSilently(isSelected);
+            if (isSelected && !choice.IsInstalled)
+            {
+                anyUninstalledSelected = true;
+            }
+        }
+
+        UnknownAssignedAgentIds.Clear();
+        foreach (var id in selected)
+        {
+            if (!knownIds.Contains(id))
+            {
+                UnknownAssignedAgentIds.Add(id);
+            }
+        }
+
+        AgentSearchQuery = "";
+        ShowInstalledAgentsOnly = preferInstalledFilter && HasInstalledAgents && !anyUninstalledSelected;
+        RefreshFilteredAgentChoices();
+        NotifyAgentSelectionChanged();
+    }
+
+    private void RefreshFilteredAgentChoices()
+    {
+        FilteredAgentChoices.Clear();
+        var query = AgentSearchQuery.Trim();
+        foreach (var choice in _allAgentChoices)
+        {
+            if (ShowInstalledAgentsOnly && !choice.IsInstalled)
+            {
+                continue;
+            }
+            if (query.Length > 0
+                && !choice.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !choice.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            FilteredAgentChoices.Add(choice);
+        }
+        OnPropertyChanged(nameof(HasNoMatchingAgents));
+    }
+
+    private List<string> CollectSelectedAgentIds()
+    {
+        var result = new List<string>();
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+        foreach (var choice in _allAgentChoices)
+        {
+            if (choice.IsSelected && seen.Add(choice.Id))
+            {
+                result.Add(choice.Id);
+            }
+        }
+        foreach (var unknown in UnknownAssignedAgentIds)
+        {
+            if (!string.IsNullOrWhiteSpace(unknown) && seen.Add(unknown))
+            {
+                result.Add(unknown);
+            }
+        }
+        return result;
+    }
+
+    private void NotifyAgentSelectionChanged()
+    {
+        OnPropertyChanged(nameof(SelectedAgentCount));
+        OnPropertyChanged(nameof(SelectedAgentCountSummary));
+        OnPropertyChanged(nameof(HasUnknownAssignedAgents));
     }
 
     private void DeleteServer(McpServerRowViewModel row)

@@ -125,6 +125,12 @@ public sealed class RemoteHostService : IAsyncDisposable
     /// <summary>Optional host-side loopback proxy for team agent inference tickets (<c>oit1.*</c>).</summary>
     public TeamGatewayLoopbackProxy? TeamGatewayProxy { get; set; }
 
+    /// <summary>Shared coordinator tracking team session ownership, single-driver lease, and spectators (<c>design/team/05</c>).</summary>
+    public TeamSessionCoordinator TeamSessions { get; set; } = new();
+
+    /// <summary>Optional host execution-plane audit collector (<c>design/team/06</c>).</summary>
+    public HostAuditCollector? AuditCollector { get; set; }
+
     /// <summary>Connections, pairing requests or the listening state changed. Raised on any thread.</summary>
     public event Action? Changed;
 
@@ -431,7 +437,9 @@ public sealed class RemoteHostService : IAsyncDisposable
             () => UserInputRecorded?.Invoke(),
             TeamAuthenticator,
             TeamGatewayProxy,
-            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash));
+            (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash),
+            TeamSessions,
+            AuditCollector);
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();

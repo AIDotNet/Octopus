@@ -208,6 +208,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             OnPropertyChanged(nameof(TeamReadOnlyBadgeTip));
             OnPropertyChanged(nameof(ComposerPlaceholder));
             OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+            OnPropertyChanged(nameof(QuotesHeaderText));
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(SendButtonTooltip));
         });
@@ -221,6 +222,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             if (_disposed) return;
             OnPropertyChanged(nameof(ComposerPlaceholder));
             OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+            OnPropertyChanged(nameof(QuotesHeaderText));
             OnPropertyChanged(nameof(ComposerHint));
             OnPropertyChanged(nameof(SendButtonTooltip));
         });
@@ -391,6 +393,8 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     /// <summary>Quoted text staged above the composer; goes out as quote blocks ahead of the typed prompt.</summary>
     public ObservableCollection<ComposerQuoteViewModel> Quotes { get; } = [];
     public bool HasQuotes => Quotes.Count > 0;
+    public bool HasMultipleQuotes => Quotes.Count > 1;
+    public string QuotesHeaderText => AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteCountHeader, Quotes.Count);
     public ObservableCollection<FileMentionSuggestion> MentionSuggestions { get; } = [];
     private MentionPickerViewModel? _mentionPicker;
     public MentionPickerViewModel MentionPicker => _mentionPicker ??= new MentionPickerViewModel(InsertMention);
@@ -730,7 +734,11 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             IsTurnActive,
             HasQueued,
             State is AgentGuiState.Ready or AgentGuiState.Working or AgentGuiState.Waiting);
-    public string EffectiveComposerPlaceholder => ShowPromptSuggestion ? PromptSuggestion! : ComposerPlaceholder;
+    public string EffectiveComposerPlaceholder => ShowPromptSuggestion
+        ? PromptSuggestion!
+        : HasQuotes
+            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteComposerPlaceholder)
+            : ComposerPlaceholder;
 
     public bool TryAcceptPromptSuggestion(bool hasImePreedit = false)
     {
@@ -899,13 +907,12 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     [RelayCommand]
     public void QuoteSelection(string? selection)
     {
-        var text = selection?.Replace("\r\n", "\n").Trim('\r', '\n');
-        if (string.IsNullOrWhiteSpace(text)) return;
+        var text = QuoteText.Normalize(selection);
+        if (text.Length == 0) return;
         if (!Quotes.Any(q => q.Text == text))
         {
             Quotes.Add(new ComposerQuoteViewModel(text, RemoveQuote));
-            OnPropertyChanged(nameof(HasQuotes));
-            NotifyComposerActionChanged();
+            NotifyQuotesChanged();
         }
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -913,7 +920,23 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     private void RemoveQuote(ComposerQuoteViewModel quote)
     {
         if (!Quotes.Remove(quote)) return;
+        NotifyQuotesChanged();
+    }
+
+    [RelayCommand]
+    public void ClearQuotes()
+    {
+        if (Quotes.Count == 0) return;
+        Quotes.Clear();
+        NotifyQuotesChanged();
+    }
+
+    private void NotifyQuotesChanged()
+    {
         OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(HasMultipleQuotes));
+        OnPropertyChanged(nameof(QuotesHeaderText));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
         NotifyComposerActionChanged();
     }
 
@@ -1002,8 +1025,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         Attachments.Clear();
         Quotes.Clear();
         OnPropertyChanged(nameof(HasAttachments));
-        OnPropertyChanged(nameof(HasQuotes));
-        NotifyComposerActionChanged();
+        NotifyQuotesChanged();
 
         string? resumeDeliveryId = null;
         if (_collab is not null)
@@ -1630,7 +1652,17 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     private void ReusePrompt(string promptText)
     {
         if (string.IsNullOrWhiteSpace(promptText)) return;
-        InputText = promptText;
+        var parsed = QuoteText.Split(promptText);
+        Quotes.Clear();
+        if (parsed.HasQuotes)
+        {
+            foreach (var q in parsed.Quotes)
+            {
+                Quotes.Add(new ComposerQuoteViewModel(q, RemoveQuote));
+            }
+        }
+        NotifyQuotesChanged();
+        InputText = parsed.HasQuotes ? parsed.Body : promptText;
         ComposerCaretIndex = InputText.Length;
         FocusComposerRequested?.Invoke(this, EventArgs.Empty);
     }

@@ -54,6 +54,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
             client._connection.On(RemoteMethods.ItemChanged, json.ItemMessage, item => client.ItemChanged?.Invoke(item));
             client._connection.On(RemoteMethods.FsChanged, json.PathMessage, changed => client.FolderChanged?.Invoke(changed.Path));
             client._connection.On(RemoteMethods.AcpUpdate, json.AcpUpdateMessage, update => client.AcpUpdated?.Invoke(update));
+            client._connection.On(RemoteMethods.TeamSessionPresence, json.TeamSessionMetaMessage, meta => client.TeamSessionPresenceChanged?.Invoke(meta));
             client._connection.On(RemoteMethods.SessionExited, json.ExitedMessage, exited =>
             {
                 if (client._terminals.TryGetValue(exited.Channel, out var terminal)) terminal.OnExited(exited.ExitCode);
@@ -131,6 +132,8 @@ public sealed class RemoteHostClient : IAsyncDisposable
         TeamAuth is not null && string.Equals(TeamAuth.AccessLevel, "viewer", StringComparison.OrdinalIgnoreCase);
     /// <summary>Raised whenever <see cref="TeamAuth"/> is established or refreshed.</summary>
     public event Action<TeamAuthenticateResultMessage>? TeamAuthChanged;
+    /// <summary>Raised whenever team session driver/spectator presence updates on a team host.</summary>
+    public event Action<TeamSessionMetaMessage>? TeamSessionPresenceChanged;
     /// <summary>True when this connection paired the two devices: the caller then remembers <see cref="Host"/>.</summary>
     public bool WasPaired { get; }
 
@@ -161,6 +164,30 @@ public sealed class RemoteHostClient : IAsyncDisposable
         return result;
     }
 
+    public Task<TeamSessionMetaMessage> GetTeamSessionMetaAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var json = RemoteJsonContext.Default;
+        return CallAsync(RemoteMethods.TeamSessionMeta, new TeamSessionRefMessage { ItemId = itemId }, json.TeamSessionRefMessage, json.TeamSessionMetaMessage, cancellationToken);
+    }
+
+    public Task<TeamSessionMetaMessage> UpdateTeamSessionShareAsync(string itemId, string visibility, CancellationToken cancellationToken = default)
+    {
+        var json = RemoteJsonContext.Default;
+        return CallAsync(RemoteMethods.TeamSessionShareUpdate, new TeamSessionShareUpdateMessage { ItemId = itemId, Visibility = visibility }, json.TeamSessionShareUpdateMessage, json.TeamSessionMetaMessage, cancellationToken);
+    }
+
+    public Task<TeamSessionMetaMessage> RequestTeamSessionHandoffAsync(string itemId, string? reason = null, bool force = false, CancellationToken cancellationToken = default)
+    {
+        var json = RemoteJsonContext.Default;
+        return CallAsync(RemoteMethods.TeamSessionHandoffRequest, new TeamSessionHandoffRequestMessage { ItemId = itemId, Reason = reason, Force = force }, json.TeamSessionHandoffRequestMessage, json.TeamSessionMetaMessage, cancellationToken);
+    }
+
+    public Task<TeamSessionMetaMessage> RespondTeamSessionHandoffAsync(string itemId, string requesterAccountId, bool approve, CancellationToken cancellationToken = default)
+    {
+        var json = RemoteJsonContext.Default;
+        return CallAsync(RemoteMethods.TeamSessionHandoffRespond, new TeamSessionHandoffRespondMessage { ItemId = itemId, RequesterAccountId = requesterAccountId, Approve = approve }, json.TeamSessionHandoffRespondMessage, json.TeamSessionMetaMessage, cancellationToken);
+    }
+
     /// <summary>Refreshes the team access and inference tickets on this live encrypted channel before expiry.</summary>
     public async Task<TeamAuthenticateResultMessage> RefreshTeamTicketAsync(
         string hostAccessTicket,
@@ -187,6 +214,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
         TeamAuthChanged?.Invoke(result);
         return result;
     }
+
     /// <summary>Completes when the connection has ended.</summary>
     public Task Completion => _connection.Completion;
     /// <summary>The negotiated protocol version (1 or 2).</summary>

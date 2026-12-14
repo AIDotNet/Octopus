@@ -1614,5 +1614,19 @@ public class ConversationTests
         vm.SendCommand.Execute(null);
         Assert.True(Phone.Until(() => vm.Quotes.Count == 0 && !vm.HasQuotes));
         Assert.True(Phone.Until(() => phone.Workspace.Conversations[session.Id].Sent.Contains("> 第一行\n> 第二行\n\n这里需要改")));
+
+        var sentEntry = new ConversationUserEntry("u-quote") { Text = "> 第一行\n> 第二行\n\n这里需要改" };
+        Assert.True(sentEntry.HasQuotes);
+        Assert.Equal("第一行\n第二行", Assert.Single(sentEntry.Quotes));
+        Assert.Equal("第一行\n第二行", Assert.Single(sentEntry.QuoteExcerpts));
+        Assert.True(sentEntry.HasBodyText);
+        Assert.Equal("这里需要改", sentEntry.BodyText);
+
+        vm.AddQuote("第一条");
+        vm.AddQuote("第二条");
+        Assert.True(vm.HasMultipleQuotes);
+        vm.ClearQuotesCommand.Execute(null);
+        Assert.Empty(vm.Quotes);
+        Assert.False(vm.HasQuotes);
     }
 }

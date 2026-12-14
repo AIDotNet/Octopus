@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Mentions;
 using Octopus.Mobile.Localization;
 using Octopus.Ticker;
 
@@ -49,16 +50,51 @@ public closed partial class ConversationEntry(string id) : ObservableObject
 public sealed partial class ConversationUserEntry(string id) : ConversationEntry(id)
 {
     private Octopus.Remote.Protocol.CollabEnvelope? _collab;
+    private IReadOnlyList<string> _quotes = [];
+    private IReadOnlyList<string> _quoteExcerpts = [];
+    private string _bodyText = "";
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCollabMessage), nameof(IsPersonMessage), nameof(CollabHeader), nameof(CollabFromDevice), nameof(HasCollabFromDevice), nameof(CollabFromDeviceText), nameof(DisplayText))]
+    [NotifyPropertyChangedFor(nameof(IsCollabMessage), nameof(IsPersonMessage), nameof(CollabHeader), nameof(CollabFromDevice), nameof(HasCollabFromDevice), nameof(CollabFromDeviceText), nameof(DisplayText), nameof(Quotes), nameof(QuoteExcerpts), nameof(HasQuotes), nameof(BodyText), nameof(HasBodyText))]
     public partial string Text { get; set; } = "";
 
-    partial void OnTextChanged(string value) => _collab = Octopus.Remote.Protocol.CollabEnvelope.TryParse(value);
+    partial void OnTextChanged(string value)
+    {
+        _collab = Octopus.Remote.Protocol.CollabEnvelope.TryParse(value);
+        if (_collab is not null)
+        {
+            _quotes = [];
+            _quoteExcerpts = [];
+            _bodyText = _collab.Body.Length > 0 ? _collab.Body : _collab.Header;
+            return;
+        }
+
+        var parsed = QuoteText.Split(value);
+        if (parsed.HasQuotes)
+        {
+            _quotes = parsed.Quotes;
+            _quoteExcerpts = parsed.Quotes.Select(static q => QuoteText.Excerpt(q, maxLines: 3, maxChars: 240)).ToArray();
+            _bodyText = parsed.Body;
+        }
+        else
+        {
+            _quotes = [];
+            _quoteExcerpts = [];
+            _bodyText = value;
+        }
+    }
 
     /// <summary>Injected by the multi-agent collaboration bus (a delegated task, a peer's reply), not typed by the person.</summary>
     public bool IsCollabMessage => _collab is not null;
     public bool IsPersonMessage => _collab is null && !string.IsNullOrEmpty(Text);
+    /// <summary>Leading quoted excerpts stripped of <c>&gt; </c> prefixes for structured bubble rendering.</summary>
+    public IReadOnlyList<string> Quotes => _quotes;
+    /// <summary>Line-preserving excerpts bound to compact quote strips inside the user bubble.</summary>
+    public IReadOnlyList<string> QuoteExcerpts => _quoteExcerpts;
+    public bool HasQuotes => _quotes.Count > 0;
+    /// <summary>The user-authored message body without leading quote blocks.</summary>
+    public string BodyText => _bodyText;
+    public bool HasBodyText => !string.IsNullOrEmpty(_bodyText);
     /// <summary>The envelope's kind and sender without ids (<c>Collab Task · Delegated by @Claude Code · Lead</c>).</summary>
     public string CollabHeader => _collab?.Header ?? "";
     /// <summary>The computer the delegated work came from, when another computer's agent sent it.</summary>

@@ -39,6 +39,9 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly HostTeamAuthenticator? _teamAuthenticator;
     private readonly TeamGatewayLoopbackProxy? _teamProxy;
     private readonly Action<string, string?>? _onPolicyHashObserved;
+    private readonly TeamSessionCoordinator? _teamSessions;
+    private readonly HostAuditCollector? _auditCollector;
+    private readonly ConcurrentDictionary<string, IDisposable> _sessionPresenceSubs = new(StringComparer.Ordinal);
     private readonly Action? _onUserInput;
     private readonly Lock _workspaceNotifyLock = new();
     private readonly Lock _ticketTimerLock = new();
@@ -61,7 +64,9 @@ internal sealed class HostConnection : IAsyncDisposable
         Action? onUserInput = null,
         HostTeamAuthenticator? teamAuthenticator = null,
         TeamGatewayLoopbackProxy? teamProxy = null,
-        Action<string, string?>? onPolicyHashObserved = null)
+        Action<string, string?>? onPolicyHashObserved = null,
+        TeamSessionCoordinator? teamSessions = null,
+        HostAuditCollector? auditCollector = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -72,6 +77,8 @@ internal sealed class HostConnection : IAsyncDisposable
         _teamAuthenticator = teamAuthenticator;
         _teamProxy = teamProxy;
         _onPolicyHashObserved = onPolicyHashObserved;
+        _teamSessions = teamSessions;
+        _auditCollector = auditCollector;
     }
 
     public RemoteConnection Connection => _connection;
@@ -116,6 +123,53 @@ internal sealed class HostConnection : IAsyncDisposable
                 (request, ct) => AuthenticateTeamAsync(request, ct));
             _connection.Handle(RemoteMethods.TeamRefreshTicket, json.TeamAuthenticateMessage, json.TeamAuthenticateResultMessage,
                 (request, ct) => AuthenticateTeamAsync(request, ct));
+            _connection.Handle(RemoteMethods.TeamSessionMeta, json.TeamSessionRefMessage, json.TeamSessionMetaMessage,
+                (request, _) => Task.FromResult(_teamSessions?.GetMeta(request.ItemId) ?? new TeamSessionMetaMessage { ItemId = request.ItemId }));
+            _connection.Handle(RemoteMethods.TeamSessionShareUpdate, json.TeamSessionShareUpdateMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.UpdateVisibility(request.ItemId, p, request.Visibility);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_share_denied");
+                    }
+                    _auditCollector?.Record(p, "session.share_updated", "medium", $"Visibility -> {snap.Visibility}", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
+            _connection.Handle(RemoteMethods.TeamSessionHandoffRequest, json.TeamSessionHandoffRequestMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.RequestHandoff(request.ItemId, p, request.Reason, request.Force);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "handoff_denied");
+                    }
+                    _auditCollector?.Record(p, "session.handoff_requested", "medium", $"Handoff requested (force={request.Force})", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
+            _connection.Handle(RemoteMethods.TeamSessionHandoffRespond, json.TeamSessionHandoffRespondMessage, json.TeamSessionMetaMessage,
+                (request, _) =>
+                {
+                    if (_teamSessions is null || _principal is not { } p)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, "team_auth_required");
+                    }
+                    var (allowed, reason, snap) = _teamSessions.RespondHandoff(request.ItemId, p, request.RequesterAccountId, request.Approve);
+                    if (!allowed || snap is null)
+                    {
+                        throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "handoff_response_denied");
+                    }
+                    _auditCollector?.Record(p, "session.handoff", "medium", $"Handoff {(request.Approve ? "approved" : "denied")} for {request.RequesterAccountId}", sessionId: request.ItemId);
+                    return Task.FromResult(snap);
+                });
             lock (_ticketTimerLock)
             {
                 if (!_released)
@@ -197,6 +251,11 @@ internal sealed class HostConnection : IAsyncDisposable
                 if (teamProxyCtx is not null && !string.IsNullOrWhiteSpace(created.Id))
                 {
                     _teamProxy?.BindGrantToItem(created.Id, teamProxyCtx.GrantToken);
+                }
+                if (_teamAuthenticator is not null && _principal is { } ownerPrincipal && !string.IsNullOrWhiteSpace(created.Id))
+                {
+                    _teamSessions?.RegisterSession(created.Id, ownerPrincipal);
+                    _auditCollector?.Record(ownerPrincipal, "session.started", "info", $"Started {request.Kind} session {created.Title}", sessionId: created.Id, agentId: request.AgentId, model: request.Model);
                 }
                 return created;
             }
@@ -330,7 +389,15 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.SystemSignalProcess, json.SignalProcessMessage, json.SignalProcessResultMessage,
             async (request, ct) => new SignalProcessResultMessage { Ok = await _workspace.SignalProcessAsync(request, ct).ConfigureAwait(false) });
         _connection.Handle(RemoteMethods.ProcessRun, json.RemoteProcessRunMessage, json.RemoteProcessRunResultMessage,
-            (request, ct) => _workspace.RunProcessAsync(request, ct));
+            async (request, ct) =>
+            {
+                var result = await _workspace.RunProcessAsync(request, ct).ConfigureAwait(false);
+                if (_teamAuthenticator is not null)
+                {
+                    _auditCollector?.Record(_principal, "shell.exec", "high", $"{request.Command} {string.Join(' ', request.Args)}".Trim(), outcome: result.ExitCode == 0 ? "ok" : "error");
+                }
+                return result;
+            });
         if (_onP2pHandshake is { } p2p)
         {
             _connection.Handle(RemoteMethods.TransportP2pHandshake, json.P2pHandshakeMessage, json.P2pHandshakeMessage,
@@ -357,6 +424,14 @@ internal sealed class HostConnection : IAsyncDisposable
             _released = true;
             _ticketExpiryTimer?.Dispose();
             _ticketExpiryTimer = null;
+        }
+        _teamSessions?.LeaveAllSpectators(_uploadScope);
+        foreach (var kv in _sessionPresenceSubs)
+        {
+            if (_sessionPresenceSubs.TryRemove(kv.Key, out var sub))
+            {
+                sub.Dispose();
+            }
         }
         lock (_workspaceNotifyLock)
         {
@@ -457,7 +532,14 @@ internal sealed class HostConnection : IAsyncDisposable
             try
             {
                 await _workspace.WriteAsync(request.Path, scopedUpload, data, request.Last).ConfigureAwait(false);
-                if (request.Last) _activeV1Writes.TryRemove(scopedUpload, out _);
+                if (request.Last)
+                {
+                    _activeV1Writes.TryRemove(scopedUpload, out _);
+                    if (_teamAuthenticator is not null)
+                    {
+                        _auditCollector?.Record(_principal, "fs.write", "medium", $"Wrote file {request.Path}");
+                    }
+                }
             }
             catch
             {
@@ -558,11 +640,22 @@ internal sealed class HostConnection : IAsyncDisposable
 
     private void RegisterConversations(RemoteJsonContext json)
     {
-        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, _) =>
+        _connection.Handle(RemoteMethods.AcpAttach, json.AcpAttachMessage, json.AcpSnapshotMessage, (request, ct) =>
         {
             // In team mode, attaching viewers/co-operators must NEVER overwrite the session's LLM billing attribution.
             var effectiveTunnel = _teamAuthenticator is not null ? null : request.TunnelProvider;
             PrepareTunnelProvider(effectiveTunnel);
+            if (_teamAuthenticator is not null && _teamSessions is not null && _principal is { } specPrincipal)
+            {
+                if (_sessionPresenceSubs.TryAdd(request.ItemId, _teamSessions.Subscribe(request.ItemId, meta =>
+                {
+                    _ = NotifyAsync(RemoteMethods.TeamSessionPresence, meta, RemoteJsonContext.Default.TeamSessionMetaMessage);
+                })))
+                {
+                    // Subscribed to team session presence updates for this item.
+                }
+                _teamSessions.JoinSpectator(request.ItemId, _uploadScope, specPrincipal);
+            }
             return AttachConversationAsync(request.ItemId, effectiveTunnel, request.Reconnect);
         });
         _connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage,
@@ -570,10 +663,25 @@ internal sealed class HostConnection : IAsyncDisposable
         _connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (request, _) =>
         {
             StopConversation(request.ItemId);
+            if (_sessionPresenceSubs.TryRemove(request.ItemId, out var sub))
+            {
+                sub.Dispose();
+            }
+            _teamSessions?.LeaveSpectator(request.ItemId, _uploadScope);
             return Task.FromResult(new Nothing());
         });
         _connection.Handle(RemoteMethods.AcpPrompt, json.AcpPromptMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null && _teamSessions is not null)
+            {
+                var (_, driverId, vis) = _teamSessions.GetOwnership(request.ItemId);
+                var (allowed, reason) = HostRpcAccessPolicy.CheckSessionDriverWrite(_principal, driverId, vis);
+                if (!allowed)
+                {
+                    _auditCollector?.Record(_principal, "security.rpc_denied", "critical", $"AcpPrompt blocked: {reason}", outcome: "denied", sessionId: request.ItemId);
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_driver_lease_required");
+                }
+            }
             _onUserInput?.Invoke();
             var peer = _connection.PeerDescription;
             var sender = new PromptSenderContext(_connection.Peer.DeviceId, peer.Name);
@@ -582,11 +690,37 @@ internal sealed class HostConnection : IAsyncDisposable
         });
         _connection.Handle(RemoteMethods.AcpCancel, json.AcpCancelMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null && _teamSessions is not null)
+            {
+                var (_, driverId, vis) = _teamSessions.GetOwnership(request.ItemId);
+                var (allowed, reason) = HostRpcAccessPolicy.CheckSessionDriverWrite(_principal, driverId, vis);
+                if (!allowed)
+                {
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_driver_lease_required");
+                }
+            }
             await _workspace.CancelTurnAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
         _connection.Handle(RemoteMethods.AcpRespond, json.AcpRespondMessage, json.Nothing, async (request, _) =>
         {
+            if (_teamAuthenticator is not null)
+            {
+                var (ownerId, driverId, _) = _teamSessions?.GetOwnership(request.ItemId) ?? (null, null, null);
+                var (allowed, reason, isTeamApproval) = HostRpcAccessPolicy.CheckSessionApproval(_principal, ownerId, driverId);
+                if (!allowed)
+                {
+                    _auditCollector?.Record(_principal, "security.rpc_denied", "critical", $"AcpRespond blocked: {reason}", outcome: "denied", sessionId: request.ItemId);
+                    throw new RemoteException(RemoteMethods.NotAllowed, reason ?? "session_approve_denied");
+                }
+                _auditCollector?.Record(
+                    _principal,
+                    string.IsNullOrWhiteSpace(request.OptionId) ? "tool.denied" : "tool.approved",
+                    isTeamApproval ? "high" : "medium",
+                    $"Approval {(isTeamApproval ? "team" : "own")} decision option={request.OptionId ?? "cancel"}",
+                    sessionId: request.ItemId,
+                    approverAccountId: _principal?.AccountId);
+            }
             await _workspace.RespondAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
@@ -1793,7 +1927,12 @@ internal sealed class HostConnection : IAsyncDisposable
         }
 
         var (allowed, reason) = HostRpcAccessPolicy.CheckRpc(principal, method);
-        return allowed ? null : new RemoteException(RemoteMethods.NotAllowed, reason ?? "permission_denied");
+        if (!allowed)
+        {
+            _auditCollector?.Record(principal, "security.rpc_denied", "critical", $"RPC {method} denied: {reason}", outcome: "denied");
+            return new RemoteException(RemoteMethods.NotAllowed, reason ?? "permission_denied");
+        }
+        return null;
     }
 
     private async Task<TeamAuthenticateResultMessage> AuthenticateTeamAsync(TeamAuthenticateMessage request, CancellationToken cancellationToken)

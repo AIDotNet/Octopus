@@ -1685,10 +1685,17 @@ public static partial class AcpProtocolParser
     public static JsonArray SerializeMcpServers(
         IReadOnlyList<AcpMcpServerConfig>? servers,
         AcpMcpCapabilities? agentCaps,
+        int protocolVersion) =>
+        SerializeMcpServersWithReport(servers, agentCaps, protocolVersion).Serialized;
+
+    public static (JsonArray Serialized, List<AcpMcpAttachmentStatus> Report) SerializeMcpServersWithReport(
+        IReadOnlyList<AcpMcpServerConfig>? servers,
+        AcpMcpCapabilities? agentCaps,
         int protocolVersion)
     {
         var arr = new JsonArray();
-        if (servers is not { Count: > 0 }) return arr;
+        var report = new List<AcpMcpAttachmentStatus>();
+        if (servers is not { Count: > 0 }) return (arr, report);
         var caps = agentCaps ?? new AcpMcpCapabilities();
         var includeStdioType = protocolVersion >= 2;
         HashSet<string> seenNames = [with(StringComparer.OrdinalIgnoreCase)];
@@ -1748,7 +1755,8 @@ public static partial class AcpProtocolParser
             if (srv is null || !srv.Enabled || string.IsNullOrWhiteSpace(srv.Name)) continue;
             var name = srv.Name.Trim();
             var command = string.IsNullOrWhiteSpace(srv.Command) ? null : srv.Command.Trim();
-            var transport = string.IsNullOrWhiteSpace(srv.Transport) ? "stdio" : srv.Transport.Trim().ToLowerInvariant();
+            var requestedTransport = string.IsNullOrWhiteSpace(srv.Transport) ? "stdio" : srv.Transport.Trim().ToLowerInvariant();
+            var transport = requestedTransport;
             if (transport == "auto")
             {
                 // Prefer direct HTTP when the agent advertises HTTP MCP support (zero extra subprocess);
@@ -1763,17 +1771,38 @@ public static partial class AcpProtocolParser
                 }
                 else
                 {
+                    if (seenNames.Add(name))
+                    {
+                        var reason = !caps.Http && IsValidHttpUrl(srv.Url, out _)
+                            ? "Agent does not advertise HTTP MCP support and no stdio fallback command is configured."
+                            : "Missing valid HTTP URL or stdio fallback command.";
+                        var state = !caps.Http && IsValidHttpUrl(srv.Url, out _)
+                            ? AcpMcpAttachmentState.SkippedUnsupportedTransport
+                            : AcpMcpAttachmentState.SkippedInvalidConfig;
+                        report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, null, state, reason));
+                    }
                     continue;
                 }
             }
             if (transport == "stdio")
             {
-                if (command is null || !seenNames.Add(name)) continue;
+                if (!seenNames.Add(name)) continue;
+                if (command is null)
+                {
+                    report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing stdio command."));
+                    continue;
+                }
                 arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
+                report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, "stdio", AcpMcpAttachmentState.Loaded));
             }
             else if ((transport == "http" && caps.Http) || (transport == "sse" && caps.Sse))
             {
-                if (!IsValidHttpUrl(srv.Url, out var url) || !seenNames.Add(name)) continue;
+                if (!seenNames.Add(name)) continue;
+                if (!IsValidHttpUrl(srv.Url, out var url))
+                {
+                    report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Invalid HTTP(S) endpoint URL."));
+                    continue;
+                }
                 var hdrArr = new JsonArray();
                 if (srv.Headers is { Count: > 0 })
                 {
@@ -1792,14 +1821,37 @@ public static partial class AcpProtocolParser
                     ["url"] = url,
                     ["headers"] = hdrArr,
                 });
+                report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, transport, AcpMcpAttachmentState.Loaded));
             }
             else if (transport == "http" && !caps.Http && command is not null)
             {
                 if (!seenNames.Add(name)) continue;
                 arr.Add((JsonNode)BuildStdioEntry(name, command, srv, includeStdioType));
+                report.Add(new AcpMcpAttachmentStatus(name, requestedTransport, "stdio", AcpMcpAttachmentState.Loaded));
+            }
+            else if (transport is "http" or "sse")
+            {
+                if (!seenNames.Add(name)) continue;
+                var label = transport.ToUpperInvariant();
+                report.Add(new AcpMcpAttachmentStatus(
+                    name,
+                    requestedTransport,
+                    null,
+                    AcpMcpAttachmentState.SkippedUnsupportedTransport,
+                    $"Agent does not advertise {label} MCP support."));
+            }
+            else
+            {
+                if (!seenNames.Add(name)) continue;
+                report.Add(new AcpMcpAttachmentStatus(
+                    name,
+                    requestedTransport,
+                    null,
+                    AcpMcpAttachmentState.SkippedInvalidConfig,
+                    $"Unsupported MCP transport '{transport}'."));
             }
         }
-        return arr;
+        return (arr, report);
     }
 
     public static AcpSessionListResult ParseSessionListResult(JsonElement root)

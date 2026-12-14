@@ -854,6 +854,13 @@ public sealed partial class LauncherViewModel : ObservableObject
         _navigator.OpenSettings("providers");
     }
 
+    [RelayCommand]
+    private void OpenMcpSettings()
+    {
+        Close();
+        _navigator.OpenSettings("mcp");
+    }
+
     private AgentLaunchViewModel? PanelOf(LauncherAgentViewModel agent)
     {
         if (_panels.TryGetValue(agent.Id, out var existing))
@@ -920,11 +927,12 @@ public sealed partial class LauncherViewModel : ObservableObject
         }
 
         var isLocal = currentProject is null || (ProjectLocation.IsOnThisComputer(currentProject) && !isRemoteHost);
+        string? panelWsPath = null;
         bool allowGui;
         AgentSurface defaultSurface;
         if (isLocal)
         {
-            var panelWsPath = currentProject is not null
+            panelWsPath = currentProject is not null
                 ? RunConfigurationPaths.ResolveTargetWorkspace(currentProject, _targetWorkspaceId)?.Path ?? currentProject.Path
                 : null;
             var teamSurface = _teamConfig?.ResolveEffectiveAgentDefaults(currentProject, definition.Id, panelWsPath).Surface;
@@ -975,6 +983,52 @@ public sealed partial class LauncherViewModel : ObservableObject
                 }
             }
         }
+        IReadOnlyList<Octopus.Core.Mcp.SessionMcpCandidate>? mcpCandidates = null;
+        if (isLocal)
+        {
+            var effectiveMcpRecords = _teamConfig is not null
+                ? _teamConfig.ResolveEffectiveMcpServers(currentProject, panelWsPath)
+                : current.McpServers;
+            var injector = new Octopus.Agents.Mcp.McpConfigInjector();
+            var list = new List<Octopus.Core.Mcp.SessionMcpCandidate>(
+                injector.ListSessionCandidates(effectiveMcpRecords, definition.Id, panelWsPath));
+            if (current.AcpMcpServers is { Count: > 0 } legacyAcp)
+            {
+                var blockedSet = _teamConfig?.ResolveEnforcedPolicy(currentProject)?.BlockedMcpNames is { Count: > 0 } blocked
+                    ? new HashSet<string>(
+                        blocked.Where(static n => !string.IsNullOrWhiteSpace(n))
+                            .Select(static n => Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(n.Trim())),
+                        StringComparer.OrdinalIgnoreCase)
+                    : null;
+                HashSet<string> existingNames = [with(StringComparer.OrdinalIgnoreCase)];
+                foreach (var c in list) existingNames.Add(c.NormalizedName);
+                foreach (var legacy in legacyAcp)
+                {
+                    if (legacy is null || string.IsNullOrWhiteSpace(legacy.Name)) continue;
+                    var norm = Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(legacy.Name);
+                    if (string.IsNullOrWhiteSpace(norm) || !existingNames.Add(norm)) continue;
+                    if (blockedSet is not null && blockedSet.Contains(norm)) continue;
+                    var synthetic = new Octopus.Core.Mcp.McpServerRecord
+                    {
+                        Name = legacy.Name,
+                        Transport = Octopus.Core.Mcp.McpTransportKinds.Normalize(legacy.Transport),
+                        Command = legacy.Command,
+                        Args = legacy.Args is null ? [] : [.. legacy.Args],
+                        Env = legacy.Env is null ? new(StringComparer.Ordinal) : new Dictionary<string, string>(legacy.Env, StringComparer.Ordinal),
+                        Url = legacy.Url,
+                        Headers = legacy.Headers is null ? new(StringComparer.Ordinal) : new Dictionary<string, string>(legacy.Headers, StringComparer.Ordinal),
+                        Enabled = legacy.Enabled,
+                    };
+                    list.Add(new Octopus.Core.Mcp.SessionMcpCandidate(
+                        NormalizedName: norm,
+                        Record: synthetic,
+                        IsDefaultEnabled: legacy.Enabled,
+                        IsGloballyEnabled: legacy.Enabled,
+                        IsAssignedToAgent: true));
+                }
+            }
+            mcpCandidates = list;
+        }
         var panel = new AgentLaunchViewModel(
             definition,
             profile,
@@ -998,7 +1052,9 @@ public sealed partial class LauncherViewModel : ObservableObject
             onOpenProviders: OpenProviderSettings,
             sandboxNotice: sandboxNotice,
             globalDefaultModel: current.DefaultModel,
-            remoteHostProviders: remoteHostProviders);
+            remoteHostProviders: remoteHostProviders,
+            mcpCandidates: mcpCandidates,
+            onOpenMcpSettings: OpenMcpSettings);
         _panels[agent.Id] = panel;
         return panel;
     }

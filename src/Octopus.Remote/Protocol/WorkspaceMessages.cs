@@ -106,6 +106,13 @@ public static class RemoteMethods
     public const string TeamAuthenticate = "team/authenticate";
     public const string TeamRefreshTicket = "team/refreshTicket";
 
+    // Team M2 session collaboration: ownership, live spectate presence, sharing, and single-driver handoff (design/team/05 §3).
+    public const string TeamSessionMeta = "team/sessionMeta";
+    public const string TeamSessionShareUpdate = "team/sessionShareUpdate";
+    public const string TeamSessionPresence = "team/sessionPresence";
+    public const string TeamSessionHandoffRequest = "team/sessionHandoffRequest";
+    public const string TeamSessionHandoffRespond = "team/sessionHandoffRespond";
+
     // Bots management & multi-chat sessions.
     public const string BotList = "bot/list";
     public const string BotAvatar = "bot/avatar";

@@ -179,6 +179,35 @@
             <Setter Property="Opacity" Value="0.88" />
         </Style>
 
+        <!-- Sent quote blocks nested inside user message bubbles -->
+        <Style Selector="Border.sentQuoteCard">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.sentQuoteCard:pointerover">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        </Style>
+        <Style Selector="lucide|LucideIcon.sentQuoteChevron">
+            <Setter Property="RenderTransform" Value="rotate(0deg)" />
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="lucide|LucideIcon.sentQuoteChevron.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        </Style>
+
         <!-- Permission card smooth resolve exit -->
         <Style Selector="Border.permCard">
             <Setter Property="Opacity" Value="1" />
@@ -712,7 +741,7 @@
                             BorderThickness="1"
                             CornerRadius="9"
                             Padding="10,6">
-                        <StackPanel Spacing="4">
+                        <StackPanel Spacing="6">
                             <StackPanel IsVisible="{Binding IsChannelMessage}" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <lucide:LucideIcon Kind="Radio" Size="11" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
                                 <TextBlock Classes="hint" FontSize="10.5" Text="{Binding ChannelSourceHeader}" VerticalAlignment="Center" />
@@ -745,7 +774,58 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <arc:ExpandableContent Lines="8"
+                            <ItemsControl x:Name="SentQuotesList" ItemsSource="{Binding Quotes}" IsVisible="{Binding HasQuotes}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Vertical" Spacing="4" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="gui:SentQuoteItemViewModel">
+                                        <Border Classes="sentQuoteCard">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="7">
+                                                <Border Grid.Column="0" Width="2.5" CornerRadius="1.25" Margin="0,1"
+                                                        Background="{arc:ArcDesignTokenResource Accent}" Opacity="0.85" />
+                                                <StackPanel Grid.Column="1" Spacing="3">
+                                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="5">
+                                                        <lucide:LucideIcon Grid.Column="0" Kind="TextQuote" Size="11"
+                                                                           VerticalAlignment="Top" Margin="0,3,0,0"
+                                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                        <gui:TimelineSelectableTextBlock Grid.Column="1"
+                                                                                         Text="{Binding DisplayText}"
+                                                                                         TextWrapping="Wrap"
+                                                                                         Cursor="IBeam"
+                                                                                         SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
+                                                                                         FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                                                         LineHeight="17"
+                                                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                                    </Grid>
+                                                    <StackPanel IsVisible="{Binding CanExpand}"
+                                                                Orientation="Horizontal" Spacing="8"
+                                                                Margin="16,0,0,0">
+                                                        <TextBlock IsVisible="{Binding HasLineCount}"
+                                                                   Text="{Binding LineCountLabel}"
+                                                                   FontSize="10.5"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                   VerticalAlignment="Center" />
+                                                        <Button Classes="textLink accent"
+                                                                Command="{Binding ToggleExpandedCommand}"
+                                                                arc:Tooltip.Tip="{Binding ToggleTooltip}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="3">
+                                                                <TextBlock Text="{Binding ToggleLabel}" FontSize="10.5" FontWeight="Medium" VerticalAlignment="Center" />
+                                                                <lucide:LucideIcon Classes="sentQuoteChevron" Classes.open="{Binding IsExpanded}"
+                                                                                   Kind="ChevronDown" Size="10" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <arc:ExpandableContent IsVisible="{Binding HasBodyText}"
+                                                   Lines="8"
                                                    IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                    MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                    LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
