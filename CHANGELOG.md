@@ -2,6 +2,17 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3057 — 2026-12-14
+
+### 修复
+
+- **远程 Bot 删除会话残留标签与全量空白**（#354）：程序化移除远程 Bot 会话标签前先释放内容并恢复 `DockPane.CanClose`，同时在挂载/重置对话视图前清理残留父级引用，修复删除或关闭会话后标签滞留并导致同 Bot 及其他 Bot 会话全部空白的问题。
+- **远程 Bot 输入框周期性失焦**（#358）：`SharedBotWorkspaceView` 仅在活动标签实际切换时调用 `DockLayout.Activate`，并过滤无头宿主 `HeadlessHostWorkspace` 的低噪 Bot/群组状态变更广播，避免周期性刷新夺走输入框焦点。
+- **插件列表不可见与宽表格列宽挤压**（#359）：在 `AppStyles.axaml` 补齐 `ListBox.plugin-list` 与 `ListBoxItem` 模板并应用于插件 `ui.list` 及选择器，修复 `octopus.db-viewer` 等插件列表内容空白问题；`TableComponent` 对未指定列宽的宽多列表格自动估算带上限列宽并启用横向滚动，避免长 JSON 列挤占其它列。
+- **移动端新建会话未携带模型供应商**（#353）：移动端 `AgentOption`、`NewSessionViewModel` 与 `HostPage` 完整保留并展示主机 `DefaultBackend` 与结构化 `Providers`（按「供应商 · 模型」区分同名模型），发起会话时透传显式 `BackendRef` 与 `ModelId`，供应商或模型失效时直接提示错误而非静默回退默认供应商。
+- **Codex 单栏树模式缺少会话关闭入口**（#363）：为 Codex 单栏树模式的项目会话行与「最近」会话行补齐右侧悬停关闭按钮及右键「关闭」菜单。
+- **代码编辑器切换标签页后 LSP 断开**（#356）：`CodeViewerView.OnAttachedToVisualTree` 补齐 `SyncLanguageServer()`，修复切走再切回标签页后语言服务与语义高亮不再重连的问题。
+
 ## 1.0.3056 — 2026-12-14
 
 ### 新功能与改进
