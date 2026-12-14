@@ -80,6 +80,9 @@ public sealed class MobileRemote : IDisposable
 
     public IAccountSession Account { get; }
     public IRemoteWorkspace Workspace => _workspace;
+    public Task SetWifiNetworkAsync(System.Net.IPAddress? address, int prefixLength, long networkHandle = 0,
+        Func<Task<bool>>? ensureAccessAsync = null) =>
+        _connections.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync);
     /// <summary>The connections to the hosts, for tests.</summary>
     internal RemoteHostConnections Connections => _connections;
     internal RelaySession Session => _session;
@@ -105,7 +108,7 @@ public sealed class MobileRemote : IDisposable
             RemoteMethods.CapabilityTransportMigrate, RemoteMethods.CapabilityProjectIcons, RemoteMethods.CapabilityProjectGroups,
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
-            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings,
+            RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilitySystemMetrics,
             RemoteMethods.CapabilityLlmTunnel],
         TerminalBuild = typeof(TKCode.Terminal.Core.TerminalCore).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
         Transport = TransportNegotiation.CreateDefault(),

@@ -16,6 +16,8 @@ public sealed class PairedPeer
     public DateTimeOffset? LastSeenAt { get; set; }
     /// <summary>A host's addresses (<c>ws://host:port</c>), the one that last worked first. Empty for a device that connects to this one.</summary>
     public List<string> Addresses { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LastLanIp { get; set; }
     /// <summary>How a device was let in on a host's list: <see cref="PairedVia.Password"/>, or null for a person comparing numbers or a pairing link.</summary>
     public string? Via { get; set; }
 
@@ -135,13 +137,14 @@ public sealed class PairedPeerStore
     }
 
     /// <summary>Notes that a device was just talked to: when, under which name, and for a host at which address.</summary>
-    public void Touch(string id, string? name = null, string? address = null)
+    public void Touch(string id, string? name = null, string? address = null, string? verifiedLanIp = null)
     {
         lock (_gate)
         {
             if (_peers.FirstOrDefault(peer => peer.Id == id) is not { } peer) return;
             peer.LastSeenAt = DateTimeOffset.UtcNow;
             if (!string.IsNullOrEmpty(name)) peer.Name = name;
+            if (verifiedLanIp is not null) peer.LastLanIp = verifiedLanIp;
             if (!string.IsNullOrEmpty(address))
             {
                 peer.Addresses.Remove(address);

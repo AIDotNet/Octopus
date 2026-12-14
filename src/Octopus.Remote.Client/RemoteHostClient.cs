@@ -119,6 +119,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
 
     /// <summary>The underlying protocol connection.</summary>
     public RemoteConnection Connection => _connection;
+    internal bool CanChangeRoute => _terminals.IsEmpty && _streamReaders.IsEmpty && _streamWindows.IsEmpty && !_connection.HasPendingRequests;
     /// <summary>The host's device key, proven by the handshake.</summary>
     public DevicePublicKey Host => _connection.Peer;
     public DeviceDescription HostDescription => _connection.PeerDescription;
