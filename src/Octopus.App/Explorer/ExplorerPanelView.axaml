@@ -168,7 +168,23 @@
             <Panel IsVisible="{Binding IsGitTab}">
                 <common:DeferredContent IsRealized="{Binding IsGitTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <git:GitTabView DataContext="{Binding Git}" />
+                        <Panel>
+                            <Panel IsVisible="{Binding !HasMultipleGitRepositories}">
+                                <git:GitTabView DataContext="{Binding SingleGitPanel}" />
+                            </Panel>
+                            <arc:ScrollArea IsVisible="{Binding HasMultipleGitRepositories}" FadeLength="0"
+                                            HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="GitRepositoriesList" ItemsSource="{Binding GitRepositories}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="git:GitPanelViewModel">
+                                            <Border BorderThickness="0,0,0,1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+                                                <git:GitTabView />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </arc:ScrollArea>
+                        </Panel>
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

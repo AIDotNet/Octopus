@@ -40,10 +40,11 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private readonly HashSet<string> _inFlightDirs = new(StringComparer.Ordinal);
     private readonly HashSet<string> _readAheadDirs = new(StringComparer.Ordinal);
     private Dictionary<string, GitChangeKind> _changedFiles = new(StringComparer.Ordinal);
-    private Dictionary<string, GitChange> _changesByRelativePath = new(StringComparer.Ordinal);
+    private Dictionary<string, RepositoryChange> _changesByRelativePath = new(StringComparer.Ordinal);
     private HashSet<string> _changedFolders = new(StringComparer.Ordinal);
-    private string? _gitRepositoryRoot;
-    private IReadOnlyList<GitChange>? _appliedChanges;
+    private IReadOnlyList<RepositoryChange> _appliedChanges = [];
+
+    internal sealed record RepositoryChange(string RepositoryRoot, GitChange Change);
     /// <summary>Bumped by <see cref="Load"/> and <see cref="LoadAsync"/>: read-ahead and async refreshes from an earlier folder are dropped.</summary>
     private int _generation;
     private Task _readAhead = Task.CompletedTask;
@@ -229,10 +230,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
         Dictionary<string, FileNodeViewModel> nodesByRelativePath,
         HashSet<FileNodeViewModel> decoratedNodes,
         Dictionary<string, GitChangeKind> changedFiles,
-        Dictionary<string, GitChange> changesByRelativePath,
+        Dictionary<string, RepositoryChange> changesByRelativePath,
         HashSet<string> changedFolders,
-        string? gitRepositoryRoot,
-        IReadOnlyList<GitChange>? appliedChanges)
+        IReadOnlyList<RepositoryChange> appliedChanges)
     {
         public string Root { get; } = root;
         public bool ShowHidden { get; } = showHidden;
@@ -242,10 +242,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
         public Dictionary<string, FileNodeViewModel> NodesByRelativePath { get; } = nodesByRelativePath;
         public HashSet<FileNodeViewModel> DecoratedNodes { get; } = decoratedNodes;
         public Dictionary<string, GitChangeKind> ChangedFiles { get; } = changedFiles;
-        public Dictionary<string, GitChange> ChangesByRelativePath { get; } = changesByRelativePath;
+        public Dictionary<string, RepositoryChange> ChangesByRelativePath { get; } = changesByRelativePath;
         public HashSet<string> ChangedFolders { get; } = changedFolders;
-        public string? GitRepositoryRoot { get; } = gitRepositoryRoot;
-        public IReadOnlyList<GitChange>? AppliedChanges { get; } = appliedChanges;
+        public IReadOnlyList<RepositoryChange> AppliedChanges { get; } = appliedChanges;
     }
 
     internal FileTreeSnapshot? CaptureSnapshot()
@@ -263,9 +262,8 @@ public sealed partial class FileTreeViewModel : ObservableObject
             new Dictionary<string, FileNodeViewModel>(_nodesByRelativePath, StringComparer.Ordinal),
             new HashSet<FileNodeViewModel>(_decoratedNodes, ReferenceEqualityComparer.Instance),
             new Dictionary<string, GitChangeKind>(_changedFiles, StringComparer.Ordinal),
-            new Dictionary<string, GitChange>(_changesByRelativePath, StringComparer.Ordinal),
+            new Dictionary<string, RepositoryChange>(_changesByRelativePath, StringComparer.Ordinal),
             new HashSet<string>(_changedFolders, StringComparer.Ordinal),
-            _gitRepositoryRoot,
             _appliedChanges);
     }
 
@@ -293,9 +291,8 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _decoratedNodes.Clear();
         foreach (var node in snapshot.DecoratedNodes) _decoratedNodes.Add(node);
         _changedFiles = new Dictionary<string, GitChangeKind>(snapshot.ChangedFiles, StringComparer.Ordinal);
-        _changesByRelativePath = new Dictionary<string, GitChange>(snapshot.ChangesByRelativePath, StringComparer.Ordinal);
+        _changesByRelativePath = new Dictionary<string, RepositoryChange>(snapshot.ChangesByRelativePath, StringComparer.Ordinal);
         _changedFolders = new HashSet<string>(snapshot.ChangedFolders, StringComparer.Ordinal);
-        _gitRepositoryRoot = snapshot.GitRepositoryRoot;
         _appliedChanges = snapshot.AppliedChanges;
 
         if (snapshot.ShowGitStatus != ShowGitStatus)
@@ -344,7 +341,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _decoratedNodes.Clear();
         _inFlightDirs.Clear();
         _readAheadDirs.Clear();
-        _appliedChanges = null;
+        _appliedChanges = [];
         SelectedNode = null;
         ContextNode = null;
         IsDropTargetRoot = false;
@@ -352,7 +349,6 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _changedFiles = new(StringComparer.Ordinal);
         _changesByRelativePath = new(StringComparer.Ordinal);
         _changedFolders = new(StringComparer.Ordinal);
-        _gitRepositoryRoot = null;
         Root = root;
         _service = service ?? _local;
         IsRemote = service is not null;
@@ -556,24 +552,22 @@ public sealed partial class FileTreeViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanShowDiffContext))]
     private void ShowDiffContext()
     {
-        if (_gitRepositoryRoot is { } repoRoot && TryGetContextGitChange(out var change))
+        if (TryGetContextGitChange(out var entry))
         {
-            DiffRequested?.Invoke(this, DiffTabRequest.For(repoRoot, change));
+            DiffRequested?.Invoke(this, DiffTabRequest.For(entry.RepositoryRoot, entry.Change));
         }
     }
 
     private bool CanShowDiffContext() => TryGetContextGitChange(out _);
 
-    private bool TryGetContextGitChange([NotNullWhen(true)] out GitChange? change)
+    private bool TryGetContextGitChange([NotNullWhen(true)] out RepositoryChange? entry)
     {
-        if (_gitRepositoryRoot is not null
-            && ContextNode is { IsDirectory: false, RelativePath: { } rel }
-            && _changesByRelativePath.TryGetValue(rel, out change)
-            && !change.IsDirectory)
+        if (ContextNode is { IsDirectory: false, RelativePath: { } rel }
+            && _changesByRelativePath.TryGetValue(rel, out entry))
         {
             return true;
         }
-        change = null;
+        entry = null;
         return false;
     }
 
@@ -956,40 +950,36 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Marks changed files with their status letter and the folders that contain them with a dot.</summary>
     public void ApplyGitStatus(GitStatus? status, string projectRealPath, string? repositoryRoot = null)
     {
+        var repoRoot = repositoryRoot ?? projectRealPath;
+        var entries = status?.Changes.Select(change => new RepositoryChange(repoRoot, change)).ToArray() ?? [];
+        var useRepoRelativeFallback = RealPath.RelativeCrossPlatform(repoRoot, projectRealPath) is null;
+        ApplyGitChanges(entries, projectRealPath, useRepoRelativeFallback);
+    }
+
+    internal void ApplyGitChanges(IReadOnlyList<RepositoryChange> changes, string projectRealPath, bool useRepoRelativeFallback = false)
+    {
         // A refresh that found the same changes (most of them, during a build) leaves every row as it is.
-        var changes = status?.Changes;
-        var repoRoot = status is null ? null : (repositoryRoot ?? projectRealPath);
-        if (changes is not null
-            && _appliedChanges is not null
-            && string.Equals(_gitRepositoryRoot, repoRoot, StringComparison.Ordinal)
-            && changes.SequenceEqual(_appliedChanges))
-        {
-            return;
-        }
+        if (changes.SequenceEqual(_appliedChanges)) return;
         _appliedChanges = changes;
-        _gitRepositoryRoot = repoRoot;
         var files = new Dictionary<string, GitChangeKind>(StringComparer.Ordinal);
-        var changesByPath = new Dictionary<string, GitChange>(StringComparer.Ordinal);
+        var changesByPath = new Dictionary<string, RepositoryChange>(StringComparer.Ordinal);
         HashSet<string> folders = [with(StringComparer.Ordinal)];
-        if (status is not null)
+
+        var markUntracked = changes.Count(entry => entry.Change.Kind == GitChangeKind.Untracked) <= UntrackedMarkLimit;
+        // The unstaged side wins when a file has both: it is what the person still has to deal with.
+        foreach (var entry in changes.OrderBy(entry => entry.Change.IsStaged ? 0 : 1))
         {
-            var markUntracked = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked) <= UntrackedMarkLimit;
-            // The unstaged side wins when a file has both: it is what the person still has to deal with.
-            var useRepoRelativeFallback = repoRoot is not null
-                && RealPath.RelativeCrossPlatform(repoRoot, projectRealPath) is null;
-            foreach (var change in status.Changes.OrderBy(c => c.IsStaged ? 0 : 1))
+            var change = entry.Change;
+            var relative = ResolveChangeRelativePath(projectRealPath, change, useRepoRelativeFallback);
+            if (string.IsNullOrEmpty(relative) || relative == ".") continue;
+            if (!change.IsDirectory) changesByPath[relative] = entry;
+            if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
+            files[relative] = change.Kind;
+            // An untracked folder listed whole is itself marked with the dot.
+            if (change.IsDirectory) folders.Add(relative);
+            for (var i = relative.LastIndexOf('/'); i > 0; i = relative.LastIndexOf('/', i - 1))
             {
-                var relative = ResolveChangeRelativePath(projectRealPath, change, useRepoRelativeFallback);
-                if (string.IsNullOrEmpty(relative) || relative == ".") continue;
-                if (!change.IsDirectory) changesByPath[relative] = change;
-                if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
-                files[relative] = change.Kind;
-                // An untracked folder listed whole is itself marked with the dot.
-                if (change.IsDirectory) folders.Add(relative);
-                for (var i = relative.LastIndexOf('/'); i > 0; i = relative.LastIndexOf('/', i - 1))
-                {
-                    folders.Add(relative[..i]);
-                }
+                folders.Add(relative[..i]);
             }
         }
         _changedFiles = files;

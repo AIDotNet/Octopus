@@ -448,7 +448,6 @@
     <unit id="ExplorerFetch"><segment><source>Fetch</source></segment></unit>
     <unit id="ExplorerMoreGit"><segment><source>More Git actions</source></segment></unit>
     <unit id="ExplorerSwitchBranch"><segment><source>Switch branch</source></segment></unit>
-    <unit id="ExplorerSelectRepository"><segment><source>Select repository</source></segment></unit>
     <unit id="ExplorerRemoteBranches"><segment><source>Remote branches</source></segment></unit>
     <unit id="ExplorerNewBranch"><segment><source>New branch…</source></segment></unit>
     <unit id="ExplorerNewBranchTitle"><segment><source>New branch</source></segment></unit>

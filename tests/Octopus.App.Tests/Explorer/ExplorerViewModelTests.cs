@@ -270,31 +270,69 @@ public class ExplorerViewModelTests
     }
 
     [AvaloniaFact]
-    public async Task A_workspace_without_git_can_select_between_nested_repositories()
+    public async Task Workspace_lists_all_repositories_and_commits_only_to_the_requested_one()
     {
         if (ExplorerFixture.FindGit() is null) return;
         using var project = new ExplorerFixture();
         project.Write("first/a.txt", "one");
         project.Write("second/b.txt", "two");
-        project.Git("-C", "first", "init", "-q");
-        project.Git("-C", "second", "init", "-q");
-        var panel = AppHost.Get<ExplorerPanelViewModel>();
+        project.Git("-C", "first", "init", "-q", "-b", "test");
+        project.Git("-C", "second", "init", "-q", "-b", "dev");
+        project.Git("-C", "second", "config", "user.name", "Test");
+        project.Git("-C", "second", "config", "user.email", "test@example.com");
+        project.Git("-C", "second", "config", "commit.gpgsign", "false");
+        using var panel = AppHost.Get<ExplorerPanelViewModel>();
         await panel.SetProjectAsync(project.Root, "Workspace");
+        panel.ShowGit();
+        var view = new ExplorerPanelView { DataContext = panel };
+        var window = new Window { Width = 370, Height = 600, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var shown = view.GetVisualDescendants().OfType<GitTabView>().Where(tab => tab.IsEffectivelyVisible).ToArray();
+            Assert.Equal(panel.GitRepositories, shown.Select(tab => Assert.IsType<GitPanelViewModel>(tab.DataContext)));
+            Assert.All(shown, tab => Assert.True(tab.Bounds.Height > 0));
+        }
+        finally
+        {
+            window.Close();
+        }
 
         Assert.True(panel.IsGitRepository);
-        Assert.Equal(["first", "second"], panel.Git.Repositories.Select(r => r.Name));
-        Assert.True(panel.Git.HasMultipleRepositories);
-        Assert.Equal("first", panel.Git.SelectedRepository?.Name);
+        Assert.True(panel.HasMultipleGitRepositories);
+        Assert.Equal(["first", "second"], panel.GitRepositories.Select(repo => repo.RepositoryGroupName));
+        var first = panel.GitRepositories[0];
+        var second = panel.GitRepositories[1];
+        Assert.Equal("test", first.BranchName);
+        Assert.Equal("dev", second.BranchName);
+        first.ToggleRepositoryCommand.Execute(null);
+        Assert.False(first.ShowRepositoryContent);
+        Assert.True(second.ShowRepositoryContent);
+        first.ToggleRepositoryCommand.Execute(null);
+        Assert.True(first.ShowRepositoryContent);
+        Assert.Equal("a.txt", Assert.Single(Assert.IsType<GitStatus>(first.LastStatus).Changes).Path);
+        Assert.Equal("b.txt", Assert.Single(Assert.IsType<GitStatus>(second.LastStatus).Changes).Path);
         Assert.Equal("Workspace", panel.ProjectName);
         Assert.Equal(2, panel.Files.Roots.Count);
+        Assert.Equal(2, panel.ChangeCount);
+        Assert.All(panel.Files.Roots, node => Assert.True(node.HasChangedDescendant));
 
-        panel.Git.SelectedRepository = panel.Git.Repositories[1];
-        await WaitUntil(() => panel.Git.LastStatus?.Changes.Any(c => c.Path == "b.txt") == true);
-        Assert.Equal("second", panel.Git.SelectedRepository?.Name);
-        Assert.DoesNotContain(panel.Git.LastStatus!.Changes, c => c.Path == "a.txt");
+        first.CommitMessage = "Keep this draft";
+        second.CommitMessage = "Commit only b.txt";
+        await second.CommitCommand.ExecuteAsync(null);
+        Assert.Equal("Commit only b.txt", Assert.Single(second.Commits).Subject);
+        Assert.Empty(first.Commits);
+        Assert.Equal("Keep this draft", first.CommitMessage);
+        Assert.Equal(1, panel.ChangeCount);
         project.Write("second/c.txt", "three");
-        await WaitUntil(() => panel.ChangeCount == 2);
-        panel.Dispose();
+        await WaitUntil(() => second.LastStatus?.Changes.Any(change => change.Path == "c.txt") == true && panel.ChangeCount == 2);
+
+        await panel.SetProjectAsync(Path.Combine(project.Root, "second"), "Single repository");
+        Assert.Empty(panel.GitRepositories);
+        Assert.Same(panel.Git, panel.SingleGitPanel);
+        Assert.True(panel.Git.ShowRepositoryContent);
+        Assert.Empty(panel.Git.CommitMessage);
     }
 
     [AvaloniaFact]
@@ -308,11 +346,9 @@ public class ExplorerViewModelTests
         var panel = AppHost.Get<ExplorerPanelViewModel>();
         await panel.SetProjectAsync(project.Root, "Workspace");
 
-        Assert.Equal([".", "nested"], panel.Git.Repositories.Select(r => r.Name));
-        Assert.Equal(".", panel.Git.SelectedRepository?.Name);
-        panel.Git.SelectedRepository = panel.Git.Repositories[1];
-        await WaitUntil(() => panel.Git.LastStatus?.Changes.Any(c => c.Path == "a.txt") == true);
-        Assert.Equal("nested", panel.Git.SelectedRepository?.Name);
+        Assert.Equal([Path.GetFileName(project.Root), "nested"], panel.GitRepositories.Select(repo => repo.RepositoryGroupName));
+        Assert.Same(panel.Git, panel.GitRepositories[0]);
+        Assert.Contains(Assert.IsType<GitStatus>(panel.GitRepositories[1].LastStatus).Changes, change => change.Path == "a.txt");
         panel.Dispose();
     }
 

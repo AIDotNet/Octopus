@@ -18,37 +18,6 @@ namespace Octopus.App.Explorer.Git;
 /// </summary>
 public sealed partial class GitPanelViewModel : ObservableObject
 {
-    private bool _settingRepositoryChoice;
-
-    public IReadOnlyList<GitRepositoryChoice> Repositories { get; private set; } = [];
-
-    public bool HasMultipleRepositories => Repositories.Count > 1;
-
-    [ObservableProperty] public partial GitRepositoryChoice? SelectedRepository { get; set; }
-
-    public event EventHandler<GitRepositoryChoice>? RepositorySelected;
-
-    public void SetRepositories(IReadOnlyList<GitRepositoryChoice> repositories, string? selectedRoot)
-    {
-        _settingRepositoryChoice = true;
-        try
-        {
-            Repositories = repositories;
-            OnPropertyChanged(nameof(Repositories));
-            OnPropertyChanged(nameof(HasMultipleRepositories));
-            SelectedRepository = repositories.FirstOrDefault(repo => repo.Path == selectedRoot);
-        }
-        finally
-        {
-            _settingRepositoryChoice = false;
-        }
-    }
-
-    partial void OnSelectedRepositoryChanged(GitRepositoryChoice? value)
-    {
-        if (!_settingRepositoryChoice && value is not null) RepositorySelected?.Invoke(this, value);
-    }
-
     public const int CommitPageSize = 20;
     public const int CommitCount = CommitPageSize;
     public const int MaxAutoRefreshCommits = 200;
@@ -92,6 +61,23 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _itemOpener = itemOpener;
         _fileOpener = fileOpener;
     }
+
+    internal GitPanelViewModel CreateSibling() =>
+        new(_local, _dialogs, _pullRequests, _prReviewStore, _projects, _workspaceManager, _itemOpener, _fileOpener);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRepositoryGrouped), nameof(ShowRepositoryContent))]
+    public partial string? RepositoryGroupName { get; internal set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRepositoryContent))]
+    public partial bool IsRepositoryExpanded { get; set; } = true;
+
+    public bool IsRepositoryGrouped => RepositoryGroupName is not null;
+    public bool ShowRepositoryContent => HasRepository && (!IsRepositoryGrouped || IsRepositoryExpanded);
+
+    [RelayCommand]
+    private void ToggleRepository() => IsRepositoryExpanded = !IsRepositoryExpanded;
 
     /// <summary>The change groups (staged, changed, untracked), each with its rows.</summary>
     [ObservableProperty] public partial IReadOnlyList<GitChangeGroupViewModel> Groups { get; private set; } = [];
@@ -394,7 +380,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _version++;
         _branchGraphVersion++;
         _branchGraphDirty = true;
-        _git = service ?? _local;
+        var git = service ?? _local;
+        if (_root != root || !ReferenceEquals(_git, git)) CommitMessage = "";
+        _git = git;
         RemoteHostName = service is not null && !ReferenceEquals(service, _local) ? remoteHostName : null;
         OnPropertyChanged(nameof(RemoteHostName));
         OnPropertyChanged(nameof(IsRemoteRepository));
@@ -431,6 +419,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         IsAmend = false;
         GitError = null;
         OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(RepositoryRoot));
+        OnPropertyChanged(nameof(ShowRepositoryContent));
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         OpenDiffCommand.NotifyCanExecuteChanged();
@@ -470,7 +460,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _version++;
         _branchGraphVersion++;
         _branchGraphDirty = true;
-        _git = service ?? _local;
+        var git = service ?? _local;
+        if (_root != root || !ReferenceEquals(_git, git)) CommitMessage = "";
+        _git = git;
         _root = root;
         _running = null;
         _queued = null;
@@ -503,6 +495,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _itemKeys = [];
         Rebuild();
         OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(RepositoryRoot));
+        OnPropertyChanged(nameof(ShowRepositoryContent));
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         OnPropertyChanged(nameof(CommitButtonText));
@@ -570,6 +564,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
             var branches = branchesTask is null ? null : await branchesTask;
             var stashes = stashTask is null ? (int?)null : await stashTask;
             if (version != _version) return;
+            LastStatus = status;
             OperationState = opState;
             if (branches is not null && !branches.SequenceEqual(Branches)) Branches = branches;
             if (stashes is { } count) StashCount = count;
@@ -584,7 +579,6 @@ public sealed partial class GitPanelViewModel : ObservableObject
             }
             if (status is not null)
             {
-                LastStatus = status;
                 _lastStatusRefreshAt = DateTimeOffset.UtcNow;
                 if (includeLog && logRaw is not null)
                 {
@@ -598,7 +592,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
         }
         catch (Exception)
         {
-            if (version == _version) StatusChanged?.Invoke(this, null);
+            if (version == _version)
+            {
+                LastStatus = null;
+                StatusChanged?.Invoke(this, null);
+            }
         }
         finally
         {
