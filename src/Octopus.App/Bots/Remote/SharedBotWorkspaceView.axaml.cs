@@ -199,6 +199,7 @@ public partial class SharedBotWorkspaceView : UserControl
             _layout.PaneClosing -= OnPaneClosing;
             foreach (var pane in _panes.Values) pane.Content = null;
         }
+        if (_conversation.Parent is DockPane conversationParent) conversationParent.Content = null;
         _panes.Clear();
         _layout = new DockLayout
         {
@@ -250,14 +251,22 @@ public partial class SharedBotWorkspaceView : UserControl
             foreach (var key in _panes.Keys.Where(k => !desired.Contains(k)).ToList())
             {
                 var pane = _panes[key];
-                _layout.Close(pane);
                 pane.Content = null;
+                // Re-enable closing before programmatic removal so transient IsBusy (CanClose = false)
+                // cannot make DockLayout.Close silently fail and leave an orphaned tab holding _conversation.
+                pane.CanClose = true;
+                _layout.Close(pane);
                 _panes.Remove(key);
             }
             foreach (var file in _fileViews.Keys.Where(f => !model.OpenFiles.Contains(f)).ToList()) _fileViews.Remove(file);
             var selectedKey = model.SelectedFile is { } selectedFile ? "file:" + selectedFile.RemotePath
                 : model.SelectedChat is { } selectedChat ? "chat:" + selectedChat.Id : null;
-            if (selectedKey is not null && _panes.TryGetValue(selectedKey, out var selected)) _layout.Activate(selected);
+            if (selectedKey is not null
+                && _panes.TryGetValue(selectedKey, out var selected)
+                && !ReferenceEquals(_layout.ActivePane, selected))
+            {
+                _layout.Activate(selected);
+            }
             SetConversationContent();
         }
         finally { _syncing = false; }
@@ -281,11 +290,23 @@ public partial class SharedBotWorkspaceView : UserControl
 
     private void SetConversationContent()
     {
+        var active = _layout.ActivePane;
+        var hasTrackedActiveChat = active is not null
+            && active.Id.StartsWith("chat:", StringComparison.Ordinal)
+            && _panes.TryGetValue(active.Id, out var tracked)
+            && ReferenceEquals(tracked, active);
         foreach (var pane in _panes.Values.Where(p => p.Id.StartsWith("chat:", StringComparison.Ordinal)))
         {
-            if (!ReferenceEquals(pane, _layout.ActivePane)) pane.Content = null;
+            if (!hasTrackedActiveChat || !ReferenceEquals(pane, active)) pane.Content = null;
         }
-        if (_layout.ActivePane is { } active && active.Id.StartsWith("chat:", StringComparison.Ordinal)) active.Content = _conversation;
+        if (_conversation.Parent is DockPane parent && (!hasTrackedActiveChat || !ReferenceEquals(parent, active)))
+        {
+            parent.Content = null;
+        }
+        if (hasTrackedActiveChat && active is not null && !ReferenceEquals(active.Content, _conversation))
+        {
+            active.Content = _conversation;
+        }
     }
 
     private void OnActivePaneChanged(object? sender, EventArgs e)

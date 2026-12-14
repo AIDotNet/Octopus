@@ -190,8 +190,22 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations.RefreshSwitchableAgents();
     }
 
-    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
-    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e) => Changed?.Invoke();
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e)
+    {
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        // Ignore streaming message/selection churn so bot replies do not broadcast WorkspaceChanged to every peer.
+        if (e.Kind is BotGroupChangeKind.Groups or BotGroupChangeKind.Approvals)
+        {
+            Changed?.Invoke();
+        }
+    }
 
     internal Func<Task>? CaptureTerminalForRelease(string itemId) =>
         _sessions.Find(itemId) is not null ? () => _sessions.CloseAsync(itemId) : null;
