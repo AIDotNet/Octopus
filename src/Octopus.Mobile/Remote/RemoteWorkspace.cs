@@ -567,18 +567,23 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
             LlmTunnelProviderMessage? tunnelProvider = null;
-            var resolvedModelId = agent?.Models.FirstOrDefault(model => model.Label == request.Model)?.Id;
+            string? resolvedBackendRef = null;
+            var requestedBackendRef = string.IsNullOrWhiteSpace(request.BackendRef) ? null : request.BackendRef.Trim();
+            string? resolvedModelId = null;
 
-            if (project.Host.IsCloud && agent is not null
+            var useCoWork = project.Host.IsCloud && agent is not null
                 && request.UseCoWorkProvider != false
+                && requestedBackendRef is null
                 && _cowork is not null
                 && _connections.LlmProxy is not null
-                && client.SupportsLlmTunnel)
+                && client.SupportsLlmTunnel;
+
+            if (useCoWork)
             {
-                var coworkProvider = await _cowork.GetProviderForAgentAsync(agent.Id, cancellationToken).ConfigureAwait(false);
+                var coworkProvider = await _cowork!.GetProviderForAgentAsync(agent!.Id, cancellationToken).ConfigureAwait(false);
                 if (coworkProvider is not null)
                 {
-                    var grantToken = _connections.LlmProxy.IssueGrant(hostId, coworkProvider.ProviderId);
+                    var grantToken = _connections.LlmProxy!.IssueGrant(hostId, coworkProvider.ProviderId);
                     tunnelProvider = new LlmTunnelProviderMessage
                     {
                         GrantToken = grantToken,
@@ -597,12 +602,14 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                         ],
                     };
 
-                    if (!string.IsNullOrWhiteSpace(request.Model))
+                    if (!string.IsNullOrWhiteSpace(request.ModelId) || !string.IsNullOrWhiteSpace(request.Model))
                     {
                         var match = coworkProvider.Models.FirstOrDefault(m =>
-                            string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase));
-                        resolvedModelId = match?.Id ?? request.Model;
+                            (!string.IsNullOrWhiteSpace(request.ModelId) && string.Equals(m.Id, request.ModelId, StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrWhiteSpace(request.Model)
+                                && (string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase))));
+                        resolvedModelId = match?.Id ?? request.ModelId ?? request.Model;
                     }
                     else if (coworkProvider.Models.Count > 0)
                     {
@@ -611,13 +618,19 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 }
             }
 
+            if (tunnelProvider is null && agent is not null)
+            {
+                (resolvedBackendRef, resolvedModelId) = ResolveHostBackendAndModel(agent, requestedBackendRef, request.ModelId, request.Model);
+            }
+
             var item = await client.CreateItemAsync(new CreateItemMessage
             {
                 ProjectId = project.Id,
                 Kind = agent is null ? ItemKinds.Terminal : ItemKinds.Agent,
                 AgentId = agent?.Id,
-                // The pages show labels; the host is told ids.
+                // The pages show labels; the host is told ids and explicit provider backend refs.
                 Model = resolvedModelId,
+                BackendRef = resolvedBackendRef,
                 Effort = agent?.Efforts.FirstOrDefault(effort => effort.Label == request.Effort)?.Id,
                 Prompt = agent is null ? null : request.Prompt,
                 WorkspaceId = request.WorkspaceId,
@@ -1636,6 +1649,104 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
     }
 
+    private static (string? BackendRef, string? ModelId) ResolveHostBackendAndModel(
+        AgentMessage agent,
+        string? requestedBackendRef,
+        string? requestedModelId,
+        string? requestedModelLabel)
+    {
+        const string providerPrefix = "provider:";
+        if (requestedBackendRef is not null)
+        {
+            if (requestedBackendRef.StartsWith(providerPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var providerId = requestedBackendRef[providerPrefix.Length..].Trim();
+                var provider = (agent.Providers ?? []).FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new IOException($"Selected provider '{providerId}' is no longer available on this host. Refresh and choose another provider.");
+
+                var modelId = ResolveProviderModelId(provider, requestedModelId, requestedModelLabel);
+                return (providerPrefix + provider.Id, modelId);
+            }
+
+            var fallbackModelId = requestedModelId
+                ?? agent.Models.FirstOrDefault(model => string.Equals(model.Label, requestedModelLabel, StringComparison.Ordinal))?.Id
+                ?? requestedModelLabel;
+            return (requestedBackendRef, fallbackModelId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelId))
+        {
+            return (null, requestedModelId.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            var matchedBuiltIn = agent.Models.FirstOrDefault(model => string.Equals(model.Label, requestedModelLabel, StringComparison.Ordinal))?.Id;
+            if (matchedBuiltIn is not null) return (null, matchedBuiltIn);
+
+            var matchedById = agent.Models.FirstOrDefault(model => string.Equals(model.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase))?.Id;
+            if (matchedById is not null) return (null, matchedById);
+
+            // If the agent uses a configured default managed provider and a caller passed a model label without BackendRef,
+            // resolve against that default provider rather than silently dropping the model.
+            if (!string.IsNullOrWhiteSpace(agent.DefaultBackend)
+                && agent.DefaultBackend.StartsWith(providerPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var defaultProviderId = agent.DefaultBackend[providerPrefix.Length..].Trim();
+                var defaultProvider = (agent.Providers ?? []).FirstOrDefault(p => string.Equals(p.Id, defaultProviderId, StringComparison.OrdinalIgnoreCase));
+                if (defaultProvider is not null)
+                {
+                    var match = (defaultProvider.Models ?? []).FirstOrDefault(m =>
+                        string.Equals(m.Label, requestedModelLabel, StringComparison.Ordinal)
+                        || string.Equals(m.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase));
+                    if (match is not null) return (providerPrefix + defaultProvider.Id, match.Id);
+                }
+            }
+
+            if (agent.Models.Count > 0 || (agent.Providers?.Count ?? 0) > 0)
+            {
+                throw new IOException($"Selected model '{requestedModelLabel}' is no longer available on this host. Refresh and choose another model.");
+            }
+        }
+
+        return (null, null);
+    }
+
+    private static string? ResolveProviderModelId(
+        AgentProviderChoiceMessage provider,
+        string? requestedModelId,
+        string? requestedModelLabel)
+    {
+        if (string.IsNullOrWhiteSpace(requestedModelId) && string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            return null;
+        }
+
+        var models = provider.Models ?? [];
+        if (!string.IsNullOrWhiteSpace(requestedModelId))
+        {
+            var byId = models.FirstOrDefault(m => string.Equals(m.Id, requestedModelId, StringComparison.Ordinal));
+            if (byId is not null) return byId.Id;
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            var byLabel = models.FirstOrDefault(m =>
+                string.Equals(m.Label, requestedModelLabel, StringComparison.Ordinal)
+                || string.Equals(m.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase));
+            if (byLabel is not null) return byLabel.Id;
+        }
+
+        if (models.Count > 0)
+        {
+            var name = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+            var requested = requestedModelLabel ?? requestedModelId ?? "";
+            throw new IOException($"Model '{requested}' is not available under provider '{name}'. Refresh and choose another model.");
+        }
+
+        return requestedModelId ?? requestedModelLabel;
+    }
+
     private static void ApplyAgents(HostState state, IReadOnlyList<AgentMessage> agents)
     {
         var mappedAgents = agents.Select(agent => new AgentOption(
@@ -1646,12 +1757,55 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             [.. agent.Models.Select(model => model.Label)],
             [.. agent.Efforts.Select(effort => effort.Label)],
             agent.SupportsAcp,
-            agent.DefaultSurface == ItemSurfaces.Gui)).ToList();
-        if (!mappedAgents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).SequenceEqual(state.Host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui))))
+            agent.DefaultSurface == ItemSurfaces.Gui,
+            string.IsNullOrWhiteSpace(agent.DefaultBackend) ? null : agent.DefaultBackend.Trim(),
+            [.. (agent.Providers ?? []).Select(p => new AgentProviderOption(
+                p.Id,
+                string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name,
+                p.Protocol,
+                [.. (p.Models ?? []).Select(m => new AgentProviderModelOption(
+                    m.Id,
+                    string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
+                    m.Tier))]))])).ToList();
+        if (!AgentOptionsEqual(mappedAgents, state.Host.Agents))
         {
             state.Agents = agents.ToDictionary(agent => agent.Id, StringComparer.Ordinal);
             state.Host.Agents = mappedAgents;
         }
+    }
+
+    internal static bool AgentOptionsEqual(IReadOnlyList<AgentOption> left, IReadOnlyList<AgentOption> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (!string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+                || !string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+                || a.SupportsAcp != b.SupportsAcp
+                || a.DefaultGui != b.DefaultGui
+                || !string.Equals(a.DefaultBackend, b.DefaultBackend, StringComparison.OrdinalIgnoreCase)
+                || !a.Models.SequenceEqual(b.Models, StringComparer.Ordinal)
+                || !a.Efforts.SequenceEqual(b.Efforts, StringComparer.Ordinal))
+            {
+                return false;
+            }
+            var ap = a.Providers ?? [];
+            var bp = b.Providers ?? [];
+            if (ap.Count != bp.Count) return false;
+            for (var p = 0; p < ap.Count; p++)
+            {
+                if (!string.Equals(ap[p].Id, bp[p].Id, StringComparison.Ordinal)
+                    || !string.Equals(ap[p].Name, bp[p].Name, StringComparison.Ordinal)
+                    || !string.Equals(ap[p].Protocol, bp[p].Protocol, StringComparison.Ordinal)
+                    || !ap[p].Models.SequenceEqual(bp[p].Models))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static void ApplyProjectGroups(RemoteHost host, IReadOnlyList<ProjectGroupMessage> groupMessages)

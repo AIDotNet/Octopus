@@ -510,4 +510,86 @@ public class RemoteTests
             MobileHost.NotifyForegrounded();
         }
     }
+
+    [AvaloniaFact]
+    public async Task New_session_preserves_selected_provider_and_distinguishes_duplicate_model_names()
+    {
+        await using var relay = new FakeRelay();
+        await using var studio = await Computer.StartAsync(relay);
+        studio.Workspace.Agents.Clear();
+        studio.Workspace.Agents.Add(new AgentMessage
+        {
+            Id = "claude",
+            Name = "Claude",
+            Models = [new AgentChoiceMessage { Id = "claude-native", Label = "Native" }],
+            Efforts = [new AgentChoiceMessage { Id = "high", Label = "高" }],
+            DefaultBackend = "provider:alpha",
+            SupportsAcp = true,
+            DefaultSurface = ItemSurfaces.Gui,
+            Providers =
+            [
+                new AgentProviderChoiceMessage
+                {
+                    Id = "alpha",
+                    Name = "Alpha Cloud",
+                    Protocol = "anthropic",
+                    Models =
+                    [
+                        new AgentProviderModelChoiceMessage { Id = "shared-model", Label = "Same Model" },
+                    ],
+                },
+                new AgentProviderChoiceMessage
+                {
+                    Id = "beta",
+                    Name = "Beta Relay",
+                    Protocol = "anthropic",
+                    Models =
+                    [
+                        new AgentProviderModelChoiceMessage { Id = "shared-model", Label = "Same Model" },
+                        new AgentProviderModelChoiceMessage { Id = "beta-only", Label = "Beta Only" },
+                    ],
+                },
+            ],
+        });
+        var project = studio.Workspace.AddProject("Octopus", "~/code/Octopus");
+
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
+        phone.Pair(studio);
+
+        var row = phone.Model<HostsViewModel>().Online.Single();
+        row.OpenCommand.Execute(null);
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage));
+        var host = phone.Model<HostViewModel>();
+        Assert.True(Phone.Until(() => host.Host.Projects.Count == 1 && host.Host.Agents.Count == 1));
+
+        host.OpenNewSessionCommand.Execute(null);
+        var sheet = host.NewSession;
+        Assert.True(sheet.IsOpen);
+        Assert.Contains("Alpha Cloud", sheet.DefaultModelChoiceLabel);
+        Assert.Equal(3, sheet.ModelChoices.Count);
+
+        // Both providers expose a model with the exact same name; each keeps its distinct BackendRef and provider label.
+        var alphaSame = sheet.ModelChoices.Single(c => c.BackendRef == "provider:alpha" && c.ModelId == "shared-model");
+        var betaSame = sheet.ModelChoices.Single(c => c.BackendRef == "provider:beta" && c.ModelId == "shared-model");
+        Assert.Equal("Alpha Cloud · Same Model", alphaSame.DisplayLabel);
+        Assert.Equal("Beta Relay · Same Model", betaSame.DisplayLabel);
+
+        // Selecting the non-default provider's duplicate model must send BackendRef = provider:beta and Model = shared-model.
+        sheet.SelectModelChoiceCommand.Execute(betaSame);
+        Assert.Equal("Beta Relay · Same Model", sheet.ModelText);
+        sheet.LaunchAsGui = false;
+        sheet.CreateCommand.Execute(null);
+        Assert.True(Phone.Until(() => phone.Shell.Top is TerminalPage), "session should open: " + sheet.ErrorText);
+        Assert.True(studio.Workspace.Created.TryDequeue(out var created));
+        Assert.Equal((project.Id, "claude", "provider:beta", "shared-model"), (created.ProjectId, created.AgentId, created.BackendRef, created.Model));
+
+        // Requesting a missing provider must fail explicitly instead of silently falling back to the default provider.
+        var remoteProject = host.Host.Projects.Single();
+        var error = await Assert.ThrowsAsync<IOException>(() => phone.Remote.Workspace.CreateSessionAsync(
+            remoteProject,
+            new NewSessionRequest("claude", "Same Model", null, null, BackendRef: "provider:missing", ModelId: "shared-model"),
+            TestContext.Current.CancellationToken));
+        Assert.Contains("missing", error.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }

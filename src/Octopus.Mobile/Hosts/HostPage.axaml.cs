@@ -231,19 +231,19 @@ public partial class HostPage : Page, IClosablePage
         ModelSheet.Actions.Clear();
         ModelSheet.Actions.Add(new ActionSheetItem
         {
-            Content = MobileLangResources.Get(MobileLangResourceKind.NewSessionModelDefault),
-            IsChecked = string.IsNullOrEmpty(choice.SelectedModel),
-            Command = choice.SelectModelCommand,
+            Content = choice.DefaultModelChoiceLabel,
+            IsChecked = choice.SelectedModelChoice is null && string.IsNullOrEmpty(choice.SelectedModel),
+            Command = choice.SelectModelChoiceCommand,
             CommandParameter = null,
         });
-        foreach (var model in choice.Models)
+        foreach (var option in choice.ModelChoices)
         {
             ModelSheet.Actions.Add(new ActionSheetItem
             {
-                Content = model,
-                IsChecked = string.Equals(choice.SelectedModel, model, StringComparison.Ordinal),
-                Command = choice.SelectModelCommand,
-                CommandParameter = model,
+                Content = option.DisplayLabel,
+                IsChecked = Equals(choice.SelectedModelChoice, option),
+                Command = choice.SelectModelChoiceCommand,
+                CommandParameter = option,
             });
         }
     }
