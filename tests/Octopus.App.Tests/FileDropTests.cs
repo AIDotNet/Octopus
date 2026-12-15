@@ -230,6 +230,73 @@ public class FileDropTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task AgentGuiTabView_sniffs_real_image_mime_when_file_extension_mismatches_header()
+    {
+        var workspaceDir = Directory.CreateTempSubdirectory("octopus-gui-mime-ws-");
+        try
+        {
+            // A PNG payload saved with a .jpg extension (common for downloaded QR codes).
+            var disguisedPng = Path.Combine(workspaceDir.FullName, "qrcode.jpg");
+            File.WriteAllBytes(disguisedPng, [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+
+            var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(workspaceDir.FullName, "gui-mime-test");
+            var opener = AppHost.Get<IItemOpener>();
+            var registry = AppHost.Get<ITabContentRegistry>();
+
+            fakeFactory.ConfigureNext = session =>
+            {
+                session.Initialized = new AcpInitializeResult
+                {
+                    ProtocolVersion = 1,
+                    AgentCapabilities = new() { PromptCapabilities = new() { Image = true } },
+                };
+            };
+
+            var item = opener.OpenAgent("opencode")!;
+            var view = Assert.IsType<AgentGuiTabView>(registry.GetOrCreate(project, item));
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            var window = new Window { Width = 900, Height = 700, Content = view };
+            window.Show();
+            try
+            {
+                Assert.True(Frames.Until(() => vm.Composer.SupportsImageAttachments));
+
+                var payload = await BuildFilesTransferAsync(window.StorageProvider, disguisedPng);
+                RaiseDrag(view, DragDrop.DropEvent, payload);
+
+                Assert.True(Frames.Until(() => vm.Attachments.Count == 1));
+                var chip = Assert.Single(vm.Attachments);
+                Assert.Equal("image", chip.Attachment.Kind);
+                Assert.Equal("image/png", chip.Attachment.MimeType);
+
+                var blocks = AcpProtocolParser.BuildPromptBlocks(
+                    "inspect",
+                    [chip.Attachment],
+                    new GenericAcpDialect(),
+                    agentSupportsImages: true);
+                Assert.Equal("image/png", blocks[1]!["mimeType"]!.GetValue<string>());
+            }
+            finally
+            {
+                fakeFactory.ConfigureNext = null;
+                await view.CloseAsync();
+                vm.Dispose();
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        }
+        finally
+        {
+            try { workspaceDir.Delete(recursive: true); } catch (IOException) { }
+        }
+    }
+
     private static async Task<DataTransfer> BuildFilesTransferAsync(IStorageProvider storage, params string[] paths)
     {
         var data = new DataTransfer();

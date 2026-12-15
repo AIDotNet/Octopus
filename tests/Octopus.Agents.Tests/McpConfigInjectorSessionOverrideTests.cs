@@ -223,4 +223,64 @@ public sealed class McpConfigInjectorSessionOverrideTests : IDisposable
         Assert.False(McpConfigInjector.SupportsCliInjection("gemini"));
         Assert.False(McpConfigInjector.SupportsCliInjection(null));
     }
+
+    [Fact]
+    public void PlanCliAttachment_CodexHttpHeaders_ForwardedViaEnvHttpHeadersWithoutLeakingSecrets()
+    {
+        var injector = new McpConfigInjector();
+        var servers = new List<McpServerRecord>
+        {
+            new()
+            {
+                Name = "company-api",
+                Transport = McpTransportKinds.Http,
+                Scope = McpScopes.Global,
+                Enabled = true,
+                Url = "https://mcp.example.com/v1",
+                Headers = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["Authorization"] = "Bearer super-secret-token",
+                    ["X-Api-Key"] = "key-42",
+                },
+                AssignMode = McpAssignModes.Selected,
+                AssignedAgentIds = ["codex"],
+            },
+            new()
+            {
+                Name = "dotted-hdr",
+                Transport = McpTransportKinds.Http,
+                Scope = McpScopes.Global,
+                Enabled = true,
+                Url = "https://mcp2.example.com/v1",
+                Headers = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["X.Tenant"] = "acme",
+                    ["X-Tenant"] = "acme-dash",
+                },
+                AssignMode = McpAssignModes.Selected,
+                AssignedAgentIds = ["codex"],
+            },
+        };
+
+        var attachment = injector.PlanCliAttachment("codex", servers, "/work/repo", _cacheDir);
+        Assert.NotNull(attachment);
+
+        // Secrets must live in environment variables, never in plaintext CLI arguments.
+        Assert.DoesNotContain(attachment!.Arguments, static a => a.Contains("super-secret-token", StringComparison.Ordinal));
+        Assert.DoesNotContain(attachment.Arguments, static a => a.Contains("key-42", StringComparison.Ordinal));
+
+        Assert.Contains("mcp_servers.company-api.url=\"https://mcp.example.com/v1\"", attachment.Arguments);
+        Assert.Contains("mcp_servers.company-api.env_http_headers.Authorization=\"OCTOPUS_MCP_0_HDR_AUTHORIZATION\"", attachment.Arguments);
+        Assert.Contains("mcp_servers.company-api.env_http_headers.X-Api-Key=\"OCTOPUS_MCP_0_HDR_X_API_KEY\"", attachment.Arguments);
+        Assert.Equal("Bearer super-secret-token", attachment.Environment["OCTOPUS_MCP_0_HDR_AUTHORIZATION"]);
+        Assert.Equal("key-42", attachment.Environment["OCTOPUS_MCP_0_HDR_X_API_KEY"]);
+
+        // Non-bare TOML header names fall back to an inline table and colliding sanitized keys get distinct env vars.
+        Assert.Contains("mcp_servers.dotted-hdr.url=\"https://mcp2.example.com/v1\"", attachment.Arguments);
+        var inlineArg = Assert.Single(attachment.Arguments, static a => a.StartsWith("mcp_servers.dotted-hdr.env_http_headers={", StringComparison.Ordinal));
+        Assert.Contains("\"X.Tenant\"=\"OCTOPUS_MCP_1_HDR_X_TENANT\"", inlineArg, StringComparison.Ordinal);
+        Assert.Contains("\"X-Tenant\"=\"OCTOPUS_MCP_1_HDR_X_TENANT_2\"", inlineArg, StringComparison.Ordinal);
+        Assert.Equal("acme", attachment.Environment["OCTOPUS_MCP_1_HDR_X_TENANT"]);
+        Assert.Equal("acme-dash", attachment.Environment["OCTOPUS_MCP_1_HDR_X_TENANT_2"]);
+    }
 }

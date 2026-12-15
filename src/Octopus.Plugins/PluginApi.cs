@@ -34,9 +34,12 @@ public static class PluginApi
     /// <item><c>2.7.0</c>: Built-in <c>octopus.*</c> command catalog, <c>context.*</c> keys and <c>contributes.keybindings</c>,
     /// circuit-broken pipeline interceptors (<c>textEditor.onWillSave</c>, <c>composer.onWillSendPrompt</c>, <c>agents.registerToolMiddleware</c>),
     /// and cross-plugin service interop (<c>plugins.exports</c> + <c>extensionDependencies</c>).</item>
+    /// <item><c>2.8.0</c>: Reactive <c>context.*</c> keys in <c>contributes.panels[].when</c>, reserved clickable editor gutter columns
+    /// (<c>gutter.reserveColumn</c> + <c>arrow</c> shape + empty-line <c>onDidClickGutter</c>), <c>workspace.openFile</c> line/column navigation,
+    /// project <c>runConfigurations</c>, and rich <c>ui.tree</c> (icons, detail, badges, <c>onExpand</c>).</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 7, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 8, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

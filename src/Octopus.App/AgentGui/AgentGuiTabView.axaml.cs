@@ -22,6 +22,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     private AgentGuiTabViewModel? _model;
     private TextPresenter? _composerTextPresenter;
     private readonly ComposerRichPaste _richPaste;
+    private readonly ComposerIdleCaret _composerIdleCaret;
     private bool _isAttached;
     private bool _isHostVisible = true;
 
@@ -35,6 +36,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
         ComposerLayoutHelper.Attach(ComposerCard, ComposerFooterCaption);
         ComposerResizeGrip.Attach(ComposerHeightGrip, ComposerInput);
         ComposerNativeRedraw.Attach(ComposerInput);
+        _composerIdleCaret = new ComposerIdleCaret(ComposerInput);
         ComposerInput.AddHandler(KeyDownEvent, OnComposerKeyDown, RoutingStrategies.Tunnel);
         ComposerInput.TemplateApplied += OnComposerTemplateApplied;
         EnsureComposerImePreeditPresenter();
@@ -621,6 +623,7 @@ public partial class AgentGuiTabView : UserControl, ITabContent
     {
         if (_isHostVisible == visible) return;
         _isHostVisible = visible;
+        _composerIdleCaret.SetHostVisible(visible);
         var effectivelyVisible = visible && _isAttached && IsVisible;
         _model?.SetViewVisible(effectivelyVisible);
         if (!visible)

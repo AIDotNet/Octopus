@@ -148,6 +148,13 @@
         <Setter Property="FontSize" Value="13" />
     </Style>
 
+    <!-- Avalonia's SelectableTextBlock defaults SelectionBrush to null without FluentTheme, which leaves selection
+         highlights completely invisible. Provide the Arc accent highlight and IBeam cursor globally (#385). -->
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Setter Property="Cursor" Value="IBeam" />
+    </Style>
+
     <!-- A whole-row button: quiet until hovered, tinted when selected. Used by the sidebar, the launcher and the tabs. -->
     <Style Selector="Button.row">
         <Setter Property="Background" Value="Transparent" />

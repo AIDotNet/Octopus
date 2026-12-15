@@ -13,6 +13,7 @@ using Octopus.App.Collab;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Remote.Host;
@@ -3038,7 +3039,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                             Kind = "image",
                             Path = full,
                             DisplayName = fileName,
-                            MimeType = mime,
+                            MimeType = ImageMimeSniffer.Sniff(bytes) ?? mime,
                             Base64Data = Convert.ToBase64String(bytes),
                         });
                         continue;

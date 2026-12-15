@@ -1274,10 +1274,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             else
             {
                 var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
+                var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
                 var compatibleProviders = definition is not null && _providers is not null && definition.SupportsManagedProviders
                     ? _providers.ListCompatibleProviders(definition)
                     : null;
-                next = NewBotDialogViewModel.BuildLocalProviderSelectOptions(compatibleProviders, currentBackendRef);
+                next = NewBotDialogViewModel.BuildLocalProviderSelectOptions(compatibleProviders, currentBackendRef, profile?.DefaultBackend);
             }
         }
 
