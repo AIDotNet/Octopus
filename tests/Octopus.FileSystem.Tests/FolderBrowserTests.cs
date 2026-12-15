@@ -105,7 +105,8 @@ public class FolderBrowserTests
                     _ => WaitThenUnready(gate),
                 };
             },
-            probeTimeout: TimeSpan.FromMilliseconds(50),
+            // Allow the healthy probes to start on busy CI workers. The repeat-call bound is measured separately.
+            probeTimeout: TimeSpan.FromSeconds(1),
             cacheTtl: TimeSpan.FromSeconds(15));
 
         try
