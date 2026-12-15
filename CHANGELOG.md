@@ -2,6 +2,20 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3058 — 2026-12-15
+
+### 新功能与改进
+
+- **可续读的智能体生命周期事件与最小只读插件权限**（#367）：新增独立 SQLite WAL 持久化事件日志（`<DataDirectory>/events/lifecycle.db`，私有文件权限、7 天 / 10,000 条保留淘汰与 `v1:<epoch>:<seq>` 游标续读），按项目默认关闭（Opt-in）并在关闭开关或删除项目时立即清库；覆盖 GUI（含 `PlanApproval` / `ToolApproval` / `UserInput` / `UrlElicitation` 四类结构化等待原因）、终端与远端会话的隐私最小化事件，开放低风险只读权限 `agents.sessions.lifecycle` 及 `sessions.readLifecycleEvents` / `sessions.lifecycleSnapshot` / `sessions.onDidEmitLifecycleEvent` SDK 接口。
+- **流式文本入场动效、`.NET` 解决方案浏览器与 `TKCode.Arc` 升级**：升级 `TKCode.Arc.*` 至 `1.3.5-preview.1` 并引入 `TKCode.Arc.StreamMark.RaTeX` 数学公式渲染；外观设置新增可自定义的流式输出动效与推进粒度（按字/按词/按短语），支持实时预览与 Agent GUI 同步生效；新增 `.NET` Solution Explorer 面板（支持 `.sln` / `.slnx` 与 MSBuild/NuGet 项目解析）、代码编辑器 LSP Action Host 及远程主机 LSP 支持。
+- **Android 局域网优先漫游与远程对等能力**（#368）：Android 移动端优先探测并切换已验证的局域网直连路由，不可达时平滑回退到已配置线路；移动端对话输入框权限切换改为紧凑图标并收起至模型选择器右侧；补齐远程 Bot 对等体验、远程更新协调器、云数据迁移与智能体升级规划器。
+- **长对话重开、流式输入与侧边栏全链路性能优化**（#352、#348、#369）：引入 `AssistantSegmentVirtualizingPanel` 虚拟化长回合片段与 `WarmAgentDocking` 暖标签切换，大幅缩短重开长对话耗时；优化流式输出期间的打字延迟（跳过无状态变化的发送/建议绑定通知，并在 macOS 上接入原生图层合并重绘）；本地插入新会话时原地复用已有侧边栏行视图；同步优化远端协议 v2 帧池化、终端渲染、存储与文件系统性能。
+
+### 修复
+
+- **侧边栏复用行插件装饰同步**：本地插入会话复用既有侧边栏行时，同步刷新 `PluginBadge`、`PluginBadgeBrush`、`PluginDot` 与悬停提示，避免插件角标状态滞后。
+- **移动端局域网地址校验与缓存写入守卫**：在 Android `WifiNetworkObserver` 中过滤链路本地（`169.254.x.x`）及非私网 IPv4 并校验前缀长度；在 `RemoteHostConnections` 拒绝接管连接时校验连接仍符合漫游资格后再更新 `verifiedLanAddress` 缓存，避免写入失效局域网地址。
+
 ## 1.0.3057 — 2026-12-14
 
 ### 修复
