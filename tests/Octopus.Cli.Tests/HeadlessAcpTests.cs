@@ -484,7 +484,7 @@ public sealed class HeadlessAcpTests
                 CollabMentionKinds.DeviceAgent, "mac/claude", "@Mac/Claude", DeviceName: "MacBook Pro"),
         ]);
 
-        Assert.StartsWith("\n<octopus-mentions>", block, StringComparison.Ordinal);
+        Assert.StartsWith(Environment.NewLine + "<octopus-mentions>", block, StringComparison.Ordinal);
         Assert.Contains("<session order=\"1\" id=\"s1\" label=\"@Claude &quot;Lead&quot;\" agent=\"claude\" surface=\"gui\" status=\"working\" branch=\"feat/login\" />", block, StringComparison.Ordinal);
         Assert.Contains("<agent order=\"2\" id=\"codex\" label=\"@Codex\" action=\"delegate_or_spawn\" />", block, StringComparison.Ordinal);
         Assert.Contains("<device-agent order=\"3\" device_id=\"mac\" device=\"MacBook Pro\" agent=\"claude\" label=\"@Mac/Claude\" action=\"delegate\" />", block, StringComparison.Ordinal);
