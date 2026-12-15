@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -24,6 +25,7 @@ public sealed class ComposerIdleCaretTests
     private static readonly TimeSpan BlinkObservationIdleDelay = TimeSpan.FromMilliseconds(800);
     private static readonly TimeSpan BlinkObservationTimeout = TimeSpan.FromMilliseconds(600);
     private static readonly TimeSpan TestBlinkInterval = TimeSpan.FromMilliseconds(120);
+    private const int MinimumCaretRunPixels = 8;
 
     [AvaloniaFact]
     public void Empty_composer_stops_blinking_after_inactivity_and_resumes_on_text_input()
@@ -49,8 +51,7 @@ public sealed class ComposerIdleCaretTests
             var interval = presenter.CaretBlinkInterval;
             Assert.True(interval > TimeSpan.Zero);
             Assert.True(string.IsNullOrEmpty(input.Text));
-            Assert.True(Frames.Until(() => presenter.CaretBlinkInterval == TimeSpan.Zero, milliseconds: 35000),
-                "The focused empty composer continued blinking while idle.");
+            WaitForIdle(presenter, milliseconds: 35000);
             Assert.True(input.IsFocused);
             window.KeyTextInput("x");
             Frames.Pump();
@@ -320,16 +321,21 @@ public sealed class ComposerIdleCaretTests
         Assert.Equal(interval, harness.Presenter.CaretBlinkInterval);
     }
 
-    private static void WaitForIdle(TextPresenter presenter)
+    private static void WaitForIdle(TextPresenter presenter, int milliseconds = 1000)
     {
-        Assert.True(Frames.Until(() => presenter.CaretBlinkInterval == TimeSpan.Zero, milliseconds: 1000),
-            "The test composer did not enter the steady idle caret state.");
+        var timer = Stopwatch.StartNew();
+        while (presenter.CaretBlinkInterval != TimeSpan.Zero && timer.ElapsedMilliseconds < milliseconds)
+        {
+            Thread.Sleep(16);
+            Frames.Pump();
+        }
+        Assert.Equal(TimeSpan.Zero, presenter.CaretBlinkInterval);
     }
 
     private static void PumpFor(TimeSpan duration)
     {
-        var end = DateTime.UtcNow.Add(duration);
-        while (DateTime.UtcNow < end)
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < duration)
         {
             Thread.Sleep(8);
             Frames.Pump();
@@ -338,10 +344,10 @@ public sealed class ComposerIdleCaretTests
 
     private static void AssertCaretBlinks(ComposerHarness harness)
     {
-        var end = DateTime.UtcNow.Add(BlinkObservationTimeout);
+        var timer = Stopwatch.StartNew();
         var sawOff = false;
         var sawOnAfterOff = false;
-        while (DateTime.UtcNow < end && !sawOnAfterOff)
+        while (timer.Elapsed < BlinkObservationTimeout && !sawOnAfterOff)
         {
             Assert.Equal(TestBlinkInterval, harness.Presenter.CaretBlinkInterval);
             var visible = HasCaretPixels(harness.Window);
@@ -385,14 +391,30 @@ public sealed class ComposerIdleCaretTests
             handle.Free();
         }
 
-        for (var i = 0; i + 3 < buffer.Length; i += 4)
+        for (var x = 0; x < pixelSize.Width; x++)
         {
-            if (buffer[i + 3] == 0) continue;
-            var redFirst = buffer[i] > 100 && buffer[i + 1] < 100 && buffer[i + 2] < 100;
-            var redLast = buffer[i + 2] > 100 && buffer[i] < 100 && buffer[i + 1] < 100;
-            if (redFirst || redLast) return true;
+            var contiguousCaretPixels = 0;
+            for (var y = 0; y < pixelSize.Height; y++)
+            {
+                var index = y * stride + x * 4;
+                if (!IsSaturatedGreenPixel(buffer, index))
+                {
+                    contiguousCaretPixels = 0;
+                    continue;
+                }
+                contiguousCaretPixels++;
+                if (contiguousCaretPixels >= MinimumCaretRunPixels) return true;
+            }
         }
         return false;
+    }
+
+    private static bool IsSaturatedGreenPixel(byte[] buffer, int index)
+    {
+        return buffer[index + 3] >= 224
+            && buffer[index] <= 32
+            && buffer[index + 1] >= 224
+            && buffer[index + 2] <= 32;
     }
 
     private sealed class ComposerHarness : IDisposable
@@ -406,7 +428,7 @@ public sealed class ComposerIdleCaretTests
                 AcceptsReturn = true,
                 Background = Brushes.White,
                 Foreground = Brushes.Black,
-                CaretBrush = Brushes.Red,
+                CaretBrush = Brushes.Lime,
                 CaretBlinkInterval = TestBlinkInterval,
                 Text = text,
             };
@@ -425,12 +447,13 @@ public sealed class ComposerIdleCaretTests
                 Background = Brushes.White,
                 Content = ContentRoot,
             };
-            IdleCaret = new ComposerIdleCaret(Input, idleDelay ?? TestIdleDelay);
             Window.Show();
             Frames.Pump();
             Assert.True(Input.Focus());
             Frames.Pump();
             Presenter = Assert.Single(Input.GetVisualDescendants().OfType<TextPresenter>(), p => p.Name == "PART_TextPresenter");
+            // Initial focus and layout can take longer than the shortened test idle delay.
+            IdleCaret = new ComposerIdleCaret(Input, idleDelay ?? TestIdleDelay);
             Assert.Equal(TestBlinkInterval, Presenter.CaretBlinkInterval);
         }
 
