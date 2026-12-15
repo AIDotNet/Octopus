@@ -17,6 +17,7 @@ public sealed class AppSettingsModel
     public AgentSettings Agents { get; set; } = new();
     public UpdateSettings Updates { get; set; } = new();
     public TraySettings Tray { get; set; } = new();
+    public NotificationSettings Notifications { get; set; } = new();
     public StartupSettings Startup { get; set; } = new();
     public PowerSettings Power { get; set; } = new();
     public RemoteSettings Remote { get; set; } = new();
@@ -177,12 +178,6 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
-
-    /// <summary>
-    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
-    /// and the Debug explorer panel.
-    /// </summary>
-    public bool Debugger { get; set; }
 }
 
 /// <summary>Preferred provider, model, and opt-in completion preferences for in-editor AI (Issue #73).</summary>
@@ -374,6 +369,10 @@ public sealed class UpdateSettings
     public int DeferDays { get; set; } = Octopus.Core.Updates.UpdateSettingValues.DeferImmediate;
     /// <summary>The version the person chose to skip; only a newer one is offered.</summary>
     public string? SkippedVersion { get; set; }
+    /// <summary>Allow the web console to send a remote update trigger to this device over the relay. Disabled by default.</summary>
+    public bool AllowRemoteUpdate { get; set; }
+    /// <summary>Allow a remote update command with action=install to automatically restart Octopus once downloaded. Disabled by default.</summary>
+    public bool AllowRemoteRestart { get; set; }
 }
 
 /// <summary>The layout style (density) of the desktop interface.</summary>
@@ -385,6 +384,49 @@ public static class UiDensityValues
     public const string Comfortable = "comfortable";
 
     public static bool IsKnown(string? value) => value is Compact or Comfortable;
+}
+
+/// <summary>Supported visual entrance effects for streamed AI Markdown replies.</summary>
+public static class StreamRevealEffectValues
+{
+    public const string None = "none";
+    public const string Fade = "fade";
+    public const string SoftEdge = "softEdge";
+    public const string Decode = "decode";
+    public const string PixelTrail = "pixelTrail";
+    public const string BlurIn = "blurIn";
+    public const string Rise = "rise";
+
+    public static bool IsKnown(string? value) =>
+        value is None or Fade or SoftEdge or Decode or PixelTrail or BlurIn or Rise;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "none" => None,
+        "softedge" or "soft-edge" or "soft_edge" => SoftEdge,
+        "decode" => Decode,
+        "pixeltrail" or "pixel-trail" or "pixel_trail" => PixelTrail,
+        "blurin" or "blur-in" or "blur_in" => BlurIn,
+        "rise" => Rise,
+        _ => Fade,
+    };
+}
+
+/// <summary>Supported pacing granularities for streamed AI Markdown replies.</summary>
+public static class StreamRevealUnitValues
+{
+    public const string Character = "character";
+    public const string Word = "word";
+    public const string Phrase = "phrase";
+
+    public static bool IsKnown(string? value) => value is Character or Word or Phrase;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "word" => Word,
+        "phrase" => Phrase,
+        _ => Character,
+    };
 }
 
 public sealed class AppearanceSettings
@@ -406,6 +448,10 @@ public sealed class AppearanceSettings
     public string? FontFamily { get; set; }
     /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
     public double? FontSize { get; set; }
+    /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
+    public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
+    /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>
+    public string StreamRevealUnit { get; set; } = StreamRevealUnitValues.Character;
 
     public static string? NormalizeFontFamily(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -512,18 +558,45 @@ public sealed class RightPanelSettings
     public string Tab { get; set; } = "files";
 }
 
+public sealed class NotificationSettings
+{
+    /// <summary>Send OS-level notifications (e.g. macOS Notification Center) when agents finish or need attention (#349).</summary>
+    public bool SystemNotificationsEnabled { get; set; } = true;
+    /// <summary>Notify when an agent task completes (#349).</summary>
+    public bool NotifyOnTaskComplete { get; set; } = true;
+    /// <summary>Notify when an agent pauses waiting for permission or input (#349).</summary>
+    public bool NotifyOnWaiting { get; set; } = true;
+    /// <summary>Only emit OS notifications while the Octopus window is not focused (#349).</summary>
+    public bool OnlyWhenUnfocused { get; set; } = true;
+    /// <summary>Play the default system sound for OS notifications (#349).</summary>
+    public bool PlaySound { get; set; } = true;
+}
+
 public sealed class TerminalSettings
 {
+    public const double DefaultLineHeight = 1.0;
+    public const double MinLineHeight = 0.8;
+    public const double MaxLineHeight = 2.5;
+
     /// <summary>Null is the platform's default monospace stack.</summary>
     public string? FontFamily { get; set; }
     public double FontSize { get; set; } = 13;
+    /// <summary>Cell height multiplier relative to font metrics (0.8–2.5, default 1.0) (#349).</summary>
+    public double LineHeight { get; set; } = DefaultLineHeight;
     public int ScrollbackLines { get; set; } = 10_000;
+
+    public static double NormalizeLineHeight(double value) =>
+        double.IsNaN(value) || double.IsInfinity(value) || value <= 0
+            ? DefaultLineHeight
+            : Math.Round(Math.Clamp(value, MinLineHeight, MaxLineHeight), 2);
     /// <summary>Absolute path of the shell; null detects the user's shell.</summary>
     public string? Shell { get; set; }
     /// <summary>Agents that were open come back when the app starts. Off: every start begins without them (files stay).</summary>
     public bool RestoreItemsOnStartup { get; set; } = true;
     /// <summary>Restored agents continue their previous session when supported instead of starting fresh.</summary>
     public bool ResumeAgentsOnRestart { get; set; } = true;
+    /// <summary>Automatically continue an interrupted agent turn after a client restart when safe to do so.</summary>
+    public bool AutoResumeInterruptedTurns { get; set; } = true;
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
     /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>

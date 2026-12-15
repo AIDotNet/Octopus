@@ -192,6 +192,8 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         _groupExecution = groupExecution;
         groupExecution?.InspectorRequested += OnGroupInspectorRequested;
         Conversation = new RemoteBotConversationViewModel(runtime);
+        Conversation.ForkedChatCreated += OnForkedChatCreated;
+        Conversation.TerminalChatOpened += OnTerminalChatOpened;
         projects.Changed += OnProjectsChanged;
         bots.Changed += OnBotModeChanged;
         runtime.StateChanged += OnHostStateChanged;
@@ -660,13 +662,39 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     private async Task OpenChatAsync(SharedBotChatRowViewModel? chat)
     {
         if (chat is null || SelectedBot is not { } bot) return;
+        ErrorText = "";
         if (chat.Message.Surface != ItemSurfaces.Gui)
         {
-            ErrorText = "该会话使用终端模式；共享聊天视图仅支持 ACP 图形会话。";
+            Conversation.Clear();
             return;
         }
-        ErrorText = "";
         await Conversation.OpenAsync(bot.HostId, bot.Id, chat.Id, chat.Title, _lifetime.Token);
+    }
+
+    private void OnForkedChatCreated(AcpForkResponseMessage forked)
+    {
+        if (_disposed || forked.BotChat is not { } created) return;
+        InsertAndSelectChat(created);
+    }
+
+    private void OnTerminalChatOpened(BotChatMessage created)
+    {
+        if (_disposed) return;
+        InsertAndSelectChat(created);
+    }
+
+    private void InsertAndSelectChat(BotChatMessage created)
+    {
+        if (SelectedBot is not { } bot || !string.Equals(bot.Id, created.BotId, StringComparison.Ordinal)) return;
+        if (bot.Message.Chats.All(c => c.Id != created.Id)) bot.Message.Chats.Add(created);
+        var row = Chats.FirstOrDefault(c => c.Id == created.Id);
+        if (row is null)
+        {
+            row = CreateChatRow(bot, created);
+            bot.Chats.Insert(0, row);
+            Chats.Insert(0, row);
+        }
+        SelectedChat = row;
     }
 
     [RelayCommand]
@@ -863,6 +891,8 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         DisposeGroups();
         DisposePanelFiles();
         _groupExecution?.InspectorRequested -= OnGroupInspectorRequested;
+        Conversation.ForkedChatCreated -= OnForkedChatCreated;
+        Conversation.TerminalChatOpened -= OnTerminalChatOpened;
         Conversation.Dispose();
         foreach (var bitmap in _avatars.Values) bitmap?.Dispose();
         _avatars.Clear();

@@ -36,13 +36,21 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>Below this many characters the unsaved state follows every keystroke exactly; above it, after a pause.</summary>
     private const int ExactDirtyLimit = 64_000;
 
+    private static long s_nextEditorId;
+
     private int _version;
+    private int _contentVersion;
     private int _dirtyVersion;
     private CodeFileText _document = CodeFileText.Empty;
     private byte[]? _diskHash;
     private long _diskLength = -1;
-    private FileRead? _pendingDisk;
+    private DiskReadResult? _pendingDisk;
     private string? _baseline;
+    private int? _baselineAlternativeVersionId;
+    private int? _precomputedLineCount;
+    private Timer? _dirtyCheckTimer;
+    private Func<string>? _readEditor;
+    private Func<string>? _attachedViewReadEditor;
     private bool _editorLoading;
     private bool _fileIsUtf8;
     private byte[]? _rawNonUtf8Bytes;
@@ -57,9 +65,14 @@ public sealed partial class CodeViewerModel : FileViewerModel
         FontSize = context.FontSize;
         UseCodeEditor = context.Settings?.Current.Experiments.CodeEditor ?? true;
         UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
-        UseDebugger = ComputeUseDebugger(UseCodeEditor);
         if (context.Settings is { } settings) settings.Changed += OnSettingsChanged;
     }
+
+    /// <summary>Stable identifier for this editor view model instance (exposed via <c>octopus.textEditor</c>).</summary>
+    public string EditorInstanceId { get; } = $"ed-{Interlocked.Increment(ref s_nextEditorId)}";
+
+    /// <summary>Monotonically increasing content version for plugin concurrency guards.</summary>
+    public int ContentVersion => Volatile.Read(ref _contentVersion);
 
     /// <summary>The short identifier used for display metadata; plain text when unknown.</summary>
     public string Language { get; }
@@ -79,7 +92,45 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public double FontSize { get; }
 
     /// <summary>The view reads the editor's current text through this (set by the view that owns the editor).</summary>
-    public Func<string>? ReadEditor { get; set; }
+    public Func<string>? ReadEditor
+    {
+        get => _readEditor;
+        set => _readEditor = value;
+    }
+
+    /// <summary>Reads the editor's display line count in O(1) without copying the full document.</summary>
+    public Func<int>? ReadEditorLineCount { get; set; }
+
+    /// <summary>Reads the editor model's Monaco alternative version id in O(1) for zero-copy undo/dirty detection.</summary>
+    public Func<int?>? ReadEditorAlternativeVersionId { get; set; }
+
+    /// <summary>Reads a 1-based inclusive line window directly from the editor model without copying the entire document.</summary>
+    public Func<int, int, (int LineCount, int StartLine, string[] Lines)>? ReadEditorLines { get; set; }
+
+    internal bool CanUseFastEditorReader =>
+        _attachedViewReadEditor is not null && ReferenceEquals(_readEditor, _attachedViewReadEditor);
+
+    internal void AttachEditorReaders(
+        Func<string> readEditor,
+        Func<int> readLineCount,
+        Func<int?> readAlternativeVersionId,
+        Func<int, int, (int LineCount, int StartLine, string[] Lines)> readLines)
+    {
+        _attachedViewReadEditor = readEditor;
+        _readEditor = readEditor;
+        ReadEditorLineCount = readLineCount;
+        ReadEditorAlternativeVersionId = readAlternativeVersionId;
+        ReadEditorLines = readLines;
+    }
+
+    internal void DetachEditorReaders()
+    {
+        _attachedViewReadEditor = null;
+        _readEditor = null;
+        ReadEditorLineCount = null;
+        ReadEditorAlternativeVersionId = null;
+        ReadEditorLines = null;
+    }
 
     /// <summary>Long lines wrap instead of scrolling sideways.</summary>
     [ObservableProperty] public partial bool WrapLines { get; set; }
@@ -89,9 +140,6 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     /// <summary>Controlled by <c>Experiments.LanguageServer</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
     [ObservableProperty] public partial bool UseLanguageServer { get; private set; }
-
-    /// <summary>Controlled by <c>Experiments.Debugger</c> (local files only, requires <see cref="UseCodeEditor"/>).</summary>
-    [ObservableProperty] public partial bool UseDebugger { get; private set; }
 
     /// <summary>The file's text as loaded from disk (line endings normalized to LF).</summary>
     [ObservableProperty] public partial string Text { get; private set; } = "";
@@ -134,6 +182,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public event Action? GoToLineOpened;
     public event Action<int, int?, int?>? GoToLineRequested;
     public event Action? PreviewHtmlRequested;
+    public event Action<int>? DocumentSaved;
 
     public bool ShowCodeEditor => HasContent && UseCodeEditor;
     public bool ShowReadOnlyFallback => HasContent && !UseCodeEditor;
@@ -287,7 +336,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>"C# · 1,204 lines · 34 KB": what the bar says quietly about the file.</summary>
     public string MetaText => CodeMeta.Describe(Language, LineCount, FileSize);
 
-    partial void OnTextChanged(string value) => LineCount = CodeMeta.CountLines(value);
+    partial void OnTextChanged(string value) => LineCount = _precomputedLineCount ?? CodeMeta.CountLines(value);
     partial void OnLineCountChanged(int value) => OnPropertyChanged(nameof(MetaText));
     partial void OnFileSizeChanged(long value) => OnPropertyChanged(nameof(MetaText));
 
@@ -323,14 +372,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
     private bool ComputeUseLanguageServer(bool codeEditorEnabled) =>
         codeEditorEnabled
         && (Context.Settings?.Current.Experiments.LanguageServer ?? false)
-        && Context.Remote is null
+        && (Context.Remote is null || !string.IsNullOrWhiteSpace(Context.Remote.RemotePath))
         && !Context.IsReadOnly
-        && !string.IsNullOrWhiteSpace(Path);
-
-    private bool ComputeUseDebugger(bool codeEditorEnabled) =>
-        codeEditorEnabled
-        && (Context.Settings?.Current.Experiments.Debugger ?? false)
-        && Context.Remote is null
         && !string.IsNullOrWhiteSpace(Path);
 
     private void OnSettingsChanged(object? sender, EventArgs e)
@@ -361,7 +404,6 @@ public sealed partial class CodeViewerModel : FileViewerModel
                 }
             }
             UseLanguageServer = ComputeUseLanguageServer(UseCodeEditor);
-            UseDebugger = ComputeUseDebugger(UseCodeEditor);
             OnSettingsChangedForInlineCompletion();
             OnSettingsChangedForEditorChat();
         });
@@ -369,6 +411,7 @@ public sealed partial class CodeViewerModel : FileViewerModel
 
     public override void Dispose()
     {
+        Interlocked.Exchange(ref _dirtyCheckTimer, null)?.Dispose();
         DisposeInlineAi();
         if (Context.Settings is { } settings) settings.Changed -= OnSettingsChanged;
         base.Dispose();
@@ -416,8 +459,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
     {
         var read = await ReadFromDiskAsync();
         if (Disposed) return;
-        if (read.Bytes is { } bytes && bytes.Length == _diskLength && _diskHash is { } known
-            && CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), known))
+        if (read.DiskHash is { } hash && read.DiskLength == _diskLength && _diskHash is { } known
+            && CryptographicOperations.FixedTimeEquals(hash, known))
         {
             return;
         }
@@ -431,29 +474,50 @@ public sealed partial class CodeViewerModel : FileViewerModel
         SetBanner(CodeBanner.DiskChanged, "");
     }
 
-    private Task<FileRead> ReadFromDiskAsync() =>
+    private Task<DiskReadResult> ReadFromDiskAsync() =>
         Task.Run(() =>
         {
+            FileRead read;
             try
             {
-                return FileReader.Read(Path, MaxBytes);
+                read = FileReader.Read(Path, MaxBytes);
             }
             catch (Exception)
             {
-                return new FileRead(null, AppLangResourceKind.FileUnreadable, 0);
+                return new DiskReadResult(AppLangResourceKind.FileUnreadable, false, null, -1, false, null, CodeFileText.Empty, 0);
             }
+            if (read.Problem is { } problem)
+            {
+                return new DiskReadResult(problem, false, null, -1, false, null, CodeFileText.Empty, 0);
+            }
+            var bytes = read.Bytes!;
+            if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, 8192)) >= 0)
+            {
+                return new DiskReadResult(null, true, null, -1, false, null, CodeFileText.Empty, 0);
+            }
+            var hash = SHA256.HashData(bytes);
+            var utf8 = CodeFileText.TryDecode(bytes, out var document);
+            if (!utf8)
+            {
+                var raw = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n").Replace('\r', '\n');
+                document = CodeFileText.Empty with { Text = raw };
+            }
+            var lineCount = CodeMeta.CountLines(document.Text);
+            return new DiskReadResult(null, false, hash, bytes.Length, utf8, utf8 ? null : bytes, document, lineCount);
         });
 
-    private void ApplyRead(FileRead read)
+    private void ApplyRead(DiskReadResult read)
     {
+        CancelDirtyCheck();
         _pendingDisk = null;
         IsDirty = false;
         _baseline = null;
+        _baselineAlternativeVersionId = null;
         if (read.Problem is { } problem)
         {
             _diskHash = null;
             _diskLength = -1;
-            Text = "";
+            SetTextWithPrecomputedLines("", 0);
             EditorText = "";
             FileSize = 0;
             IsEditing = false;
@@ -461,12 +525,11 @@ public sealed partial class CodeViewerModel : FileViewerModel
             Notice = AppLangResources.Get(problem);
             return;
         }
-        var bytes = read.Bytes!;
-        if (Array.IndexOf(bytes, (byte)0, 0, Math.Min(bytes.Length, 8192)) >= 0)
+        if (read.IsBinary)
         {
             _diskHash = null;
             _diskLength = -1;
-            Text = "";
+            SetTextWithPrecomputedLines("", 0);
             EditorText = "";
             FileSize = 0;
             IsEditing = false;
@@ -476,18 +539,14 @@ public sealed partial class CodeViewerModel : FileViewerModel
         }
         var hadNotice = Notice is not null;
         Notice = null;
-        _diskHash = SHA256.HashData(bytes);
-        _diskLength = bytes.Length;
-        FileSize = bytes.Length;
+        _diskHash = read.DiskHash;
+        _diskLength = read.DiskLength;
+        FileSize = read.DiskLength;
 
-        var utf8 = CodeFileText.TryDecode(bytes, out var document);
+        var utf8 = read.IsUtf8;
+        var document = read.Document;
         _fileIsUtf8 = utf8;
-        _rawNonUtf8Bytes = utf8 ? null : bytes;
-        if (!utf8)
-        {
-            var raw = Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n").Replace('\r', '\n');
-            document = CodeFileText.Empty with { Text = raw };
-        }
+        _rawNonUtf8Bytes = read.RawNonUtf8Bytes;
         _document = document;
         IsEditing = UseCodeEditor && utf8 && !Context.IsReadOnly;
         if (Context.IsReadOnly) SetBanner(CodeBanner.ReadOnlyRemote, "此文件以只读方式打开。");
@@ -496,8 +555,8 @@ public sealed partial class CodeViewerModel : FileViewerModel
         OnPropertyChanged(nameof(CanConvertToUtf8));
 
         var changed = !string.Equals(Text, document.Text, StringComparison.Ordinal);
-        if (changed) Text = document.Text;
-        else LineCount = CodeMeta.CountLines(document.Text);
+        if (changed) SetTextWithPrecomputedLines(document.Text, read.LineCount);
+        else LineCount = read.LineCount;
 
         // Reload into the editor on the first load, after a notice cleared, or whenever the text changed.
         if (UseCodeEditor && (LoadId == 0 || hadNotice || changed || !string.Equals(EditorText, document.Text, StringComparison.Ordinal)))
@@ -508,8 +567,32 @@ public sealed partial class CodeViewerModel : FileViewerModel
         else
         {
             _baseline = document.Text;
+            _baselineAlternativeVersionId = CanUseFastEditorReader ? ReadEditorAlternativeVersionId?.Invoke() : null;
         }
     }
+
+    private void SetTextWithPrecomputedLines(string text, int lineCount)
+    {
+        _precomputedLineCount = lineCount;
+        try
+        {
+            Text = text;
+        }
+        finally
+        {
+            _precomputedLineCount = null;
+        }
+    }
+
+    private sealed record DiskReadResult(
+        AppLangResourceKind? Problem,
+        bool IsBinary,
+        byte[]? DiskHash,
+        long DiskLength,
+        bool IsUtf8,
+        byte[]? RawNonUtf8Bytes,
+        CodeFileText Document,
+        int LineCount);
 
     private void SetBanner(CodeBanner banner, string text)
     {
@@ -525,8 +608,11 @@ public sealed partial class CodeViewerModel : FileViewerModel
     /// <summary>The editor holds the loaded document; <paramref name="loadedText"/> is the baseline edits are measured against.</summary>
     public void EditorLoaded(string loadedText)
     {
+        CancelDirtyCheck();
         _baseline = loadedText;
+        _baselineAlternativeVersionId = CanUseFastEditorReader ? ReadEditorAlternativeVersionId?.Invoke() : null;
         _editorLoading = false;
+        Interlocked.Increment(ref _contentVersion);
         IsDirty = _convertedToUtf8PendingSave;
         OnDocumentModifiedForInlineAi();
     }
@@ -535,8 +621,36 @@ public sealed partial class CodeViewerModel : FileViewerModel
     public void EditorChanged()
     {
         if (_editorLoading || _baseline is null || !IsEditing) return;
+        Interlocked.Increment(ref _contentVersion);
         OnDocumentModifiedForInlineAi();
         if (Banner == CodeBanner.SaveFailed) SetBanner(CodeBanner.None, "");
+
+        if (CanUseFastEditorReader)
+        {
+            if (ReadEditorLineCount is { } readLineCount)
+            {
+                LineCount = readLineCount();
+            }
+            if (_convertedToUtf8PendingSave)
+            {
+                CancelDirtyCheck();
+                IsDirty = true;
+                return;
+            }
+            if (_baselineAlternativeVersionId is { } baseAlt && ReadEditorAlternativeVersionId?.Invoke() is { } curAlt)
+            {
+                if (curAlt == baseAlt)
+                {
+                    CancelDirtyCheck();
+                    IsDirty = false;
+                    return;
+                }
+                IsDirty = true;
+                ScheduleDirtyCheck();
+                return;
+            }
+        }
+
         if (Text.Length <= ExactDirtyLimit)
         {
             UpdateDirty();
@@ -544,18 +658,70 @@ public sealed partial class CodeViewerModel : FileViewerModel
         }
         // A large file is not compared on every keystroke: mark dirty immediately and verify after a pause.
         IsDirty = true;
-        var version = ++_dirtyVersion;
-        _ = Task.Delay(400).ContinueWith(
-            _ => UiContext.Run(() => { if (version == _dirtyVersion && !Disposed) UpdateDirty(); }),
-            TaskScheduler.Default);
+        ScheduleDirtyCheck();
+    }
+
+    private void ScheduleDirtyCheck()
+    {
+        Interlocked.Increment(ref _dirtyVersion);
+        if (_dirtyCheckTimer is null)
+        {
+            _dirtyCheckTimer = new Timer(OnDirtyCheckTimerElapsed, null, 400, Timeout.Infinite);
+        }
+        else
+        {
+            try
+            {
+                _dirtyCheckTimer.Change(400, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    private void CancelDirtyCheck()
+    {
+        Interlocked.Increment(ref _dirtyVersion);
+        try
+        {
+            _dirtyCheckTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnDirtyCheckTimerElapsed(object? _)
+    {
+        if (Disposed) return;
+        var scheduledVersion = Volatile.Read(ref _dirtyVersion);
+        UiContext.PostToUi(() =>
+        {
+            if (!Disposed && scheduledVersion == Volatile.Read(ref _dirtyVersion))
+            {
+                UpdateDirty();
+            }
+        });
     }
 
     private void UpdateDirty()
     {
         if (ReadEditor is not { } read || _baseline is null) return;
+        if (_convertedToUtf8PendingSave)
+        {
+            IsDirty = true;
+            if (CanUseFastEditorReader && ReadEditorLineCount is { } readLineCount)
+            {
+                LineCount = readLineCount();
+            }
+            return;
+        }
         var current = read();
         IsDirty = !string.Equals(current, _baseline, StringComparison.Ordinal);
-        LineCount = CodeMeta.CountLines(current);
+        LineCount = CanUseFastEditorReader && ReadEditorLineCount is { } fastLineCount
+            ? fastLineCount()
+            : CodeMeta.CountLines(current);
     }
 
     // ---- disk conflicts ------------------------------------------------------------------------------------------
@@ -573,10 +739,10 @@ public sealed partial class CodeViewerModel : FileViewerModel
     [RelayCommand]
     private void KeepMine()
     {
-        if (_pendingDisk?.Bytes is { } bytes)
+        if (_pendingDisk is { DiskHash: { } hash } pending)
         {
-            _diskHash = SHA256.HashData(bytes);
-            _diskLength = bytes.Length;
+            _diskHash = hash;
+            _diskLength = pending.DiskLength;
         }
         else
         {
@@ -588,6 +754,9 @@ public sealed partial class CodeViewerModel : FileViewerModel
     }
 
     // ---- saving --------------------------------------------------------------------------------------------------
+
+    /// <summary>Optional asynchronous hook run before flushing edits to disk (e.g., plugin <c>textEditor.onWillSave</c>).</summary>
+    public Func<Task>? BeforeSaveAsync { get; set; }
 
     [RelayCommand(CanExecute = nameof(IsDirty))]
     private Task SaveDocumentAsync() => SaveAsync();
@@ -611,12 +780,25 @@ public sealed partial class CodeViewerModel : FileViewerModel
         {
             return false;
         }
-        // Re-read in case the user kept editing while deciding.
+        if (BeforeSaveAsync is { } beforeSave)
+        {
+            await beforeSave();
+        }
+        // Re-read in case the user or a will-save plugin edited while deciding.
         current = read();
-        var bytes = _document.Encode(current);
+        var document = _document;
+        byte[] bytes;
+        byte[] hash;
+        int lineCount;
         // A file on an SSH / remote host: write to the host first so a failure leaves edits intact locally.
         if (Context.Remote is { } remote)
         {
+            (bytes, hash, lineCount) = await Task.Run(() =>
+            {
+                var encoded = document.Encode(current);
+                return (encoded, SHA256.HashData(encoded), CodeMeta.CountLines(current));
+            });
+            if (Disposed) return false;
             var sent = await remote.WriteAsync(bytes);
             if (sent.Outcome == RemoteWriteOutcome.Declined) return false;
             if (sent.Outcome == RemoteWriteOutcome.Failed)
@@ -624,26 +806,47 @@ public sealed partial class CodeViewerModel : FileViewerModel
                 SetBanner(CodeBanner.SaveFailed, AppLangResources.Format(AppLangResourceKind.MdSaveFailed, sent.Error ?? ""));
                 return false;
             }
+            try
+            {
+                await Task.Run(() => AtomicFileWriter.WriteAllBytes(Path, bytes));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                SetBanner(CodeBanner.SaveFailed, AppLangResources.Format(AppLangResourceKind.MdSaveFailed, e.Message));
+                return false;
+            }
         }
-        try
+        else
         {
-            await Task.Run(() => AtomicFileWriter.WriteAllBytes(Path, bytes));
+            try
+            {
+                (bytes, hash, lineCount) = await Task.Run(() =>
+                {
+                    var encoded = document.Encode(current);
+                    AtomicFileWriter.WriteAllBytes(Path, encoded);
+                    return (encoded, SHA256.HashData(encoded), CodeMeta.CountLines(current));
+                });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                SetBanner(CodeBanner.SaveFailed, AppLangResources.Format(AppLangResourceKind.MdSaveFailed, e.Message));
+                return false;
+            }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            SetBanner(CodeBanner.SaveFailed, AppLangResources.Format(AppLangResourceKind.MdSaveFailed, e.Message));
-            return false;
-        }
-        _diskHash = SHA256.HashData(bytes);
+        if (Disposed) return false;
+        CancelDirtyCheck();
+        _diskHash = hash;
         _diskLength = bytes.Length;
         _pendingDisk = null;
         _convertedToUtf8PendingSave = false;
         _baseline = current;
+        _baselineAlternativeVersionId = CanUseFastEditorReader ? ReadEditorAlternativeVersionId?.Invoke() : null;
         FileSize = bytes.Length;
-        Text = current;
+        SetTextWithPrecomputedLines(current, lineCount);
         EditorText = current;
         IsDirty = false;
         SetBanner(CodeBanner.None, "");
+        DocumentSaved?.Invoke(ContentVersion);
         return true;
     }
 }

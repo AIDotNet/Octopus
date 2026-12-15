@@ -63,6 +63,11 @@ public sealed class CollabReportsTailTests
             });
         }
 
+        var now = DateTimeOffset.UtcNow;
+        var created = now.AddMinutes(-5).ToString("O");
+        var completed = now.AddMinutes(-4).ToString("O");
+        var updated = now.AddMinutes(-3).ToString("O");
+
         var task = new JsonObject
         {
             ["task_id"] = TaskId,
@@ -82,8 +87,8 @@ public sealed class CollabReportsTailTests
             ["exit_reason"] = finished ? "agreed" : "needs_input",
             ["artifacts"] = new JsonArray("  reports/雪  ", "urn:tail", "  reports/雪  "),
             ["modified_files"] = new JsonArray("  src/é  "),
-            ["created"] = "2026-11-30T01:07:41.972086+00:00",
-            ["completed"] = finished ? "2026-11-30T01:07:42.244763+00:00" : null,
+            ["created"] = created,
+            ["completed"] = finished ? completed : null,
             ["seq"] = 9,
         };
 
@@ -96,7 +101,7 @@ public sealed class CollabReportsTailTests
             ["hops"] = later + 2,
             ["max_hops"] = 6,
             ["status"] = "active",
-            ["updated"] = "2026-11-30T01:07:42.103548+00:00",
+            ["updated"] = updated,
             ["seq"] = 10,
             ["messages"] = messages,
         };

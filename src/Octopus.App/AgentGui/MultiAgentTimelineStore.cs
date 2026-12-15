@@ -116,6 +116,7 @@ internal static class MultiAgentTimelineStore
                 TurnCount = pendingHandoff.TurnCount,
                 ChangedFileCount = pendingHandoff.ChangedFileCount,
                 IsDelta = pendingHandoff.IsDelta,
+                IsFork = pendingHandoff.IsFork,
             };
         }
 
@@ -257,6 +258,7 @@ internal sealed class SavedPendingHandoff
     public int TurnCount { get; set; }
     public int ChangedFileCount { get; set; }
     public bool IsDelta { get; set; }
+    public bool IsFork { get; set; }
 }
 
 [JsonSourceGenerationOptions(

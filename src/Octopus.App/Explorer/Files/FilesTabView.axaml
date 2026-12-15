@@ -15,10 +15,25 @@
                        Text="{Binding ProjectName}" TextTrimming="CharacterEllipsis"
                        arc:Tooltip.Tip="{Binding ProjectPath}" />
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="0">
+                <arc:Button x:Name="GitStatusToggleButton" Classes="ex-icon toggle"
+                            Classes.active="{Binding Files.ShowGitStatus}"
+                            IsVisible="{Binding IsGitRepository}"
+                            Command="{Binding Files.ToggleGitStatusCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerShowGitStatus}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerShowGitStatus}">
+                    <lucide:LucideIcon Kind="GitBranch" Size="14" />
+                </arc:Button>
                 <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding Files.UploadFilesToRootCommand}"
                             AutomationProperties.Name="{l:AppLangResource ExplorerUploadFilesMenu}"
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerUploadFilesMenu}">
                     <lucide:LucideIcon Kind="Upload" Size="14" />
+                </arc:Button>
+                <arc:Button x:Name="LocateCurrentFileButton" Classes="ex-icon" Variant="Ghost"
+                            IsEnabled="{Binding CanLocateCurrentFile}"
+                            Command="{Binding LocateCurrentFileCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerLocateActiveFile}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerLocateActiveFile}">
+                    <lucide:LucideIcon Kind="LocateFixed" Size="14" />
                 </arc:Button>
                 <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding Files.CollapseAllCommand}"
                             AutomationProperties.Name="{l:AppLangResource ExplorerCollapseAll}"

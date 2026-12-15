@@ -93,7 +93,7 @@ public partial class ExplorerPanelView : UserControl
         Tabs.LabelsSettled += ScheduleTrailingInset;
         Model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasDebugTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
+            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
             {
                 if (Model.IsBatchUpdating) _syncOptionsPending = true;
                 else SyncOptions();
@@ -167,7 +167,6 @@ public partial class ExplorerPanelView : UserControl
     private ToggleGroupOption? _sessionsOption;
     private ToggleGroupOption? _collabOption;
     private ToggleGroupOption? _schedulesOption;
-    private ToggleGroupOption? _debugOption;
     private ToggleGroupOption? _tunnelsOption;
     private ToggleGroupOption? _subagentOption;
     private readonly Dictionary<string, PluginTabVisual> _pluginTabVisuals = new(StringComparer.Ordinal);
@@ -202,7 +201,7 @@ public partial class ExplorerPanelView : UserControl
                 _gitOption.Title = Model.GitTabTooltip;
                 wanted.Add(_gitOption);
             }
-            // Sessions are this computer's and tunnels an SSH host's: a project on a computer running Octopus has neither.
+            // Sessions and schedules are local-only; Tunnels are SSH-only; Collab works for both local and remote-host projects.
             if (Model.IsSshProject)
             {
                 _tunnelsOption ??= TabOption("tunnels", LucideIconKind.Waypoints, AppLangResourceKind.ExplorerTabTunnels, m => m.IsTunnelsTab,
@@ -210,25 +209,26 @@ public partial class ExplorerPanelView : UserControl
                 _tunnelsOption.Title = Model.TunnelsTabTooltip;
                 wanted.Add(_tunnelsOption);
             }
-            else if (!Model.IsHostProject)
+            else
             {
-                _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
-                wanted.Add(_sessionsOption);
+                if (!Model.IsHostProject)
+                {
+                    _sessionsOption ??= TabOption("sessions", LucideIconKind.History, AppLangResourceKind.ExplorerTabSessions, m => m.IsSessionsTab);
+                    wanted.Add(_sessionsOption);
+                }
                 _collabOption ??= TabOption("collab", LucideIconKind.Activity, AppLangResourceKind.ExplorerTabCollab, m => m.IsCollabTab,
                     m => m.CollabAttentionText, m => m.HasCollabAttention, ArcDesignTokenKind.Accent);
                 _collabOption.Title = Model.CollabTabTooltip;
                 wanted.Add(_collabOption);
-                if (Model.HasSchedulesTab)
+                if (!Model.IsHostProject)
                 {
-                    _schedulesOption ??= TabOption("schedules", LucideIconKind.CalendarClock, AppLangResourceKind.ExplorerTabSchedules, m => m.IsSchedulesTab,
-                        m => m.ActiveSchedulesText, m => m.HasActiveSchedules, ArcDesignTokenKind.Accent);
-                    _schedulesOption.Title = Model.SchedulesTabTooltip;
-                    wanted.Add(_schedulesOption);
-                }
-                if (Model.HasDebugTab)
-                {
-                    _debugOption ??= TabOption("debug", LucideIconKind.Bug, AppLangResourceKind.ExplorerTabDebug, m => m.IsDebugTab);
-                    wanted.Add(_debugOption);
+                    if (Model.HasSchedulesTab)
+                    {
+                        _schedulesOption ??= TabOption("schedules", LucideIconKind.CalendarClock, AppLangResourceKind.ExplorerTabSchedules, m => m.IsSchedulesTab,
+                            m => m.ActiveSchedulesText, m => m.HasActiveSchedules, ArcDesignTokenKind.Accent);
+                        _schedulesOption.Title = Model.SchedulesTabTooltip;
+                        wanted.Add(_schedulesOption);
+                    }
                 }
             }
         }

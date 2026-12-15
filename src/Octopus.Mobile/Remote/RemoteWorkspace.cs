@@ -36,14 +36,17 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     private readonly MobileProjectIconCache _iconCache;
     private readonly MobileMarkdownImagePipeline _markdownImages;
     private readonly MobileCoWorkService? _cowork;
+    private readonly RelayPresenceStream _presenceStream;
     // In-flight icon downloads keyed by "{hostId}\0{projectId}\0{imageKey}" so rapid workspace reloads never double-fetch.
     private readonly HashSet<string> _loadingIcons = new(StringComparer.Ordinal);
     // UI thread only.
     private readonly Dictionary<string, HostState> _states = new(StringComparer.Ordinal);
     private readonly object _refreshAccessGate = new();
+    private readonly Lock _refreshTaskGate = new();
+    private Task? _refreshTask;
     private int _refreshAccessVersion;
-    private int _refreshing;
     private int _refreshAgain;
+    private long _lastNetworkNudgeTick;
     private volatile bool _isBackgrounded;
     private long _backgroundedAtTick;
     private readonly ConcurrentDictionary<string, byte> _dirtyHostsWhileBackgrounded = new(StringComparer.Ordinal);
@@ -86,6 +89,9 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         (_session, _connections, _settings, _iconCache, _cowork) = (session, connections, settings, iconCache ?? new MobileProjectIconCache(null), cowork);
         _markdownImages = new MobileMarkdownImagePipeline(this, markdownImageCacheDirectory);
+        _presenceStream = new RelayPresenceStream(session);
+        _presenceStream.SnapshotReceived += OnPresenceSnapshot;
+        _presenceStream.PresenceChanged += OnPresenceChanged;
         connections.StateChanged += OnStateChanged;
         connections.CloudHostWaking += OnCloudHostWaking;
         connections.WorkspaceChanged += OnWorkspaceChanged;
@@ -101,6 +107,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
     public bool MirrorsTerminals => true;
     public bool HasPairedHosts => _connections.Hosts.Peers.Count > 0;
+    internal bool SupportsLanRoaming { get; set; }
+    public bool? GetLanPreference(string hostId) => SupportsLanRoaming ? _connections.GetLanPreference(hostId) : null;
+    public Task SetLanPreferenceAsync(string hostId, bool enabled) =>
+        SupportsLanRoaming ? _connections.SetLanPreferenceAsync(hostId, enabled) : Task.CompletedTask;
+
     public bool IsResuming => _isResuming;
     public event Action<bool>? ResumingChanged;
     public event Action<BackgroundSessionActivityEvent>? BackgroundActivityChanged;
@@ -116,6 +127,8 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         _isBackgrounded = true;
         Volatile.Write(ref _backgroundedAtTick, Environment.TickCount64);
+        _connections.PauseRetries();
+        _presenceStream.Pause();
         if (MobilePreferences.Current.SuspendStreamInBackground)
         {
             PauseConversationsForBackground();
@@ -126,12 +139,51 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         _isBackgrounded = false;
         if (_disposed) return;
+        _connections.ResumeRetries();
+        _presenceStream.Resume();
         if (Interlocked.Exchange(ref _resumeInFlight, 1) == 1)
         {
             Volatile.Write(ref _resumeAgain, 1);
             return;
         }
         ResumeAfterBackgroundLoopAsync().SafeFireAndForget("RESUME");
+    }
+
+    public void OnNetworkChanged()
+    {
+        if (_disposed || _isBackgrounded) return;
+        var now = Environment.TickCount64;
+        var prev = Volatile.Read(ref _lastNetworkNudgeTick);
+        if (now - prev < 500 || Interlocked.CompareExchange(ref _lastNetworkNudgeTick, now, prev) != prev)
+        {
+            return;
+        }
+        _presenceStream.Nudge();
+        Task.Run(async () =>
+        {
+            try
+            {
+                await _connections.ProbeAndReconnectAsync(TimeSpan.FromSeconds(2.5), cancelStuckConnecting: true).ConfigureAwait(false);
+                if (!_disposed && !_isBackgrounded) await RefreshAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                MobileDiagnostics.Error("NETWORK", "Network-change recovery failed", ex);
+            }
+        }).SafeFireAndForget("NETWORK");
+    }
+
+    public async Task ReconnectHostAsync(string hostId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(hostId)) return;
+        try
+        {
+            await _connections.ReconnectAsync(hostId).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        _ = RefreshAsync();
     }
 
     private async Task ResumeAfterBackgroundLoopAsync()
@@ -160,7 +212,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             var backgroundedAt = Interlocked.Exchange(ref _backgroundedAtTick, 0);
             var longBackground = backgroundedAt > 0 && Environment.TickCount64 - backgroundedAt >= 15_000;
             DrainAndDiscardStaleAcpUpdates();
-            await _connections.ProbeAndReconnectAsync(TimeSpan.FromSeconds(2.5)).ConfigureAwait(false);
+            await _connections.ProbeAndReconnectAsync(TimeSpan.FromSeconds(2.5), cancelStuckConnecting: true).ConfigureAwait(false);
             if (_disposed || _isBackgrounded) return;
             await RefreshAsync().ConfigureAwait(false);
             if (_disposed || _isBackgrounded) return;
@@ -213,16 +265,25 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         Ui(() => ResumingChanged?.Invoke(resuming));
     }
 
-    public async Task RefreshAsync()
+    public Task RefreshAsync()
     {
-        // One at a time: the page asks on a timer and whenever it comes back into view. What is asked for while one
-        // runs is not dropped (a computer was just paired, the account just changed): it runs once more afterwards.
-        if (_disposed) return;
-        if (Interlocked.Exchange(ref _refreshing, 1) == 1)
+        // One at a time: concurrent callers await the in-flight refresh (plus any queued follow-up) rather than
+        // returning immediately with stale state.
+        if (_disposed) return Task.CompletedTask;
+        lock (_refreshTaskGate)
         {
-            Volatile.Write(ref _refreshAgain, 1);
-            return;
+            if (_refreshTask is { IsCompleted: false } running)
+            {
+                Volatile.Write(ref _refreshAgain, 1);
+                return running;
+            }
+            _refreshTask = RunRefreshLoopAsync();
+            return _refreshTask;
         }
+    }
+
+    private async Task RunRefreshLoopAsync()
+    {
         try
         {
             do
@@ -234,7 +295,10 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
         finally
         {
-            Volatile.Write(ref _refreshing, 0);
+            lock (_refreshTaskGate)
+            {
+                _refreshTask = null;
+            }
         }
     }
 
@@ -242,7 +306,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         var accessVersion = Volatile.Read(ref _refreshAccessVersion);
         IReadOnlyList<RelayDevice>? devices = null;
-        CloudMachinesResult? cloudResult = null;
+        Task<CloudMachinesResult?>? cloudTask = null;
         try
         {
             var relay = await _session.GetAsync().ConfigureAwait(false);
@@ -259,6 +323,7 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             }
             else
             {
+                _presenceStream.Start();
                 // Speculatively pre-dial the most recently used Cloud host (PairedVia.Account) in parallel with
                 // ListDevices + ListMachines so WebSocket/QUIC handshake + progressive ListBots overlap HTTPS discovery.
                 lock (_refreshAccessGate)
@@ -277,22 +342,20 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 }
                 try
                 {
+                    // Start both requests in parallel, but DO NOT block desktop host discovery on GET /v1/cloud/machines
+                    // (which has a 30s timeout). Apply devices immediately and merge cloud metadata when it arrives.
                     var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
-                    var cloudTask = TryFetchCloudAsync(relay);
-                    await Task.WhenAll(devicesTask, cloudTask).ConfigureAwait(false);
+                    cloudTask = TryFetchCloudAsync(relay);
                     devices = await devicesTask.ConfigureAwait(false);
-                    cloudResult = await cloudTask.ConfigureAwait(false);
                 }
                 catch (RelayException e) when (e.Failure == RelayFailure.Unauthorized)
                 {
-                    // The token ran out, or this phone was signed out: the session finds out which (and says so).
-                    relay = await _session.GetAsync(fresh: true).ConfigureAwait(false);
+                    // The token ran out, or this phone was signed out: pass the failed token to avoid concurrent refresh storms.
+                    relay = await _session.GetAsync(fresh: true, failedAccessToken: relay.Token).ConfigureAwait(false);
                     if (relay is null) return;
                     var devicesTask = RelayAccountClient.ListDevicesAsync(relay);
-                    var cloudTask = TryFetchCloudAsync(relay);
-                    await Task.WhenAll(devicesTask, cloudTask).ConfigureAwait(false);
+                    cloudTask = TryFetchCloudAsync(relay);
                     devices = await devicesTask.ConfigureAwait(false);
-                    cloudResult = await cloudTask.ConfigureAwait(false);
                 }
             }
         }
@@ -300,10 +363,44 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             // The service cannot be reached: what is shown stays, and the paired hosts are still tried.
         }
+        var paired = _connections.Hosts.Peers;
+        var readyCloud = cloudTask is { IsCompletedSuccessfully: true } ? cloudTask.Result : null;
+        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, readyCloud).ConfigureAwait(false);
+
+        if (cloudTask is not null && readyCloud is null)
+        {
+            _ = ApplyDeferredCloudResultAsync(cloudTask, accessVersion, paired, devices);
+        }
+    }
+
+    private async Task ApplyDeferredCloudResultAsync(
+        Task<CloudMachinesResult?> cloudTask,
+        int accessVersion,
+        IReadOnlyList<PairedPeer> paired,
+        IReadOnlyList<RelayDevice>? devices)
+    {
+        CloudMachinesResult? cloudResult;
+        try
+        {
+            cloudResult = await cloudTask.ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            return;
+        }
+        if (cloudResult is null || _disposed) return;
+        await ApplyRefreshSnapshotAsync(accessVersion, paired, devices, cloudResult).ConfigureAwait(false);
+    }
+
+    private async Task ApplyRefreshSnapshotAsync(
+        int accessVersion,
+        IReadOnlyList<PairedPeer> paired,
+        IReadOnlyList<RelayDevice>? devices,
+        CloudMachinesResult? cloudResult)
+    {
         var cloudMachine = cloudResult?.Enabled == true && cloudResult.Machines.Count > 0
             ? MapCloudMachine(cloudResult.Machines[0])
             : null;
-        var paired = _connections.Hosts.Peers;
         await UiAsync(() =>
         {
             if (!CanApplyRefresh(accessVersion)) return;
@@ -356,6 +453,68 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 }
             }
         }
+    }
+
+    private void OnPresenceSnapshot(IReadOnlyList<RelayPresenceHost> onlineHosts)
+    {
+        if (_disposed) return;
+        var onlineById = onlineHosts.ToDictionary(h => h.DeviceId, StringComparer.Ordinal);
+        Ui(() =>
+        {
+            if (_disposed) return;
+            var hasUnknown = false;
+            foreach (var (id, state) in _states)
+            {
+                if (onlineById.TryGetValue(id, out var present))
+                {
+                    state.AccountOnline = present.Online;
+                    if (!state.Host.IsPaired) state.Host.AcceptsPassword = present.Online && present.PasswordAccess;
+                    Sync(state);
+                    if (present.Online && state.Host.IsPaired && _connections.ClientOf(id) is null)
+                    {
+                        _ = ConnectQuietlyAsync(id);
+                    }
+                }
+                else if (state.AccountOnline)
+                {
+                    state.AccountOnline = false;
+                    if (!state.Host.IsPaired) state.Host.AcceptsPassword = false;
+                    Sync(state);
+                }
+            }
+            foreach (var present in onlineHosts)
+            {
+                if (!_states.ContainsKey(present.DeviceId))
+                {
+                    hasUnknown = true;
+                    break;
+                }
+            }
+            if (hasUnknown) _ = RefreshAsync();
+        });
+    }
+
+    private void OnPresenceChanged(RelayPresenceHost change)
+    {
+        if (_disposed) return;
+        Ui(() =>
+        {
+            if (_disposed) return;
+            if (!_states.TryGetValue(change.DeviceId, out var state))
+            {
+                // A newly signed-in or not-yet-fetched host came online; pull full device metadata.
+                _ = RefreshAsync();
+                return;
+            }
+            state.AccountOnline = change.Online;
+            if (!state.Host.IsPaired) state.Host.AcceptsPassword = change.Online && change.PasswordAccess;
+            if (change.Online) state.Host.LastSeen = DateTimeOffset.UtcNow;
+            Sync(state);
+            if (change.Online && state.Host.IsPaired && _connections.ClientOf(change.DeviceId) is null)
+            {
+                _ = ConnectQuietlyAsync(change.DeviceId);
+            }
+        });
     }
 
     private bool CanApplyRefresh(int accessVersion) =>
@@ -413,18 +572,23 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         {
             var client = _connections.ClientOf(hostId) ?? await _connections.ConnectAsync(hostId).ConfigureAwait(false);
             LlmTunnelProviderMessage? tunnelProvider = null;
-            var resolvedModelId = agent?.Models.FirstOrDefault(model => model.Label == request.Model)?.Id;
+            string? resolvedBackendRef = null;
+            var requestedBackendRef = string.IsNullOrWhiteSpace(request.BackendRef) ? null : request.BackendRef.Trim();
+            string? resolvedModelId = null;
 
-            if (project.Host.IsCloud && agent is not null
+            var useCoWork = project.Host.IsCloud && agent is not null
                 && request.UseCoWorkProvider != false
+                && requestedBackendRef is null
                 && _cowork is not null
                 && _connections.LlmProxy is not null
-                && client.SupportsLlmTunnel)
+                && client.SupportsLlmTunnel;
+
+            if (useCoWork)
             {
-                var coworkProvider = await _cowork.GetProviderForAgentAsync(agent.Id, cancellationToken).ConfigureAwait(false);
+                var coworkProvider = await _cowork!.GetProviderForAgentAsync(agent!.Id, cancellationToken).ConfigureAwait(false);
                 if (coworkProvider is not null)
                 {
-                    var grantToken = _connections.LlmProxy.IssueGrant(hostId, coworkProvider.ProviderId);
+                    var grantToken = _connections.LlmProxy!.IssueGrant(hostId, coworkProvider.ProviderId);
                     tunnelProvider = new LlmTunnelProviderMessage
                     {
                         GrantToken = grantToken,
@@ -443,12 +607,14 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                         ],
                     };
 
-                    if (!string.IsNullOrWhiteSpace(request.Model))
+                    if (!string.IsNullOrWhiteSpace(request.ModelId) || !string.IsNullOrWhiteSpace(request.Model))
                     {
                         var match = coworkProvider.Models.FirstOrDefault(m =>
-                            string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
-                            || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase));
-                        resolvedModelId = match?.Id ?? request.Model;
+                            (!string.IsNullOrWhiteSpace(request.ModelId) && string.Equals(m.Id, request.ModelId, StringComparison.OrdinalIgnoreCase))
+                            || (!string.IsNullOrWhiteSpace(request.Model)
+                                && (string.Equals(m.Label, request.Model, StringComparison.OrdinalIgnoreCase)
+                                    || string.Equals(m.Id, request.Model, StringComparison.OrdinalIgnoreCase))));
+                        resolvedModelId = match?.Id ?? request.ModelId ?? request.Model;
                     }
                     else if (coworkProvider.Models.Count > 0)
                     {
@@ -457,13 +623,19 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
                 }
             }
 
+            if (tunnelProvider is null && agent is not null)
+            {
+                (resolvedBackendRef, resolvedModelId) = ResolveHostBackendAndModel(agent, requestedBackendRef, request.ModelId, request.Model);
+            }
+
             var item = await client.CreateItemAsync(new CreateItemMessage
             {
                 ProjectId = project.Id,
                 Kind = agent is null ? ItemKinds.Terminal : ItemKinds.Agent,
                 AgentId = agent?.Id,
-                // The pages show labels; the host is told ids.
+                // The pages show labels; the host is told ids and explicit provider backend refs.
                 Model = resolvedModelId,
+                BackendRef = resolvedBackendRef,
                 Effort = agent?.Efforts.FirstOrDefault(effort => effort.Label == request.Effort)?.Id,
                 Prompt = agent is null ? null : request.Prompt,
                 WorkspaceId = request.WorkspaceId,
@@ -958,6 +1130,9 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     {
         _disposed = true;
         StopCloudPolling();
+        _presenceStream.SnapshotReceived -= OnPresenceSnapshot;
+        _presenceStream.PresenceChanged -= OnPresenceChanged;
+        _ = _presenceStream.DisposeAsync().AsTask();
         _connections.StateChanged -= OnStateChanged;
         _connections.CloudHostWaking -= OnCloudHostWaking;
         _connections.WorkspaceChanged -= OnWorkspaceChanged;
@@ -1175,12 +1350,18 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     }
 
     // How the row says the computer is reached: a live connection counts; before pairing, what the service says.
+    // Also surface relay presence (IsAccountOnline) and dial progress (IsConnecting) separately so a paired computer
+    // that is online on the relay while reconnecting is never misrepresented as offline.
     private void UpdateLink(HostState state)
     {
         var id = state.Host.Id;
-        state.Host.Link = _connections.StateOf(id) == RemoteHostState.Connected
+        var connState = _connections.StateOf(id);
+        state.Host.Link = connState == RemoteHostState.Connected
             ? _connections.IsThroughRelay(id) ? HostLink.Relay : HostLink.Lan
             : !state.Host.IsPaired && state.AccountOnline ? HostLink.Relay : HostLink.Offline;
+        state.Host.IsAccountOnline = state.AccountOnline;
+        state.Host.IsConnecting = connState == RemoteHostState.Connecting;
+        state.Host.ConnectionError = connState == RemoteHostState.Connected ? null : _connections.ErrorOf(id);
     }
 
     // ---- what a connected host says ----
@@ -1338,8 +1519,16 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             if (!signedIn && (disconnectWhenLocalOnly || !canRefresh)) _ = _connections.DisconnectAllAsync();
         }
 
-        if (canRefresh) _ = RefreshAsync();
-        else Ui(ClearUnlessShown);
+        if (canRefresh)
+        {
+            if (_session.Account is not null) _presenceStream.Start();
+            _presenceStream.Nudge(resetUnsupported: true);
+            _ = RefreshAsync();
+        }
+        else
+        {
+            Ui(ClearUnlessShown);
+        }
     }
 
     private async Task LoadAsync(string hostId, RemoteHostClient client, HostState state)
@@ -1415,6 +1604,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
+            // Clear Loaded on failure so the next sync or refresh retries fetching projects instead of stranding "0 projects".
+            Ui(() =>
+            {
+                if (ReferenceEquals(state.Loaded, client)) state.Loaded = null;
+            });
         }
         finally
         {
@@ -1460,6 +1654,104 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
         }
     }
 
+    private static (string? BackendRef, string? ModelId) ResolveHostBackendAndModel(
+        AgentMessage agent,
+        string? requestedBackendRef,
+        string? requestedModelId,
+        string? requestedModelLabel)
+    {
+        const string providerPrefix = "provider:";
+        if (requestedBackendRef is not null)
+        {
+            if (requestedBackendRef.StartsWith(providerPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var providerId = requestedBackendRef[providerPrefix.Length..].Trim();
+                var provider = (agent.Providers ?? []).FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new IOException($"Selected provider '{providerId}' is no longer available on this host. Refresh and choose another provider.");
+
+                var modelId = ResolveProviderModelId(provider, requestedModelId, requestedModelLabel);
+                return (providerPrefix + provider.Id, modelId);
+            }
+
+            var fallbackModelId = requestedModelId
+                ?? agent.Models.FirstOrDefault(model => string.Equals(model.Label, requestedModelLabel, StringComparison.Ordinal))?.Id
+                ?? requestedModelLabel;
+            return (requestedBackendRef, fallbackModelId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelId))
+        {
+            return (null, requestedModelId.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            var matchedBuiltIn = agent.Models.FirstOrDefault(model => string.Equals(model.Label, requestedModelLabel, StringComparison.Ordinal))?.Id;
+            if (matchedBuiltIn is not null) return (null, matchedBuiltIn);
+
+            var matchedById = agent.Models.FirstOrDefault(model => string.Equals(model.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase))?.Id;
+            if (matchedById is not null) return (null, matchedById);
+
+            // If the agent uses a configured default managed provider and a caller passed a model label without BackendRef,
+            // resolve against that default provider rather than silently dropping the model.
+            if (!string.IsNullOrWhiteSpace(agent.DefaultBackend)
+                && agent.DefaultBackend.StartsWith(providerPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                var defaultProviderId = agent.DefaultBackend[providerPrefix.Length..].Trim();
+                var defaultProvider = (agent.Providers ?? []).FirstOrDefault(p => string.Equals(p.Id, defaultProviderId, StringComparison.OrdinalIgnoreCase));
+                if (defaultProvider is not null)
+                {
+                    var match = (defaultProvider.Models ?? []).FirstOrDefault(m =>
+                        string.Equals(m.Label, requestedModelLabel, StringComparison.Ordinal)
+                        || string.Equals(m.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase));
+                    if (match is not null) return (providerPrefix + defaultProvider.Id, match.Id);
+                }
+            }
+
+            if (agent.Models.Count > 0 || (agent.Providers?.Count ?? 0) > 0)
+            {
+                throw new IOException($"Selected model '{requestedModelLabel}' is no longer available on this host. Refresh and choose another model.");
+            }
+        }
+
+        return (null, null);
+    }
+
+    private static string? ResolveProviderModelId(
+        AgentProviderChoiceMessage provider,
+        string? requestedModelId,
+        string? requestedModelLabel)
+    {
+        if (string.IsNullOrWhiteSpace(requestedModelId) && string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            return null;
+        }
+
+        var models = provider.Models ?? [];
+        if (!string.IsNullOrWhiteSpace(requestedModelId))
+        {
+            var byId = models.FirstOrDefault(m => string.Equals(m.Id, requestedModelId, StringComparison.Ordinal));
+            if (byId is not null) return byId.Id;
+        }
+
+        if (!string.IsNullOrWhiteSpace(requestedModelLabel))
+        {
+            var byLabel = models.FirstOrDefault(m =>
+                string.Equals(m.Label, requestedModelLabel, StringComparison.Ordinal)
+                || string.Equals(m.Id, requestedModelLabel, StringComparison.OrdinalIgnoreCase));
+            if (byLabel is not null) return byLabel.Id;
+        }
+
+        if (models.Count > 0)
+        {
+            var name = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+            var requested = requestedModelLabel ?? requestedModelId ?? "";
+            throw new IOException($"Model '{requested}' is not available under provider '{name}'. Refresh and choose another model.");
+        }
+
+        return requestedModelId ?? requestedModelLabel;
+    }
+
     private static void ApplyAgents(HostState state, IReadOnlyList<AgentMessage> agents)
     {
         var mappedAgents = agents.Select(agent => new AgentOption(
@@ -1470,12 +1762,55 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
             [.. agent.Models.Select(model => model.Label)],
             [.. agent.Efforts.Select(effort => effort.Label)],
             agent.SupportsAcp,
-            agent.DefaultSurface == ItemSurfaces.Gui)).ToList();
-        if (!mappedAgents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).SequenceEqual(state.Host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui))))
+            agent.DefaultSurface == ItemSurfaces.Gui,
+            string.IsNullOrWhiteSpace(agent.DefaultBackend) ? null : agent.DefaultBackend.Trim(),
+            [.. (agent.Providers ?? []).Select(p => new AgentProviderOption(
+                p.Id,
+                string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name,
+                p.Protocol,
+                [.. (p.Models ?? []).Select(m => new AgentProviderModelOption(
+                    m.Id,
+                    string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
+                    m.Tier))]))])).ToList();
+        if (!AgentOptionsEqual(mappedAgents, state.Host.Agents))
         {
             state.Agents = agents.ToDictionary(agent => agent.Id, StringComparer.Ordinal);
             state.Host.Agents = mappedAgents;
         }
+    }
+
+    internal static bool AgentOptionsEqual(IReadOnlyList<AgentOption> left, IReadOnlyList<AgentOption> right)
+    {
+        if (left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (!string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+                || !string.Equals(a.Name, b.Name, StringComparison.Ordinal)
+                || a.SupportsAcp != b.SupportsAcp
+                || a.DefaultGui != b.DefaultGui
+                || !string.Equals(a.DefaultBackend, b.DefaultBackend, StringComparison.OrdinalIgnoreCase)
+                || !a.Models.SequenceEqual(b.Models, StringComparer.Ordinal)
+                || !a.Efforts.SequenceEqual(b.Efforts, StringComparer.Ordinal))
+            {
+                return false;
+            }
+            var ap = a.Providers ?? [];
+            var bp = b.Providers ?? [];
+            if (ap.Count != bp.Count) return false;
+            for (var p = 0; p < ap.Count; p++)
+            {
+                if (!string.Equals(ap[p].Id, bp[p].Id, StringComparison.Ordinal)
+                    || !string.Equals(ap[p].Name, bp[p].Name, StringComparison.Ordinal)
+                    || !string.Equals(ap[p].Protocol, bp[p].Protocol, StringComparison.Ordinal)
+                    || !ap[p].Models.SequenceEqual(bp[p].Models))
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private static void ApplyProjectGroups(RemoteHost host, IReadOnlyList<ProjectGroupMessage> groupMessages)

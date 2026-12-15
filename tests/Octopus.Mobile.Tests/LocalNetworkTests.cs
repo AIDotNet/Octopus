@@ -1,8 +1,10 @@
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Remote;
+using Octopus.Mobile.Settings;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
@@ -19,6 +21,33 @@ namespace Octopus.Mobile.Tests;
 public class LocalNetworkTests
 {
     private static readonly TimeSpan Open = TimeSpan.FromMinutes(1);
+
+    [AvaloniaFact]
+    public async Task Lan_preference_is_per_paired_desktop_and_preserves_relay_only_pairing()
+    {
+        await using var relay = new FakeRelay();
+        await using var computer = await Computer.StartAsync(relay);
+        using var phone = new RealPhone(relay);
+        phone.SignIn(relay);
+        phone.Pair(computer);
+        var hostId = computer.Identity.Id;
+        Assert.Null(phone.Remote.Workspace.GetLanPreference(hostId));
+        phone.Remote.SupportsLanRoaming = true;
+        phone.Shell.ShowSettings();
+        Phone.Settle();
+        var page = phone.Top<SettingsPage>();
+        var model = phone.Model<SettingsViewModel>();
+        Assert.True(page.FindControl<Control>("PreferLanRow")!.IsVisible);
+        var row = Assert.Single(model.LanHosts);
+        Assert.True(row.PreferLan);
+        row.PreferLan = false;
+        Assert.False(phone.Remote.Workspace.GetLanPreference(hostId));
+        var loaded = new PairedPeerStore(Path.Combine(phone.Folder, "hosts.json")).Find(hostId);
+        Assert.NotNull(loaded);
+        Assert.False(loaded.PreferLan);
+        Assert.Empty(loaded.Addresses);
+        Assert.True(phone.Remote.Connections.IsThroughRelay(hostId));
+    }
 
     [AvaloniaFact]
     public async Task Signed_in_a_computer_is_added_by_its_lan_address_with_sas_confirmation()

@@ -12,6 +12,7 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
 using Octopus.App.Plugins.Marketplace;
 using Octopus.App.Services;
 using Octopus.App.Shell;
@@ -62,6 +63,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     private readonly IBotGroupService? _botGroups;
     private readonly WorkbenchLayoutService? _layout;
     private readonly PluginMarketplaceViewModel? _marketplace;
+    private readonly PluginDecorationsService? _pluginDecorations;
     private readonly ITeamConfigService? _teamConfig;
     /// <summary>The open group as the rail last showed it; null before the first build and when all are closed.</summary>
     private string? _shownExpanded;
@@ -99,6 +101,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         _bots = bots;
         _botGroups = botGroups;
         _marketplace = marketplace;
+        _pluginDecorations = Composition.AppHost.Services.GetService(typeof(PluginDecorationsService)) as PluginDecorationsService;
         _layout = layout;
         _teamConfig = teamConfig;
         _projects = projects;
@@ -121,6 +124,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
         }
         ArcLanguage.Changed += OnLanguageChanged;
         _activity?.Changed += OnActivityChanged;
+        _pluginDecorations?.ProjectBadgeChanged += OnPluginProjectBadgeChanged;
         IsPluginMarketplacePinned = _settings?.Current.Sidebar.IsPluginMarketplacePinned ?? false;
         IsPluginMarketplaceMode = _marketplace?.IsActive ?? false;
         Rebuild();
@@ -220,9 +224,23 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
                 .OrderBy(p => p.Key, StringComparer.Ordinal)
                 .Select(p => $"{p.Key}:{p.Value.Enabled}:{p.Value.DefaultAccountId}:{p.Value.DefaultBackend}"));
 
+    private void OnPluginProjectBadgeChanged(string projectId)
+    {
+        var count = _pluginDecorations?.GetProjectBadgeCount(projectId) ?? 0;
+        foreach (var chip in Chips)
+        {
+            if (string.Equals(chip.Id, projectId, StringComparison.Ordinal))
+            {
+                chip.PluginBadgeCount = count;
+                return;
+            }
+        }
+    }
+
     public void Dispose()
     {
         _projects.Changed -= OnProjectsChanged;
+        _pluginDecorations?.ProjectBadgeChanged -= OnPluginProjectBadgeChanged;
         _accounts?.Changed -= OnRebuildEvent;
         _providers?.Changed -= OnRebuildEvent;
         _settings?.Changed -= OnSettingsChangedEvent;
@@ -605,6 +623,7 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
                 NeedsInput = NeedsInput(project),
                 HasError = IsError(project),
                 IsDone = IsDone(project),
+                PluginBadgeCount = _pluginDecorations?.GetProjectBadgeCount(project.Id) ?? 0,
             };
             Chips.Add(chip);
             if (project.IsHidden)
@@ -1137,6 +1156,9 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private Task NewProjectAsync() => _opener.PickAndAddProjectAsync();
+
+    [RelayCommand]
+    private Task ImportExternalAsync() => _dialogs.ShowExternalImportAsync();
 
     [RelayCommand]
     private void OpenSettings() => _navigator.OpenSettings();

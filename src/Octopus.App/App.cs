@@ -191,23 +191,45 @@ public class App : Application
             tray.SetWindowLifecycle(EnsureMainWindow, QuitWithoutWindowAsync);
             tray.Start(this);
             StartupTrace.Log("app:initialize:tray");
-            AppHost.Get<Activity.AgentAttentionNotifier>().Start();
-            StartupTrace.Log("app:initialize:attention-notifier");
-            AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Start();
-            StartupTrace.Log("app:initialize:sleep-prevention");
             // Projects on other computers: kept in line with their hosts from now on; the host of the one on screen is
             // connected in the background.
             var remoteProjects = AppHost.Get<Remote.RemoteProjects>();
             if (projects.Current is { RemoteHost: { } remoteHost }) _ = Task.Run(() => remoteProjects.ConnectQuietlyAsync(remoteHost));
+            // Keep relay refresh tokens alive at the app level so StartInTray (--background) stays signed in even
+            // when MainWindow / AccountViewModel is never created.
+            var relayKeepFreshCts = new CancellationTokenSource();
+            var relayAccess = AppHost.Get<Remote.RelayAccess>();
+            _ = Task.Run(async () =>
+            {
+                await relayAccess.LoadAsync().ConfigureAwait(false);
+                await relayAccess.KeepFreshAsync(TimeSpan.FromHours(1), relayKeepFreshCts.Token).ConfigureAwait(false);
+            });
+            // Probe outbound remote connections whenever OS network path or sleep/wake changes occur,
+            // without eagerly resolving RemoteHostRuntime / HostWorkspace when hosting is disabled.
+            var connectivityMonitor = AppHost.Get<Octopus.Runtime.SystemConnectivityMonitor>();
+            var remoteClientRuntime = AppHost.Get<Remote.RemoteClientRuntime>();
+            connectivityMonitor.ConnectivityChanged += reason =>
+            {
+                _ = Task.Run(() => remoteClientRuntime.ProbeAndReconnectAsync());
+            };
+            remoteClientRuntime.StateChanged += _ => connectivityMonitor.EnsureStarted();
             // Remote access that was left on listens again from the start; off, nothing of it is even created.
             if (settingsStore.Current.Remote is { LanEnabled: true } or { RelayHostEnabled: true })
             {
-                _ = Task.Run(AppHost.Get<Remote.RemoteHostRuntime>().ApplyAsync);
+                var remoteHostRuntime = AppHost.Get<Remote.RemoteHostRuntime>();
+                _ = Task.Run(remoteHostRuntime.ApplyAsync);
             }
-            // Automatically prewarm/start the user's Octopus Cloud machine when signed in (default on).
-            AppHost.Get<Remote.CloudAutoStartService>().Start();
-            // Synchronize Octopus Team membership, cloud config, enforced policy, and read-only Team Providers.
-            AppHost.Get<Remote.TeamSyncService>().Start();
+            // Defer non-first-frame background services (system notifications, sleep inhibition, cloud auto-start, team sync)
+            // until after the first frame paints so their DI graphs and OS hooks stay off the startup critical path.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                StartupTrace.Log("app:background:services:begin");
+                AppHost.Get<Activity.AgentAttentionNotifier>().Start();
+                AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Start();
+                AppHost.Get<Remote.CloudAutoStartService>().Start();
+                AppHost.Get<Remote.TeamSyncService>().Start();
+                StartupTrace.Log("app:background:services:end");
+            }, Avalonia.Threading.DispatcherPriority.Background);
             // Plugins start once the window/tray is up.
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
@@ -272,7 +294,9 @@ public class App : Application
             desktop.Exit += (_, _) =>
             {
                 StartupTrace.Log("desktop:exit");
-                AppHost.Get<Octopus.Runtime.Services.SleepPreventionService>().Dispose();
+                relayKeepFreshCts.Cancel();
+                relayKeepFreshCts.Dispose();
+                AppHost.TryGetExisting<Octopus.Runtime.Services.SleepPreventionService>()?.Dispose();
                 protocolServer.Dispose();
                 // No ssh process of a tunnel outlives the app (an installer that starts now may replace the files they run from).
                 AppHost.Get<Octopus.App.Services.ITunnelService>().StopAll();
@@ -282,6 +306,22 @@ public class App : Application
                 AppHost.Get<Octopus.Storage.IBotGroupStore>().Flush();
                 AppHost.Get<Octopus.Storage.IBotChannelStore>().Flush();
                 AppHost.Get<Octopus.Storage.IProjectScheduleStore>().Flush();
+                if (AppHost.TryGetExisting<Octopus.Storage.IPluginStateStore>() is Octopus.Storage.JsonPluginStateStore pluginState)
+                {
+                    pluginState.Flush();
+                }
+                if (AppHost.TryGetExisting<Octopus.Storage.IAccountStore>() is Octopus.Storage.JsonAccountStore accountStore)
+                {
+                    accountStore.Flush();
+                }
+                if (AppHost.TryGetExisting<Octopus.Storage.IProviderStore>() is Octopus.Storage.JsonProviderStore providerStore)
+                {
+                    providerStore.Flush();
+                }
+                if (AppHost.TryGetExisting<Octopus.Storage.ISandboxStore>() is Octopus.Storage.JsonSandboxStore sandboxStore)
+                {
+                    sandboxStore.Flush();
+                }
                 Updates.UpdateLifecycle.InstallOnExit();
                 AppHost.Reset();
             };

@@ -23,8 +23,15 @@ namespace Octopus.App.Remote;
 /// <item>Connects to shared team cloud machines via <see cref="TeamConnectClient"/> with ephemeral <see cref="PeerExpectation.Paired(DevicePublicKey)"/> handshakes, automatic ticket renewal, and non-retrying revocation handling.</item>
 /// </list>
 /// </summary>
-public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
+public sealed partial class TeamSyncService : ITeamProviderBridge, IDisposable
 {
+    private static readonly TimeSpan[] DefaultRetryDelays =
+    [
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(15),
+        TimeSpan.FromSeconds(45),
+    ];
+
     private readonly RelayAccess? _relay;
     private readonly IModelProviderService _providers;
     private readonly ITeamConfigService _teamConfig;
@@ -38,6 +45,8 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     private readonly Func<bool> _isSignedIn;
     private readonly Func<string, CancellationToken, Task<IMessageTransport>>? _customDialer;
     private readonly TeamProviderBridge _bridge;
+    private readonly TimeProvider _clock;
+    private readonly TimeSpan[] _retryDelays;
     private readonly Lock _disposeLock = new();
     private readonly SemaphoreSlim _syncGate = new(1, 1);
     private readonly CancellationTokenSource _disposeCts = new();
@@ -46,6 +55,8 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     private readonly ConcurrentDictionary<string, bool> _connectingMachines = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _revokedMachines = new(StringComparer.Ordinal);
     private readonly HashSet<string> _syncedConfigTeamIds = new(StringComparer.Ordinal);
+    private ITimer? _retryTimer;
+    private int _backgroundRetryAttempt;
     private int _activeOps;
     private bool _started;
     private volatile bool _disposed;
@@ -70,7 +81,9 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             authSupplier: null,
             isSignedIn: null,
             customDialer: null,
-            gatewayHttpClient: null)
+            gatewayHttpClient: null,
+            clock: null,
+            retryDelays: null)
     {
     }
 
@@ -86,7 +99,9 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         Func<bool, CancellationToken, Task<TeamAuthEndpoint?>>? authSupplier = null,
         Func<bool>? isSignedIn = null,
         Func<string, CancellationToken, Task<IMessageTransport>>? customDialer = null,
-        HttpClient? gatewayHttpClient = null)
+        HttpClient? gatewayHttpClient = null,
+        TimeProvider? clock = null,
+        TimeSpan[]? retryDelays = null)
     {
         _relay = relay;
         _providers = providers ?? throw new ArgumentNullException(nameof(providers));
@@ -95,6 +110,8 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         _remoteClient = remoteClient;
         _identity = identity;
         _customDialer = customDialer;
+        _clock = clock ?? TimeProvider.System;
+        _retryDelays = retryDelays ?? DefaultRetryDelays;
 
         if (connectClient is not null)
         {
@@ -143,14 +160,28 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         if (_disposed || _started) return;
         _started = true;
         _relay?.Changed += OnRelayChanged;
-        _ = Task.Run(() => RefreshAsync(CancellationToken.None));
+        _ = Task.Run(() => RefreshCoreAsync(isBackground: true, CancellationToken.None));
+    }
+
+    /// <summary>Clears any transient or dismissal-eligible error banner shown in the sidebar.</summary>
+    public void ClearError()
+    {
+        if (_disposed || LastError is null) return;
+        LastError = null;
+        Changed?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>
     /// Refreshes the user's team list and, if a team space is active, syncs bootstrap config, enforced policy,
     /// read-only Team Providers, and shared team cloud machines. Clears all cached team state when signed out.
     /// </summary>
-    public async Task RefreshAsync(CancellationToken cancellationToken = default)
+    public Task RefreshAsync(CancellationToken cancellationToken = default) =>
+        RefreshCoreAsync(isBackground: false, cancellationToken);
+
+    internal Task RefreshInBackgroundAsync(CancellationToken cancellationToken = default) =>
+        RefreshCoreAsync(isBackground: true, cancellationToken);
+
+    private async Task RefreshCoreAsync(bool isBackground, CancellationToken cancellationToken)
     {
         if (!TryEnterOperation(out var disposeToken)) return;
 
@@ -171,6 +202,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
 
             if (!IsSignedIn)
             {
+                ResetBackgroundRetry();
                 await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 Changed?.Invoke(this, EventArgs.Empty);
                 return;
@@ -183,6 +215,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             var auth = await _authSupplier(false, ct).ConfigureAwait(false);
             if (auth is null)
             {
+                ResetBackgroundRetry();
                 await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 return;
             }
@@ -198,6 +231,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             catch (TeamApiException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
             {
                 // Server does not expose /v1/teams yet: stay quiet in Personal mode.
+                ResetBackgroundRetry();
                 await ClearAllStateLockedAsync(resetPersistedSelection: false, ct).ConfigureAwait(false);
                 return;
             }
@@ -211,6 +245,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                 if (matchingTeam is null || !matchingTeam.IsActiveMember)
                 {
                     // Member was removed or suspended from the previously active team: clear cache & return to Personal without retrying.
+                    ResetBackgroundRetry();
                     var removedTeamId = ActiveTeamId!;
                     await ClearTeamArtifactsLockedAsync(removedTeamId, ct).ConfigureAwait(false);
                     ActiveTeamId = null;
@@ -232,9 +267,12 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
                 ActiveEnforcedPolicy = null;
                 CloudMachines = [];
             }
+
+            ResetBackgroundRetry();
         }
         catch (TeamAccessRevokedException ex)
         {
+            ResetBackgroundRetry();
             IsAccessRevoked = true;
             LastError = ex.Message;
             var revokedTeamId = ActiveTeamId;
@@ -256,7 +294,25 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         }
         catch (Exception ex)
         {
-            LastError = ex.Message;
+            var transient = IsTransientNetworkError(ex);
+            if (isBackground && transient)
+            {
+                // Keep personal-only users free of spurious startup error banners on transient network hiccups,
+                // and schedule bounded background retries so discovery/team sync recovers automatically.
+                ScheduleBackgroundRetry();
+                if (IsTeamSpace || Teams.Count > 0)
+                {
+                    LastError = FormatUserError(ex);
+                }
+            }
+            else
+            {
+                if (!transient)
+                {
+                    ResetBackgroundRetry();
+                }
+                LastError = FormatUserError(ex);
+            }
         }
         finally
         {
@@ -349,9 +405,11 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             }
 
             await SyncActiveTeamLockedAsync(team, auth, ct).ConfigureAwait(false);
+            ResetBackgroundRetry();
         }
         catch (TeamAccessRevokedException ex)
         {
+            ResetBackgroundRetry();
             IsAccessRevoked = true;
             LastError = ex.Message;
             ActiveTeamId = null;
@@ -372,7 +430,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         }
         catch (Exception ex)
         {
-            LastError = ex.Message;
+            LastError = FormatUserError(ex);
         }
         finally
         {
@@ -429,7 +487,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         {
             if (!_disposed && string.Equals(ActiveTeamId, teamId, StringComparison.Ordinal))
             {
-                LastError = ex.Message;
+                LastError = FormatUserError(ex);
             }
         }
         finally
@@ -568,7 +626,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
         {
             if (!_disposed)
             {
-                LastError = ex.Message;
+                LastError = FormatUserError(ex);
             }
             return null;
         }
@@ -959,9 +1017,70 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     private void OnRelayChanged()
     {
         if (_disposed) return;
+        ResetBackgroundRetry();
         _bridge.InvalidateAll(disposeProxies: !IsSignedIn);
-        _ = Task.Run(() => RefreshAsync(CancellationToken.None));
+        _ = Task.Run(() => RefreshCoreAsync(isBackground: true, CancellationToken.None));
     }
+
+    private void ScheduleBackgroundRetry()
+    {
+        ITimer? previous = null;
+        lock (_disposeLock)
+        {
+            if (_disposed || !IsSignedIn || _backgroundRetryAttempt >= _retryDelays.Length)
+            {
+                return;
+            }
+
+            var delay = _retryDelays[_backgroundRetryAttempt++];
+            previous = _retryTimer;
+            _retryTimer = _clock.CreateTimer(
+                static state => ((TeamSyncService)state!).OnBackgroundRetryTick(),
+                this,
+                delay,
+                Timeout.InfiniteTimeSpan);
+        }
+
+        previous?.Dispose();
+    }
+
+    private void ResetBackgroundRetry()
+    {
+        ITimer? previous;
+        lock (_disposeLock)
+        {
+            _backgroundRetryAttempt = 0;
+            previous = _retryTimer;
+            _retryTimer = null;
+        }
+
+        previous?.Dispose();
+    }
+
+    private void OnBackgroundRetryTick()
+    {
+        if (_disposed) return;
+        _ = Task.Run(() => RefreshCoreAsync(isBackground: true, CancellationToken.None));
+    }
+
+    internal static bool IsTransientNetworkError(Exception ex) => ex switch
+    {
+        RelayException { Failure: RelayFailure.Unreachable or RelayFailure.Busy } => true,
+        HttpRequestException or IOException or TimeoutException => true,
+        OperationCanceledException => true,
+        _ => false,
+    };
+
+    internal static string FormatUserError(Exception ex) => ex switch
+    {
+        RelayException { Failure: RelayFailure.Unreachable } when ex.InnerException is OperationCanceledException or TimeoutException
+            => "The server did not answer in time.",
+        RelayException => ex.Message,
+        TeamApiException => ex.Message,
+        OperationCanceledException or TimeoutException => "The server did not answer in time.",
+        HttpRequestException or IOException => $"The server cannot be reached: {RelayHttp.DescribeError(ex)}",
+        _ => string.IsNullOrWhiteSpace(ex.Message) ? ex.GetType().Name : ex.Message,
+    };
 
     private bool TryEnterOperation(out CancellationToken disposeToken)
     {
@@ -1015,10 +1134,13 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
     public void Dispose()
     {
         var disposeNow = false;
+        ITimer? retryTimer;
         lock (_disposeLock)
         {
             if (_disposed) return;
             _disposed = true;
+            retryTimer = _retryTimer;
+            _retryTimer = null;
             if (!_resourcesDisposed && _activeOps == 0)
             {
                 _resourcesDisposed = true;
@@ -1026,6 +1148,7 @@ public sealed class TeamSyncService : ITeamProviderBridge, IDisposable
             }
         }
 
+        retryTimer?.Dispose();
         _relay?.Changed -= OnRelayChanged;
         try { _disposeCts.Cancel(); } catch { }
 

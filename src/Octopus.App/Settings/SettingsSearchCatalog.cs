@@ -253,6 +253,12 @@ public static class SettingsSearchCatalog
             "Export non-secret configuration backups and restore them with SHA-256 verification and Merge/Overwrite modes.",
             "backup restore export import sha256 config 备份 恢复 导出 导入 配置",
             "Export Backup", "Import Backup", "Backup & Restore", "备份与恢复"),
+        Option("general.external-import", "general", "通用", "General",
+            "从 Orca / T3 Code 一键导入", "Import from Orca / T3 Code",
+            "只读一键导入 Orca 或 T3 Code 的项目、Git Worktree、运行脚本、近 14 天活跃会话与 Orca Bot。",
+            "Read-only one-click import of projects, git worktrees, run scripts, recent 14-day sessions, and Orca bots.",
+            "orca t3 t3code t3 code import migrate worktree bot session 导入 迁移 一键导入",
+            "Import from other tools", "从其他工具导入", "Import from Orca", "从 Orca 导入", "Import from T3 Code", "从 T3 Code 导入"),
 
         // =====================================================================
         // 7. Workspaces (workspace-cleanup)
@@ -467,6 +473,12 @@ public static class SettingsSearchCatalog
             "Adjust the base interface font size from 8 to 24, with one-click reset to default.",
             "interface font size text scale 8 24 reset 界面字号 字号 字体大小 恢复默认",
             "Interface font size", "界面字号", "Font & size", "字体与字号"),
+        Option("appearance.stream-reveal", "appearance", "外观", "Appearance",
+            "流式文字入场效果与粒度", "Streaming Text Entrance Effect & Granularity",
+            "自定义智能体流式回复的文字出现效果（柔边渐色、解码闪烁、像素拖尾、柔和聚焦、微升浮现等）以及逐字、逐词、逐句粒度，并支持实时预览。",
+            "Customize how streamed agent replies appear (Soft edge, Decode, Pixel trail, Blur in, Rise, Fade) and their pacing granularity (Letter, Word, Phrase) with a live preview.",
+            "stream reveal effect animation fade soft edge decode pixel trail blur rise unit letter word phrase 流式 文字 入场 动画 效果 柔边 渐色 解码 闪烁 像素 拖尾 模糊 聚焦 微升 逐字 逐词 逐句",
+            "Streaming text", "流式文字入场", "Entrance effect", "出现效果", "Pacing granularity", "入场粒度"),
 
         // ---- Workbench layout customizer (embedded in the appearance page) ----
         Option("workbench-layout.presets", "appearance", "外观", "Appearance",

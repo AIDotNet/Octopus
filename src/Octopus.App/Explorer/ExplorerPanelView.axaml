@@ -11,7 +11,7 @@
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
              xmlns:collab="using:Octopus.App.Explorer.Collab"
              xmlns:schedules="using:Octopus.App.Explorer.Schedules"
-             xmlns:dbg="using:Octopus.App.Debug"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:sub="using:Octopus.App.Explorer.Subagent"
              x:Class="Octopus.App.Explorer.ExplorerPanelView"
              x:DataType="ex:ExplorerPanelViewModel">
@@ -23,6 +23,13 @@
             <Setter Property="MinWidth" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="IsPressScaleEnabled" Value="False" />
+        </Style>
+        <Style Selector="arc|Button.ex-icon.toggle">
+            <Setter Property="Variant" Value="Ghost" />
+        </Style>
+        <Style Selector="arc|Button.ex-icon.toggle.active">
+            <Setter Property="Variant" Value="Secondary" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
         </Style>
 
         <!-- A whole-row target (a change, a commit, a search result): tinted on hover and when selected. -->
@@ -90,7 +97,10 @@
                              Label="{l:AppLangResource ExplorerTabs}" />
 
         <!-- Shown above Files / Git when following a branch worktree or remote/Cloud device so the user never confuses remote vs local (design/29 §5.4). -->
-        <Border Grid.Row="2" IsVisible="{Binding HasWorkspaceBanner}"
+        <StackPanel Grid.Row="2" Spacing="2">
+        <plugins:PluginSlot SlotId="explorer.header.actions" Orientation="Horizontal" Spacing="4"
+                            Margin="8,2,8,2" HorizontalAlignment="Right" />
+        <Border IsVisible="{Binding HasWorkspaceBanner}"
                 Classes="ws-banner"
                 Classes.local="{Binding !IsRemoteWorkspaceBanner}"
                 Classes.cloud="{Binding IsRemoteHostCloud}"
@@ -138,6 +148,7 @@
                            Text="{Binding ProjectPath}" TextTrimming="CharacterEllipsis" />
             </StackPanel>
         </Border>
+        </StackPanel>
 
         <!-- No project -->
         <arc:EmptyState Grid.Row="3" IsVisible="{Binding HasNoProject}" VerticalAlignment="Top" Margin="12,24"
@@ -185,13 +196,6 @@
                 <common:DeferredContent IsRealized="{Binding IsSchedulesTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <schedules:SchedulesTabView DataContext="{Binding Schedules}" />
-                    </DataTemplate>
-                </common:DeferredContent>
-            </Panel>
-            <Panel IsVisible="{Binding IsDebugTab}">
-                <common:DeferredContent IsRealized="{Binding IsDebugTabRealized}">
-                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <dbg:DebugPanelView DataContext="{Binding Debug}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

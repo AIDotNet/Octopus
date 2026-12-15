@@ -25,6 +25,8 @@ public sealed class TerminalInlineImageParser
         OscPrefix,
         OscBody,
         OscEsc,
+        OscSkip,
+        OscSkipEsc,
     }
 
     private readonly TerminalInlineImageStore _store;
@@ -92,13 +94,60 @@ public sealed class TerminalInlineImageParser
                 var esc = data[i..].IndexOf((byte)0x1B);
                 if (esc < 0) return;
                 i += esc + 1;
-                // Fast-skip CSI (ESC [) sequences (SGR colors, cursor moves) without leaving Ground.
-                if (i < data.Length && data[i] == (byte)'[')
+                if (i < data.Length)
                 {
-                    i++;
-                    continue;
+                    var next = data[i];
+                    // Fast-skip CSI (ESC [) sequences (SGR colors, cursor moves) without leaving Ground.
+                    if (next == (byte)'[')
+                    {
+                        i++;
+                        continue;
+                    }
+                    // Fast-skip non-1337 OSC sequences (title, CWD, hyperlinks, shell integration) via vectorized scan.
+                    if (next == (byte)']')
+                    {
+                        i++;
+                        if (i < data.Length && !MayBeOsc1337Prefix(data[i..]))
+                        {
+                            _state = State.OscSkip;
+                            continue;
+                        }
+                        _oscMatchIndex = 0;
+                        _state = State.OscPrefix;
+                        continue;
+                    }
                 }
                 _state = State.AfterEsc;
+                continue;
+            }
+
+            if (_state == State.OscSkip)
+            {
+                var rem = data[i..];
+                var term = rem.IndexOfAny((byte)0x07, (byte)0x1B);
+                if (term < 0) return;
+                var termByte = rem[term];
+                i += term + 1;
+                if (termByte == 0x07)
+                {
+                    _state = State.Ground;
+                }
+                else if (i < data.Length)
+                {
+                    if (data[i] == (byte)'\\')
+                    {
+                        i++;
+                        _state = State.Ground;
+                    }
+                    else
+                    {
+                        _state = State.AfterEsc;
+                    }
+                }
+                else
+                {
+                    _state = State.OscSkipEsc;
+                }
                 continue;
             }
 
@@ -215,9 +264,17 @@ public sealed class TerminalInlineImageParser
                             _state = State.OscBody;
                         }
                     }
+                    else if (b == 0x07)
+                    {
+                        _state = State.Ground;
+                    }
+                    else if (b == 0x1B)
+                    {
+                        _state = State.OscSkipEsc;
+                    }
                     else
                     {
-                        _state = b == 0x1B ? State.AfterEsc : State.Ground;
+                        _state = State.OscSkip;
                     }
                     break;
 
@@ -234,9 +291,28 @@ public sealed class TerminalInlineImageParser
                         _state = b == 0x1B ? State.AfterEsc : State.Ground;
                     }
                     break;
+
+                case State.OscSkipEsc:
+                    if (b == (byte)'\\')
+                    {
+                        _state = State.Ground;
+                    }
+                    else
+                    {
+                        // Previous OSC was interrupted by a new ESC; re-evaluate this byte in AfterEsc.
+                        i--;
+                        _state = State.AfterEsc;
+                    }
+                    break;
             }
         }
     }
+
+    private static bool MayBeOsc1337Prefix(ReadOnlySpan<byte> rem) =>
+        rem[0] == (byte)'1'
+        && (rem.Length < 2 || rem[1] == (byte)'3')
+        && (rem.Length < 3 || rem[2] == (byte)'3')
+        && (rem.Length < 4 || rem[3] == (byte)'7');
 
     private void ProcessKittySequence(ReadOnlySpan<byte> seq)
     {
@@ -244,10 +320,9 @@ public sealed class TerminalInlineImageParser
         var headerBytes = semi >= 0 ? seq[..semi] : seq;
         var payloadBytes = semi >= 0 ? seq[(semi + 1)..] : ReadOnlySpan<byte>.Empty;
 
-        var header = Encoding.ASCII.GetString(headerBytes);
         var action = '\0';
-        uint imageId = 0;
-        uint placementId = 0;
+        var imageId = 0u;
+        var placementId = 0u;
         var format = 32;
         var hasFormat = false;
         var width = 0;
@@ -261,28 +336,40 @@ public sealed class TerminalInlineImageParser
         var deleteTarget = 'a';
         var transmission = 'd';
 
-        foreach (var part in header.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        var remaining = headerBytes;
+        while (!remaining.IsEmpty)
         {
-            var eq = part.IndexOf('=');
-            if (eq != 1 || part.Length < 3) continue;
+            var comma = remaining.IndexOf((byte)',');
+            ReadOnlySpan<byte> part;
+            if (comma >= 0)
+            {
+                part = remaining[..comma];
+                remaining = remaining[(comma + 1)..];
+            }
+            else
+            {
+                part = remaining;
+                remaining = ReadOnlySpan<byte>.Empty;
+            }
+            if (part.Length < 3 || part[1] != (byte)'=') continue;
             var key = part[0];
             var val = part[2..];
             switch (key)
             {
-                case 'a': action = val[0]; break;
-                case 'i': uint.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out imageId); break;
-                case 'p': uint.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out placementId); break;
-                case 'f': hasFormat = int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out format); break;
-                case 's': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out width); break;
-                case 'v': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out height); break;
-                case 'c': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out cols); break;
-                case 'r': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out rows); break;
-                case 'z': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out zIndex); break;
-                case 'q': int.TryParse(val, NumberStyles.Integer, CultureInfo.InvariantCulture, out quiet); break;
-                case 'm': more = val == "1"; break;
-                case 'o': zlib = val == "z"; break;
-                case 'd': deleteTarget = val[0]; break;
-                case 't': transmission = val[0]; break;
+                case (byte)'a': action = (char)val[0]; break;
+                case (byte)'i': _ = TryParseUInt32Exact(val, out imageId); break;
+                case (byte)'p': _ = TryParseUInt32Exact(val, out placementId); break;
+                case (byte)'f': hasFormat = TryParseInt32Exact(val, out format); break;
+                case (byte)'s': _ = TryParseInt32Exact(val, out width); break;
+                case (byte)'v': _ = TryParseInt32Exact(val, out height); break;
+                case (byte)'c': _ = TryParseInt32Exact(val, out cols); break;
+                case (byte)'r': _ = TryParseInt32Exact(val, out rows); break;
+                case (byte)'z': _ = TryParseInt32Exact(val, out zIndex); break;
+                case (byte)'q': _ = TryParseInt32Exact(val, out quiet); break;
+                case (byte)'m': more = val.Length == 1 && val[0] == (byte)'1'; break;
+                case (byte)'o': zlib = val.Length == 1 && val[0] == (byte)'z'; break;
+                case (byte)'d': deleteTarget = (char)val[0]; break;
+                case (byte)'t': transmission = (char)val[0]; break;
             }
         }
 
@@ -377,10 +464,40 @@ public sealed class TerminalInlineImageParser
             ResetKittyChunk();
             return;
         }
-        if (TryDecodeBase64(chunk, out var decoded) && decoded.Length > 0)
+        if (TryDecodeBase64ToPooled(chunk, out var rented, out var length))
         {
-            _kittyChunkPayload.Write(decoded, 0, decoded.Length);
+            try
+            {
+                if (length > 0)
+                {
+                    _kittyChunkPayload.Write(rented, 0, length);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(rented);
+            }
         }
+    }
+
+    private static bool TryParseInt32Exact(ReadOnlySpan<byte> span, out int value)
+    {
+        if (Utf8Parser.TryParse(span, out value, out var consumed) && consumed == span.Length)
+        {
+            return true;
+        }
+        value = 0;
+        return false;
+    }
+
+    private static bool TryParseUInt32Exact(ReadOnlySpan<byte> span, out uint value)
+    {
+        if (Utf8Parser.TryParse(span, out value, out var consumed) && consumed == span.Length)
+        {
+            return true;
+        }
+        value = 0;
+        return false;
     }
 
     private void CommitKittyImage(
@@ -501,6 +618,25 @@ public sealed class TerminalInlineImageParser
     private static bool TryDecodeBase64(ReadOnlySpan<byte> ascii, out byte[] decoded)
     {
         decoded = [];
+        if (!TryDecodeBase64ToPooled(ascii, out var rented, out var length))
+        {
+            return false;
+        }
+        try
+        {
+            decoded = rented.AsSpan(0, length).ToArray();
+            return decoded.Length > 0;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
+
+    private static bool TryDecodeBase64ToPooled(ReadOnlySpan<byte> ascii, out byte[] rentedBuffer, out int length)
+    {
+        rentedBuffer = [];
+        length = 0;
         var start = 0;
         var end = ascii.Length;
         while (start < end && ascii[start] <= (byte)' ') start++;
@@ -508,35 +644,52 @@ public sealed class TerminalInlineImageParser
         if (start >= end) return false;
 
         var trimmed = ascii[start..end];
+        var maxDecoded = Base64.GetMaxDecodedFromUtf8Length(trimmed.Length);
+        if (maxDecoded <= 0) return false;
+
+        var rented = ArrayPool<byte>.Shared.Rent(maxDecoded);
         if ((trimmed.Length & 3) == 0 && trimmed.Length >= 4)
         {
-            var pad = 0;
-            if (trimmed[^1] == (byte)'=') pad++;
-            if (trimmed[^2] == (byte)'=') pad++;
-            var exactLen = ((trimmed.Length >> 2) * 3) - pad;
-            if (exactLen > 0)
+            var status = Base64.DecodeFromUtf8(trimmed, rented, out _, out var written);
+            if (status == OperationStatus.Done && written > 0)
             {
-                var buffer = new byte[exactLen];
-                var status = Base64.DecodeFromUtf8(trimmed, buffer, out _, out var written);
-                if (status == OperationStatus.Done && written == exactLen)
+                rentedBuffer = rented;
+                length = written;
+                return true;
+            }
+        }
+
+        // Fallback if interior whitespace/newlines exist in the Base64 payload: compact into a pooled buffer.
+        var clean = ArrayPool<byte>.Shared.Rent(trimmed.Length);
+        try
+        {
+            var cleanLen = 0;
+            for (var i = 0; i < trimmed.Length; i++)
+            {
+                var b = trimmed[i];
+                if (b > (byte)' ')
                 {
-                    decoded = buffer;
+                    clean[cleanLen++] = b;
+                }
+            }
+            if (cleanLen >= 4 && (cleanLen & 3) == 0)
+            {
+                var status = Base64.DecodeFromUtf8(clean.AsSpan(0, cleanLen), rented, out _, out var written);
+                if (status == OperationStatus.Done && written > 0)
+                {
+                    rentedBuffer = rented;
+                    length = written;
                     return true;
                 }
             }
         }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(clean);
+        }
 
-        // Fallback if interior whitespace/newlines or unpadded Base64 exist in the payload.
-        try
-        {
-            var str = Encoding.ASCII.GetString(trimmed);
-            decoded = Convert.FromBase64String(str);
-            return decoded.Length > 0;
-        }
-        catch (FormatException)
-        {
-            return false;
-        }
+        ArrayPool<byte>.Shared.Return(rented);
+        return false;
     }
 
     private void ResetKittyChunk()

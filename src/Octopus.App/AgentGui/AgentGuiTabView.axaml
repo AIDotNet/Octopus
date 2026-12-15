@@ -6,6 +6,7 @@
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
+             xmlns:mcp="using:Octopus.Core.Mcp"
              xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AgentGuiTabView"
@@ -1041,6 +1042,187 @@
                             </DataTemplate>
                         </common:DeferredContent>
                     </arc:Popover>
+                    <!-- Session MCP details & per-session override (#333) -->
+                    <arc:Popover x:Name="SessionMcpPopover"
+                                 Placement="Bottom" Alignment="End" Offset="6"
+                                 IsOpen="{Binding IsMcpPopoverOpen, Mode=TwoWay}">
+                        <arc:Popover.Trigger>
+                            <Button x:Name="SessionMcpButton"
+                                    Classes="composerChip"
+                                    AutomationProperties.Name="{l:AppLangResource SessionMcpButtonTip}"
+                                    arc:Tooltip.Tip="{l:AppLangResource SessionMcpButtonTip}">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <lucide:LucideIcon Kind="Blocks" Size="12" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding SessionMcpCountBadgeText}"
+                                               IsVisible="{Binding ShowSessionMcpCountBadge}"
+                                               FontSize="10.5" FontWeight="SemiBold"
+                                               VerticalAlignment="Center" />
+                                    <Border Width="6" Height="6" CornerRadius="999"
+                                            IsVisible="{Binding HasMcpIssues}"
+                                            Background="{arc:ArcDesignTokenResource Warning}"
+                                            VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </arc:Popover.Trigger>
+                        <common:DeferredContent IsRealized="{Binding #SessionMcpPopover.IsOpen}">
+                            <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
+                                <StackPanel Width="440" Spacing="8" Margin="4">
+                                    <!-- Header -->
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                            <lucide:LucideIcon Kind="Blocks" Size="13"
+                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                               VerticalAlignment="Center" />
+                                            <TextBlock Text="{l:AppLangResource SessionMcpTitle}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                                       FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" />
+                                            <Border Padding="5,1" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock FontSize="10" FontWeight="Medium"
+                                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                           Text="{Binding SessionMcpOverrideBadgeText}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Classes="hint" FontSize="11"
+                                                   VerticalAlignment="Center"
+                                                   Text="{Binding SessionMcpSummaryText}" />
+                                        <arc:Button Grid.Column="2" Size="Small" Variant="Ghost"
+                                                    Content="{l:AppLangResource SessionMcpManage}"
+                                                    Command="{Binding OpenMcpSettingsCommand}" />
+                                    </Grid>
+
+                                    <!-- Loaded / Skipped / Failed MCP list -->
+                                    <TextBlock Classes="hint" Margin="4,4"
+                                               IsVisible="{Binding !HasSessionMcpServers}"
+                                               Text="{l:AppLangResource SessionMcpEmpty}" />
+                                    <arc:ScrollArea MaxHeight="240" IsVisible="{Binding HasSessionMcpServers}">
+                                        <ItemsControl ItemsSource="{Binding SessionMcpServers}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="gui:SessionMcpItemViewModel">
+                                                    <Border Margin="0,0,0,6" Padding="8,7"
+                                                            CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                            BorderThickness="1">
+                                                        <StackPanel Spacing="4">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                                    <TextBlock FontWeight="SemiBold" FontSize="12" Text="{Binding Name}" VerticalAlignment="Center" />
+                                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding SourceBadgeText}" VerticalAlignment="Center" />
+                                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding TransportBadge}" VerticalAlignment="Center" />
+                                                                    <arc:Badge Size="Small" Tone="{Binding StateBadgeTone}" Content="{Binding StateBadgeText}" VerticalAlignment="Center" />
+                                                                </StackPanel>
+                                                                <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                                                            IsVisible="{Binding CanInspectTools}"
+                                                                            IsEnabled="{Binding !IsProbingTools}"
+                                                                            Content="{Binding InspectToolsLabel}"
+                                                                            Command="{Binding InspectToolsCommand}" />
+                                                            </Grid>
+                                                            <TextBlock Classes="mono hint" FontSize="10.5"
+                                                                       IsVisible="{Binding HasEndpointSummary}"
+                                                                       Text="{Binding EndpointSummary}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock FontSize="11" TextWrapping="Wrap"
+                                                                       Foreground="{arc:ArcDesignTokenResource Warning}"
+                                                                       IsVisible="{Binding HasReason}"
+                                                                       Text="{Binding Reason}" />
+                                                            <!-- On-demand probed tools -->
+                                                            <Border IsVisible="{Binding IsToolsExpanded}"
+                                                                    Margin="0,2,0,0" Padding="7,5"
+                                                                    CornerRadius="6"
+                                                                    Background="{arc:ArcDesignTokenResource Background}"
+                                                                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                                    BorderThickness="1">
+                                                                <StackPanel Spacing="3">
+                                                                    <TextBlock FontSize="11" TextWrapping="Wrap"
+                                                                               Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                                               IsVisible="{Binding HasProbeError}"
+                                                                               Text="{Binding ProbeError}" />
+                                                                    <TextBlock Classes="hint" FontSize="11"
+                                                                               IsVisible="{Binding ShowNoToolsHint}"
+                                                                               Text="{l:AppLangResource SessionMcpNoTools}" />
+                                                                    <ItemsControl ItemsSource="{Binding Tools}" IsVisible="{Binding HasTools}">
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate x:DataType="mcp:McpToolInfo">
+                                                                                <StackPanel Margin="0,2">
+                                                                                    <TextBlock Classes="mono" FontSize="11" FontWeight="SemiBold" Text="{Binding Name}" />
+                                                                                    <TextBlock Classes="hint" FontSize="10.5" Text="{Binding Description}" TextWrapping="Wrap"
+                                                                                               IsVisible="{Binding Description, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                                                </StackPanel>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </arc:ScrollArea>
+
+                                    <!-- Per-session customization & reconnect -->
+                                    <StackPanel Spacing="6" IsVisible="{Binding HasEditableSessionMcps}">
+                                        <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <TextBlock Classes="hint" FontWeight="SemiBold" VerticalAlignment="Center"
+                                                       Text="{l:AppLangResource SessionMcpAdjustSection}" />
+                                            <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                                        IsVisible="{Binding IsMcpEditDifferentFromDefault}"
+                                                        Content="{l:AppLangResource LaunchMcpResetDefault}"
+                                                        Command="{Binding ResetSessionMcpToDefaultCommand}" />
+                                        </Grid>
+                                        <arc:ScrollArea MaxHeight="144">
+                                            <ItemsControl ItemsSource="{Binding SessionMcpEditChoices}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="gui:SessionMcpToggleViewModel">
+                                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                                  Margin="0,1" Padding="4,2"
+                                                                  HorizontalAlignment="Stretch"
+                                                                  arc:Tooltip.Tip="{Binding EndpointSummary}">
+                                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" VerticalAlignment="Center">
+                                                                <TextBlock Grid.Column="0" FontSize="12" Text="{Binding DisplayName}"
+                                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                                <Border Grid.Column="1" IsVisible="{Binding HasStatusTag}"
+                                                                        Padding="5,0" CornerRadius="4"
+                                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock FontSize="10" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                               Text="{Binding StatusTagText}" />
+                                                                </Border>
+                                                                <Border Grid.Column="2" Padding="5,0" CornerRadius="4"
+                                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                                        VerticalAlignment="Center">
+                                                                    <TextBlock FontSize="9.5" FontWeight="SemiBold"
+                                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                               Text="{Binding TransportBadge}" />
+                                                                </Border>
+                                                            </Grid>
+                                                        </CheckBox>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </arc:ScrollArea>
+                                        <Border IsVisible="{Binding HasPendingMcpChanges}"
+                                                Padding="8,6"
+                                                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                                Background="{arc:ArcDesignTokenResource AccentSubtle}">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <TextBlock Grid.Column="0" FontSize="11" TextWrapping="Wrap" VerticalAlignment="Center"
+                                                           Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                           Text="{l:AppLangResource SessionMcpPendingReconnectHint}" />
+                                                <arc:Button Grid.Column="1" Size="Small" Variant="Primary"
+                                                            Content="{l:AppLangResource SessionMcpApplyAndReconnect}"
+                                                            Command="{Binding ApplySessionMcpChangesCommand}" />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DataTemplate>
+                        </common:DeferredContent>
+                    </arc:Popover>
                     <arc:Button x:Name="ForkSessionButton"
                                 Classes="icon" Variant="Ghost"
                                 IsVisible="{Binding CanForkSession}"
@@ -1312,8 +1494,8 @@
                             <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <TextBlock Classes="hint" FontSize="11" Text="{l:AppLangResource BotChannelChatSyncToggle}"
                                            VerticalAlignment="Center" />
-                                <ToggleSwitch IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}"
-                                              OnContent="" OffContent="" VerticalAlignment="Center" />
+                                <arc:Switch IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}"
+                                            VerticalAlignment="Center" />
                             </StackPanel>
                         </Grid>
                     </Border>
@@ -1924,12 +2106,13 @@
                                     CornerRadius="8"
                                     Padding="4"
                                     MaxHeight="170">
-                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
+                                <arc:ScrollArea Orientation="Vertical" FadeLength="0" Focusable="False">
                                     <ItemsControl ItemsSource="{Binding FilteredCommands}">
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="gui:SlashCommandSuggestion">
                                                 <Button Classes="row" Classes.selected="{Binding IsSelected}"
                                                         common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
+                                                        Focusable="False"
                                                         Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).InsertSlashCommandCommand}"
                                                         CommandParameter="{Binding}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
@@ -1950,48 +2133,11 @@
                     </common:SmoothCollapse.ContentTemplate>
                 </common:SmoothCollapse>
 
-                <!-- Inline '@' Unified Mention Picker (active sessions, agents to delegate, and workspace files) -->
+                <!-- Inline '@' Two-Level Unified Mention Picker (sessions, files, local agents, remote devices, plugins) -->
                 <common:SmoothCollapse IsExpanded="{Binding IsFilePopupOpen}" LazyData="{Binding}">
                     <common:SmoothCollapse.ContentTemplate>
                         <DataTemplate x:DataType="gui:AgentGuiTabViewModel">
-                            <Border Margin="0,5,0,0"
-                                    Background="{arc:ArcDesignTokenResource Surface}"
-                                    BorderBrush="{arc:ArcDesignTokenResource Border}"
-                                    BorderThickness="1"
-                                    CornerRadius="8"
-                                    Padding="4"
-                                    MaxHeight="210">
-                                <arc:ScrollArea Orientation="Vertical" FadeLength="0">
-                                    <ItemsControl ItemsSource="{Binding FilteredFiles}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="gui:FileMentionSuggestion">
-                                                <Button Classes="row" Classes.selected="{Binding IsSelected}"
-                                                        common:ScrollIntoView.When="{Binding IsSelected}" Padding="7,4"
-                                                        Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).InsertFileMentionCommand}"
-                                                        CommandParameter="{Binding}">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
-                                                        <Panel VerticalAlignment="Center">
-                                                            <common:AgentIcon IsVisible="{Binding HasAgentIcon}" AgentId="{Binding AgentId}" AgentName="{Binding RelativePath}" Size="13" VerticalAlignment="Center" />
-                                                            <lucide:LucideIcon IsVisible="{Binding IsFile}" Kind="FileCode" Size="12" Foreground="{arc:ArcDesignTokenResource TextMuted}" VerticalAlignment="Center" />
-                                                        </Panel>
-                                                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}"
-                                                                   FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="2" Classes="hint" IsVisible="{Binding HasSubtitle}"
-                                                                   Text="{Binding Subtitle}" FontSize="10.5" MaxWidth="280"
-                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                        <Border Grid.Column="3" IsVisible="{Binding HasKindBadge}"
-                                                                Padding="5,0" CornerRadius="4"
-                                                                Background="{arc:ArcDesignTokenResource AccentSubtle}" VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding KindBadge}" FontSize="10" FontWeight="SemiBold"
-                                                                       Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                                                        </Border>
-                                                    </Grid>
-                                                </Button>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </arc:ScrollArea>
-                            </Border>
+                            <gui:MentionPickerView DataContext="{Binding MentionPicker}" />
                         </DataTemplate>
                     </common:SmoothCollapse.ContentTemplate>
                 </common:SmoothCollapse>
@@ -2029,6 +2175,41 @@
                                 <arc:Button Grid.Column="2" Variant="Secondary" Size="Small"
                                             Command="{Binding ReconnectCommand}"
                                             Content="{l:AppLangResource AgentGuiReconnect}" />
+                            </Grid>
+                        </Border>
+                        <!-- Interrupted turn recovery bar: shown when a previous turn was interrupted by a restart and
+                             auto-resume was downgraded (tool call in flight, setting off, or draft present) (#334). -->
+                        <Border x:Name="InterruptedTurnStrip"
+                                IsVisible="{Binding ShowInterruptedTurnBar}"
+                                Padding="8,6" CornerRadius="6"
+                                Background="{DynamicResource OctopusWarningTintBackground}"
+                                BorderBrush="{arc:ArcDesignTokenResource Warning}"
+                                BorderThickness="1">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+                                <lucide:LucideIcon Grid.Column="0" Kind="RotateCcw" Size="13"
+                                                   VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{l:AppLangResource AgentGuiInterruptedTurnTitle}"
+                                               FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                                    <TextBlock Text="{Binding InterruptedTurnMessage}"
+                                               Classes="hint"
+                                               TextTrimming="CharacterEllipsis" MaxLines="2" />
+                                </StackPanel>
+                                <arc:Button x:Name="ContinueInterruptedTurnButton"
+                                            Grid.Column="2" Variant="Secondary" Size="Small"
+                                            VerticalAlignment="Center"
+                                            Command="{Binding ContinueInterruptedTurnCommand}"
+                                            Content="{l:AppLangResource AgentGuiInterruptedTurnContinue}" />
+                                <Button x:Name="DismissInterruptedTurnButton"
+                                        Grid.Column="3" Classes="row" Width="20" Height="20"
+                                        VerticalAlignment="Center"
+                                        Command="{Binding DismissInterruptedTurnCommand}"
+                                        AutomationProperties.Name="{l:AppLangResource CommonDismiss}"
+                                        arc:Tooltip.Tip="{l:AppLangResource CommonDismiss}">
+                                    <lucide:LucideIcon Kind="X" Size="11" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Button>
                             </Grid>
                         </Border>
                         <!-- Active edit-and-resend indicator: sending replaces the original message and everything after it (#215) -->
@@ -2098,38 +2279,96 @@
                             </Grid>
                         </Border>
 
-                        <!-- Quoted text staged for the next prompt: one card per quote, above the input -->
-                        <ItemsControl ItemsSource="{Binding Quotes}" IsVisible="{Binding HasQuotes}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Orientation="Vertical" Spacing="4" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="gui:ComposerQuoteViewModel">
-                                    <Border Padding="8,5,4,5" CornerRadius="6"
-                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1"
-                                            arc:Tooltip.Tip="{Binding Tooltip}">
-                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
-                                            <Border Grid.Column="0" Width="2" CornerRadius="1" Margin="0,1"
-                                                    Background="{arc:ArcDesignTokenResource Accent}" />
-                                            <lucide:LucideIcon Grid.Column="1" Kind="TextQuote" Size="12" VerticalAlignment="Top" Margin="0,2,0,0"
-                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}" />
-                                            <TextBlock Grid.Column="2" Classes="hint" Text="{Binding Preview}"
-                                                       MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" />
-                                            <Button Grid.Column="3" Classes="row" Width="18" Height="18" VerticalAlignment="Top"
-                                                    Command="{Binding RemoveCommand}"
-                                                    AutomationProperties.Name="{l:AppLangResource AccountRemove}"
-                                                    arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
-                                                <lucide:LucideIcon Kind="X" Size="10" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                            </Button>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
+                        <!-- Quoted text staged for the next prompt: scrollable cards with expand-in-place and clear-all -->
+                        <StackPanel x:Name="ComposerQuotesTray" Spacing="4" IsVisible="{Binding HasQuotes}">
+                            <Grid IsVisible="{Binding HasMultipleQuotes}" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" Margin="2,0">
+                                <lucide:LucideIcon Grid.Column="0" Kind="TextQuote" Size="11" VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                <TextBlock Grid.Column="1" Text="{Binding QuotesHeaderText}"
+                                           FontSize="11" FontWeight="Medium"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           VerticalAlignment="Center" />
+                                <Button Grid.Column="2" Classes="textLink"
+                                        Command="{Binding ClearQuotesCommand}"
+                                        VerticalAlignment="Center">
+                                    <TextBlock FontSize="11" Text="{l:AppLangResource AgentGuiQuoteClearAll}" />
+                                </Button>
+                            </Grid>
+                            <arc:ScrollArea MaxHeight="148" Orientation="Vertical" FadeLength="0">
+                                <ItemsControl ItemsSource="{Binding Quotes}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Vertical" Spacing="4" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="gui:ComposerQuoteViewModel">
+                                            <Border Classes="composerQuoteCard"
+                                                    arc:Tooltip.Tip="{Binding Tooltip}">
+                                                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                                                    <Border Grid.Column="0" Width="2.5" CornerRadius="1.25" Margin="0,1"
+                                                            Background="{arc:ArcDesignTokenResource Accent}" />
+                                                    <lucide:LucideIcon Grid.Column="1" Kind="TextQuote" Size="12" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                                    <Panel Grid.Column="2">
+                                                        <Button Classes="quoteBodyToggle"
+                                                                Classes.expandable="{Binding CanExpand}"
+                                                                IsVisible="{Binding !IsExpanded}"
+                                                                IsHitTestVisible="{Binding CanExpand}"
+                                                                Command="{Binding ToggleExpandedCommand}">
+                                                            <TextBlock Text="{Binding CollapsedText}"
+                                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                                       LineHeight="17"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       MaxLines="2" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                        </Button>
+                                                        <arc:ScrollArea IsVisible="{Binding IsExpanded}"
+                                                                        MaxHeight="116" Orientation="Vertical" FadeLength="0">
+                                                            <SelectableTextBlock Text="{Binding FullText}"
+                                                                                 FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                                                 LineHeight="17"
+                                                                                 Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                                                                 TextWrapping="Wrap"
+                                                                                 Cursor="IBeam"
+                                                                                 SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}" />
+                                                        </arc:ScrollArea>
+                                                    </Panel>
+                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                                                        <Border IsVisible="{Binding HasMeta}"
+                                                                Padding="5,1" CornerRadius="4"
+                                                                Margin="0,1,2,0"
+                                                                Background="{arc:ArcDesignTokenResource Surface}"
+                                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                                BorderThickness="1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding MetaText}"
+                                                                       FontSize="10"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       VerticalAlignment="Center" />
+                                                        </Border>
+                                                        <Button Classes="quoteIconAction"
+                                                                IsVisible="{Binding CanExpand}"
+                                                                Command="{Binding ToggleExpandedCommand}"
+                                                                AutomationProperties.Name="{Binding ToggleTooltip}"
+                                                                arc:Tooltip.Tip="{Binding ToggleTooltip}">
+                                                            <lucide:LucideIcon Classes="chevronPop" Classes.open="{Binding IsExpanded}"
+                                                                               Kind="ChevronDown" Size="11" />
+                                                        </Button>
+                                                        <Button Classes="quoteIconAction"
+                                                                Command="{Binding RemoveCommand}"
+                                                                AutomationProperties.Name="{l:AppLangResource AccountRemove}"
+                                                                arc:Tooltip.Tip="{l:AppLangResource AccountRemove}">
+                                                            <lucide:LucideIcon Kind="X" Size="11" />
+                                                        </Button>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </arc:ScrollArea>
+                        </StackPanel>
 
                         <!-- Attached file / image chips -->
                         <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}">

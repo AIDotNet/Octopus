@@ -16,6 +16,8 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
     private NSObject? _sceneDidActivateObserver;
     private NSObject? _windowDidBecomeVisibleObserver;
     private NSObject? _memoryWarningObserver;
+    private Network.NWPathMonitor? _networkMonitor;
+    private bool _networkPathSeen;
     private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
     private CancellationTokenSource? _backgroundGraceCts;
     private bool _themeSubscribed;
@@ -37,6 +39,10 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
         {
             EndBackgroundGraceTask();
             ApplyNativeInterfaceStyle();
+            if (MobileHost.SystemTools is IosSystemToolsPlatform iosTools)
+            {
+                iosTools.SyncControlCenterOverridesToPreferences();
+            }
             MobileHost.NotifyForegrounded();
             MobileHost.RefreshLiveStatus();
         });
@@ -49,15 +55,18 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
         });
         _windowDidBecomeVisibleObserver ??= UIWindow.Notifications.ObserveDidBecomeVisible((_, _) => ApplyNativeInterfaceStyle());
         _memoryWarningObserver ??= UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) => Diagnostics.MobileDiagnostics.NoteMemoryWarning("iOS.DidReceiveMemoryWarning"));
+        StartNetworkMonitor();
         if (!_themeSubscribed)
         {
             _themeSubscribed = true;
             MobilePreferences.Current.Changed += ApplyNativeInterfaceStyle;
+            MobilePreferences.Current.Changed += SyncSystemToolsMuteState;
         }
         return base.CustomizeAppBuilder(builder)
             .UseOctopusMobile()
             .AfterSetup(_ =>
             {
+                TKCode.Arc.ArcVideo.Backend = IosVideoBackend.Instance;
                 Diagnostics.MobileDiagnostics.AttachDispatcher();
                 ApplyNativeInterfaceStyle();
                 if (MobileHost.PushTokens is IosPushTokenProvider)
@@ -66,6 +75,33 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
                         UIApplication.SharedApplication.RegisterForRemoteNotifications());
                 }
             });
+    }
+
+    private void StartNetworkMonitor()
+    {
+        if (_networkMonitor is not null) return;
+        try
+        {
+            var monitor = new Network.NWPathMonitor();
+            monitor.SetQueue(CoreFoundation.DispatchQueue.DefaultGlobalQueue);
+            monitor.SnapshotHandler = path =>
+            {
+                if (!_networkPathSeen)
+                {
+                    _networkPathSeen = true;
+                    return;
+                }
+                if (path.Status == Network.NWPathStatus.Satisfied)
+                {
+                    MobileHost.NotifyNetworkChanged();
+                }
+            };
+            monitor.Start();
+            _networkMonitor = monitor;
+        }
+        catch (Exception)
+        {
+        }
     }
 
     [Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]
@@ -135,6 +171,14 @@ public partial class AppDelegate : AvaloniaAppDelegate<MobileApp>
         }
     }
 
+    private static void SyncSystemToolsMuteState()
+    {
+        if (MobileHost.SystemTools is IosSystemToolsPlatform iosTools)
+        {
+            iosTools.SyncPreferencesMuteToControlCenter();
+        }
+    }
+
     private static void ApplyNativeInterfaceStyle()
     {
         UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
@@ -187,6 +231,7 @@ public static class Program
         MobileHost.Haptic = IosHaptics.Perform;
         MobileHost.Notifications = new IosNotificationPlatform();
         MobileHost.LiveStatus = new IosLiveStatusPlatform();
+        MobileHost.SystemTools = new IosSystemToolsPlatform();
     }
 
     /// <summary>Before Avalonia starts: the real hosts and account, on this phone's keychain (<see cref="KeychainMobileStore"/>).</summary>
@@ -211,8 +256,12 @@ public static class Program
         MobileHost.Haptic = IosHaptics.Perform;
         MobileHost.Notifications = new IosNotificationPlatform();
         MobileHost.LiveStatus = new IosLiveStatusPlatform();
+        var iosTools = new IosSystemToolsPlatform();
+        MobileHost.SystemTools = iosTools;
+        var widgetDir = IosSystemToolsPlatform.ResolveWidgetSnapshotDirectory(directory);
+        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(widgetDir, _ => iosTools.RefreshSystemTools());
+        iosTools.SyncControlCenterOverridesToPreferences();
         MobileHost.PushTokens = new IosPushTokenProvider();
-        MobileHost.WidgetSnapshot = new Notifications.JsonMobileWidgetSnapshotStore(directory);
         MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
     }
 

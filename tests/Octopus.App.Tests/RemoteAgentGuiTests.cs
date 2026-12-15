@@ -530,6 +530,50 @@ public class RemoteAgentGuiTests
     }
 
     [AvaloniaFact]
+    public void Remote_prompt_suggestions_render_accept_and_clear_on_updates()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        var project = new Project { Name = "Cloud", Path = "/home/octo/workspace", RemoteHost = "cloud-1", RemoteId = "p1" };
+        var item = new ProjectItem { Id = "item-1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Codex", Surface = AgentSurface.Gui };
+        using var vm = new RemoteAgentGuiTabViewModel(project, item, runtime, isCloudHost: true);
+
+        Assert.True(vm.ApplySnapshot(new AcpSnapshotMessage
+        {
+            ItemId = "item-1",
+            Sequence = 1,
+            State = AcpStates.Ready,
+            Composer = new AcpComposerMessage
+            {
+                PromptSuggestion = "Run the full test suite",
+            },
+        }));
+
+        Assert.Equal("Run the full test suite", vm.PromptSuggestion);
+        Assert.True(vm.ShowPromptSuggestion);
+        Assert.Equal("Run the full test suite", vm.EffectiveComposerPlaceholder);
+
+        Assert.True(vm.TryAcceptPromptSuggestion());
+        Assert.Equal("Run the full test suite", vm.InputText);
+        Assert.Equal("Run the full test suite".Length, vm.ComposerCaretIndex);
+        Assert.False(vm.ShowPromptSuggestion);
+        Assert.Equal(vm.ComposerPlaceholder, vm.EffectiveComposerPlaceholder);
+
+        vm.InputText = "";
+        Assert.True(vm.ShowPromptSuggestion);
+
+        Assert.True(vm.ApplyUpdate(new AcpUpdateMessage
+        {
+            ItemId = "item-1",
+            Sequence = 2,
+            Composer = new AcpComposerMessage { PromptSuggestion = null },
+        }));
+
+        Assert.Null(vm.PromptSuggestion);
+        Assert.False(vm.ShowPromptSuggestion);
+        Assert.Equal(vm.ComposerPlaceholder, vm.EffectiveComposerPlaceholder);
+    }
+
+    [AvaloniaFact]
     public void Remote_slash_picker_reopens_after_retyping_a_dismissed_trigger()
     {
         using var vm = OpenRemoteSkillComposer();

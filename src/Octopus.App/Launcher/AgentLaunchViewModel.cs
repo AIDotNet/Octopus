@@ -3,15 +3,73 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Engine;
+using Octopus.Agents.Mcp;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Settings;
 using Octopus.Core.Agents;
+using Octopus.Core.Mcp;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
 
 namespace Octopus.App.Launcher;
+
+public sealed partial class LaunchMcpChoiceViewModel : ObservableObject
+{
+    private readonly Action _onChanged;
+    private bool _suppress;
+
+    public LaunchMcpChoiceViewModel(SessionMcpCandidate candidate, Action onChanged)
+    {
+        Candidate = candidate;
+        _onChanged = onChanged;
+        _suppress = true;
+        IsSelected = candidate.IsDefaultEnabled;
+        _suppress = false;
+    }
+
+    public SessionMcpCandidate Candidate { get; }
+    public string NormalizedName => Candidate.NormalizedName;
+    public string DisplayName => string.IsNullOrWhiteSpace(Candidate.Record.Name) ? Candidate.NormalizedName : Candidate.Record.Name;
+    public string TransportBadge => McpTransportKinds.Normalize(Candidate.Record.Transport).ToUpperInvariant();
+    public bool IsDefaultEnabled => Candidate.IsDefaultEnabled;
+
+    public string EndpointSummary => McpTransportKinds.Normalize(Candidate.Record.Transport) == McpTransportKinds.Stdio
+        ? $"{Candidate.Record.Command} {string.Join(' ', Candidate.Record.Args)}".Trim()
+        : (Candidate.Record.Url ?? "");
+
+    public string? StatusTagText
+    {
+        get
+        {
+            if (Candidate.Record.IsTeamSourced) return AppLangResources.Get(AppLangResourceKind.LaunchMcpTeamTag);
+            if (Candidate.Record.IsTeamCloudSourced) return AppLangResources.Get(AppLangResourceKind.LaunchMcpTeamCloudTag);
+            if (!Candidate.IsGloballyEnabled) return AppLangResources.Get(AppLangResourceKind.LaunchMcpGloballyDisabledTag);
+            if (!Candidate.IsAssignedToAgent) return AppLangResources.Get(AppLangResourceKind.LaunchMcpUnassignedTag);
+            return null;
+        }
+    }
+
+    public bool HasStatusTag => !string.IsNullOrEmpty(StatusTagText);
+
+    [ObservableProperty] public partial bool IsSelected { get; set; }
+
+    public void SetSelectedSilently(bool selected)
+    {
+        _suppress = true;
+        IsSelected = selected;
+        _suppress = false;
+    }
+
+    partial void OnIsSelectedChanged(bool value)
+    {
+        if (!_suppress)
+        {
+            _onChanged();
+        }
+    }
+}
 
 /// <summary>
 /// The second panel of the launcher for one agent (Scheme C).
@@ -29,8 +87,10 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     private readonly Action<AgentLaunchOptions> _launch;
     private readonly Action<PinnedLaunchPreset>? _onPin;
     private readonly Action? _onOpenProviders;
+    private readonly Action? _onOpenMcpSettings;
     private readonly List<AgentOption> _known = [];
     private readonly List<AgentOption> _customModels = [];
+    private readonly List<LaunchMcpChoiceViewModel> _allMcpChoices = [];
     private readonly IReadOnlyList<AgentAccountRecord> _accounts;
     private readonly IReadOnlyList<ModelProviderRecord> _providers;
     private readonly IReadOnlyList<ModelProviderRecord> _remoteHostProviders;
@@ -60,7 +120,9 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         Action? onOpenProviders = null,
         string? sandboxNotice = null,
         string? globalDefaultModel = null,
-        IReadOnlyList<ModelProviderRecord>? remoteHostProviders = null)
+        IReadOnlyList<ModelProviderRecord>? remoteHostProviders = null,
+        IReadOnlyList<SessionMcpCandidate>? mcpCandidates = null,
+        Action? onOpenMcpSettings = null)
     {
         _definition = definition;
         _profile = profile;
@@ -74,8 +136,18 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         _isRemoteHostProject = isRemoteHostProject;
         _onPin = onPin;
         _onOpenProviders = onOpenProviders;
+        _onOpenMcpSettings = onOpenMcpSettings;
         SandboxNotice = sandboxNotice ?? "";
         HasSandboxNotice = !string.IsNullOrWhiteSpace(sandboxNotice);
+
+        if (mcpCandidates is { Count: > 0 })
+        {
+            foreach (var candidate in mcpCandidates)
+            {
+                _allMcpChoices.Add(new LaunchMcpChoiceViewModel(candidate, NotifyMcpSelectionChanged));
+            }
+            RebuildFilteredMcpChoices();
+        }
 
         var capabilities = definition.Capabilities;
         HasModel = capabilities.Model is not null;
@@ -131,6 +203,29 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     public bool HasBackends { get; }
     public bool CanPin => _onPin is not null;
     public bool CanManageProviders => _onOpenProviders is not null && _definition.SupportsManagedProviders;
+    public bool CanManageMcp => _onOpenMcpSettings is not null;
+    public bool SupportsCliMcpInjection => McpConfigInjector.SupportsCliInjection(_definition.Id);
+    public bool HasMcpOptions => _allMcpChoices.Count > 0 && (SupportsAcp || SupportsCliMcpInjection);
+    public bool ShowMcpAcpOnlyHint => HasMcpOptions && SupportsAcp && !SupportsCliMcpInjection;
+    public bool ShowMcpSearch => _allMcpChoices.Count > 6;
+    public bool IsMcpCustomized => _allMcpChoices.Any(static c => c.IsSelected != c.IsDefaultEnabled);
+    public int SelectedMcpCount => _allMcpChoices.Count(static c => c.IsSelected);
+    public int TotalMcpCount => _allMcpChoices.Count;
+    public string McpSummaryText
+    {
+        get
+        {
+            var selected = SelectedMcpCount;
+            var total = TotalMcpCount;
+            if (!IsMcpCustomized)
+            {
+                return AppLangResources.Format(AppLangResourceKind.LaunchMcpSummaryDefault, selected, total);
+            }
+            return selected == 0
+                ? AppLangResources.Format(AppLangResourceKind.LaunchMcpSummaryDisabled, total)
+                : AppLangResources.Format(AppLangResourceKind.LaunchMcpSummaryCustom, selected, total);
+        }
+    }
     public bool AllowCustomModel { get; }
     public string EffortCaption => EffortCaptionOf(_definition.Capabilities.Effort?.Label);
 
@@ -143,6 +238,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     public ObservableCollection<EffortChoiceViewModel> Efforts { get; } = [];
     public ObservableCollection<SelectOption> AccountOptions { get; } = [];
     public ObservableCollection<SelectOption> BackendOptions { get; } = [];
+    public ObservableCollection<LaunchMcpChoiceViewModel> FilteredMcpChoices { get; } = [];
 
     public bool HasModelProviderTags => ModelProviderTags.Count > 2;
 
@@ -156,6 +252,10 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     [ObservableProperty] public partial string Prompt { get; set; } = "";
     [ObservableProperty] public partial bool IsDiscovering { get; set; }
     [ObservableProperty] public partial bool IsPinnedFeedback { get; set; }
+    [ObservableProperty] public partial bool IsMcpExpanded { get; set; }
+    [ObservableProperty] public partial string McpSearchQuery { get; set; } = "";
+
+    partial void OnMcpSearchQueryChanged(string value) => RebuildFilteredMcpChoices();
 
     public bool IsTunnelSelected => SelectedBackendRef is not null && AgentBackendRefs.TryParseTunnel(SelectedBackendRef, out _);
 
@@ -405,6 +505,65 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void OpenProviders() => _onOpenProviders?.Invoke();
 
+    [RelayCommand]
+    private void ToggleMcpExpanded() => IsMcpExpanded = !IsMcpExpanded;
+
+    [RelayCommand]
+    private void ResetMcpToDefault()
+    {
+        foreach (var choice in _allMcpChoices)
+        {
+            choice.SetSelectedSilently(choice.IsDefaultEnabled);
+        }
+        NotifyMcpSelectionChanged();
+    }
+
+    [RelayCommand]
+    private void SelectAllMcp()
+    {
+        foreach (var choice in FilteredMcpChoices)
+        {
+            choice.SetSelectedSilently(true);
+        }
+        NotifyMcpSelectionChanged();
+    }
+
+    [RelayCommand]
+    private void ClearAllMcp()
+    {
+        foreach (var choice in FilteredMcpChoices)
+        {
+            choice.SetSelectedSilently(false);
+        }
+        NotifyMcpSelectionChanged();
+    }
+
+    [RelayCommand]
+    private void OpenMcpSettings() => _onOpenMcpSettings?.Invoke();
+
+    private void RebuildFilteredMcpChoices()
+    {
+        FilteredMcpChoices.Clear();
+        var query = McpSearchQuery.Trim();
+        foreach (var choice in _allMcpChoices)
+        {
+            if (query.Length > 0
+                && !choice.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !choice.NormalizedName.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            FilteredMcpChoices.Add(choice);
+        }
+    }
+
+    private void NotifyMcpSelectionChanged()
+    {
+        OnPropertyChanged(nameof(IsMcpCustomized));
+        OnPropertyChanged(nameof(SelectedMcpCount));
+        OnPropertyChanged(nameof(McpSummaryText));
+    }
+
     /// <summary>
     /// The choice made in the panel. The panel always shows a selection, so an explicit "agent default" is the empty
     /// string (it overrides the profile's value and produces no argument); null is only for blocks the agent lacks.
@@ -426,6 +585,15 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             accountId = SelectedAccountId;
         }
 
+        List<string>? mcpOverride = null;
+        if (HasMcpOptions && IsMcpCustomized)
+        {
+            mcpOverride = _allMcpChoices
+                .Where(static c => c.IsSelected)
+                .Select(static c => c.NormalizedName)
+                .ToList();
+        }
+
         return new AgentLaunchOptions
         {
             Model = HasModel ? SelectedModelId ?? "" : null,
@@ -435,6 +603,7 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
             BackendRef = backendRef,
             Prompt = HasPrompt && !string.IsNullOrWhiteSpace(Prompt) ? Prompt.Trim() : null,
             Surface = surface is { } chosen ? (SupportsAcp ? chosen : AgentSurface.Terminal) : null,
+            McpServers = mcpOverride,
         };
     }
 
@@ -871,6 +1040,8 @@ public sealed partial class AgentLaunchViewModel : ObservableObject, IDisposable
         "high" => AppLangResources.Get(AppLangResourceKind.EffortHigh),
         "xhigh" => AppLangResources.Get(AppLangResourceKind.EffortXHigh),
         "max" => AppLangResources.Get(AppLangResourceKind.EffortMax),
+        "ultra" => AppLangResources.Get(AppLangResourceKind.EffortUltra),
+        "persistent" => AppLangResources.Get(AppLangResourceKind.EffortPersistent),
         _ => option.Id,
     };
 

@@ -92,6 +92,7 @@ public sealed class SandboxAcpSession(
     public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => _runtime?.ConfigOptions ?? [];
     public AcpSessionModelState? Models => _runtime?.Models;
     public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _runtime?.AvailableCommands ?? [];
+    public IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => _runtime?.McpAttachments ?? [];
     public IAcpDialect Dialect => dialect;
     public string SourceLabel => $"{plan.SourceLabel} (sandbox)";
 

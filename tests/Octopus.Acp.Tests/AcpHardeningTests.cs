@@ -305,7 +305,9 @@ public class AcpHardeningTests
         {
             var outcome = await RunEofCancellationCallbackRoundAsync();
             Assert.True(outcome.CallbackRan, $"EOF cancellation callback did not run in round {round}.");
-            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(450), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
+            // Well below the callback's 4-second block (a read-loop-blocking regression) yet far above even
+            // a heavily loaded runner's scheduling noise for the correct 35 ms timeout path.
+            Assert.True(outcome.Elapsed < TimeSpan.FromMilliseconds(1500), $"EOF cancellation callbacks ran on the read loop for {outcome.ElapsedMilliseconds} ms in round {round}.");
             Assert.Equal("ACP transport closed.", outcome.CloseMessage);
         }
     }
@@ -680,7 +682,9 @@ public class AcpHardeningTests
                 _ = ct.Register(() =>
                 {
                     Volatile.Write(ref callbackThreadId, Environment.CurrentManagedThreadId);
-                    Thread.Sleep(500);
+                    // Long enough that a blocked read loop (>= this sleep) can never pass for a loaded runner's
+                    // scheduling noise: correct closure takes tens of milliseconds, a blocked one full seconds.
+                    Thread.Sleep(4000);
                     throw new InvalidOperationException("throwing EOF cancellation callback");
                 });
                 return never.Task;
@@ -701,7 +705,7 @@ public class AcpHardeningTests
         }
         sw.Stop();
         var callbackWait = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(500))
+        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(1500))
         {
             await Task.Delay(3, cts.Token);
         }

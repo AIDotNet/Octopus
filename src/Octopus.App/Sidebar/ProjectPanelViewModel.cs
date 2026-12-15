@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using Avalonia.Input.Platform;
 using System.Collections.ObjectModel;
+using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -84,6 +84,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     private readonly Remote.RemoteProjects? _remoteProjects;
     private readonly Windows.IDetachedWindowService? _detachedWindows;
     private readonly PluginSidebarService? _pluginSidebar;
+    private readonly PluginDecorationsService? _pluginDecorations;
     private readonly WorkbenchLayoutService? _layout;
     private readonly ICollabFanOutLauncher? _fanOut;
     private readonly Activity.ISessionTelemetryService? _telemetry;
@@ -184,6 +185,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _remoteProjects = remoteProjects;
         _detachedWindows = detachedWindows;
         _pluginSidebar = pluginSidebar;
+        _pluginDecorations = Composition.AppHost.Services.GetService(typeof(PluginDecorationsService)) as PluginDecorationsService;
         _layout = layout;
         _fanOut = fanOut;
         _telemetry = telemetry;
@@ -195,6 +197,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         _accounts?.Changed += OnRebuildEvent;
         _providers?.Changed += OnRebuildEvent;
         _pluginSidebar?.Changed += OnPluginSectionsChanged;
+        _pluginDecorations?.ItemDecorationChanged += OnPluginItemDecorationChanged;
         _layout?.Changed += OnPluginSectionsChanged;
         _agentProfileSignature = AgentProfileSignature();
         _settings?.Changed += OnSettingsChanged;
@@ -312,11 +315,26 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
 
     private void OnSandboxBindingChanged(object? sender, SandboxBindingChangedEventArgs e) => UiContext.Run(RequestRebuild);
 
+    private void OnPluginItemDecorationChanged(string itemId)
+    {
+        if (_disposed) return;
+        var decoration = _pluginDecorations?.GetItemDecoration(itemId);
+        foreach (var top in Items)
+        {
+            if (top.FindRecursive(itemId) is { } row)
+            {
+                row.ApplyPluginDecoration(decoration);
+                return;
+            }
+        }
+    }
+
     public void Dispose()
     {
         _disposed = true;
         ArcLanguage.Changed -= OnLanguageChanged;
         _pluginSidebar?.Changed -= OnPluginSectionsChanged;
+        _pluginDecorations?.ItemDecorationChanged -= OnPluginItemDecorationChanged;
         _layout?.Changed -= OnPluginSectionsChanged;
         _sandboxes?.BindingChanged -= OnSandboxBindingChanged;
         _collab?.Changed -= OnCollabChanged;
@@ -570,7 +588,11 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
     /// <summary>Asks the view to put the project name into editing.</summary>
     public event EventHandler? RenameRequested;
 
-    partial void OnHasProjectChanged(bool value) => OnPropertyChanged(nameof(HasNoProject));
+    partial void OnHasProjectChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasNoProject));
+        OnPropertyChanged(nameof(CanImportExternal));
+    }
 
     partial void OnGroupNameChanged(string value) => OnPropertyChanged(nameof(HasGroup));
 
@@ -715,7 +737,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
         if (e.Kind is not (ProjectChangeKind.Layout or ProjectChangeKind.GroupExpanded or ProjectChangeKind.Tunnels) && !_moving)
         {
-            Rebuild();
+            Rebuild(e);
         }
     }
 
@@ -732,8 +754,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
+    public bool CanImportExternal => _dialogs is not null && string.Equals(_projects.ActiveDeviceKey, DeviceKeys.Local, StringComparison.Ordinal);
+
     [RelayCommand]
     private Task NewProjectAsync() => _opener.PickAndAddProjectAsync();
+
+    [RelayCommand]
+    private Task ImportExternalAsync() => _dialogs is not null ? _dialogs.ShowExternalImportAsync() : Task.CompletedTask;
 
     [RelayCommand]
     private Task RelocateProjectAsync() =>
@@ -929,7 +956,140 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
-    private void Rebuild()
+    private static bool IsPlainFlatTopLevelRow(Project project, ItemRowViewModel row) =>
+        ProjectItemOrder.IsSession(row.Item)
+        && ProjectItemOrder.IsTopLevelSession(project, row.Item)
+        && row.IsTopLevel
+        && row.SpawnedChildren.Count == 0
+        && string.IsNullOrEmpty(row.Item.ParentItemId)
+        && string.IsNullOrEmpty(row.Item.WorkspaceId)
+        && string.IsNullOrEmpty(row.Item.CollabIsolation)
+        && string.IsNullOrEmpty(row.Item.CollabOriginDevice)
+        && string.IsNullOrEmpty(row.Item.CollabOriginDeviceId)
+        && string.IsNullOrEmpty(row.Item.CollabOriginSession)
+        && string.IsNullOrEmpty(row.Item.CollabOriginSessionId);
+
+    private static bool HasSameMaterializedPresentation(ItemRowViewModel retained, ItemRowViewModel derived) =>
+        ReferenceEquals(retained.Item, derived.Item)
+        && string.Equals(retained.PublishedTitle, derived.PublishedTitle, StringComparison.Ordinal)
+        && string.Equals(retained.ModelName, derived.ModelName, StringComparison.Ordinal)
+        && string.Equals(retained.WorkingDirectoryPath, derived.WorkingDirectoryPath, StringComparison.Ordinal)
+        && retained.IsWorkingDirectoryLocal == derived.IsWorkingDirectoryLocal
+        && retained.IsInsideWorktreeGroup == derived.IsInsideWorktreeGroup
+        && string.Equals(retained.HostBadge, derived.HostBadge, StringComparison.Ordinal)
+        && retained.IsCloudHost == derived.IsCloudHost
+        && string.Equals(retained.HostBadgeTip, derived.HostBadgeTip, StringComparison.Ordinal)
+        && string.Equals(retained.ShortBranchLabel, derived.ShortBranchLabel, StringComparison.Ordinal)
+        && string.Equals(retained.FullBranchTip, derived.FullBranchTip, StringComparison.Ordinal)
+        && string.Equals(retained.OriginText, derived.OriginText, StringComparison.Ordinal)
+        && string.Equals(retained.OriginTip, derived.OriginTip, StringComparison.Ordinal)
+        && string.Equals(retained.SyncStatusText, derived.SyncStatusText, StringComparison.Ordinal)
+        && retained.IsSyncSuccess == derived.IsSyncSuccess
+        && retained.IsSyncWarning == derived.IsSyncWarning
+        && retained.IsSyncDanger == derived.IsSyncDanger;
+
+    private void SyncRetainedRow(ItemRowViewModel retained, ItemRowViewModel derived)
+    {
+        retained.IsActive = derived.IsActive;
+        if (retained.IsWorking != derived.IsWorking
+            || retained.IsWaiting != derived.IsWaiting
+            || retained.HasError != derived.HasError
+            || retained.IsDone != derived.IsDone)
+        {
+            retained.Show(_activity.Of(retained.Id));
+        }
+        if (!string.Equals(retained.PluginBadge, derived.PluginBadge, StringComparison.Ordinal)
+            || !Equals(retained.PluginBadgeBrush, derived.PluginBadgeBrush)
+            || retained.PluginDot != derived.PluginDot
+            || !string.Equals(retained.PluginDecorationTip, derived.PluginDecorationTip, StringComparison.Ordinal))
+        {
+            retained.ApplyPluginDecoration(_pluginDecorations?.GetItemDecoration(retained.Id));
+        }
+        retained.IsTopLevel = derived.IsTopLevel;
+        retained.CanReorder = derived.CanReorder;
+        retained.IsPinned = derived.IsPinned;
+        retained.IsManualOrder = derived.IsManualOrder;
+        retained.CanMoveToTop = derived.CanMoveToTop;
+        retained.CanMoveToBottom = derived.CanMoveToBottom;
+        retained.IsDetachedWindow = derived.IsDetachedWindow;
+        retained.IsChildrenExpanded = derived.IsChildrenExpanded;
+        if (!ReferenceEquals(retained.Subagents, derived.Subagents))
+        {
+            retained.Subagents = derived.Subagents;
+        }
+        retained.ActivePeerThreadCount = derived.ActivePeerThreadCount;
+    }
+
+    private bool TryApplySingleFlatInsertion(
+        Project? project,
+        string? previousProjectId,
+        ProjectChangedEventArgs? change,
+        IReadOnlyList<ItemRowViewModel> nextItems)
+    {
+        if (project is null
+            || change is null
+            || change.Kind != ProjectChangeKind.Items
+            || change.Item is not { } changedItem
+            || !ReferenceEquals(change.Project, project)
+            || !string.Equals(previousProjectId, project.Id, StringComparison.Ordinal)
+            || !ProjectLocation.IsOnThisComputer(project)
+            || HasWorkspaces
+            || _workspaceGroups.Count != 0
+            || Filter.Trim().Length != 0
+            || StatusFilter != SessionStatusFilter.All
+            || nextItems.Count != _items.Count + 1
+            || _items.Count != _flatItems.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (!ReferenceEquals(_items[i], _flatItems[i])) return false;
+        }
+        var nextIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in nextItems)
+        {
+            if (!nextIds.Add(row.Id)) return false;
+        }
+
+        var insertIndex = -1;
+        var retainedIndex = 0;
+        var retainedRows = new List<(ItemRowViewModel Retained, ItemRowViewModel Derived)>(_items.Count);
+        for (var nextIndex = 0; nextIndex < nextItems.Count; nextIndex++)
+        {
+            if (retainedIndex < _items.Count && string.Equals(nextItems[nextIndex].Id, _items[retainedIndex].Id, StringComparison.Ordinal))
+            {
+                retainedRows.Add((_items[retainedIndex], nextItems[nextIndex]));
+                retainedIndex++;
+                continue;
+            }
+            if (insertIndex >= 0) return false;
+            insertIndex = nextIndex;
+        }
+        if (insertIndex < 0 || retainedIndex != _items.Count) return false;
+
+        var inserted = nextItems[insertIndex];
+        if (!ReferenceEquals(inserted.Item, changedItem) || !IsPlainFlatTopLevelRow(project, inserted)) return false;
+        foreach (var (retained, derived) in retainedRows)
+        {
+            if (!IsPlainFlatTopLevelRow(project, retained)
+                || !IsPlainFlatTopLevelRow(project, derived)
+                || !HasSameMaterializedPresentation(retained, derived))
+            {
+                return false;
+            }
+        }
+
+        foreach (var (retained, derived) in retainedRows)
+        {
+            SyncRetainedRow(retained, derived);
+        }
+        _items.Insert(insertIndex, inserted);
+        _flatItems.Insert(insertIndex, inserted);
+        return true;
+    }
+
+    private void Rebuild(ProjectChangedEventArgs? change = null)
     {
         _dirty = false;
         var project = _projects.Current;
@@ -1049,7 +1209,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                 ApplyWorkingDirectory(project, item, itemWs, row);
                 row.IsChildrenExpanded = !_childrenCollapsed.GetValueOrDefault(item.Id, false);
                 row.Show(_activity.Of(item.Id));
-                row.Subagents = _subagentLists.GetValueOrDefault(item.Id);
+                row.ApplyPluginDecoration(_pluginDecorations?.GetItemDecoration(item.Id));
+                row.Subagents = GetOrSyncSubagentList(item.Id);
                 rowsById[item.Id] = row;
                 orderedRows.Add(row);
             }
@@ -1088,6 +1249,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
                     }
                     ApplyWorkingDirectory(other, child, ghostWs, ghost);
                     ghost.Show(_activity.Of(child.Id));
+                    ghost.Subagents = GetOrSyncSubagentList(child.Id);
                     rowsById[parentId].AddSpawnedChild(ghost);
                 }
             }
@@ -1207,12 +1369,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         WorkingCount = workingCount;
         CompletedCount = completedCount;
         HasWaiting = hasWaiting;
-        if (_items.Count > 0 || nextItems.Count > 0)
+        var insertedInPlace = TryApplySingleFlatInsertion(project, previousProjectId, change, nextItems);
+        if (!insertedInPlace && (_items.Count > 0 || nextItems.Count > 0))
         {
             _items.ReplaceAll(nextItems);
         }
         var nextFlatItems = HasWorkspaces ? [] : nextItems;
-        if (_flatItems.Count > 0 || nextFlatItems.Count > 0)
+        if (!insertedInPlace && (_flatItems.Count > 0 || nextFlatItems.Count > 0))
         {
             _flatItems.ReplaceAll(nextFlatItems);
         }
@@ -1256,7 +1419,8 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         var defaultTitle = string.IsNullOrWhiteSpace(DefaultBranchName)
             ? AppLangResources.Get(AppLangResourceKind.WorkspaceDefaultName)
             : AppLangResources.Format(AppLangResourceKind.WorkspaceDefaultWithBranch, DefaultBranchName);
-        var defaultItems = items.Where(r => string.IsNullOrEmpty(r.Item.WorkspaceId)).ToList();
+        var knownWorkspaceIds = project.Workspaces.Select(w => w.Id).ToHashSet(StringComparer.Ordinal);
+        var defaultItems = items.Where(r => string.IsNullOrEmpty(r.Item.WorkspaceId) || !knownWorkspaceIds.Contains(r.Item.WorkspaceId)).ToList();
         var defaultExpanded = !_defaultCollapsed.GetValueOrDefault(project.Id, false);
         if (!hideEmptyGroups || defaultItems.Count > 0)
         {
@@ -1692,6 +1856,31 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             // Fall through as non-git if directory cannot be read.
         }
         return (Directory.Exists(projectPath), false, null);
+    }
+
+    private SubagentListViewModel? GetOrSyncSubagentList(string itemId)
+    {
+        if (_subagentLists.TryGetValue(itemId, out var existing))
+        {
+            if (_subagents is not null)
+            {
+                var runs = _subagents.Of(itemId);
+                if (runs.Count > 0 || existing.HasAny)
+                {
+                    existing.Sync(runs, DateTimeOffset.Now);
+                }
+            }
+            return existing;
+        }
+        if (_subagents is null) return null;
+        var initial = _subagents.Of(itemId);
+        if (initial.Count == 0) return null;
+        var created = new SubagentListViewModel(
+            () => ActivateOrFocusItem(itemId),
+            subId => WeakReferenceMessenger.Default.Send(new FocusSubagentRequested(itemId, subId)));
+        created.Sync(initial, DateTimeOffset.Now);
+        _subagentLists[itemId] = created;
+        return created;
     }
 
     /// <summary>Creates, updates or drops the subagent list of an item, and hands it to the item's row.</summary>

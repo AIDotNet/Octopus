@@ -2524,6 +2524,31 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         });
     }
 
+    private const string DelegationSourceExplicit = "explicit";
+    private const string DelegationSourceInheritedFromParent = "inherited_from_parent";
+    private const string DelegationSourceTargetDefault = "target_default";
+
+    private sealed record ParentDelegationContext(
+        string? BackendRef,
+        string? AccountId,
+        string? Model,
+        string? Effort);
+
+    private sealed record ResolvedDelegationLaunch(
+        string? LaunchModel,
+        string? LaunchEffort,
+        string? LaunchAccountId,
+        string? LaunchBackendRef,
+        string? ResolvedModel,
+        string ModelSource,
+        string? ResolvedEffort,
+        string EffortSource,
+        string? ResolvedBackendRef,
+        string? ResolvedBackendLabel,
+        string BackendSource,
+        string? TaskAccountId,
+        string? AccountLabel);
+
     internal static string? NormalizeDelegationSelector(string? value)
     {
         var trimmed = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
@@ -2532,18 +2557,306 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             : trimmed;
     }
 
-    private bool DelegationConfigurationMatches(CollabTaskRecord task, AgentSurface surface, string? permission, string? model, string? effort, bool compareModelEffort = true)
+    private static string? EffectiveLaunchBackendSelector(string? backendRef, string? accountId)
+    {
+        if (!string.IsNullOrWhiteSpace(backendRef))
+        {
+            return backendRef.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(accountId))
+        {
+            return AgentBackendRefs.Account(accountId.Trim());
+        }
+        return null;
+    }
+
+    private ParentDelegationContext ResolveParentDelegationContext(ProjectItem callerItem, ICollabSessionBridge? callerBridge)
+    {
+        var terminal = _terminalSessions?.Find(callerItem.Id);
+        var openGui = callerBridge as AgentGui.AgentGuiTabViewModel;
+        if (openGui is null && _tabRegistryFactory?.Invoke() is { } registry)
+        {
+            openGui = registry.GetOpenAgentGuis()
+                .FirstOrDefault(m => string.Equals(m.Item.Id, callerItem.Id, StringComparison.Ordinal));
+        }
+        var guiBridge = openGui as ICollabSessionBridge;
+
+        string? rawBackendRef = null;
+        string? rawAccountId = null;
+        if (terminal is { IsRunning: true })
+        {
+            rawBackendRef = terminal.Spec.BackendRef;
+            rawAccountId = terminal.Spec.AccountId;
+        }
+        else
+        {
+            var evidence = callerBridge?.LaunchedEvidence ?? guiBridge?.LaunchedEvidence;
+            rawBackendRef = evidence?.BackendRef
+                ?? callerBridge?.LaunchedBackendRef
+                ?? guiBridge?.LaunchedBackendRef;
+            rawAccountId = evidence?.AccountId
+                ?? callerBridge?.LaunchedAccountId
+                ?? guiBridge?.LaunchedAccountId;
+        }
+
+        if (rawBackendRef is null && callerItem.Launch?.BackendRef is { } launchBackendRef)
+        {
+            // An empty Launch.BackendRef explicitly opts out of managed/default providers into account:default.
+            rawBackendRef = string.IsNullOrWhiteSpace(launchBackendRef)
+                ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
+                : launchBackendRef;
+        }
+        rawAccountId ??= callerItem.Launch?.AccountId;
+
+        var trimmedBackendRef = string.IsNullOrWhiteSpace(rawBackendRef) ? null : rawBackendRef.Trim();
+        if (trimmedBackendRef is not null && AgentBackendRefs.TryParseTunnel(trimmedBackendRef, out _))
+        {
+            // Ephemeral tunnel refs depend on a live loopback grant and cannot be inherited across local launches.
+            trimmedBackendRef = null;
+        }
+
+        var trimmedAccountId = string.IsNullOrWhiteSpace(rawAccountId) ? null : rawAccountId.Trim();
+        if (trimmedBackendRef is null && trimmedAccountId is not null)
+        {
+            trimmedBackendRef = AgentBackendRefs.Account(trimmedAccountId);
+        }
+
+        string? inheritedAccountId = null;
+        if (trimmedBackendRef is not null && AgentBackendRefs.TryParseAccount(trimmedBackendRef, out var parsedAccountId))
+        {
+            if (!string.Equals(parsedAccountId, AgentAccountRecord.DefaultId, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(callerItem.Launch?.AccountId, AgentAccountRecord.DefaultId, StringComparison.OrdinalIgnoreCase))
+            {
+                inheritedAccountId = parsedAccountId;
+            }
+        }
+
+        var model = NormalizeDelegationSelector(callerBridge?.ActiveModelId)
+            ?? NormalizeDelegationSelector(guiBridge?.ActiveModelId)
+            ?? NormalizeDelegationSelector(callerItem.Launch?.Model);
+        var effort = NormalizeDelegationSelector(callerBridge?.ActiveEffortId)
+            ?? NormalizeDelegationSelector(guiBridge?.ActiveEffortId)
+            ?? NormalizeDelegationSelector(callerItem.Launch?.Effort);
+
+        return new ParentDelegationContext(trimmedBackendRef, inheritedAccountId, model, effort);
+    }
+
+    private string? ResolveTargetDefaultBackendRef(AgentDefinition definition, AgentProfile profile, Project project)
+    {
+        if (_backends is not null)
+        {
+            return _backends.ResolvePreferredBackendRef(definition, profile, project);
+        }
+        if (_accounts is not null && definition.Accounts is not null)
+        {
+            var preferredAccount = _accounts.ResolvePreferredAccountId(definition, profile, project);
+            if (!string.IsNullOrWhiteSpace(preferredAccount))
+            {
+                return AgentBackendRefs.Account(preferredAccount);
+            }
+        }
+        return null;
+    }
+
+    private string? DescribeResolvedBackend(AgentDefinition definition, string? backendRef, string? fallbackAccountLabel = null)
+    {
+        if (string.IsNullOrWhiteSpace(backendRef)) return fallbackAccountLabel;
+        if (_backends?.DescribeBackend(definition, backendRef) is { Length: > 0 } label)
+        {
+            return label;
+        }
+        if (!string.IsNullOrWhiteSpace(fallbackAccountLabel))
+        {
+            return fallbackAccountLabel;
+        }
+        if (AgentBackendRefs.TryParseProvider(backendRef, out var providerId))
+        {
+            return _modelProviders?.Find(providerId)?.Name;
+        }
+        if (AgentBackendRefs.TryParseAccount(backendRef, out var accountId)
+            && _accounts is not null
+            && definition.Accounts is not null)
+        {
+            return _accounts.GetAccounts(definition)
+                .FirstOrDefault(a => string.Equals(a.Id, accountId, StringComparison.OrdinalIgnoreCase))?.Label;
+        }
+        return null;
+    }
+
+    private ResolvedDelegationLaunch ResolveDelegationLaunch(
+        Project callerProject,
+        ProjectItem callerItem,
+        ICollabSessionBridge? callerBridge,
+        AgentDefinition definition,
+        AgentProfile targetProfile,
+        AgentAccountRecord? selectedAccount,
+        string? requestedModel,
+        string? requestedEffort,
+        bool expectIndependentJudge,
+        string? effectiveJudgeBackendRef,
+        string? effectiveJudgeModel,
+        string? effectiveJudgeEffort)
+    {
+        var callerAgentId = callerBridge?.AgentId ?? callerItem.AgentId;
+        var canInheritFromParent = !expectIndependentJudge
+            && ProjectLocation.IsOnThisComputer(callerProject)
+            && string.Equals(callerAgentId, definition.Id, StringComparison.OrdinalIgnoreCase);
+
+        var parent = canInheritFromParent
+            ? ResolveParentDelegationContext(callerItem, callerBridge)
+            : new ParentDelegationContext(null, null, null, null);
+
+        var targetDefaultModel = NormalizeDelegationSelector(targetProfile.Model)
+            ?? NormalizeDelegationSelector(_settings.Current.Agents.DefaultModel);
+        var targetDefaultEffort = NormalizeDelegationSelector(targetProfile.Effort);
+
+        string? launchModel;
+        string? resolvedModel;
+        string modelSource;
+        if (requestedModel is not null)
+        {
+            launchModel = requestedModel;
+            resolvedModel = requestedModel;
+            modelSource = DelegationSourceExplicit;
+        }
+        else if (parent.Model is not null)
+        {
+            launchModel = parent.Model;
+            resolvedModel = parent.Model;
+            modelSource = DelegationSourceInheritedFromParent;
+        }
+        else
+        {
+            launchModel = expectIndependentJudge ? effectiveJudgeModel : null;
+            resolvedModel = expectIndependentJudge ? effectiveJudgeModel : targetDefaultModel;
+            modelSource = DelegationSourceTargetDefault;
+        }
+
+        string? launchEffort;
+        string? resolvedEffort;
+        string effortSource;
+        if (requestedEffort is not null)
+        {
+            launchEffort = requestedEffort;
+            resolvedEffort = requestedEffort;
+            effortSource = DelegationSourceExplicit;
+        }
+        else if (parent.Effort is not null)
+        {
+            launchEffort = parent.Effort;
+            resolvedEffort = parent.Effort;
+            effortSource = DelegationSourceInheritedFromParent;
+        }
+        else
+        {
+            launchEffort = expectIndependentJudge ? effectiveJudgeEffort : null;
+            resolvedEffort = expectIndependentJudge ? effectiveJudgeEffort : targetDefaultEffort;
+            effortSource = DelegationSourceTargetDefault;
+        }
+
+        string? launchBackendRef;
+        string? launchAccountId;
+        string? taskAccountId;
+        string? resolvedBackendRef;
+        string backendSource;
+        string? accountLabel = null;
+        if (selectedAccount is not null)
+        {
+            launchAccountId = selectedAccount.Id;
+            taskAccountId = selectedAccount.Id;
+            launchBackendRef = expectIndependentJudge ? effectiveJudgeBackendRef : null;
+            resolvedBackendRef = AgentBackendRefs.Account(selectedAccount.Id);
+            backendSource = DelegationSourceExplicit;
+            accountLabel = selectedAccount.Label;
+        }
+        else if (parent.BackendRef is not null)
+        {
+            launchBackendRef = parent.BackendRef;
+            launchAccountId = parent.AccountId;
+            taskAccountId = parent.AccountId;
+            resolvedBackendRef = parent.BackendRef;
+            backendSource = DelegationSourceInheritedFromParent;
+            if (parent.AccountId is not null)
+            {
+                accountLabel = _accounts?.GetAccounts(definition)
+                    .FirstOrDefault(a => string.Equals(a.Id, parent.AccountId, StringComparison.OrdinalIgnoreCase))?.Label;
+            }
+        }
+        else
+        {
+            launchBackendRef = expectIndependentJudge ? effectiveJudgeBackendRef : null;
+            launchAccountId = null;
+            taskAccountId = null;
+            resolvedBackendRef = expectIndependentJudge
+                ? effectiveJudgeBackendRef
+                : ResolveTargetDefaultBackendRef(definition, targetProfile, callerProject);
+            backendSource = DelegationSourceTargetDefault;
+        }
+
+        var resolvedBackendLabel = DescribeResolvedBackend(definition, resolvedBackendRef, accountLabel);
+
+        return new ResolvedDelegationLaunch(
+            LaunchModel: launchModel,
+            LaunchEffort: launchEffort,
+            LaunchAccountId: launchAccountId,
+            LaunchBackendRef: launchBackendRef,
+            ResolvedModel: resolvedModel,
+            ModelSource: modelSource,
+            ResolvedEffort: resolvedEffort,
+            EffortSource: effortSource,
+            ResolvedBackendRef: resolvedBackendRef,
+            ResolvedBackendLabel: resolvedBackendLabel,
+            BackendSource: backendSource,
+            TaskAccountId: taskAccountId,
+            AccountLabel: accountLabel);
+    }
+
+    private static void AttachDelegationResolutionMetadata(JsonObject response, ResolvedDelegationLaunch resolved)
+    {
+        if (!string.IsNullOrWhiteSpace(resolved.ResolvedBackendRef))
+        {
+            response["backend_ref"] = resolved.ResolvedBackendRef;
+        }
+        if (!string.IsNullOrWhiteSpace(resolved.ResolvedBackendLabel))
+        {
+            response["backend_label"] = resolved.ResolvedBackendLabel;
+        }
+        response["backend_source"] = resolved.BackendSource;
+        if (!string.IsNullOrWhiteSpace(resolved.ResolvedModel))
+        {
+            response["model"] = resolved.ResolvedModel;
+        }
+        response["model_source"] = resolved.ModelSource;
+        if (!string.IsNullOrWhiteSpace(resolved.ResolvedEffort))
+        {
+            response["effort"] = resolved.ResolvedEffort;
+        }
+        response["effort_source"] = resolved.EffortSource;
+    }
+
+    private bool DelegationConfigurationMatches(
+        CollabTaskRecord task,
+        AgentSurface surface,
+        string? permission,
+        string? model,
+        string? effort,
+        string? backendSelector,
+        bool compareModelEffort = true)
     {
         // For independent-judge retries the effective configuration snapshot is already compared through the
         // admission hash: raw selector comparison would falsely refuse an explicit value equal to the original
-        // omitted default, and add nothing the hash does not already cover. Ordinary dedup keeps the raw compare.
+        // omitted default, and add nothing the hash does not already cover. Ordinary dedup keeps the launch compare.
         var item = _index.FindItem(task.TargetItemId);
         return item is not null
             && item.Surface == surface
             && string.Equals(item.Launch?.Permission, permission, StringComparison.Ordinal)
             && (!compareModelEffort
                 || (string.Equals(NormalizeDelegationSelector(item.Launch?.Model), NormalizeDelegationSelector(model), StringComparison.Ordinal)
-                    && string.Equals(NormalizeDelegationSelector(item.Launch?.Effort), NormalizeDelegationSelector(effort), StringComparison.Ordinal)));
+                    && string.Equals(NormalizeDelegationSelector(item.Launch?.Effort), NormalizeDelegationSelector(effort), StringComparison.Ordinal)
+                    && string.Equals(
+                        EffectiveLaunchBackendSelector(item.Launch?.BackendRef, item.Launch?.AccountId),
+                        backendSelector,
+                        StringComparison.OrdinalIgnoreCase)));
     }
 
     private static async Task<string?> HashFileSha256Async(string path, CancellationToken cancellationToken)
@@ -3266,7 +3579,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         // The effective in-run route binds only after serialized admission, so a keyed retry queued behind the
         // original admission cannot carry a default/profile/backend snapshot read before it waited. Snapshot retries
         // still compare their full ordered admission identity below; the stripe is acquired once, never nested.
-        var judgeAdmissionProfile = request.ExpectIndependentJudge ? _settings.Current.Agents.ProfileOf(definition.Id) : null;
+        var targetProfile = _settings.Current.Agents.ProfileOf(definition.Id);
+        var judgeAdmissionProfile = request.ExpectIndependentJudge ? targetProfile : null;
         var effectiveJudgeBackendRef = !request.ExpectIndependentJudge
             ? null
             : selectedAccount is not null
@@ -3283,6 +3597,21 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var effectiveJudgeEffort = !request.ExpectIndependentJudge
             ? null
             : requestedEffort ?? NormalizeSelector(judgeAdmissionProfile?.Effort);
+        var parentBridge = _sessions.Find(callerItemId);
+        var resolvedLaunch = ResolveDelegationLaunch(
+            callerProject,
+            callerItem,
+            parentBridge,
+            definition,
+            targetProfile,
+            selectedAccount,
+            requestedModel,
+            requestedEffort,
+            request.ExpectIndependentJudge,
+            effectiveJudgeBackendRef,
+            effectiveJudgeModel,
+            effectiveJudgeEffort);
+        var effectiveLaunchBackendSelector = EffectiveLaunchBackendSelector(resolvedLaunch.LaunchBackendRef, resolvedLaunch.LaunchAccountId);
         var independentJudgeContextHash = request.ExpectIndependentJudge
             ? IndependentJudgeContextHash(
                 trimmedGoal,
@@ -3313,7 +3642,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     && t.CallerItemId == callerItemId
                     && string.Equals(t.TargetAgentId, definition.Id, StringComparison.OrdinalIgnoreCase)
                     && t.Isolation == isolation
-                    && string.Equals(t.AccountId, selectedAccount?.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(t.AccountId, resolvedLaunch.TaskAccountId, StringComparison.OrdinalIgnoreCase)
                     && string.Equals(t.DedupKey, dedupKey, StringComparison.Ordinal)
                     && string.Equals(t.SourceSnapshotId, sourceSnapshotId, StringComparison.Ordinal)
                     && string.Equals(t.Goal.Trim(), trimmedGoal, StringComparison.Ordinal)
@@ -3324,7 +3653,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                             && string.Equals(t.Stage, memberStage, StringComparison.Ordinal)))
                     && t.IndependentJudgeRequested == request.ExpectIndependentJudge
                     && (!request.ExpectIndependentJudge || string.Equals(t.IndependentJudgeContextHash, independentJudgeContextHash, StringComparison.Ordinal))
-                    && (!exactFeatureRetry || DelegationConfigurationMatches(t, dedupSurface, dedupPermission, requestedModel, requestedEffort, compareModelEffort: !request.ExpectIndependentJudge)));
+                    && (!exactFeatureRetry || DelegationConfigurationMatches(
+                        t,
+                        dedupSurface,
+                        dedupPermission,
+                        resolvedLaunch.LaunchModel,
+                        resolvedLaunch.LaunchEffort,
+                        effectiveLaunchBackendSelector,
+                        compareModelEffort: !request.ExpectIndependentJudge)));
             }
         }
         if (dup is null && dedupKey is not null)
@@ -3535,8 +3871,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             var profile = _settings.Current.Agents.ProfileOf(definition.Id);
             var launchForCheck = new AgentLaunchOptions
             {
-                Model = requestedModel,
-                Effort = requestedEffort,
+                Model = resolvedLaunch.LaunchModel,
+                Effort = resolvedLaunch.LaunchEffort,
                 AccountId = selectedAccount.Id,
                 BackendRef = effectiveJudgeBackendRef,
                 BackendPinned = request.ExpectIndependentJudge,
@@ -3896,10 +4232,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             {
                 // A pinned judge launches exactly what admission resolved and hashed: the effective selectors are
                 // materialized so a default drifting between admission and construction cannot change what launches.
-                Model = request.ExpectIndependentJudge ? effectiveJudgeModel : requestedModel,
-                Effort = request.ExpectIndependentJudge ? effectiveJudgeEffort : requestedEffort,
-                AccountId = selectedAccount?.Id,
-                BackendRef = independentJudgeBackendRef,
+                Model = resolvedLaunch.LaunchModel,
+                Effort = resolvedLaunch.LaunchEffort,
+                AccountId = resolvedLaunch.LaunchAccountId,
+                BackendRef = request.ExpectIndependentJudge ? independentJudgeBackendRef : resolvedLaunch.LaunchBackendRef,
                 ModelPinned = request.ExpectIndependentJudge,
                 EffortPinned = request.ExpectIndependentJudge,
                 BackendPinned = request.ExpectIndependentJudge,
@@ -3975,7 +4311,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             IndependentJudgeContextHash = independentJudgeContextHash,
             ThreadId = threadIdNew,
             DeliveryId = initialDeliveryId,
-            AccountId = selectedAccount?.Id,
+            AccountId = resolvedLaunch.TaskAccountId,
             SourceSnapshotId = sourceSnapshot?.Info.SnapshotId,
             SourceSnapshotFingerprint = sourceSnapshot?.Info.Fingerprint,
             SourceSnapshotHead = sourceSnapshot?.Info.Head,
@@ -4113,10 +4449,14 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         if (worktreeNote is not null) response["note"] = worktreeNote;
         if (batchId is not null) response["batch_id"] = batchId;
-        if (selectedAccount is not null)
+        AttachDelegationResolutionMetadata(response, resolvedLaunch);
+        if (resolvedLaunch.TaskAccountId is not null)
         {
-            response["account_id"] = selectedAccount.Id;
-            response["account_label"] = selectedAccount.Label;
+            response["account_id"] = resolvedLaunch.TaskAccountId;
+            if (!string.IsNullOrWhiteSpace(resolvedLaunch.AccountLabel))
+            {
+                response["account_label"] = resolvedLaunch.AccountLabel;
+            }
         }
         return ToolOk(response);
     }

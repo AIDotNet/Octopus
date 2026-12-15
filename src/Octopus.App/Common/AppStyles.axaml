@@ -26,6 +26,19 @@
                     <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D6366F1" />
                     <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
                     <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusScrimClear" Color="#01000000" />
+                    <SolidColorBrush x:Key="OctopusPermissionThumbBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#0E0F172A" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#E3EEFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#93B4F5" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#0A0F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#120F172A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#180F172A" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#FEF3C7" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#FDE68A" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#F59E0B" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#92400E" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#D97706" />
                     <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
                     <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
                     <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />
@@ -74,6 +87,19 @@
                     <SolidColorBrush x:Key="OctopusPeerTintBorder" Color="#3D8B8BF5" />
                     <SolidColorBrush x:Key="OctopusScrimMedium" Color="#78000000" />
                     <SolidColorBrush x:Key="OctopusScrimStrong" Color="#99000000" />
+                    <SolidColorBrush x:Key="OctopusScrimClear" Color="#01000000" />
+                    <SolidColorBrush x:Key="OctopusPermissionThumbBackground" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#243558" />
+                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#3C568A" />
+                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#11FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#1AFFFFFF" />
+                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#18FFFFFF" />
+                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#2D2410" />
+                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#3A2E14" />
+                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#5C4716" />
+                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#F7F0DC" />
+                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#F5B82E" />
                     <SolidColorBrush x:Key="OctopusConsoleBackground" Color="#0E1015" />
                     <SolidColorBrush x:Key="OctopusConsoleBorder" Color="#262A34" />
                     <SolidColorBrush x:Key="OctopusConsoleDivider" Color="#1AFFFFFF" />
@@ -113,12 +139,20 @@
     <Style Selector=":is(Window)">
         <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource BodyFontFamily}" />
         <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeBase}" />
+        <Setter Property="UseLayoutRounding" Value="True" />
     </Style>
 
     <!-- Keep read-only code and fallback diff views isolated from custom interface font/size overrides. -->
     <Style Selector="files|CodeView">
         <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
         <Setter Property="FontSize" Value="13" />
+    </Style>
+
+    <!-- Avalonia's SelectableTextBlock defaults SelectionBrush to null without FluentTheme, which leaves selection
+         highlights completely invisible. Provide the Arc accent highlight and IBeam cursor globally (#385). -->
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Setter Property="Cursor" Value="IBeam" />
     </Style>
 
     <!-- A whole-row button: quiet until hovered, tinted when selected. Used by the sidebar, the launcher and the tabs. -->
@@ -162,7 +196,7 @@
     <Style Selector="Button.chip">
         <Setter Property="Padding" Value="0" />
         <Setter Property="Cursor" Value="Hand" />
-        <Setter Property="RenderTransform" Value="scale(1)" />
+        <Setter Property="RenderTransform" Value="none" />
         <Setter Property="RenderTransformOrigin" Value="50%,50%" />
         <Setter Property="Transitions">
             <Transitions>
@@ -935,7 +969,7 @@
         <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
         <Setter Property="Cursor" Value="Hand" />
         <Setter Property="FocusAdorner" Value="{x:Null}" />
-        <Setter Property="RenderTransform" Value="scale(1)" />
+        <Setter Property="RenderTransform" Value="none" />
         <Setter Property="RenderTransformOrigin" Value="50%,50%" />
         <Setter Property="Transitions">
             <Transitions>
@@ -966,7 +1000,7 @@
 
     <!-- Left-edge magnetic hover bar visible only when sidebar is collapsed -->
     <Style Selector="Border.left-edge-hint-bar">
-        <Setter Property="Width" Value="3.5" />
+        <Setter Property="Width" Value="4" />
         <Setter Property="Height" Value="42" />
         <Setter Property="Margin" Value="3,0,0,0" />
         <Setter Property="CornerRadius" Value="99" />
@@ -1127,7 +1161,7 @@
     </Style>
     <Style Selector="TextBlock.status-filter-count">
         <Setter Property="FontSize" Value="10" />
-        <Setter Property="Opacity" Value="0.72" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
     </Style>
 
     <!-- Arc ships no GridSplitter template, and a splitter without one draws nothing and takes no pointer input: no
@@ -1179,5 +1213,53 @@
     </Style>
     <Style Selector="GridSplitter:focus-visible /template/ Border#PART_FocusVisual">
         <Setter Property="IsVisible" Value="True" />
+    </Style>
+
+    <!-- ArcTheme has no default template for Avalonia ListBox / ListBoxItem; template plugin lists explicitly. -->
+    <Style Selector="ListBox.plugin-list">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="ItemsPanel">
+            <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+        </Setter>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <arc:ScrollArea Name="PART_ScrollViewer"
+                                FadeLength="0"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <ItemsPresenter Name="PART_ItemsPresenter"
+                                    Margin="2"
+                                    ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </arc:ScrollArea>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem">
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ContentPresenter Name="PART_ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                  Padding="{TemplateBinding Padding}" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
     </Style>
 </Styles>

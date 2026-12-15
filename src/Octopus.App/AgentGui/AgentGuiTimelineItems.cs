@@ -36,6 +36,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 {
     private readonly Action<string>? _onReuse;
     private readonly Action<UserTurnItem>? _onEdit;
+    private readonly Action<UserTurnItem>? _onFork;
 
     /// <param name="trustLocalAttachmentFiles">
     /// True only for a prompt this user just composed on this machine, whose attached files they chose themselves; the
@@ -47,11 +48,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         IReadOnlyList<AcpPromptAttachment>? attachments = null,
         Action<string>? onReuse = null,
         bool trustLocalAttachmentFiles = false,
-        Action<UserTurnItem>? onEdit = null)
+        Action<UserTurnItem>? onEdit = null,
+        Action<UserTurnItem>? onFork = null)
     {
         Text = text;
         _onReuse = onReuse;
         _onEdit = onEdit;
+        _onFork = onFork;
         ParseCollabMetadata();
         if (attachments is { Count: > 0 })
         {
@@ -67,7 +70,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     private const int CollapsedPreviewMaxLines = 14;
 
     private string _displaySource = "";
+    private string _bodySource = "";
     private string? _collapsedPreview;
+    private IReadOnlyList<SentQuoteItemViewModel> _quotes = [];
 
     public string Text { get; private set; }
 
@@ -104,12 +109,24 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     /// <summary>Full display text (without mention context block).</summary>
     public string DisplayText => _displaySource;
 
+    /// <summary>Quoted excerpts extracted from leading Markdown quote blocks for regular and channel user messages.</summary>
+    public IReadOnlyList<SentQuoteItemViewModel> Quotes => _quotes;
+
+    /// <summary>True when this user message carries one or more leading quoted excerpts.</summary>
+    public bool HasQuotes => _quotes.Count > 0;
+
+    /// <summary>The user-authored body text without leading quote blocks (equals <see cref="DisplayText"/> when unquoted).</summary>
+    public string BodyDisplayText => _bodySource;
+
+    /// <summary>True when there is non-empty body text to render below any quoted excerpts.</summary>
+    public bool HasBodyText => !string.IsNullOrEmpty(_bodySource);
+
     /// <summary>
     /// Text bound to the visual <c>SelectableTextBlock</c>. When collapsed and very long (e.g. multi-KB pasted logs),
     /// bounds shaping to ~14 lines so <see cref="ExpandableContent"/> still detects 8-line overflow cleanly while
     /// avoiding a massive Skia <c>TextLayout</c> until the user clicks Expand.
     /// </summary>
-    public string VisibleText => IsExpanded || _collapsedPreview is null ? _displaySource : _collapsedPreview;
+    public string VisibleText => IsExpanded || _collapsedPreview is null ? _bodySource : _collapsedPreview;
 
     partial void OnIsExpandedChanged(bool value)
     {
@@ -146,14 +163,20 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(IsChannelGuest));
         OnPropertyChanged(nameof(ChannelSourceHeader));
         OnPropertyChanged(nameof(DisplayText));
+        OnPropertyChanged(nameof(Quotes));
+        OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(BodyDisplayText));
+        OnPropertyChanged(nameof(HasBodyText));
         OnPropertyChanged(nameof(VisibleText));
         OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
+        OnPropertyChanged(nameof(CanFork));
     }
 
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
     public bool HasAttachments => Attachments.Count > 0;
     public bool CanReuse => !IsCollabMessage && (_onEdit is not null || _onReuse is not null) && !string.IsNullOrWhiteSpace(PromptText);
+    public bool CanFork => !IsCollabMessage && _onFork is not null;
 
     [RelayCommand]
     private void Reuse()
@@ -169,6 +192,13 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         }
     }
 
+    [RelayCommand]
+    private void Fork()
+    {
+        if (!CanFork) return;
+        _onFork!(this);
+    }
+
     private void ParseCollabMetadata()
     {
         if (Octopus.Remote.Protocol.CollabEnvelope.TryParse(Text) is { } envelope)
@@ -181,7 +211,9 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             CollabHeader = envelope.RawHeader;
             CollabSignalSummary = envelope.Header.Length > 0 ? envelope.Header : envelope.RawHeader;
             _displaySource = envelope.Body.Length > 0 ? envelope.Body : envelope.RawHeader;
-            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            _quotes = [];
+            _bodySource = _displaySource;
+            _collapsedPreview = BuildCollapsedPreview(_bodySource);
             return;
         }
 
@@ -196,7 +228,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             _channelParsedTime ??= DateTimeOffset.Now.ToString("HH:mm");
             ChannelSourceHeader = $"{chEnv.Platform} · {chEnv.SenderName} · {_channelParsedTime}";
             _displaySource = StripMentionContextBlock(chEnv.Body);
-            _collapsedPreview = BuildCollapsedPreview(_displaySource);
+            ApplyParsedQuotes(_displaySource);
             return;
         }
 
@@ -208,8 +240,34 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         CollabHeader = "";
         CollabSignalSummary = "";
         _displaySource = StripMentionContextBlock(Text);
-        _collapsedPreview = BuildCollapsedPreview(_displaySource);
+        ApplyParsedQuotes(_displaySource);
         if (!ReferenceEquals(_displaySource, Text)) RestoreMentionChips();
+    }
+
+    private void ApplyParsedQuotes(string source)
+    {
+        var parsed = QuoteText.Split(source);
+        if (parsed.HasQuotes)
+        {
+            var previous = _quotes;
+            var next = new SentQuoteItemViewModel[parsed.Quotes.Count];
+            for (var i = 0; i < parsed.Quotes.Count; i++)
+            {
+                var q = parsed.Quotes[i];
+                var existing = i < previous.Count && string.Equals(previous[i].Text, q, StringComparison.Ordinal)
+                    ? previous[i]
+                    : null;
+                next[i] = existing ?? new SentQuoteItemViewModel(q);
+            }
+            _quotes = next;
+            _bodySource = parsed.Body;
+        }
+        else
+        {
+            _quotes = [];
+            _bodySource = source;
+        }
+        _collapsedPreview = BuildCollapsedPreview(_bodySource);
     }
 
     private static string? BuildCollapsedPreview(string text)
@@ -234,7 +292,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
     public string PromptText => IsCollabMessage ? Text : _displaySource;
 
     public override string DiagnosticSummary =>
-        $"User(chars={_displaySource.Length}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
+        $"User(chars={_displaySource.Length}, quotes={_quotes.Count}, attachments={Attachments.Count}, collab={IsCollabMessage}, expanded={IsExpanded})";
 
     private const string MentionBlockOpen = "<octopus-mentions>";
     internal const string EditedContextOpen = "<octopus-edited-context>";
@@ -300,6 +358,10 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
             OnPropertyChanged(nameof(IsChannelGuest));
             OnPropertyChanged(nameof(ChannelSourceHeader));
             OnPropertyChanged(nameof(DisplayText));
+            OnPropertyChanged(nameof(Quotes));
+            OnPropertyChanged(nameof(HasQuotes));
+            OnPropertyChanged(nameof(BodyDisplayText));
+            OnPropertyChanged(nameof(HasBodyText));
             OnPropertyChanged(nameof(VisibleText));
             OnPropertyChanged(nameof(PromptText));
             OnPropertyChanged(nameof(CanReuse));
@@ -353,24 +415,122 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
 
 }
 
+/// <summary>A quoted excerpt rendered inside a sent <see cref="UserTurnItem"/> bubble, collapsible when long.</summary>
+public sealed partial class SentQuoteItemViewModel : ObservableObject
+{
+    public SentQuoteItemViewModel(string text)
+    {
+        var normalized = QuoteText.Normalize(text);
+        Text = normalized.Length > 0 ? normalized : text;
+        LineCount = QuoteText.CountLines(Text);
+        CollapsedText = QuoteText.Excerpt(Text, maxLines: 3, maxChars: 240);
+        CanExpand = LineCount > 3 || Text.Length > 200;
+    }
+
+    public string Text { get; }
+    public string CollapsedText { get; }
+    public int LineCount { get; }
+    public bool CanExpand { get; }
+    public bool HasLineCount => LineCount > 1;
+    public string LineCountLabel => LineCount > 1
+        ? AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount)
+        : "";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(DisplayText), nameof(ToggleLabel), nameof(ToggleTooltip))]
+    public partial bool IsExpanded { get; set; }
+
+    public string DisplayText => IsExpanded || !CanExpand ? Text : CollapsedText;
+
+    public string ToggleLabel => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseLabel)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandLabel);
+
+    public string ToggleTooltip => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseTip)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandTip);
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
+}
+
 /// <summary>A quote staged above the composer: the selected text, shown as a card and sent as a Markdown quote block ahead of the prompt.</summary>
-public sealed class ComposerQuoteViewModel
+public sealed partial class ComposerQuoteViewModel : ObservableObject
 {
     public ComposerQuoteViewModel(string text, Action<ComposerQuoteViewModel> onRemove)
     {
-        Text = text;
-        Preview = QuoteText.Preview(text, 240);
+        var normalized = QuoteText.Normalize(text);
+        Text = normalized.Length > 0 ? normalized : text;
+        (FullText, IsTruncated) = QuoteText.ClampForSend(Text);
+        Preview = QuoteText.Preview(Text, 240);
+        CollapsedText = QuoteText.Excerpt(Text, maxLines: 2, maxChars: 240);
+        LineCount = QuoteText.CountLines(Text);
+        CanExpand = LineCount > 2 || Text.Length > 140 || IsTruncated;
         RemoveCommand = new RelayCommand(() => onRemove(this));
     }
 
-    /// <summary>The selected text as copied, before the <c>&gt;</c> formatting.</summary>
+    /// <summary>The normalized selected text, before the <c>&gt;</c> formatting.</summary>
     public string Text { get; }
 
-    /// <summary>Collapsed, trimmed text for the card; the card clips it to two lines.</summary>
+    /// <summary>The exact text that will be sent (clamped to <see cref="QuoteText.MaxChars"/> with ellipsis when over limit).</summary>
+    public string FullText { get; }
+
+    /// <summary>True when <see cref="Text"/> exceeds <see cref="QuoteText.MaxChars"/> and will be truncated on send.</summary>
+    public bool IsTruncated { get; }
+
+    /// <summary>Single-line collapsed preview for compact displays and tests.</summary>
     public string Preview { get; }
 
-    public string Tooltip => Text.Length > 800 ? Text[..800] + QuoteText.Ellipsis : Text;
+    /// <summary>Line-preserving compact excerpt shown when the staged quote card is collapsed.</summary>
+    public string CollapsedText { get; }
+
+    public int LineCount { get; }
+    public bool CanExpand { get; }
+
+    public string MetaText
+    {
+        get
+        {
+            if (LineCount > 1 && IsTruncated)
+            {
+                return $"{AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount)} · {AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteTruncated)}";
+            }
+            if (LineCount > 1)
+            {
+                return AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount);
+            }
+            if (IsTruncated)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteTruncated);
+            }
+            return "";
+        }
+    }
+
+    public bool HasMeta => LineCount > 1 || IsTruncated;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Tooltip), nameof(ToggleTooltip))]
+    public partial bool IsExpanded { get; set; }
+
+    public string? Tooltip => IsExpanded
+        ? null
+        : (FullText.Length > 800 ? FullText[..800] + QuoteText.Ellipsis : FullText);
+
+    public string ToggleTooltip => IsExpanded
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteCollapseTip)
+        : AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteExpandTip);
+
     public IRelayCommand RemoveCommand { get; }
+
+    [RelayCommand]
+    private void ToggleExpanded()
+    {
+        if (CanExpand) IsExpanded = !IsExpanded;
+    }
 }
 
 /// <summary>A single unified-diff line inside an expanded edit tool detail view.</summary>
@@ -438,6 +598,11 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     private string? _stdoutHead;
     private bool _stdoutHasDeltas;
     private int _stdoutSpillGeneration;
+    private string? _stdout;
+    private StringBuilder? _stdoutBuffer;
+    private bool _stdoutDirty;
+    private bool _stdoutHasNonWhitespace;
+    private bool _stdoutIsHistoryCompacted;
     private string? _fullStderrPath;
     private string? _fullOutputTextPath;
     private string? _fullCombinedOutputPath;
@@ -477,7 +642,24 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial string Status { get; set; } = "in_progress";
     [ObservableProperty] public partial string? CommandText { get; set; }
     [ObservableProperty] public partial string? InputSummary { get; set; }
-    [ObservableProperty] public partial string? Stdout { get; set; }
+    public string? Stdout
+    {
+        get
+        {
+            if (_stdoutDirty)
+            {
+                MaterializeStdout();
+            }
+            return _stdout;
+        }
+        set
+        {
+            _stdoutBuffer = null;
+            _stdoutDirty = false;
+            _stdoutHasNonWhitespace = !string.IsNullOrWhiteSpace(value);
+            SetProperty(ref _stdout, value);
+        }
+    }
     [ObservableProperty] public partial string? Stderr { get; set; }
     [ObservableProperty] public partial int? ExitCode { get; set; }
     [ObservableProperty] public partial string OutputText { get; set; } = "";
@@ -511,7 +693,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     public string LinesCollapsedText => AppLangResources.Format(AppLangResourceKind.AgentGuiBashLinesCollapsed, Math.Max(1, _commandLineCount));
     public string SingleLineCommandPreview => _singleLineCommandPreview;
     public bool HasInputSummary => !HasCommand && !string.IsNullOrWhiteSpace(InputSummary);
-    public bool HasStdout => !string.IsNullOrWhiteSpace(Stdout);
+    public bool HasStdout => _stdoutDirty ? _stdoutHasNonWhitespace : !string.IsNullOrWhiteSpace(_stdout);
     public bool HasStderr => !string.IsNullOrWhiteSpace(Stderr);
     public bool HasOutputText => !string.IsNullOrWhiteSpace(OutputText);
     public bool HasExitCode => ExitCode.HasValue;
@@ -551,7 +733,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     /// upstream-truncated text with no full backing file on disk) (#218).
     /// </summary>
     public bool HasPartialOutputOnly =>
-        IsInlineStreamTruncatedWithoutSpill(Stdout, _fullStdoutPath, _isSyncedFromRemote)
+        (_fullStdoutPath is null && IsInlineStreamTruncatedWithoutSpill(_stdout, null, _isSyncedFromRemote))
         || IsInlineStreamTruncatedWithoutSpill(Stderr, _fullStderrPath, _isSyncedFromRemote)
         || IsInlineStreamTruncatedWithoutSpill(OutputText, _fullOutputTextPath, _isSyncedFromRemote)
         || IsRemoteDiffTruncated();
@@ -624,6 +806,11 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     {
         if (value)
         {
+            if (_stdoutDirty)
+            {
+                MaterializeStdout();
+                OnPropertyChanged(nameof(Stdout));
+            }
             EnsureDiffLinesMaterialized();
             OnPropertyChanged(nameof(CopyableOutput));
         }
@@ -1026,7 +1213,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
     {
         var store = _spillStore ?? _ownedSpillStore;
         store?.FlushPending();
-        var hasStdout = !string.IsNullOrEmpty(Stdout) || _fullStdoutPath is not null;
+        var hasStdout = _stdoutLength > 0 || !string.IsNullOrEmpty(_stdout) || _fullStdoutPath is not null;
         var hasStderr = !string.IsNullOrEmpty(Stderr) || _fullStderrPath is not null;
         var hasText = !string.IsNullOrEmpty(OutputText) || _fullOutputTextPath is not null;
         var streamCount = (hasStdout ? 1 : 0) + (hasStderr ? 1 : 0) + (hasText ? 1 : 0);
@@ -1113,6 +1300,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         }
         _stdoutHead ??= inline[..Math.Min(inline.Length, OutputHeadChars)];
         _fullCombinedOutputPath = null;
+        _stdoutIsHistoryCompacted = true;
         Stdout = TruncateHistoryOutput(inline, totalLength: Math.Max(_stdoutLength, inline.Length));
     }
 
@@ -1233,6 +1421,8 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
         if (!string.IsNullOrWhiteSpace(update.Status) && update.Status != Status) { Status = update.Status; statusChanged = true; }
         if (!string.IsNullOrWhiteSpace(update.Command) && update.Command != CommandText) { CommandText = update.Command; commandChanged = true; }
         if (update.IsBackground && !IsBackground) { IsBackground = true; }
+        var prevHasStdout = HasStdout;
+        var stdoutDeltaOnly = false;
         if (update.Stdout is { } stdout)
         {
             // A coalesced snapshot must never overwrite an append from the previous stream.
@@ -1241,17 +1431,25 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
                 _stdoutSpillGeneration++;
             }
             _stdoutHasDeltas = false;
+            _stdoutIsHistoryCompacted = false;
             _stdoutLength = stdout.Length;
             _stdoutHead = stdout.Length > MaxOutputChars ? stdout[..OutputHeadChars] : null;
             _fullStdoutPath = _stdoutHead is null ? null : GetOrCreateSpillStore().WriteSnapshot(StdoutSpillKey, stdout);
             _fullCombinedOutputPath = null;
             var bounded = TruncateOutput(stdout, MaxOutputChars);
-            if (bounded != Stdout) { Stdout = bounded; outputChanged = true; }
+            if (_stdoutDirty || bounded != _stdout) { Stdout = bounded; outputChanged = true; }
         }
         if (update.StdoutDelta is { Length: > 0 } stdoutDelta)
         {
             AppendStdout(stdoutDelta);
-            outputChanged = true;
+            if (IsExpanded || prevHasStdout != HasStdout)
+            {
+                outputChanged = true;
+            }
+            else
+            {
+                stdoutDeltaOnly = true;
+            }
         }
         if (update.Stderr is not null)
         {
@@ -1306,7 +1504,7 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             var nextOut = AppendBoundedOutput(OutputText, update.TextOutputs, MaxOutputChars);
             if (nextOut != OutputText) { OutputText = nextOut; outputChanged = true; }
         }
-        else if (string.IsNullOrEmpty(Stdout) && string.IsNullOrEmpty(OutputText)
+        else if (_stdoutLength == 0 && string.IsNullOrEmpty(_stdout) && string.IsNullOrEmpty(OutputText)
             && update.RawOutput is { ValueKind: System.Text.Json.JsonValueKind.String } rawOutStr
             && rawOutStr.GetString() is { Length: > 0 } rawStr)
         {
@@ -1395,12 +1593,21 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
             }
         }
 
-        UpdateTruncationFlags(outputChanged, diffChanged);
+        UpdateTruncationFlags(outputChanged || stdoutDeltaOnly, diffChanged);
 
-        if (wasRunning && !IsRunning && _startedTimestamp != 0 && _elapsedSeconds is null)
+        if (wasRunning && !IsRunning)
         {
-            _elapsedSeconds = Stopwatch.GetElapsedTime(_startedTimestamp).TotalSeconds;
-            OnPropertyChanged(nameof(DurationText));
+            if (_stdoutDirty)
+            {
+                MaterializeStdout();
+                OnPropertyChanged(nameof(Stdout));
+            }
+            _stdoutBuffer = null;
+            if (_startedTimestamp != 0 && _elapsedSeconds is null)
+            {
+                _elapsedSeconds = Stopwatch.GetElapsedTime(_startedTimestamp).TotalSeconds;
+                OnPropertyChanged(nameof(DurationText));
+            }
         }
 
         if (kindChanged || titleChanged || descChanged || commandChanged || pathChanged)
@@ -1600,55 +1807,128 @@ public sealed partial class ToolCallItemViewModel : ObservableObject, IDisposabl
 
     private void AppendStdout(string delta)
     {
-        var current = Stdout ?? "";
         var priorLength = _stdoutLength;
         var alreadySpilled = _fullStdoutPath is not null;
         _stdoutLength += delta.Length;
         _stdoutHasDeltas = true;
         _fullCombinedOutputPath = null;
+        if (!_stdoutHasNonWhitespace && !string.IsNullOrWhiteSpace(delta))
+        {
+            _stdoutHasNonWhitespace = true;
+        }
+
         if (!alreadySpilled && _stdoutLength <= MaxOutputChars)
         {
-            Stdout = current + delta;
+            if (_stdoutBuffer is null)
+            {
+                var existing = _stdout ?? "";
+                _stdoutBuffer = new StringBuilder(existing, Math.Min(MaxOutputChars, Math.Max(256, existing.Length + delta.Length)));
+            }
+            _stdoutBuffer.Append(delta);
+            if (IsExpanded)
+            {
+                _stdout = _stdoutBuffer.ToString();
+                _stdoutDirty = false;
+                OnPropertyChanged(nameof(Stdout));
+            }
+            else
+            {
+                _stdoutDirty = true;
+            }
             return;
         }
 
-        // Never pass a truncated inline preview as initialPrefix when the stream is already spilled
-        // (for example after CompactForHistory()); append only the new delta to the existing spill file.
-        var initialPrefix = !alreadySpilled && priorLength <= MaxOutputChars ? current : null;
-        _fullStdoutPath = GetOrCreateSpillStore().AppendChunks(StdoutSpillKey, initialPrefix, [delta], separateWithNewline: false);
-        if (_stdoutHead is null)
+        string? initialPrefix = null;
+        if (!alreadySpilled)
         {
-            var prefixLength = Math.Min(current.Length, OutputHeadChars);
-            var deltaHeadLength = Math.Min(delta.Length, OutputHeadChars - prefixLength);
-            _stdoutHead = string.Concat(current.AsSpan(0, prefixLength), delta.AsSpan(0, deltaHeadLength));
+            var priorText = _stdoutBuffer is not null ? _stdoutBuffer.ToString() : (_stdout ?? "");
+            // Never pass a truncated inline preview as initialPrefix when the stream is already spilled.
+            if (priorLength <= MaxOutputChars)
+            {
+                initialPrefix = priorText;
+            }
+            if (_stdoutHead is null)
+            {
+                var prefixLength = Math.Min(priorText.Length, OutputHeadChars);
+                var deltaHeadLength = Math.Min(delta.Length, OutputHeadChars - prefixLength);
+                _stdoutHead = string.Concat(priorText.AsSpan(0, prefixLength), delta.AsSpan(0, deltaHeadLength));
+            }
+            _stdoutBuffer ??= new StringBuilder(priorText, Math.Min(OutputTailChars * 2, priorText.Length + delta.Length));
+        }
+        else
+        {
+            if (_stdoutHead is null)
+            {
+                var existing = _stdout ?? "";
+                var prefixLength = Math.Min(existing.Length, OutputHeadChars);
+                var deltaHeadLength = Math.Min(delta.Length, OutputHeadChars - prefixLength);
+                _stdoutHead = string.Concat(existing.AsSpan(0, prefixLength), delta.AsSpan(0, deltaHeadLength));
+            }
+            if (_stdoutBuffer is null)
+            {
+                var existing = _stdout ?? "";
+                const string markerSuffix = " chars truncated) …\n";
+                var markerEnd = existing.LastIndexOf(markerSuffix, StringComparison.Ordinal);
+                var availableStart = markerEnd >= 0 ? markerEnd + markerSuffix.Length : 0;
+                var availableLen = Math.Max(0, existing.Length - availableStart);
+                var keepLen = Math.Min(availableLen, OutputTailChars);
+                var start = existing.Length - keepLen;
+                _stdoutBuffer = new StringBuilder(Math.Min(OutputTailChars * 2, keepLen + delta.Length));
+                if (keepLen > 0)
+                {
+                    _stdoutBuffer.Append(existing, start, keepLen);
+                }
+            }
         }
 
-        var isHistoryCompactedPreview = alreadySpilled && current.Length <= HistoryPreviewChars;
-        var headLen = isHistoryCompactedPreview
-            ? Math.Min(_stdoutHead.Length, HistoryPreviewChars / 4)
-            : _stdoutHead.Length;
-        var maxTailChars = isHistoryCompactedPreview
-            ? Math.Max(0, HistoryPreviewChars - headLen - 64)
-            : OutputTailChars;
-        var tail = BuildTailSlice(current, delta, maxTailChars);
-        Stdout = FormatOutputPreview(_stdoutHead.AsSpan(0, headLen), tail, _stdoutLength);
+        _fullStdoutPath = GetOrCreateSpillStore().AppendChunks(StdoutSpillKey, initialPrefix, [delta], separateWithNewline: false);
+
+        if (delta.Length >= OutputTailChars)
+        {
+            _stdoutBuffer.Clear();
+            _stdoutBuffer.Append(delta, delta.Length - OutputTailChars, OutputTailChars);
+        }
+        else
+        {
+            _stdoutBuffer.Append(delta);
+            // Amortized trim keeps the rolling tail bounded without rebuilding on every chunk.
+            if (_stdoutBuffer.Length > OutputTailChars * 2)
+            {
+                _stdoutBuffer.Remove(0, _stdoutBuffer.Length - OutputTailChars);
+            }
+        }
+
+        if (IsExpanded)
+        {
+            MaterializeStdout();
+            OnPropertyChanged(nameof(Stdout));
+        }
+        else
+        {
+            _stdoutDirty = true;
+        }
     }
 
-    private static string BuildTailSlice(string current, string delta, int maxTailChars)
+    private void MaterializeStdout()
     {
-        if (maxTailChars <= 0) return "";
-        if (delta.Length >= maxTailChars)
+        _stdoutDirty = false;
+        if (_stdoutBuffer is null) return;
+        if (_fullStdoutPath is null)
         {
-            return delta[^maxTailChars..];
+            _stdout = _stdoutBuffer.ToString();
+            return;
         }
-        var fromCurrent = maxTailChars - delta.Length;
-        const string markerSuffix = " chars truncated) …\n";
-        var markerEnd = current.LastIndexOf(markerSuffix, StringComparison.Ordinal);
-        var availableStart = markerEnd >= 0 ? markerEnd + markerSuffix.Length : 0;
-        var availableLen = Math.Max(0, current.Length - availableStart);
-        var take = Math.Min(availableLen, fromCurrent);
-        var start = Math.Max(0, current.Length - take);
-        return string.Concat(current.AsSpan(start, take), delta);
+
+        var head = _stdoutHead ?? "";
+        var headLen = _stdoutIsHistoryCompacted
+            ? Math.Min(head.Length, HistoryPreviewChars / 4)
+            : head.Length;
+        var maxTailChars = _stdoutIsHistoryCompacted
+            ? Math.Max(0, HistoryPreviewChars - headLen - 64)
+            : OutputTailChars;
+        var tailLen = Math.Min(_stdoutBuffer.Length, maxTailChars);
+        var tail = tailLen > 0 ? _stdoutBuffer.ToString(_stdoutBuffer.Length - tailLen, tailLen) : "";
+        _stdout = FormatOutputPreview(head.AsSpan(0, headLen), tail, _stdoutLength);
     }
 
     internal static string TruncateOutput(string text, int maxChars)
@@ -2519,8 +2799,11 @@ public sealed partial class WorkStepViewModel : ObservableObject
         _lastCanExpand = CanExpand;
     }
 
-    internal void NotifyToolUpdated()
+    internal void NotifyToolUpdated() => NotifyToolUpdated(out _);
+
+    internal void NotifyToolUpdated(out bool tickerChanged)
     {
+        tickerChanged = false;
         var running = IsRunning;
         var failed = IsFailed;
         var verb = Verb;
@@ -2533,6 +2816,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
         if (_lastRunning != running)
         {
             _lastRunning = running;
+            tickerChanged = true;
             OnPropertyChanged(nameof(IsRunning));
             OnPropertyChanged(nameof(IsCompleted));
             OnPropertyChanged(nameof(StatusMark));
@@ -2541,6 +2825,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
         if (_lastFailed != failed)
         {
             _lastFailed = failed;
+            tickerChanged = true;
             OnPropertyChanged(nameof(IsFailed));
             OnPropertyChanged(nameof(IsCompleted));
             OnPropertyChanged(nameof(StatusMark));
@@ -2549,6 +2834,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
         if (!string.Equals(_lastVerb, verb, StringComparison.Ordinal))
         {
             _lastVerb = verb;
+            tickerChanged = true;
             OnPropertyChanged(nameof(Verb));
             OnPropertyChanged(nameof(ActiveVerb));
             OnPropertyChanged(nameof(DoneVerb));
@@ -2556,12 +2842,14 @@ public sealed partial class WorkStepViewModel : ObservableObject
         if (!string.Equals(_lastTarget, target, StringComparison.Ordinal))
         {
             _lastTarget = target;
+            tickerChanged = true;
             OnPropertyChanged(nameof(Target));
         }
         if (_lastAdded != added)
         {
             var had = _lastAdded > 0;
             _lastAdded = added;
+            tickerChanged = true;
             if (had != (added > 0)) OnPropertyChanged(nameof(HasAddedStats));
             OnPropertyChanged(nameof(AddedStatsText));
         }
@@ -2569,6 +2857,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
         {
             var had = _lastRemoved > 0;
             _lastRemoved = removed;
+            tickerChanged = true;
             if (had != (removed > 0)) OnPropertyChanged(nameof(HasRemovedStats));
             OnPropertyChanged(nameof(RemovedStatsText));
         }
@@ -2576,6 +2865,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
         {
             var had = _lastMeta.Length > 0;
             _lastMeta = meta;
+            tickerChanged = true;
             OnPropertyChanged(nameof(MetaText));
             if (had != (meta.Length > 0)) OnPropertyChanged(nameof(HasMeta));
         }
@@ -2586,7 +2876,7 @@ public sealed partial class WorkStepViewModel : ObservableObject
             OnPropertyChanged(nameof(CanCopyToolOutput));
             OnPropertyChanged(nameof(CopyToolOutputTooltip));
         }
-        else if (StepKind == WorkStepKind.Tool)
+        else if (StepKind == WorkStepKind.Tool && tickerChanged)
         {
             OnPropertyChanged(nameof(CanCopyToolOutput));
             OnPropertyChanged(nameof(CopyToolOutputTooltip));
@@ -3015,8 +3305,7 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
         {
             _liveBuffer = new StringBuilder(Math.Max(256, initialText.Length));
             _liveBuffer.Append(initialText);
-            _stream = AgentMarkdownLinks.Services.CreateStream();
-            _stream.ShowCaret = false;
+            _stream = StreamRevealPreferences.CreateStream(AgentMarkdownLinks.Services);
             if (initialText.Length > 0)
             {
                 _stream.Push(initialText);
@@ -3056,6 +3345,49 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
 
     public string Text => _liveBuffer is not null ? _liveBuffer.ToString() : (_staticText ?? "");
 
+    /// <summary>
+    /// Compares <paramref name="nextText"/> against the current buffer using <see cref="StringBuilder.GetChunks"/>
+    /// with zero <see cref="StringBuilder.ToString()"/> allocation, appending only the new suffix when monotonic.
+    /// Returns <see langword="true"/> when <paramref name="nextText"/> matches or extends the current content,
+    /// and <see langword="false"/> when the content diverged and must be replaced.
+    /// </summary>
+    public bool TryAppendMonotonicSnapshot(string nextText) => TryAppendMonotonicSnapshot(nextText, out _);
+
+    internal bool TryAppendMonotonicSnapshot(string nextText, out bool changed)
+    {
+        changed = false;
+        if (_disposed) return false;
+        var currentLen = CharLength;
+        if (nextText.Length < currentLen) return false;
+
+        if (_liveBuffer is not null)
+        {
+            var offset = 0;
+            foreach (var chunk in _liveBuffer.GetChunks())
+            {
+                var span = chunk.Span;
+                if (!nextText.AsSpan(offset, span.Length).SequenceEqual(span))
+                {
+                    return false;
+                }
+                offset += span.Length;
+            }
+        }
+        else
+        {
+            var existing = _staticText ?? "";
+            if (!nextText.AsSpan(0, existing.Length).SequenceEqual(existing.AsSpan()))
+            {
+                return false;
+            }
+        }
+
+        if (nextText.Length == currentLen) return true;
+        Append(nextText[currentLen..]);
+        changed = true;
+        return true;
+    }
+
     public void Append(string delta)
     {
         if (_disposed || string.IsNullOrEmpty(delta)) return;
@@ -3068,8 +3400,7 @@ public sealed partial class MarkdownBlockViewModel : ObservableObject, IDisposab
             _staticText = null;
             if (!_staticOnly && _stream is null)
             {
-                _stream = AgentMarkdownLinks.Services.CreateStream();
-                _stream.ShowCaret = false;
+                _stream = StreamRevealPreferences.CreateStream(AgentMarkdownLinks.Services);
                 if (existing.Length > 0) _stream.Push(existing);
                 OnPropertyChanged(nameof(Stream));
                 OnPropertyChanged(nameof(StaticText));
@@ -3163,6 +3494,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     private string? _cachedBase64;
     private string? _cachedMimeType;
     private string? _materializedTempPath;
+    private bool _bitmapReleasedForHistory;
     private bool _disposed;
 
     public ImageGenerationItemViewModel(
@@ -3263,6 +3595,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     public void ApplyToolUpdate(AcpToolCallUpdate update, AcpImageContent? image)
     {
         if (_disposed) return;
+        _bitmapReleasedForHistory = false;
 
         if (!string.IsNullOrWhiteSpace(update.ImagePrompt))
         {
@@ -3325,6 +3658,7 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
     public void ApplyDirectImage(AcpImageContent image)
     {
         if (_disposed) return;
+        _bitmapReleasedForHistory = false;
         ApplyImageContent(image);
         if (Source is not null || _decodePending)
         {
@@ -3362,13 +3696,24 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
         }
     }
 
-    public void Dispose()
+    /// <summary>
+    /// Releases decoded thumbnail bitmaps when the owning turn is collapsed into history, keeping the backing
+    /// path/base64/URI intact so <see cref="EnsureThumbnailLoaded"/> can lazily re-decode on expand.
+    /// </summary>
+    internal void ReleaseBitmapForHistory()
     {
-        if (_disposed) return;
-        _disposed = true;
+        if (_disposed || _bitmapReleasedForHistory) return;
+        if (RevealStatus is not (null or ImageRevealStatus.Done)) return;
+        var hasBackingSource = !string.IsNullOrWhiteSpace(FilePath)
+            || !string.IsNullOrWhiteSpace(_materializedTempPath)
+            || !string.IsNullOrWhiteSpace(_cachedBase64)
+            || !string.IsNullOrWhiteSpace(SourceUri);
+        if (!hasBackingSource) return;
+        if (_currentBitmap is null && _remoteLease is null && !_decodePending) return;
+
         Interlocked.Increment(ref _decodeGeneration);
         _decodePending = false;
-        _cachedBase64 = null;
+        _bitmapReleasedForHistory = true;
         Source = null;
         var bmp = _currentBitmap;
         var remoteLease = _remoteLease;
@@ -3379,6 +3724,99 @@ public sealed partial class ImageGenerationItemViewModel : ObservableObject, IDi
             try { bmp.Dispose(); } catch { }
         }
         remoteLease?.Dispose();
+    }
+
+    /// <summary>Lazily re-decodes a thumbnail that was previously released by <see cref="ReleaseBitmapForHistory"/>.</summary>
+    internal void EnsureThumbnailLoaded()
+    {
+        if (_disposed || !_bitmapReleasedForHistory || Source is not null || _decodePending) return;
+        _bitmapReleasedForHistory = false;
+
+        var isRemoteHost = !string.IsNullOrWhiteSpace(_remoteHostId);
+        var localPath = isRemoteHost
+            ? (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null)
+            : ResolveExistingFilePath(FilePath, _workingDirectory)
+              ?? (!string.IsNullOrEmpty(_materializedTempPath) && File.Exists(_materializedTempPath) ? _materializedTempPath : null);
+        var b64 = localPath is null ? _cachedBase64 : null;
+
+        if (localPath is null && string.IsNullOrEmpty(b64))
+        {
+            if (!string.IsNullOrWhiteSpace(SourceUri))
+            {
+                var key = _lastSourceKey ?? $"uri:{SourceUri}";
+                _lastSourceKey = key;
+                BeginRemoteImageLoad(SourceUri, key);
+            }
+            return;
+        }
+
+        _decodePending = true;
+        var gen = Interlocked.Increment(ref _decodeGeneration);
+        _ = Task.Run(() =>
+        {
+            Bitmap? decoded = null;
+            try
+            {
+                if (localPath is not null)
+                {
+                    decoded = ImageDecoders.DecodeThumbnail(File.ReadAllBytes(localPath), ThumbnailMaxSidePx);
+                }
+                else if (!string.IsNullOrEmpty(b64))
+                {
+                    decoded = ImageDecoders.DecodeThumbnail(Convert.FromBase64String(b64), ThumbnailMaxSidePx);
+                }
+            }
+            catch
+            {
+            }
+
+            UiContext.PostToUi(() =>
+            {
+                if (_disposed || gen != Volatile.Read(ref _decodeGeneration))
+                {
+                    try { decoded?.Dispose(); } catch { }
+                    return;
+                }
+                _decodePending = false;
+                if (decoded is not null)
+                {
+                    ReplaceCurrentBitmap(decoded);
+                }
+                NotifyComputedProperties();
+            });
+        });
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Interlocked.Increment(ref _decodeGeneration);
+        _decodePending = false;
+        _bitmapReleasedForHistory = false;
+        _cachedBase64 = null;
+        Source = null;
+        var bmp = _currentBitmap;
+        var remoteLease = _remoteLease;
+        var tempPath = _materializedTempPath;
+        _currentBitmap = null;
+        _remoteLease = null;
+        _materializedTempPath = null;
+        if (bmp is not null)
+        {
+            try { bmp.Dispose(); } catch { }
+        }
+        remoteLease?.Dispose();
+        if (!string.IsNullOrEmpty(tempPath))
+        {
+            try
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     private void SetPrompt(string value)
@@ -4098,7 +4536,104 @@ public sealed partial class WorkClusterSegment : AssistantSegment
 /// <summary>An interleaved Markdown prose segment staying in-place at its exact chronological position.</summary>
 public sealed class MarkdownSegment(MarkdownBlockViewModel block) : AssistantSegment, IDisposable
 {
+    private byte _mdImgState;
+    private int _mdImgParenDepth;
+    private byte _htmlImgState;
+
     public MarkdownBlockViewModel Block { get; } = block;
+
+    /// <summary>
+    /// Advances the zero-allocation incremental image-marker scanner over <paramref name="chunk"/>.
+    /// Returns <see langword="true"/> only when a previously opened <c>![...](</c> or <c>&lt;img</c>
+    /// destination actually closes in this chunk, so ordinary <c>)</c> or <c>&gt;</c> characters in prose/code
+    /// never allocate <see cref="MarkdownBlockViewModel.Text"/> or run full-document regex rewrites.
+    /// </summary>
+    internal bool TrackRemoteImageDelta(string chunk)
+    {
+        var completed = false;
+        for (var i = 0; i < chunk.Length; i++)
+        {
+            var ch = chunk[i];
+
+            switch (_mdImgState)
+            {
+                case 0:
+                    if (ch == '!') _mdImgState = 1;
+                    break;
+                case 1:
+                    _mdImgState = ch == '[' ? (byte)2 : ch == '!' ? (byte)1 : (byte)0;
+                    break;
+                case 2:
+                    if (ch == ']') _mdImgState = 3;
+                    break;
+                case 3:
+                    if (ch == '(')
+                    {
+                        _mdImgState = 4;
+                        _mdImgParenDepth = 0;
+                    }
+                    else
+                    {
+                        _mdImgState = ch == '!' ? (byte)1 : (byte)0;
+                    }
+                    break;
+                case 4:
+                    if (ch == '(')
+                    {
+                        _mdImgParenDepth++;
+                    }
+                    else if (ch == ')')
+                    {
+                        if (_mdImgParenDepth > 0)
+                        {
+                            _mdImgParenDepth--;
+                        }
+                        else
+                        {
+                            completed = true;
+                            _mdImgState = 0;
+                        }
+                    }
+                    break;
+            }
+
+            switch (_htmlImgState)
+            {
+                case 0:
+                    if (ch == '<') _htmlImgState = 1;
+                    break;
+                case 1:
+                    _htmlImgState = ch is 'i' or 'I' ? (byte)2 : ch == '<' ? (byte)1 : (byte)0;
+                    break;
+                case 2:
+                    _htmlImgState = ch is 'm' or 'M' ? (byte)3 : ch == '<' ? (byte)1 : (byte)0;
+                    break;
+                case 3:
+                    _htmlImgState = ch is 'g' or 'G' ? (byte)4 : ch == '<' ? (byte)1 : (byte)0;
+                    break;
+                case 4:
+                    if (ch == '>')
+                    {
+                        completed = true;
+                        _htmlImgState = 0;
+                    }
+                    break;
+            }
+        }
+        return completed;
+    }
+
+    internal void SeedRemoteImageState(string text)
+    {
+        _mdImgState = 0;
+        _mdImgParenDepth = 0;
+        _htmlImgState = 0;
+        if (!string.IsNullOrEmpty(text))
+        {
+            _ = TrackRemoteImageDelta(text);
+        }
+    }
+
     public void Dispose() => Block.Dispose();
 }
 
@@ -4144,6 +4679,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     private readonly Action<ToolCallItemViewModel>? _openFullOutput;
     private readonly Action<ToolCallItemViewModel>? _openFullDiff;
     private readonly Action<ToolCallItemViewModel>? _exportRaw;
+    private readonly Action<AssistantTurnItem>? _onFork;
     private readonly ToolOutputSpillStore? _spillStore;
     private ToolOutputSpillStore? _ownedSpillStore;
     private readonly string? _workingDirectory;
@@ -4186,7 +4722,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         Action<ToolCallItemViewModel>? openFullOutput = null,
         Action<ToolCallItemViewModel>? openFullDiff = null,
         Action<ToolCallItemViewModel>? exportRaw = null,
-        string? remoteHostId = null)
+        string? remoteHostId = null,
+        Action<AssistantTurnItem>? onFork = null)
     {
         AgentId = agentId;
         AgentName = agentName;
@@ -4198,6 +4735,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _openFullOutput = openFullOutput;
         _openFullDiff = openFullDiff;
         _exportRaw = exportRaw;
+        _onFork = onFork;
         _workingDirectory = workingDirectory;
         _remoteHostId = string.IsNullOrWhiteSpace(remoteHostId) ? null : remoteHostId.Trim();
         _isReplay = isReplay;
@@ -4223,6 +4761,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     /// default. Lets a conversation that moved between providers of one agent tell its segments apart.
     /// </summary>
     public string? BackendRef { get; init; }
+
+    /// <summary>ACP session cursor captured once this assistant turn settled (for native per-turn cursor fork #341).</summary>
+    public string? AfterTurnCursorId { get; set; }
 
     /// <summary>
     /// Shown above assistant turns once a session spans multiple agents, making per-turn authorship obvious at a glance.
@@ -4398,6 +4939,9 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     [ObservableProperty] public partial bool IsWorkExpanded { get; set; }
     [ObservableProperty] public partial string? ErrorText { get; set; }
     [ObservableProperty] public partial string? StopReasonNotice { get; set; }
+    [ObservableProperty] public partial string? LiveNoticeText { get; set; }
+    [ObservableProperty] public partial string? SessionNotice { get; set; }
+    [ObservableProperty] public partial bool IsSessionNoticeError { get; set; }
     public string? StopReason { get; private set; }
     /// <summary>Typed stop kind for remote mirrors (<see cref="Octopus.Remote.Protocol.AcpStopKinds"/>); null when unclassified.</summary>
     public string? StopKind { get; private set; }
@@ -4460,11 +5004,24 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                 ToolCalls[i].CompactForHistory();
             }
         }
+        for (var i = 0; i < GeneratedImages.Count; i++)
+        {
+            GeneratedImages[i].ReleaseBitmapForHistory();
+        }
         _ticker = null;
         if (!IsFrozen)
         {
             IsFrozen = true;
             OnPropertyChanged(nameof(DiagnosticSummary));
+        }
+    }
+
+    /// <summary>Lazily re-decodes any inline thumbnails released by <see cref="FreezeForHistory"/> when this turn is expanded again.</summary>
+    internal void EnsureImagesDecoded()
+    {
+        for (var i = 0; i < GeneratedImages.Count; i++)
+        {
+            GeneratedImages[i].EnsureThumbnailLoaded();
         }
     }
     /// <summary>Structured collaboration attribution preserved for remote mirrors independently of display text or snapshot truncation.</summary>
@@ -4504,9 +5061,22 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
     public bool HasStopReasonNotice => !string.IsNullOrWhiteSpace(StopReasonNotice);
     public bool HasCompactionNotice => !string.IsNullOrWhiteSpace(CompactionNotice);
+    public bool HasLiveNotice => IsStreaming && !string.IsNullOrWhiteSpace(LiveNoticeText);
+    public bool HasSessionNotice => !string.IsNullOrWhiteSpace(SessionNotice);
+    public bool HasSessionWarningNotice => HasSessionNotice && !IsSessionNoticeError;
+    public bool HasSessionErrorNotice => HasSessionNotice && IsSessionNoticeError;
     public bool HasDuration => !string.IsNullOrEmpty(DurationText);
     public bool HasLiveElapsed => !string.IsNullOrEmpty(LiveElapsedText);
     public bool CanCopyReply => !IsStreaming && _hasMarkdownContent;
+    public bool CanFork => !IsStreaming && _onFork is not null && (_hasMarkdownContent || HasToolCalls);
+    public bool ShowTurnActions => CanCopyReply || CanFork;
+
+    [RelayCommand]
+    private void Fork()
+    {
+        if (!CanFork) return;
+        _onFork!(this);
+    }
 
     public int WorkStepCount => _workSteps.Count;
     public bool HasWorkArea => IsStreaming || _workSteps.Count > 0;
@@ -4610,6 +5180,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public void AppendThought(string delta, string? messageId = null)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        ClearLiveNotice();
 
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
@@ -4688,6 +5259,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
     public void AppendMessage(string delta, string? messageId = null)
     {
         if (string.IsNullOrEmpty(delta)) return;
+        ClearLiveNotice();
 
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
@@ -4744,11 +5316,14 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             OnPropertyChanged(nameof(HasMarkdown));
             OnPropertyChanged(nameof(CanCopyReply));
+            OnPropertyChanged(nameof(CanFork));
+            OnPropertyChanged(nameof(ShowTurnActions));
         }
     }
 
     public void UpsertToolCall(AcpToolCallUpdate update)
     {
+        ClearLiveNotice();
         var hadWork = HasWorkArea;
         var hadExpandable = CanExpandWork;
 
@@ -4756,6 +5331,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         _activeThoughtStep = null;
 
         var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? $"tool-{ToolCalls.Count + 1}" : update.ToolCallId;
+        var wasWritingReply = _isWritingReply;
+        var summaryAffected = wasWritingReply;
         if (!_toolsById.TryGetValue(id, out var entry))
         {
             SealActiveMarkdownInPlace();
@@ -4777,12 +5354,31 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
             cluster.AddStep(step);
             AddWorkStep(step);
             OnPropertyChanged(nameof(HasToolCalls));
+            summaryAffected = true;
         }
         else
         {
+            var prevKind = entry.Tool.Kind;
+            var prevRunning = entry.Tool.IsRunning;
+            var prevFailed = entry.Tool.IsFailed;
             entry.Tool.Apply(update);
-            entry.Step.NotifyToolUpdated();
-            entry.Cluster.Refresh();
+            entry.Step.NotifyToolUpdated(out var tickerChanged);
+            var structuralChange = !string.Equals(prevKind, entry.Tool.Kind, StringComparison.Ordinal)
+                || prevRunning != entry.Tool.IsRunning
+                || prevFailed != entry.Tool.IsFailed;
+            if (structuralChange)
+            {
+                summaryAffected = true;
+                // Avoid duplicate _activeCluster.Refresh() when SyncLiveTicker() below will already refresh it.
+                if (!ReferenceEquals(entry.Cluster, _activeCluster) || !ShowLiveTicker)
+                {
+                    entry.Cluster.Refresh();
+                }
+            }
+            else if (tickerChanged && entry.Cluster.ShowLiveTicker)
+            {
+                entry.Cluster.RefreshTickerOnly();
+            }
         }
 
         _isWritingReply = false;
@@ -4792,8 +5388,11 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
             UpsertImageGeneration(id, update);
         }
 
-        RefreshWorkSummary();
-        SyncLiveTicker();
+        if (summaryAffected)
+        {
+            RefreshWorkSummary();
+            SyncLiveTicker();
+        }
 
         if (hadWork != HasWorkArea) OnPropertyChanged(nameof(HasWorkArea));
         if (hadExpandable != CanExpandWork) OnPropertyChanged(nameof(CanExpandWork));
@@ -4940,6 +5539,50 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(HasCompactionNotice));
     }
 
+    public void SetLiveNotice(string? text)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(text) ? null : text.Trim();
+        if (string.Equals(LiveNoticeText, trimmed, StringComparison.Ordinal)) return;
+        LiveNoticeText = trimmed;
+        OnPropertyChanged(nameof(HasLiveNotice));
+    }
+
+    public void ClearLiveNotice()
+    {
+        if (LiveNoticeText is null) return;
+        LiveNoticeText = null;
+        OnPropertyChanged(nameof(HasLiveNotice));
+    }
+
+    public void SetSessionNotice(string text, bool isError = false)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        if (!string.IsNullOrEmpty(SessionNotice))
+        {
+            if (string.Equals(SessionNotice, trimmed, StringComparison.Ordinal)
+                || SessionNotice.Contains(trimmed, StringComparison.Ordinal))
+            {
+                if (isError && !IsSessionNoticeError)
+                {
+                    IsSessionNoticeError = true;
+                    OnPropertyChanged(nameof(HasSessionWarningNotice));
+                    OnPropertyChanged(nameof(HasSessionErrorNotice));
+                }
+                return;
+            }
+            SessionNotice = $"{SessionNotice}\n{trimmed}";
+        }
+        else
+        {
+            SessionNotice = trimmed;
+        }
+        if (isError) IsSessionNoticeError = true;
+        OnPropertyChanged(nameof(HasSessionNotice));
+        OnPropertyChanged(nameof(HasSessionWarningNotice));
+        OnPropertyChanged(nameof(HasSessionErrorNotice));
+    }
+
     public void Complete(string? error = null, bool showDuration = true, string? stopReasonNotice = null, string? stopReason = null, string? stopKind = null)
     {
         StopReason = string.IsNullOrWhiteSpace(stopReason) ? null : stopReason.Trim();
@@ -4991,6 +5634,7 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         IsStreaming = false;
         IsWaitingForInput = false;
         _isWritingReply = false;
+        ClearLiveNotice();
 
         if (IsWorkExpanded)
         {
@@ -5002,6 +5646,17 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         {
             ErrorText = error;
             OnPropertyChanged(nameof(HasError));
+            if (IsSessionNoticeError
+                && !string.IsNullOrWhiteSpace(SessionNotice)
+                && (string.Equals(SessionNotice.Trim(), error.Trim(), StringComparison.OrdinalIgnoreCase)
+                    || error.Contains(SessionNotice.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                SessionNotice = null;
+                IsSessionNoticeError = false;
+                OnPropertyChanged(nameof(HasSessionNotice));
+                OnPropertyChanged(nameof(HasSessionWarningNotice));
+                OnPropertyChanged(nameof(HasSessionErrorNotice));
+            }
         }
         if (!string.IsNullOrWhiteSpace(stopReasonNotice))
         {
@@ -5012,6 +5667,8 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         RefreshWorkSummary();
         OnPropertyChanged(nameof(HasWorkArea));
         OnPropertyChanged(nameof(CanCopyReply));
+        OnPropertyChanged(nameof(CanFork));
+        OnPropertyChanged(nameof(ShowTurnActions));
         OnPropertyChanged(nameof(CopyReplyValue));
         OnPropertyChanged(nameof(ShowLiveStatus));
         OnPropertyChanged(nameof(ShowWaitingBadge));
@@ -5250,21 +5907,22 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         }
         else
         {
-            var currentText = _markdown.Text;
-            if (!string.Equals(currentText, nextText, StringComparison.Ordinal))
+            if (_markdown.TryAppendMonotonicSnapshot(nextText, out var changed))
             {
-                if (nextText.Length > currentText.Length && nextText.StartsWith(currentText, StringComparison.Ordinal))
+                if (changed)
                 {
-                    _markdown.Append(nextText[currentText.Length..]);
+                    _hasMarkdownContent = !string.IsNullOrWhiteSpace(nextText);
+                    markdownChanged = true;
+                    OnPropertyChanged(nameof(MarkdownText));
                 }
-                else
-                {
-                    _markdown.Dispose();
-                    _markdown = new MarkdownBlockViewModel(nextText, sealedInitial: !message.IsStreaming);
-                    OnPropertyChanged(nameof(ResponseMarkdown));
-                }
+            }
+            else
+            {
+                _markdown.Dispose();
+                _markdown = new MarkdownBlockViewModel(nextText, sealedInitial: !message.IsStreaming);
                 _hasMarkdownContent = !string.IsNullOrWhiteSpace(nextText);
                 markdownChanged = true;
+                OnPropertyChanged(nameof(ResponseMarkdown));
                 OnPropertyChanged(nameof(MarkdownText));
             }
         }
@@ -5489,24 +6147,39 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     {
                         var mdBlock = new MarkdownBlockViewModel(nextText, messageId: blockId, sealedInitial: !(message.IsStreaming && block.IsStreaming));
                         seg = new MarkdownSegment(mdBlock);
+                        if (!string.IsNullOrWhiteSpace(_remoteHostId))
+                        {
+                            seg.SeedRemoteImageState(nextText);
+                        }
                         _remoteMarkdownByBlockId[blockId] = seg;
                         markdownChanged = true;
                     }
                     else
                     {
-                        var cur = seg.Block.Text;
-                        if (!string.Equals(cur, nextText, StringComparison.Ordinal))
+                        if (seg.Block.TryAppendMonotonicSnapshot(nextText, out var changed))
                         {
-                            if (nextText.Length > cur.Length && nextText.StartsWith(cur, StringComparison.Ordinal))
+                            if (changed)
                             {
-                                seg.Block.Append(nextText[cur.Length..]);
+                                if (!string.IsNullOrWhiteSpace(_remoteHostId))
+                                {
+                                    seg.SeedRemoteImageState(nextText);
+                                }
+                                markdownChanged = true;
                             }
-                            else
+                        }
+                        else
+                        {
+                            seg.Dispose();
+                            var replacementBlock = new MarkdownBlockViewModel(
+                                nextText,
+                                messageId: blockId,
+                                sealedInitial: !(message.IsStreaming && block.IsStreaming));
+                            seg = new MarkdownSegment(replacementBlock);
+                            if (!string.IsNullOrWhiteSpace(_remoteHostId))
                             {
-                                seg.Dispose();
-                                seg = new MarkdownSegment(new MarkdownBlockViewModel(nextText, messageId: blockId, sealedInitial: !(message.IsStreaming && block.IsStreaming)));
-                                _remoteMarkdownByBlockId[blockId] = seg;
+                                seg.SeedRemoteImageState(nextText);
                             }
+                            _remoteMarkdownByBlockId[blockId] = seg;
                             markdownChanged = true;
                         }
                         if (!message.IsStreaming || !block.IsStreaming) seg.Block.Seal();
@@ -5705,6 +6378,21 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
         if (prevHasWorkHeaderDuration != HasWorkHeaderDuration) OnPropertyChanged(nameof(HasWorkHeaderDuration));
     }
 
+    internal bool CanApplyRemoteBlockDeltaFast(Octopus.Remote.Protocol.AcpBlockDeltaMessage delta)
+    {
+        if (string.IsNullOrEmpty(delta.BlockId)) return true;
+        return delta.Kind switch
+        {
+            Octopus.Remote.Protocol.AcpBlockKinds.Markdown =>
+                string.IsNullOrEmpty(delta.AfterBlockId)
+                || (_remoteMarkdownByBlockId is not null && _remoteMarkdownByBlockId.ContainsKey(delta.BlockId)),
+            Octopus.Remote.Protocol.AcpBlockKinds.Thought =>
+                string.IsNullOrEmpty(delta.AfterBlockId)
+                || (_remoteThoughtByBlockId is not null && _remoteThoughtByBlockId.ContainsKey(delta.BlockId)),
+            _ => false,
+        };
+    }
+
     /// <summary>Applies an ACP 2.0 incremental append delta in O(1) directly into the target block without reparsing the turn.</summary>
     internal bool ApplyRemoteBlockDelta(Octopus.Remote.Protocol.AcpBlockDeltaMessage delta)
     {
@@ -5725,6 +6413,10 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     }
                     var streaming = delta.IsStreaming ?? IsStreaming;
                     seg = new MarkdownSegment(new MarkdownBlockViewModel(text, messageId: delta.BlockId, sealedInitial: !streaming));
+                    if (!string.IsNullOrWhiteSpace(_remoteHostId))
+                    {
+                        seg.SeedRemoteImageState(text);
+                    }
                     _remoteMarkdownByBlockId[delta.BlockId] = seg;
                     _activeCluster?.SetActive(false);
                     Segments.Add(seg);
@@ -5737,29 +6429,34 @@ public sealed partial class AssistantTurnItem : AgentTimelineItem, IDisposable
                     if (!string.IsNullOrEmpty(delta.AppendText))
                     {
                         seg.Block.Append(delta.AppendText);
-                        // Only check for newly completed Markdown/HTML image destinations when the chunk closes ')' or '>'.
+                        // Only materialize the full buffer and rewrite when a tracked '![...](...)' or '<img ...>'
+                        // actually closes in this chunk; ordinary ')' or '>' tokens in prose/code stay O(delta.Length).
                         if (!string.IsNullOrWhiteSpace(_remoteHostId)
-                            && delta.AppendText.IndexOfAny([')', '>']) >= 0)
+                            && seg.TrackRemoteImageDelta(delta.AppendText))
                         {
                             var currentText = seg.Block.Text;
-                            if (currentText.Contains("![", StringComparison.Ordinal)
-                                || currentText.Contains("<img", StringComparison.OrdinalIgnoreCase))
+                            var rewritten = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(
+                                currentText,
+                                _remoteHostId,
+                                _workingDirectory);
+                            if (!string.Equals(rewritten, currentText, StringComparison.Ordinal))
                             {
-                                var rewritten = Octopus.Core.Common.RemoteMarkdownImageUri.RewriteHostImageTargets(currentText, _remoteHostId, _workingDirectory);
-                                if (!string.Equals(rewritten, currentText, StringComparison.Ordinal))
-                                {
-                                    var streaming = delta.IsStreaming ?? IsStreaming;
-                                    var replacement = new MarkdownSegment(new MarkdownBlockViewModel(rewritten, messageId: delta.BlockId, sealedInitial: !streaming));
-                                    var segIndex = Segments.IndexOf(seg);
-                                    seg.Dispose();
-                                    seg = replacement;
-                                    _remoteMarkdownByBlockId[delta.BlockId] = seg;
-                                    if (segIndex >= 0) Segments[segIndex] = seg;
-                                    else Segments.Add(seg);
-                                    _activeMarkdownSegment = seg;
-                                    _markdown = seg.Block;
-                                    OnPropertyChanged(nameof(ResponseMarkdown));
-                                }
+                                var streaming = delta.IsStreaming ?? IsStreaming;
+                                var replacementBlock = new MarkdownBlockViewModel(
+                                    rewritten,
+                                    messageId: delta.BlockId,
+                                    sealedInitial: !streaming);
+                                var replacement = new MarkdownSegment(replacementBlock);
+                                replacement.SeedRemoteImageState(rewritten);
+                                var segIndex = Segments.IndexOf(seg);
+                                seg.Dispose();
+                                seg = replacement;
+                                _remoteMarkdownByBlockId[delta.BlockId] = seg;
+                                if (segIndex >= 0) Segments[segIndex] = seg;
+                                else Segments.Add(seg);
+                                _activeMarkdownSegment = seg;
+                                _markdown = seg.Block;
+                                OnPropertyChanged(nameof(ResponseMarkdown));
                             }
                         }
                     }
@@ -6515,11 +7212,17 @@ public sealed partial class CollapsedTurnItem : AgentTimelineItem
 
     private static string BuildPromptSnippet(UserTurnItem? userTurn, AssistantTurnItem? assistantTurn)
     {
-        var raw = userTurn?.DisplayText;
-        if (string.IsNullOrWhiteSpace(raw))
+        if (userTurn is { DisplayText: { Length: > 0 } userRaw })
         {
-            raw = assistantTurn?.MarkdownText;
+            var summary = userTurn.HasQuotes
+                ? QuoteText.SingleLineSummary(userRaw, 88)
+                : ToolCallItemViewModel.ToSingleLine(userRaw) ?? "";
+            if (!string.IsNullOrWhiteSpace(summary))
+            {
+                return summary.Length <= 88 ? summary : string.Concat(summary.AsSpan(0, 87), "…");
+            }
         }
+        var raw = assistantTurn?.MarkdownText;
         if (string.IsNullOrWhiteSpace(raw))
         {
             return PluginText.Get("（历史对话轮次）", "(Historical turn)");

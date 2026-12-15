@@ -213,10 +213,10 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
             : MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendAction);
 
     /// <summary>
-    /// Opens QuickDispatch pre-filled with text received from the OS Share Sheet or Home Screen Widget
+    /// Opens QuickDispatch pre-filled with text received from the OS Share Sheet, Home Screen Widget, or Control Center
     /// (<c>octopus://dispatch?...</c>). Preserves any unsent draft and never blind auto-sends.
     /// </summary>
-    public void OpenWithSharedDraft(string? text, string? title = null, string? preferredTargetKey = null)
+    public void OpenWithSharedDraft(string? text, string? title = null, string? preferredTargetKey = null, bool voiceMode = false)
     {
         RefreshTargets();
         if (!string.IsNullOrWhiteSpace(preferredTargetKey))
@@ -237,6 +237,11 @@ public sealed partial class QuickDispatchViewModel : ObservableObject, IDisposab
             Prompt = string.IsNullOrWhiteSpace(Prompt)
                 ? formatted
                 : $"{Prompt.TrimEnd()}\n\n{formatted}";
+        }
+
+        if (voiceMode && Voice.IsSupported)
+        {
+            Voice.IsVoiceMode = true;
         }
 
         ErrorText = null;

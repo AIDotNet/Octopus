@@ -78,6 +78,8 @@ internal static class SharedBotSnapshot
             AppId = c.AppId,
             DisplayName = c.DisplayName,
             Url = c.Url,
+            VariableValue = c.VariableValue,
+            Description = c.Description,
             Transport = c.Transport,
             AuthMode = c.AuthMode,
             HasSecret = c.HasSecret,

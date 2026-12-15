@@ -1542,6 +1542,19 @@ public sealed record NewSessionKindItem(string? AgentId, string Name)
     public bool IsTerminal => !IsAgent;
 }
 
+/// <summary>One selectable model option in the new-session sheet, keeping its owning provider explicit.</summary>
+public sealed record NewSessionModelChoice(
+    string? ModelId,
+    string ModelLabel,
+    string? BackendRef,
+    string? ProviderName)
+{
+    /// <summary>How this choice appears in the action sheet and trailing summary.</summary>
+    public string DisplayLabel => string.IsNullOrWhiteSpace(ProviderName)
+        ? ModelLabel
+        : $"{ProviderName} · {ModelLabel}";
+}
+
 public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
 {
     private readonly RemoteHost _host;
@@ -1643,8 +1656,12 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     public ObservableCollection<NewSessionKindItem> KindItems { get; } = [];
     [ObservableProperty] public partial int SelectedKind { get; set; }
     public ObservableCollection<string> Models { get; } = [];
-    /// <summary>Null: the agent's own default.</summary>
+    /// <summary>Structured model choices carrying their owning provider so duplicate model names stay distinct.</summary>
+    public ObservableCollection<NewSessionModelChoice> ModelChoices { get; } = [];
+    /// <summary>Null: the agent's own default (or its configured default provider).</summary>
     [ObservableProperty] public partial string? SelectedModel { get; set; }
+    /// <summary>Null: follow the agent's configured default provider and default model.</summary>
+    [ObservableProperty] public partial NewSessionModelChoice? SelectedModelChoice { get; set; }
     public ObservableCollection<string> Efforts { get; } = [];
     [ObservableProperty] public partial int SelectedEffort { get; set; }
     [ObservableProperty] public partial string Prompt { get; set; } = "";
@@ -1679,7 +1696,18 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         ? MobileLangResourceKind.NewSessionStartGui
         : MobileLangResourceKind.NewSessionStart);
     public bool HasEfforts => Efforts.Count > 0;
-    public string ModelText => SelectedModel ?? MobileLangResources.Get(MobileLangResourceKind.NewSessionModelDefault);
+    public string DefaultModelChoiceLabel
+    {
+        get
+        {
+            var defaultLabel = MobileLangResources.Get(MobileLangResourceKind.NewSessionModelDefault);
+            var defaultProvider = ResolveDefaultProviderName(Agent);
+            return string.IsNullOrWhiteSpace(defaultProvider)
+                ? defaultLabel
+                : $"{defaultLabel} · {defaultProvider}";
+        }
+    }
+    public string ModelText => SelectedModelChoice?.DisplayLabel ?? SelectedModel ?? DefaultModelChoiceLabel;
     private RemoteProject? Project => Projects.FirstOrDefault(choice => choice.IsSelected)?.Project;
 
     /// <summary>Opens the sheet on the chosen project (and optionally workspace or new-branch mode) and the host's first agent.</summary>
@@ -1730,14 +1758,15 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     private async Task RefreshHostAgentsOnOpenAsync()
     {
         if (!_host.IsOnline) return;
-        var beforeIds = _host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).ToList();
+        var beforeAgents = _host.Agents.ToList();
         await _workspace.RefreshAgentsAsync(_host, rescan: true);
         if (!IsOpen) return;
-        var afterIds = _host.Agents.Select(a => (a.Id, a.SupportsAcp, a.DefaultGui)).ToList();
-        if (beforeIds.SequenceEqual(afterIds)) return;
+        var afterAgents = _host.Agents;
+        if (Octopus.Mobile.Remote.RemoteWorkspace.AgentOptionsEqual(beforeAgents, afterAgents)) return;
 
         var selectedAgentId = Agent?.Id;
-        var terminalWasSelected = SelectedKind >= beforeIds.Count;
+        var terminalWasSelected = SelectedKind >= beforeAgents.Count;
+        var previousChoice = SelectedModelChoice;
         SelectedKind = -1;
         Kinds.Clear();
         KindItems.Clear();
@@ -1765,6 +1794,10 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
                 }
             }
             SelectedKind = found >= 0 ? found : 0;
+            if (previousChoice is not null && ModelChoices.Contains(previousChoice))
+            {
+                ApplySelectedModelChoice(previousChoice);
+            }
         }
         else
         {
@@ -1784,8 +1817,40 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     [RelayCommand]
     private void SelectModel(string? model)
     {
-        SelectedModel = model;
+        if (string.IsNullOrEmpty(model))
+        {
+            ApplySelectedModelChoice(null);
+        }
+        else
+        {
+            var match = ModelChoices.FirstOrDefault(c => string.Equals(c.DisplayLabel, model, StringComparison.Ordinal))
+                ?? ModelChoices.FirstOrDefault(c => string.Equals(c.ModelLabel, model, StringComparison.Ordinal))
+                ?? ModelChoices.FirstOrDefault(c => string.Equals(c.ModelId, model, StringComparison.OrdinalIgnoreCase));
+            if (match is not null)
+            {
+                ApplySelectedModelChoice(match);
+            }
+            else
+            {
+                SelectedModelChoice = null;
+                SelectedModel = model;
+            }
+        }
         IsModelMenuOpen = false;
+    }
+
+    [RelayCommand]
+    private void SelectModelChoice(NewSessionModelChoice? choice)
+    {
+        ApplySelectedModelChoice(choice);
+        IsModelMenuOpen = false;
+    }
+
+    private void ApplySelectedModelChoice(NewSessionModelChoice? choice)
+    {
+        SelectedModelChoice = choice;
+        SelectedModel = choice?.ModelLabel;
+        OnPropertyChanged(nameof(ModelText));
     }
 
     [RelayCommand]
@@ -1865,15 +1930,18 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
                 : CanLaunchAsGui && LaunchAsGui
                     ? true
                     : false;
+            var chosenModel = agent is null ? null : SelectedModelChoice;
             var request = new NewSessionRequest(
                 agent?.Id,
-                agent is null ? null : SelectedModel,
+                agent is null ? null : (chosenModel?.ModelLabel ?? SelectedModel),
                 agent is not null && SelectedEffort >= 0 && SelectedEffort < Efforts.Count ? Efforts[SelectedEffort] : null,
                 agent is null || string.IsNullOrWhiteSpace(Prompt) ? null : Prompt,
                 targetWorkspaceId,
                 injectTaskPrompt,
                 launchAsGui,
-                UseCoWorkProvider: _host.IsCloud && agent is not null ? UseCloudCoWork : null);
+                UseCoWorkProvider: _host.IsCloud && agent is not null ? UseCloudCoWork : null,
+                BackendRef: agent is null ? null : chosenModel?.BackendRef,
+                ModelId: agent is null ? null : chosenModel?.ModelId);
             var session = await _workspace.CreateSessionAsync(project, request);
             IsOpen = false;
             _created(session);
@@ -2169,14 +2237,16 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         var agent = Agent;
         _cloudCoWorkProvider = null;
         Models.Clear();
+        ModelChoices.Clear();
         Efforts.Clear();
         CloudProviderName = null;
         if (agent is not null)
         {
-            foreach (var model in agent.Models) Models.Add(model);
             foreach (var effort in agent.Efforts) Efforts.Add(effort);
         }
+        SelectedModelChoice = null;
         SelectedModel = null;
+        ApplyActiveModels();
         SelectedEffort = Efforts.Count == 0 ? -1 : Efforts.Count - 1;
         LaunchAsGui = CanLaunchAsGui && agent?.DefaultGui == true;
         OnPropertyChanged(nameof(IsAgent));
@@ -2186,6 +2256,7 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(LaunchAsGuiSubtitle));
         OnPropertyChanged(nameof(StartButtonText));
         OnPropertyChanged(nameof(HasEfforts));
+        OnPropertyChanged(nameof(DefaultModelChoiceLabel));
         OnPropertyChanged(nameof(ModelText));
 
         if (_host.IsCloud && agent is not null)
@@ -2197,27 +2268,97 @@ public sealed partial class NewSessionViewModel : ObservableObject, IDisposable
     private void ApplyActiveModels()
     {
         var agent = Agent;
+        var previousChoice = SelectedModelChoice;
         Models.Clear();
+        ModelChoices.Clear();
         if (_host.IsCloud && UseCloudCoWork && _cloudCoWorkProvider is { } provider)
         {
-            foreach (var model in provider.Models) Models.Add(model.Label);
-            if (Models.Count > 0 && (SelectedModel is null || !Models.Contains(SelectedModel)))
+            foreach (var model in provider.Models)
             {
-                SelectedModel = Models[0];
+                var choice = new NewSessionModelChoice(model.Id, model.Label, BackendRef: null, ProviderName: provider.DisplayName);
+                ModelChoices.Add(choice);
+                Models.Add(model.Label);
+            }
+            if (ModelChoices.Count > 0 && (previousChoice is null || !ModelChoices.Contains(previousChoice)))
+            {
+                ApplySelectedModelChoice(ModelChoices[0]);
             }
         }
         else
         {
             if (agent is not null)
             {
-                foreach (var model in agent.Models) Models.Add(model);
+                var hostProviders = agent.Providers ?? [];
+                if (hostProviders.Count > 0)
+                {
+                    var orderedProviders = hostProviders
+                        .OrderByDescending(p => string.Equals(p.BackendRef, agent.DefaultBackend, StringComparison.OrdinalIgnoreCase))
+                        .ToList();
+                    foreach (var p in orderedProviders)
+                    {
+                        if (p.Models.Count > 0)
+                        {
+                            foreach (var model in p.Models)
+                            {
+                                var choice = new NewSessionModelChoice(model.Id, model.Label, p.BackendRef, p.Name);
+                                ModelChoices.Add(choice);
+                                Models.Add(choice.DisplayLabel);
+                            }
+                        }
+                        else
+                        {
+                            var choice = new NewSessionModelChoice(
+                                null,
+                                MobileLangResources.Get(MobileLangResourceKind.NewSessionModelDefault),
+                                p.BackendRef,
+                                p.Name);
+                            ModelChoices.Add(choice);
+                            Models.Add(choice.DisplayLabel);
+                        }
+                    }
+
+                    // Include built-in agent models when the agent isn't pinned to a managed default provider
+                    // so users can still pick native CLI models alongside managed providers.
+                    if (string.IsNullOrWhiteSpace(agent.DefaultBackend))
+                    {
+                        foreach (var model in agent.Models)
+                        {
+                            var choice = new NewSessionModelChoice(null, model, BackendRef: null, ProviderName: agent.Name);
+                            ModelChoices.Add(choice);
+                            Models.Add(choice.DisplayLabel);
+                        }
+                    }
+                }
+                else
+                {
+                    foreach (var model in agent.Models)
+                    {
+                        var choice = new NewSessionModelChoice(null, model, BackendRef: null, ProviderName: null);
+                        ModelChoices.Add(choice);
+                        Models.Add(model);
+                    }
+                }
             }
-            if (SelectedModel is not null && !Models.Contains(SelectedModel))
+            if (previousChoice is not null && !ModelChoices.Contains(previousChoice))
+            {
+                ApplySelectedModelChoice(null);
+            }
+            else if (previousChoice is null && SelectedModel is not null && !Models.Contains(SelectedModel))
             {
                 SelectedModel = null;
             }
         }
+        OnPropertyChanged(nameof(DefaultModelChoiceLabel));
         OnPropertyChanged(nameof(ModelText));
+    }
+
+    private static string? ResolveDefaultProviderName(AgentOption? agent)
+    {
+        if (agent is null || string.IsNullOrWhiteSpace(agent.DefaultBackend) || agent.Providers is not { Count: > 0 } providers)
+        {
+            return null;
+        }
+        return providers.FirstOrDefault(p => string.Equals(p.BackendRef, agent.DefaultBackend, StringComparison.OrdinalIgnoreCase))?.Name;
     }
 
     private async Task LoadCloudCoWorkModelsAsync(string agentId)

@@ -19,11 +19,15 @@ public sealed class HighlightedTextBlock : TextBlock
     public static readonly StyledProperty<int> HighlightLengthProperty =
         AvaloniaProperty.Register<HighlightedTextBlock, int>(nameof(HighlightLength));
 
+    private bool _dirty;
+    private IDisposable? _foregroundBinding;
+    private IDisposable? _backgroundBinding;
+
     static HighlightedTextBlock()
     {
-        SourceTextProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.Rebuild());
-        HighlightStartProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.Rebuild());
-        HighlightLengthProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.Rebuild());
+        SourceTextProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.MarkDirty());
+        HighlightStartProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.MarkDirty());
+        HighlightLengthProperty.Changed.AddClassHandler<HighlightedTextBlock>((b, _) => b.MarkDirty());
     }
 
     public string? SourceText
@@ -44,8 +48,41 @@ public sealed class HighlightedTextBlock : TextBlock
         set => SetValue(HighlightLengthProperty, value);
     }
 
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        if (_dirty)
+        {
+            _dirty = false;
+            Rebuild();
+        }
+        return base.MeasureOverride(availableSize);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        ClearTokenBindings();
+        _dirty = true;
+    }
+
+    private void MarkDirty()
+    {
+        if (_dirty) return;
+        _dirty = true;
+        InvalidateMeasure();
+    }
+
+    private void ClearTokenBindings()
+    {
+        _foregroundBinding?.Dispose();
+        _foregroundBinding = null;
+        _backgroundBinding?.Dispose();
+        _backgroundBinding = null;
+    }
+
     private void Rebuild()
     {
+        ClearTokenBindings();
         var text = SourceText ?? "";
         Inlines?.Clear();
         var start = Math.Clamp(HighlightStart, 0, text.Length);
@@ -59,8 +96,8 @@ public sealed class HighlightedTextBlock : TextBlock
         Inlines ??= new InlineCollection();
         if (start > 0) Inlines.Add(new Run(text[..start]));
         var match = new Run(text.Substring(start, length)) { FontWeight = FontWeight.SemiBold };
-        ArcTokens.Bind(match, TextElement.ForegroundProperty, ArcDesignTokenKind.Foreground);
-        ArcTokens.Bind(match, TextElement.BackgroundProperty, ArcDesignTokenKind.AccentSubtle);
+        _foregroundBinding = ArcTokens.Bind(match, TextElement.ForegroundProperty, ArcDesignTokenKind.Foreground);
+        _backgroundBinding = ArcTokens.Bind(match, TextElement.BackgroundProperty, ArcDesignTokenKind.AccentSubtle);
         Inlines.Add(match);
         if (start + length < text.Length) Inlines.Add(new Run(text[(start + length)..]));
     }

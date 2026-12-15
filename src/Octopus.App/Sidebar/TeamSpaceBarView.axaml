@@ -4,7 +4,8 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.TeamSpaceBarView"
-             x:DataType="vm:TeamSpaceBarViewModel">
+             x:DataType="vm:TeamSpaceBarViewModel"
+             UseLayoutRounding="True">
     <Border Margin="8,2,8,4"
             Padding="6,5"
             CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
@@ -144,11 +145,38 @@
 
             <!-- Revocation / sync error notice -->
             <arc:Alert Tone="Warning"
-                       IsVisible="{Binding HasError}"
-                       Content="{Binding ErrorMessage}" />
+                       IsVisible="{Binding HasError}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                    <TextBlock Grid.Column="0"
+                               Classes="caption"
+                               Text="{Binding ErrorMessage}"
+                               TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                        <arc:Button Classes="icon" Variant="Ghost" Width="20" Height="20"
+                                    IsEnabled="{Binding !IsSyncing}"
+                                    Command="{Binding RefreshCommand}"
+                                    AutomationProperties.Name="{Binding RefreshLabel}"
+                                    arc:Tooltip.Tip="{Binding RefreshLabel}">
+                            <lucide:LucideIcon Kind="RefreshCw" Size="11" />
+                        </arc:Button>
+                        <arc:Button Classes="icon" Variant="Ghost" Width="20" Height="20"
+                                    Command="{Binding DismissErrorCommand}"
+                                    AutomationProperties.Name="{Binding DismissLabel}"
+                                    arc:Tooltip.Tip="{Binding DismissLabel}">
+                            <lucide:LucideIcon Kind="X" Size="11" />
+                        </arc:Button>
+                    </StackPanel>
+                </Grid>
+            </arc:Alert>
 
             <!-- Shared Team Cloud Machines (visible in Team Space) -->
             <StackPanel IsVisible="{Binding IsTeamSpace}" Spacing="4">
+                <TextBlock Classes="caption"
+                           Margin="4,0"
+                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                           Text="{Binding CollaborationSummaryText}"
+                           TextTrimming="CharacterEllipsis" />
                 <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                     <Button Classes="row" Padding="4,2"

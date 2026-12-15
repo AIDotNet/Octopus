@@ -127,6 +127,12 @@ public interface IDialogService
     /// <summary>Shows the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
     Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots);
 
+    Task ShowConnectorCatalogAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.RemoteConnectorCatalogOperations? remoteOps) =>
+        ShowConnectorCatalogAsync(bot, bots);
+
     /// <summary>Shows the 3-step messaging channel onboarding wizard (+ post-setup pairing screen).</summary>
     Task ShowChannelSetupAsync(
         Octopus.Core.Bots.BotDefinition bot,
@@ -222,6 +228,11 @@ public interface IDialogService
         string targetFolderDisplay,
         bool allowApplyToAll) =>
         Task.FromResult(new FileConflictDecision(FileConflictAction.Cancel, false));
+
+    /// <summary>Shows the one-click Orca / T3 Code import dialog; returns the execution summary or null if cancelled.</summary>
+    Task<Octopus.Core.Import.ExternalImportResult?> ShowExternalImportAsync(
+        Octopus.Core.Import.ExternalImportSourceKind? initialSource = null) =>
+        Task.FromResult<Octopus.Core.Import.ExternalImportResult?>(null);
 }
 
 /// <summary>User's choice when an uploaded/copied file collides with an existing destination file.</summary>

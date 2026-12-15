@@ -228,6 +228,7 @@ public sealed class BotsTests
         bots.AddWorkItem(bot.Id, "PR #131 CI green", BotWorkItemStatus.NeedsYou, "Merge now?", ["Merge", "Hold"], bot.HomeChatId);
 
         right.Refresh();
+        Assert.True(Frames.Until(() => right.HasMemory, milliseconds: 2000));
 
         // Tab 1: Home
         Assert.True(right.IsHomeTab);

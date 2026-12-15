@@ -7,6 +7,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Localization;
@@ -471,6 +472,159 @@ public sealed class TimelineSelectionAndRichCopyTests
             window.MouseUp(pt, MouseButton.Left);
             Pump(window);
             Assert.Equal("First hello world", userBlock.SelectedText);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Live_streamed_then_completed_markdown_drag_past_edge_does_not_leave_hover_dragging_stuck()
+    {
+        using var assistant = new AssistantTurnItem("claude", "Claude Code", isReplay: false);
+        assistant.AppendMessage("First sentence from Claude finished run.\n\nSecond paragraph with `dotnet test` command.");
+        assistant.Complete(showDuration: false);
+
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { assistant },
+        };
+        var window = new Window { Width = 720, Height = 600, Content = timeline };
+        window.Show();
+        try
+        {
+            var mdView = await WaitForMarkdownReadyAsync(window, timeline);
+            var startPt = mdView.TranslatePoint(new Point(8, 8), window)!.Value;
+            var insideDragPt = mdView.TranslatePoint(new Point(48, 8), window)!.Value;
+            var pastBottomPt = mdView.TranslatePoint(new Point(mdView.Bounds.Width + 24, mdView.Bounds.Height + 24), window)!.Value;
+
+            // Press inside MarkdownView, drag >3px inside so StreamMark's SelectionController starts dragging,
+            // then drag past the bottom-right edge so AgentTimelineView takes over unified drag (#385).
+            window.MouseDown(startPt, MouseButton.Left);
+            window.MouseMove(insideDragPt, RawInputModifiers.LeftMouseButton);
+            window.MouseMove(pastBottomPt, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(pastBottomPt, MouseButton.Left);
+            Pump(window);
+
+            Assert.False(mdView.Selection.IsEmpty);
+            var payloadBeforeHover = timeline.ReadSelectionPayload();
+            Assert.NotNull(payloadBeforeHover);
+            Assert.False(string.IsNullOrWhiteSpace(payloadBeforeHover!.PlainText));
+
+            // Hovering back over the MarkdownView with NO mouse button pressed must NOT alter or collapse selection.
+            window.MouseMove(startPt, RawInputModifiers.None);
+            Pump(window);
+
+            Assert.False(mdView.Selection.IsEmpty);
+            var payloadAfterHover = timeline.ReadSelectionPayload();
+            Assert.NotNull(payloadAfterHover);
+            Assert.Equal(payloadBeforeHover.PlainText, payloadAfterHover!.PlainText);
+
+            Assert.True(await timeline.CopySelectionAsync());
+            var (plain, html) = await ReadClipboardDualFormatAsync(window);
+            Assert.Equal(RichClipboardWriter.PlainTextOf(payloadAfterHover), plain);
+            Assert.NotNull(html);
+            Assert.Contains("<code", html);
+            Assert.Contains("dotnet test", html);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Fast_drag_leaving_markdown_view_in_single_move_keeps_cross_message_selection_active()
+    {
+        var userTurn = new UserTurnItem("First prompt line");
+        using var assistant = CreateAssistantTurn("a-fast", "Assistant reply line that should stay selected.");
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { userTurn, assistant },
+        };
+        var window = new Window { Width = 720, Height = 600, Content = timeline };
+        window.Show();
+        try
+        {
+            var mdView = await WaitForMarkdownReadyAsync(window, timeline);
+            var userBlock = timeline.GetVisualDescendants().OfType<SelectableTextBlock>().First(t => t.Text == userTurn.VisibleText);
+            var startPt = mdView.TranslatePoint(new Point(mdView.Bounds.Width - 6, mdView.Bounds.Height / 2), window)!.Value;
+            var endPt = userBlock.TranslatePoint(new Point(0, userBlock.Bounds.Height / 2), window)!.Value;
+
+            // Jump straight out of MarkdownView in one PointerMoved so Tunnel takes capture before Bubble hits SelectionController (#385).
+            window.MouseDown(startPt, MouseButton.Left);
+            window.MouseMove(endPt, RawInputModifiers.LeftMouseButton);
+            window.MouseUp(endPt, MouseButton.Left);
+            Pump(window);
+
+            Assert.NotEqual(userBlock.SelectionStart, userBlock.SelectionEnd);
+            Assert.False(mdView.Selection.IsEmpty);
+            var payload = timeline.ReadSelectionPayload();
+            Assert.NotNull(payload);
+            Assert.Contains("prompt line", payload!.PlainText);
+            Assert.Contains("Assistant reply", payload.PlainText);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Tool_call_command_and_output_have_selection_brush_and_survive_select_all_copy()
+    {
+        using var assistant = new AssistantTurnItem("codex", "Codex", isReplay: false);
+        assistant.UpsertToolCall(new AcpToolCallUpdate
+        {
+            ToolCallId = "tc-copy-385",
+            Kind = "execute",
+            Title = "Run tests",
+            Command = "dotnet test --filter Issue385",
+            Status = "completed",
+            Stdout = "Passed! Total: 1, Failed: 0",
+        });
+        assistant.Complete(showDuration: false);
+        assistant.IsWorkExpanded = true;
+
+        var timeline = new AgentTimelineView
+        {
+            ItemsSource = new ObservableCollection<object> { assistant },
+        };
+        var window = new Window { Width = 760, Height = 640, Content = timeline };
+        window.Show();
+        try
+        {
+            var step = assistant.WorkSteps.Single(s => s.IsTool);
+            step.IsExpanded = true;
+            Pump(window);
+
+            var commandBlock = timeline.GetVisualDescendants()
+                .OfType<TimelineSelectableTextBlock>()
+                .First(t => string.Equals(t.Text, "$ dotnet test --filter Issue385", StringComparison.Ordinal));
+            var stdoutBlock = timeline.GetVisualDescendants()
+                .OfType<TimelineSelectableTextBlock>()
+                .First(t => string.Equals(t.Text, "Passed! Total: 1, Failed: 0", StringComparison.Ordinal));
+
+            Assert.NotNull(commandBlock.SelectionBrush);
+            Assert.NotNull(stdoutBlock.SelectionBrush);
+
+            var menu = timeline.BuildContextMenu(stdoutBlock);
+            Assert.NotNull(menu);
+            var selectAllEntry = Assert.Single(
+                menu!.Items.OfType<MenuEntry>(),
+                e => Equals(e.Header, AppLangResources.Get(AppLangResourceKind.AgentGuiSelectAll)));
+
+            selectAllEntry.Command!.Execute(null);
+            Pump(window);
+
+            Assert.Equal("Passed! Total: 1, Failed: 0", stdoutBlock.SelectedText);
+            Assert.True(await timeline.CopySelectionAsync());
+            var (plain, _) = await ReadClipboardDualFormatAsync(window);
+            Assert.Equal("Passed! Total: 1, Failed: 0", plain);
         }
         finally
         {

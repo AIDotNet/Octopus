@@ -1,9 +1,16 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
+using Octopus.App.Composition;
+using Octopus.App.Workspace;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
+using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 using Xunit;
 
@@ -176,5 +183,80 @@ public sealed class BotChannelUiTests
         Assert.NotNull(slack);
         Assert.Contains("MCP", slack!.DescriptionZh, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("MCP", slack.DescriptionEn, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [AvaloniaFact]
+    public void AgentGuiTabView_RendersChannelSessionBanner_WithoutUnthemedToggleSwitchCrash()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("ChannelBot", "claude", "#2f9e63", "blank", null));
+        var bindingId = "ch_tg_issue345";
+        Assert.True(bots.MutateChannels(bot.Id, channels =>
+        {
+            channels.Add(new BotChannelBinding
+            {
+                Id = bindingId,
+                ProviderId = "octopus.channel-telegram/telegram",
+                DisplayName = "Telegram",
+                Enabled = true,
+            });
+            return true;
+        }));
+
+        var chat = bots.CreateChannelChat(bot.Id, bindingId, "dm:345", "Telegram DM", activate: true);
+        Assert.NotNull(chat);
+
+        var project = bots.GetBackingProject(bot);
+        var item = bots.FindItem(chat!.Id);
+        Assert.NotNull(item);
+
+        var tabRegistry = AppHost.Get<ITabContentRegistry>();
+        var view = Assert.IsType<AgentGuiTabView>(tabRegistry.GetOrCreate(project, item!));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        Assert.True(vm.IsChannelSession);
+
+        var window = new Window { Width = 1000, Height = 700, Content = view };
+        try
+        {
+            // Issue #345: restoring a Channel session tab used an unthemed Avalonia <ToggleSwitch>,
+            // throwing KeyNotFoundException ('PART_MovingKnobs') during initial layout.
+            window.Show();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var syncSwitch = view.GetVisualDescendants().OfType<Switch>().FirstOrDefault(s => s.IsEffectivelyVisible);
+            Assert.NotNull(syncSwitch);
+            Assert.False(vm.SyncDesktopReplies);
+            syncSwitch!.IsChecked = true;
+            Assert.True(vm.SyncDesktopReplies);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Fact]
+    public void DesktopAxamlViews_DoNotUseUnthemedAvaloniaToggleSwitch()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Octopus.slnx")))
+        {
+            dir = dir.Parent;
+        }
+        Assert.NotNull(dir);
+
+        var appDir = Path.Combine(dir!.FullName, "src", "Octopus.App");
+        var offenders = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(appDir, "*.axaml", SearchOption.AllDirectories))
+        {
+            var content = File.ReadAllText(file);
+            if (content.Contains("<ToggleSwitch", StringComparison.Ordinal))
+            {
+                offenders.Add(Path.GetRelativePath(dir.FullName, file));
+            }
+        }
+        Assert.Empty(offenders);
     }
 }

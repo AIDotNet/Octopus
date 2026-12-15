@@ -7,7 +7,8 @@
     xmlns:vm="using:Octopus.App.Bots"
     xmlns:grp="using:Octopus.App.Bots.Groups"
     x:Class="Octopus.App.Bots.BotPanelView"
-    x:DataType="vm:BotPanelViewModel">
+    x:DataType="vm:BotPanelViewModel"
+    UseLayoutRounding="True">
     <UserControl.Resources>
         <DataTemplate x:Key="BotSidebarGroupTemplate" x:DataType="vm:IBotSidebarGroup">
             <StackPanel Spacing="1" Margin="0,1,0,3" IsEnabled="{Binding HostOnline}">
@@ -45,7 +46,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="grp:BotGroupAvatarTile">
-                                                <Border Margin="0.5" CornerRadius="2.5" Background="{Binding AvatarBrush}" ClipToBounds="True">
+                                                <Border Margin="1" CornerRadius="3" Background="{Binding AvatarBrush}" ClipToBounds="True">
                                                     <Panel>
                                                         <Image IsVisible="{Binding HasAvatarImage}" Source="{Binding AvatarImage}" Stretch="UniformToFill" />
                                                         <TextBlock IsVisible="{Binding ShowInitial}" Text="{Binding Initial}"
@@ -64,7 +65,7 @@
                             <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                 <TextBlock Name="GroupName" Classes="body" FontWeight="SemiBold" Text="{Binding Name}"
                                     TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="hint" FontSize="10.5" Text="{Binding PreviewText}"
+                                <TextBlock Classes="hint" FontSize="11" Text="{Binding PreviewText}"
                                     IsVisible="{Binding HasPreview}" TextTrimming="CharacterEllipsis" />
                             </StackPanel>
 
@@ -135,7 +136,7 @@
                                                 VerticalAlignment="Center"
                                                 AutomationProperties.Name="{Binding OpenInNewWindowTooltip}"
                                                 arc:Tooltip.Tip="{Binding OpenInNewWindowTooltip}" arc:Tooltip.Side="Right">
-                                                <lucide:LucideIcon Kind="ExternalLink" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                <lucide:LucideIcon Kind="ExternalLink" Size="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Button>
                                         </Grid>
                                     </Button>
@@ -259,7 +260,7 @@
                                                 <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                                     <TextBlock Classes="body" FontSize="12" Text="{Binding Title}"
                                                         TextTrimming="CharacterEllipsis" />
-                                                    <TextBlock Classes="hint" FontSize="10.5" Text="{Binding Subtitle}"
+                                                    <TextBlock Classes="hint" FontSize="11" Text="{Binding Subtitle}"
                                                         IsVisible="{Binding HasSubtitle}"
                                                         TextTrimming="CharacterEllipsis" />
                                                 </StackPanel>
@@ -270,7 +271,7 @@
                                                         Fill="{arc:ArcDesignTokenResource Warning}" />
                                                     <arc:ArcSpinner Width="10" Height="10" IsVisible="{Binding IsWorking}"
                                                         Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                                    <TextBlock Classes="hint" FontSize="10.5" IsVisible="{Binding ShowTime}"
+                                                    <TextBlock Classes="hint" FontSize="11" IsVisible="{Binding ShowTime}"
                                                         Text="{Binding TimeText}" />
                                                 </Panel>
 
@@ -281,7 +282,7 @@
                                                     VerticalAlignment="Center"
                                                     AutomationProperties.Name="{Binding OpenInNewWindowTooltip}"
                                                     arc:Tooltip.Tip="{Binding OpenInNewWindowTooltip}" arc:Tooltip.Side="Right">
-                                                    <lucide:LucideIcon Kind="ExternalLink" Size="11.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Kind="ExternalLink" Size="12" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 </Button>
                                             </Grid>
                                         </Button>
@@ -438,7 +439,7 @@
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="7">
                     <lucide:LucideIcon Kind="CalendarRange" Size="14" VerticalAlignment="Center"
                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
-                    <TextBlock Grid.Column="1" Classes="body" FontSize="12.5" FontWeight="SemiBold"
+                    <TextBlock Grid.Column="1" Classes="body" FontSize="13" FontWeight="SemiBold"
                                Text="{l:AppLangResource BotCalendarTitle}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="2" Classes="hint" FontSize="11"
                                IsVisible="{Binding HasCalendarTodayBadge}"

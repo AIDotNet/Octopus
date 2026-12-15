@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Collections.Immutable;
 using StreamMark.Core.Highlighting;
@@ -47,7 +48,7 @@ public static class CodeSyntax
         [0xFF585858] = SyntaxRole.Punctuation,
     }.ToFrozenDictionary();
 
-    private const string PunctuationCharacters = "{}[]();,.<>:=+*/!?|&-";
+    private static readonly SearchValues<char> PunctuationCharacters = SearchValues.Create("{}[]();,.<>:=+*/!?|&-");
 
     internal static ISyntaxHighlighter SharedHighlighter { get; } = new MarkdownHighlightPlugin().Highlighter;
 
@@ -73,10 +74,22 @@ public static class CodeSyntax
     }
 
     /// <summary>The role spans of one line (ascending, merged); plain stretches are not listed, except punctuation.</summary>
-    public static SyntaxSpan[] SpansOf(string? language, ImmutableArray<HighlightToken> tokens, ReadOnlySpan<char> line)
+    public static SyntaxSpan[] SpansOf(string? language, ImmutableArray<HighlightToken> tokens, ReadOnlySpan<char> line) =>
+        SpansOf(language, tokens, line, scratch: null);
+
+    internal static SyntaxSpan[] SpansOf(string? language, ImmutableArray<HighlightToken> tokens, ReadOnlySpan<char> line, List<SyntaxSpan>? scratch)
     {
         var family = FamilyOf(language);
-        var result = new List<SyntaxSpan>();
+        List<SyntaxSpan> result;
+        if (scratch is not null)
+        {
+            scratch.Clear();
+            result = scratch;
+        }
+        else
+        {
+            result = [];
+        }
         var position = 0;
         if (!tokens.IsDefault)
         {

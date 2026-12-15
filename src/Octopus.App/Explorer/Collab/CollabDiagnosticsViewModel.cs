@@ -11,6 +11,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
+using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Octopus.Storage;
@@ -23,15 +24,18 @@ public sealed partial class CollabDiagnosticTaskRowViewModel : ObservableObject
 {
     private readonly Func<string, Task> _cancel;
     private readonly Action<string> _focus;
+    private readonly bool _canCancel;
 
     public CollabDiagnosticTaskRowViewModel(
         CollabTaskDiagnostic diagnostic,
         Func<string, Task> cancel,
-        Action<string> focus)
+        Action<string> focus,
+        bool canCancel = true)
     {
         Diagnostic = diagnostic;
         _cancel = cancel;
         _focus = focus;
+        _canCancel = canCancel;
     }
 
     public CollabTaskDiagnostic Diagnostic { get; }
@@ -63,7 +67,7 @@ public sealed partial class CollabDiagnosticTaskRowViewModel : ObservableObject
         Diagnostic.Telemetry?.CostCurrency,
         Diagnostic.ElapsedDuration);
     public bool HasMetrics => !string.IsNullOrWhiteSpace(MetricsText);
-    public bool CanCancel => !Diagnostic.IsFinished;
+    public bool CanCancel => _canCancel && !Diagnostic.IsFinished;
     public bool CanFocus => !string.IsNullOrWhiteSpace(Diagnostic.TargetItemId);
 
     [RelayCommand]
@@ -154,6 +158,7 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
     private readonly IItemOpener? _opener;
     private readonly ISessionTelemetryService? _telemetry;
     private readonly ISessionStatsStore? _sessionStats;
+    private readonly IItemActivityService? _activity;
     private string? _projectId;
     private bool _isActive;
     private bool _dirty;
@@ -169,7 +174,8 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         IGitService? git = null,
         IItemOpener? opener = null,
         ISessionTelemetryService? telemetry = null,
-        ISessionStatsStore? sessionStats = null)
+        ISessionStatsStore? sessionStats = null,
+        IItemActivityService? activity = null)
     {
         _collab = collab;
         _projects = projects;
@@ -180,8 +186,10 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         _opener = opener;
         _telemetry = telemetry;
         _sessionStats = sessionStats;
+        _activity = activity;
 
         _collab?.Changed += OnCollabChanged;
+        _activity?.Changed += OnActivityChanged;
         if (_projects is not null)
         {
             _projects.Changed += OnProjectsChanged;
@@ -251,7 +259,7 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         _dirty = false;
 
         var projectId = _projectId ?? _projects?.Current?.Id;
-        if (_collab is null || string.IsNullOrWhiteSpace(projectId))
+        if (string.IsNullOrWhiteSpace(projectId))
         {
             ClearCollections();
             ApplySummaryCounts(0, 0, 0, 0, 0);
@@ -259,8 +267,15 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
             return;
         }
 
-        var snapshot = _collab.GetProjectDiagnosticsSnapshot(projectId);
-        ApplySnapshot(snapshot);
+        var snapshot = BuildSnapshot(projectId, out var remoteMirroredTaskIds);
+        if (snapshot is null)
+        {
+            ClearCollections();
+            ApplySummaryCounts(0, 0, 0, 0, 0);
+            NotifyCollectionFlags();
+            return;
+        }
+        ApplySnapshot(snapshot, remoteMirroredTaskIds);
     }
 
     [RelayCommand]
@@ -341,7 +356,121 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         return _projects.Current;
     }
 
-    private void ApplySnapshot(CollabProjectDiagnosticsSnapshot snapshot)
+    private CollabProjectDiagnosticsSnapshot? BuildSnapshot(string projectId, out HashSet<string>? remoteMirroredTaskIds)
+    {
+        remoteMirroredTaskIds = null;
+        var baseSnap = _collab?.GetProjectDiagnosticsSnapshot(projectId);
+        var project = ResolveProject();
+        if (project is null || !ProjectLocation.IsOnRemoteHost(project))
+        {
+            return baseSnap;
+        }
+
+        var existingTargetIds = new HashSet<string>(StringComparer.Ordinal);
+        if (baseSnap is not null)
+        {
+            foreach (var t in baseSnap.Tasks)
+            {
+                if (!string.IsNullOrWhiteSpace(t.TargetItemId)) existingTargetIds.Add(t.TargetItemId);
+            }
+            foreach (var b in baseSnap.Batches)
+            {
+                foreach (var m in b.Members)
+                {
+                    if (!string.IsNullOrWhiteSpace(m.TargetItemId)) existingTargetIds.Add(m.TargetItemId);
+                }
+            }
+        }
+
+        var mirroredTasks = new List<CollabTaskDiagnostic>();
+        foreach (var item in project.Items)
+        {
+            if (item.Kind != ProjectItemKind.Agent) continue;
+            if (existingTargetIds.Contains(item.Id)) continue;
+            var isChildOrDelegated = !string.IsNullOrWhiteSpace(item.ParentItemId)
+                || !string.IsNullOrWhiteSpace(item.CollabOriginDevice);
+            if (!isChildOrDelegated) continue;
+
+            var ws = item.WorkspaceId is { Length: > 0 } wid
+                ? project.Workspaces.FirstOrDefault(w => string.Equals(w.Id, wid, StringComparison.Ordinal))
+                : null;
+            var status = MapRemoteItemStatus(item);
+            var outcome = item.LastOutcome switch
+            {
+                SessionOutcome.Completed => "completed",
+                SessionOutcome.Error => "failed",
+                SessionOutcome.Cancelled => "cancelled",
+                _ => null,
+            };
+            var taskId = "remote-item:" + item.Id;
+            (remoteMirroredTaskIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(taskId);
+            mirroredTasks.Add(new CollabTaskDiagnostic(
+                TaskId: taskId,
+                CallerItemId: item.ParentItemId ?? item.CollabOriginSessionId ?? "",
+                TargetItemId: item.Id,
+                TargetAgentId: item.AgentId ?? "agent",
+                Title: item.DisplayTitle,
+                Goal: "",
+                Isolation: ws is not null ? CollabIsolationMode.Worktree : CollabIsolationMode.Shared,
+                Status: status,
+                Outcome: outcome,
+                ExitReason: null,
+                LatestActivity: null,
+                Summary: ws is not null ? ws.DisplayName : item.CollabOriginDevice,
+                BatchId: null,
+                Stage: null,
+                WorkspaceId: item.WorkspaceId,
+                WorktreeBranch: ws?.DisplayName,
+                WorktreePath: ws?.Path,
+                ThreadId: null,
+                AccountId: null,
+                SourceSnapshotId: null,
+                CreatedAt: item.CreatedAt,
+                CompletedAt: item.LastCompletedAt,
+                IsHumanOwned: false,
+                PendingExpectationCount: 0,
+                ActiveWakeupCount: 0,
+                Telemetry: null));
+        }
+
+        if (mirroredTasks.Count == 0)
+        {
+            return baseSnap;
+        }
+
+        var mergedTasks = baseSnap is null
+            ? mirroredTasks
+            : [.. baseSnap.Tasks, .. mirroredTasks];
+        mergedTasks = [.. mergedTasks
+            .OrderBy(t => t.IsFinished)
+            .ThenByDescending(t => t.CreatedAt)];
+        return new CollabProjectDiagnosticsSnapshot(
+            projectId,
+            DateTimeOffset.UtcNow,
+            baseSnap?.Batches ?? [],
+            mergedTasks,
+            baseSnap?.PendingApprovals ?? [],
+            baseSnap?.PendingExpectationCount ?? 0,
+            baseSnap?.ActiveWakeupCount ?? 0);
+    }
+
+    private CollabTaskStatus MapRemoteItemStatus(ProjectItem item)
+    {
+        var act = _activity?.Of(item.Id) ?? ItemActivity.Idle;
+        if (act == ItemActivity.Working) return CollabTaskStatus.Running;
+        if (act == ItemActivity.Waiting) return CollabTaskStatus.WaitingApproval;
+        if (act == ItemActivity.Error) return CollabTaskStatus.Failed;
+        if (act == ItemActivity.Done) return CollabTaskStatus.Completed;
+        return item.LastOutcome switch
+        {
+            SessionOutcome.Completed => CollabTaskStatus.Completed,
+            SessionOutcome.Error => CollabTaskStatus.Failed,
+            SessionOutcome.Cancelled => CollabTaskStatus.Cancelled,
+            _ => CollabTaskStatus.Queued,
+        };
+    }
+
+    private void ApplySnapshot(CollabProjectDiagnosticsSnapshot snapshot, HashSet<string>? remoteMirroredTaskIds = null)
     {
         PendingApprovals.Clear();
         foreach (var approval in snapshot.PendingApprovals)
@@ -357,7 +486,8 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
             foreach (var member in batch.Members)
             {
                 batchTaskIds.Add(member.TaskId);
-                memberRows.Add(new CollabDiagnosticTaskRowViewModel(member, CancelTaskAsync, FocusSession));
+                var canCancel = remoteMirroredTaskIds is null || !remoteMirroredTaskIds.Contains(member.TaskId);
+                memberRows.Add(new CollabDiagnosticTaskRowViewModel(member, CancelTaskAsync, FocusSession, canCancel));
             }
             Batches.Add(new CollabDiagnosticBatchRowViewModel(batch, memberRows, ResumeBatchAsync, CancelBatchAsync));
         }
@@ -366,7 +496,8 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         foreach (var task in snapshot.Tasks)
         {
             if (batchTaskIds.Contains(task.TaskId)) continue;
-            StandaloneTasks.Add(new CollabDiagnosticTaskRowViewModel(task, CancelTaskAsync, FocusSession));
+            var canCancel = remoteMirroredTaskIds is null || !remoteMirroredTaskIds.Contains(task.TaskId);
+            StandaloneTasks.Add(new CollabDiagnosticTaskRowViewModel(task, CancelTaskAsync, FocusSession, canCancel));
         }
 
         ApplySummaryCounts(
@@ -381,12 +512,17 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
     private void RefreshCountsOnly()
     {
         var projectId = _projectId ?? _projects?.Current?.Id;
-        if (_collab is null || string.IsNullOrWhiteSpace(projectId))
+        if (string.IsNullOrWhiteSpace(projectId))
         {
             ApplySummaryCounts(0, 0, 0, 0, 0);
             return;
         }
-        var snapshot = _collab.GetProjectDiagnosticsSnapshot(projectId);
+        var snapshot = BuildSnapshot(projectId, out _);
+        if (snapshot is null)
+        {
+            ApplySummaryCounts(0, 0, 0, 0, 0);
+            return;
+        }
         ApplySummaryCounts(
             snapshot.ActiveTaskCount,
             snapshot.PendingExpectationCount,
@@ -451,10 +587,19 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         });
     }
 
+    private void OnActivityChanged(object? sender, string itemId)
+    {
+        if (_disposed) return;
+        var project = ResolveProject();
+        if (project is null || !ProjectLocation.IsOnRemoteHost(project)) return;
+        if (project.Items.All(i => !string.Equals(i.Id, itemId, StringComparison.Ordinal))) return;
+        OnCollabChanged(itemId);
+    }
+
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
         if (_disposed) return;
-        if (e.Kind is ProjectChangeKind.CurrentProject or ProjectChangeKind.Projects or ProjectChangeKind.Workspaces)
+        if (e.Kind is ProjectChangeKind.CurrentProject or ProjectChangeKind.Projects or ProjectChangeKind.Workspaces or ProjectChangeKind.Items or ProjectChangeKind.ItemTitle)
         {
             UiContext.Run(() =>
             {
@@ -462,6 +607,22 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
                 if (e.Kind == ProjectChangeKind.CurrentProject)
                 {
                     SetProject(_projects?.Current?.Id);
+                }
+                else if (e.Kind is ProjectChangeKind.Items or ProjectChangeKind.ItemTitle)
+                {
+                    var current = ResolveProject();
+                    if (current is not null && ProjectLocation.IsOnRemoteHost(current))
+                    {
+                        if (_isActive)
+                        {
+                            Refresh();
+                        }
+                        else
+                        {
+                            _dirty = true;
+                            RefreshCountsOnly();
+                        }
+                    }
                 }
                 else
                 {
@@ -478,6 +639,7 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
         if (_disposed) return;
         _disposed = true;
         _collab?.Changed -= OnCollabChanged;
+        _activity?.Changed -= OnActivityChanged;
         _projects?.Changed -= OnProjectsChanged;
     }
 }

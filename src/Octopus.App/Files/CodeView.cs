@@ -12,6 +12,7 @@ using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.Utilities;
+using StreamMark.Core.Highlighting;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 
@@ -311,6 +312,13 @@ public sealed class CodeView : Control, ILogicalScrollable
             else if (property == RemovedBrushProperty) _tintedRemoved = null;
             else if (property == HunkBrushProperty) _tintedHunk = null;
             if (property != HunkBrushProperty) ClearGutterLayouts();
+        }
+        else if (property == IsVisibleProperty)
+        {
+            if (change.GetNewValue<bool>() && _highlightIncomplete)
+            {
+                QueueHighlight();
+            }
         }
         else if (property.Name == "ActualThemeVariant")
         {
@@ -739,9 +747,46 @@ public sealed class CodeView : Control, ILogicalScrollable
             CellEnd = cellEnd,
         };
         if (_rows.TryGetValue(row, out var previous)) previous.Layout.Dispose();
-        else if (_rows.Count > 600) ClearRows();
+        else if (_rows.Count > 600) EvictDistantRows();
         _rows[row] = result;
         return result;
+    }
+
+    private void EvictDistantRows()
+    {
+        var firstVisible = Math.Max(0, (int)Math.Floor(_offset.Y / _rowHeight));
+        var lastVisible = Math.Min(_totalRows - 1, (int)Math.Ceiling((_offset.Y + Math.Max(Bounds.Height, _viewport.Height)) / _rowHeight));
+        var keepFrom = firstVisible - 200;
+        var keepTo = lastVisible + 200;
+        List<int>? evict = null;
+        foreach (var key in _rows.Keys)
+        {
+            if (key < keepFrom || key > keepTo)
+            {
+                evict ??= [];
+                evict.Add(key);
+            }
+        }
+        if (evict is not null)
+        {
+            foreach (var key in evict)
+            {
+                if (_rows.Remove(key, out var removed)) removed.Layout.Dispose();
+            }
+        }
+        if (_rows.Count > 600)
+        {
+            var center = (firstVisible + lastVisible) / 2;
+            var excess = _rows.Count - 400;
+            var farthest = _rows.Keys
+                .OrderByDescending(k => Math.Abs(k - center))
+                .Take(excess)
+                .ToList();
+            foreach (var key in farthest)
+            {
+                if (_rows.Remove(key, out var removed)) removed.Layout.Dispose();
+            }
+        }
     }
 
     private (int First, int Last) VisibleCells()
@@ -1181,6 +1226,11 @@ public sealed class CodeView : Control, ILogicalScrollable
 
     private void QueueHighlight()
     {
+        if (!IsVisible)
+        {
+            _highlightIncomplete = true;
+            return;
+        }
         if (_highlightQueued) return;
         _highlightQueued = true;
         // Text, language and marks arrive one after the other from bindings: they are read once, after all three.
@@ -1199,6 +1249,12 @@ public sealed class CodeView : Control, ILogicalScrollable
             oldCts.Cancel();
             oldCts.Dispose();
         }
+        if (!IsVisible)
+        {
+            _highlightIncomplete = true;
+            if (!_highlightDone.Task.IsCompleted) _highlightDone.TrySetResult();
+            return;
+        }
         _highlightIncomplete = false;
         var version = ++_highlightVersion;
         var language = Language;
@@ -1215,6 +1271,61 @@ public sealed class CodeView : Control, ILogicalScrollable
         var lineStarts = _lineStarts;
         var lineCount = _lineCount;
         var marks = Marks;
+
+        IHighlightSession? preSession = null;
+        string[]? preLines = null;
+        StringBuilder? preBuilder = null;
+        var preCount = 0;
+
+        // Synchronously highlight the initial visible slice (up to 120 lines) on plain files so opening a file
+        // renders with syntax colors immediately instead of flashing unhighlighted plain text.
+        if (marks is null && CodeSyntax.Supports(language))
+        {
+            var sliceCount = Math.Min(lineCount, 120);
+            var initialSession = CodeSyntax.CreateSession(language);
+            if (initialSession is not null)
+            {
+                try
+                {
+                    var sliceLines = new string[sliceCount];
+                    var sliceSb = new StringBuilder(Math.Min(text.Length + 1, sliceCount * 64));
+                    for (var i = 0; i < sliceCount; i++)
+                    {
+                        var end = LineEndIn(text, lineStarts, lineCount, i);
+                        var len = Math.Min(end - lineStarts[i], HighlightLineLimit);
+                        sliceLines[i] = text.Substring(lineStarts[i], len);
+                        sliceSb.Append(sliceLines[i]);
+                        sliceSb.Append('\n');
+                    }
+                    var tokens = initialSession.Update(sliceSb.ToString());
+                    var scratch = new List<SyntaxSpan>(32);
+                    for (var i = 0; i < sliceCount && i < _spans.Length; i++)
+                    {
+                        var lineTokens = i < tokens.Count ? tokens[i] : default;
+                        _spans[i] = CodeSyntax.SpansOf(language, lineTokens, sliceLines[i], scratch);
+                    }
+                    ClearRows();
+                    InvalidateVisual();
+                    if (sliceCount == lineCount)
+                    {
+                        initialSession.Dispose();
+                        _highlightIncomplete = false;
+                        done.TrySetResult();
+                        return;
+                    }
+                    preSession = initialSession;
+                    preLines = sliceLines;
+                    preBuilder = sliceSb;
+                    preCount = sliceCount;
+                }
+                catch (Exception)
+                {
+                    initialSession.Dispose();
+                    // Fall through to async path on any grammar error.
+                }
+            }
+        }
+
         var cts = _highlightCts = new CancellationTokenSource();
         var token = cts.Token;
         _highlightIncomplete = true;
@@ -1241,21 +1352,42 @@ public sealed class CodeView : Control, ILogicalScrollable
             var completed = false;
             try
             {
+                token.ThrowIfCancellationRequested();
                 if (!CodeSyntax.Supports(language))
                 {
                     completed = true;
                     return;
                 }
                 var lines = new string[lineCount];
-                for (var i = 0; i < lines.Length; i++)
+                var startExtract = 0;
+                if (preLines is not null)
+                {
+                    Array.Copy(preLines, lines, preLines.Length);
+                    startExtract = preLines.Length;
+                }
+                for (var i = startExtract; i < lines.Length; i++)
                 {
                     var end = LineEndIn(text, lineStarts, lineCount, i);
                     var length = Math.Min(end - lineStarts[i], HighlightLineLimit);
                     lines[i] = text.Substring(lineStarts[i], length);
                 }
-                foreach (var (indexes, onlyOld) in streams)
+                var scratch = new List<SyntaxSpan>(32);
+                for (var s = 0; s < streams.Count; s++)
                 {
-                    RunStream(version, language, lines, indexes, onlyOld ? marks : null, token);
+                    var (indexes, onlyOld) = streams[s];
+                    var sessionToReuse = s == 0 ? preSession : null;
+                    if (sessionToReuse is not null) preSession = null;
+                    RunStream(
+                        version,
+                        language,
+                        lines,
+                        indexes,
+                        onlyOld ? marks : null,
+                        sessionToReuse,
+                        s == 0 ? preBuilder : null,
+                        s == 0 ? preCount : 0,
+                        scratch,
+                        token);
                 }
                 completed = true;
             }
@@ -1266,47 +1398,58 @@ public sealed class CodeView : Control, ILogicalScrollable
             }
             finally
             {
+                preSession?.Dispose();
                 Dispatcher.UIThread.Post(() =>
                 {
                     if (completed && version == _highlightVersion) _highlightIncomplete = false;
                     done.TrySetResult();
                 }, DispatcherPriority.Background);
             }
-        }, token);
+        });
     }
 
-    private void RunStream(int version, string? language, string[] lines, List<int> indexes, IReadOnlyList<CodeLineMark>? onlyOldOf, CancellationToken token)
+    private void RunStream(
+        int version,
+        string? language,
+        string[] lines,
+        List<int> indexes,
+        IReadOnlyList<CodeLineMark>? onlyOldOf,
+        IHighlightSession? existingSession,
+        StringBuilder? existingBuilder,
+        int alreadyDone,
+        List<SyntaxSpan> scratch,
+        CancellationToken token)
     {
-        if (indexes.Count == 0) return;
-        using var session = CodeSyntax.CreateSession(language);
-        if (session is null) return;
-        var starts = new int[indexes.Count + 1];
-        var sb = new StringBuilder();
-        for (var k = 0; k < indexes.Count; k++)
+        if (indexes.Count == 0)
         {
-            starts[k] = sb.Length;
-            sb.Append(lines[indexes[k]]);
-            sb.Append('\n');
+            existingSession?.Dispose();
+            return;
         }
-        starts[indexes.Count] = sb.Length;
-        var joined = sb.ToString();
-        var done = 0;
-        var chunk = 300;
+        using var session = existingSession ?? CodeSyntax.CreateSession(language);
+        if (session is null) return;
+        var sb = existingBuilder ?? new StringBuilder(Math.Min(indexes.Count * 64, 65536));
+        var done = Math.Clamp(alreadyDone, 0, indexes.Count);
+        var chunk = done > 0 ? 1500 : 400;
         while (done < indexes.Count)
         {
             token.ThrowIfCancellationRequested();
-            var end = Math.Min(indexes.Count, done + chunk);
-            var prefix = end == indexes.Count ? joined : joined.Substring(0, starts[end]);
-            var tokens = session.Update(prefix);
+            var remaining = indexes.Count - done;
+            var end = remaining <= chunk * 2 ? indexes.Count : done + chunk;
+            for (var k = done; k < end; k++)
+            {
+                sb.Append(lines[indexes[k]]);
+                sb.Append('\n');
+            }
+            var tokens = session.Update(sb.ToString());
             var batch = new (int Line, SyntaxSpan[] Spans)[end - done];
             for (var k = done; k < end; k++)
             {
                 var line = lines[indexes[k]];
                 var lineTokens = k < tokens.Count ? tokens[k] : default;
-                batch[k - done] = (indexes[k], CodeSyntax.SpansOf(language, lineTokens, line));
+                batch[k - done] = (indexes[k], CodeSyntax.SpansOf(language, lineTokens, line, scratch));
             }
             done = end;
-            chunk = Math.Min(chunk * 2, 6000);
+            chunk = Math.Min(chunk * 4, 16000);
             Dispatcher.UIThread.Post(() => ApplySpans(version, batch, onlyOldOf), DispatcherPriority.Background);
         }
     }

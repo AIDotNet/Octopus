@@ -14,6 +14,7 @@ using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Tests;
 using Octopus.Ticker;
+using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Mobile;
 using TKCode.Arc.Motion;
 using Xunit;
@@ -1614,5 +1615,76 @@ public class ConversationTests
         vm.SendCommand.Execute(null);
         Assert.True(Phone.Until(() => vm.Quotes.Count == 0 && !vm.HasQuotes));
         Assert.True(Phone.Until(() => phone.Workspace.Conversations[session.Id].Sent.Contains("> 第一行\n> 第二行\n\n这里需要改")));
+
+        var sentEntry = new ConversationUserEntry("u-quote") { Text = "> 第一行\n> 第二行\n\n这里需要改" };
+        Assert.True(sentEntry.HasQuotes);
+        Assert.Equal("第一行\n第二行", Assert.Single(sentEntry.Quotes));
+        Assert.Equal("第一行\n第二行", Assert.Single(sentEntry.QuoteExcerpts));
+        Assert.True(sentEntry.HasBodyText);
+        Assert.Equal("这里需要改", sentEntry.BodyText);
+
+        vm.AddQuote("第一条");
+        vm.AddQuote("第二条");
+        Assert.True(vm.HasMultipleQuotes);
+        vm.ClearQuotesCommand.Execute(null);
+        Assert.Empty(vm.Quotes);
+        Assert.False(vm.HasQuotes);
+    }
+
+    [AvaloniaFact]
+    public void Permission_mode_renders_as_compact_icon_tucked_to_the_right_of_model_pill()
+    {
+        using var phone = new Phone();
+        var (page, vm, _) = OpenDemoConversation(phone);
+
+        var modelTrigger = page.FindControl<Avalonia.Controls.Button>("ModelEffortTrigger");
+        var permissionTrigger = page.FindControl<Avalonia.Controls.Button>("PermissionModeTrigger");
+        var toolbarRow = page.FindControl<Control>("ComposerToolbarRow");
+
+        Assert.NotNull(modelTrigger);
+        Assert.NotNull(permissionTrigger);
+        Assert.NotNull(toolbarRow);
+        Assert.True(modelTrigger!.IsVisible);
+        Assert.True(permissionTrigger!.IsVisible);
+
+        // Permission indicator is icon-only (no text label) and sits immediately to the right of the model trigger.
+        Assert.Empty(permissionTrigger.GetVisualDescendants().OfType<TextBlock>());
+        var icon = Assert.Single(permissionTrigger.GetVisualDescendants().OfType<LucideIcon>());
+        Assert.Equal(LucideIconKind.Lock, icon.Kind);
+
+        var modelTopLeft = modelTrigger.TranslatePoint(default, toolbarRow!);
+        var permTopLeft = permissionTrigger.TranslatePoint(default, toolbarRow);
+        Assert.NotNull(modelTopLeft);
+        Assert.NotNull(permTopLeft);
+        var modelRight = modelTopLeft!.Value.X + modelTrigger.Bounds.Width;
+        var permLeft = permTopLeft!.Value.X;
+        var permRight = permLeft + permissionTrigger.Bounds.Width;
+        Assert.True(permLeft >= modelRight - 1, $"Expected permission icon to sit to the right of the model pill (modelRight={modelRight:0.0}, permLeft={permLeft:0.0}).");
+        Assert.True(permLeft - modelRight <= 10, $"Expected permission icon to be tucked beside the model pill (gap={permLeft - modelRight:0.0}px).");
+        Assert.True(permRight <= toolbarRow.Bounds.Width + 1, $"Expected permission icon to stay within toolbar bounds (permRight={permRight:0.0}, toolbarWidth={toolbarRow.Bounds.Width:0.0}).");
+
+        // Switching permission modes updates semantic icon + active/danger classes.
+        vm.SelectOptionCommand.Execute(new ConversationOptionChoice(ConversationOptionKind.Mode, "auto-edit"));
+        Assert.True(Phone.Until(() => vm.Composer.Mode == "auto-edit"));
+        Phone.Pump();
+        Assert.Equal(LucideIconKind.Pencil, vm.PermissionModeIcon);
+        Assert.True(vm.HasActiveModeBadge);
+        Assert.False(vm.IsPermissionDanger);
+        Assert.Contains("active", permissionTrigger.Classes);
+        Assert.DoesNotContain("danger", permissionTrigger.Classes);
+
+        vm.SelectOptionCommand.Execute(new ConversationOptionChoice(ConversationOptionKind.Mode, "full"));
+        Assert.True(Phone.Until(() => vm.Composer.Mode == "full"));
+        Phone.Pump();
+        Assert.Equal(LucideIconKind.EyeOff, vm.PermissionModeIcon);
+        Assert.True(vm.HasActiveModeBadge);
+        Assert.True(vm.IsPermissionDanger);
+        Assert.Contains("danger", permissionTrigger.Classes);
+
+        // Tapping the permission icon opens the permission mode ActionSheet.
+        permissionTrigger.Command!.Execute(null);
+        Phone.Pump();
+        Assert.True(page.IsOptionSheetOpen);
+        Assert.Contains("完全放开", page.OptionSheetCheckedLabels);
     }
 }

@@ -1,0 +1,137 @@
+using System.Collections.ObjectModel;
+using Avalonia.Headless.XUnit;
+using Octopus.Mobile.Demo;
+using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Localization;
+using Octopus.Mobile.Shell;
+using Octopus.Mobile.Workspace;
+using Octopus.Terminal;
+using Xunit;
+
+namespace Octopus.Mobile.Tests;
+
+public sealed class MobilePresenceAndReconnectTests
+{
+    [AvaloniaFact]
+    public void PairedHost_OnlineOnRelayWhileConnecting_StaysInOnlineSectionAndShowsConnecting()
+    {
+        var workspace = new ReconnectSpyWorkspace();
+        var host = new RemoteHost("host-1", "MacBook Pro", HostLink.Offline, isPaired: true)
+        {
+            IsAccountOnline = true,
+            IsConnecting = true,
+        };
+        workspace.Hosts.Add(host);
+
+        var vm = new HostsViewModel(workspace, new DemoAccount(), new NoOpNavigator());
+
+        Assert.Single(vm.Online);
+        Assert.Empty(vm.Offline);
+        var row = vm.Online[0];
+        Assert.False(row.IsDimmed);
+        Assert.True(row.CanOpen);
+        Assert.True(row.IsConnecting);
+        Assert.Equal(MobileLangResources.Get(MobileLangResourceKind.LinkConnecting), row.Summary);
+        Assert.Equal(MobileLangResources.Get(MobileLangResourceKind.LinkConnecting), row.PillText);
+    }
+
+    [AvaloniaFact]
+    public void PairedHost_OnlineOnRelayWhileDisconnected_TapTriggersReconnect()
+    {
+        var workspace = new ReconnectSpyWorkspace();
+        var host = new RemoteHost("host-2", "Studio Mac", HostLink.Offline, isPaired: true)
+        {
+            IsAccountOnline = true,
+            IsConnecting = false,
+        };
+        workspace.Hosts.Add(host);
+
+        var vm = new HostsViewModel(workspace, new DemoAccount(), new NoOpNavigator());
+
+        Assert.Single(vm.Online);
+        var row = vm.Online[0];
+        Assert.False(row.IsDimmed);
+        Assert.Equal(MobileLangResources.Get(MobileLangResourceKind.LinkTapToReconnect), row.Summary);
+
+        row.OpenCommand.Execute(null);
+        Assert.Equal(["host-2"], workspace.ReconnectedHostIds);
+    }
+
+    [AvaloniaFact]
+    public void PairedHost_OfflineOnRelay_RemainsTappableToReconnect()
+    {
+        var workspace = new ReconnectSpyWorkspace();
+        var host = new RemoteHost("host-3", "Work PC", HostLink.Offline, isPaired: true)
+        {
+            IsAccountOnline = false,
+            IsConnecting = false,
+        };
+        workspace.Hosts.Add(host);
+
+        var vm = new HostsViewModel(workspace, new DemoAccount(), new NoOpNavigator());
+
+        Assert.Empty(vm.Online);
+        Assert.Single(vm.Offline);
+        var row = vm.Offline[0];
+        Assert.True(row.IsDimmed);
+        Assert.True(row.CanOpen);
+
+        row.OpenCommand.Execute(null);
+        Assert.Equal(["host-3"], workspace.ReconnectedHostIds);
+    }
+
+    private sealed class ReconnectSpyWorkspace : IRemoteWorkspace
+    {
+        private readonly DemoWorkspace _inner = new(localOnly: true);
+
+        public List<string> ReconnectedHostIds { get; } = [];
+
+        public ObservableCollection<RemoteHost> Hosts { get; } = [];
+        public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
+        public bool MirrorsTerminals => false;
+
+        public Task ReconnectHostAsync(string hostId)
+        {
+            ReconnectedHostIds.Add(hostId);
+            return Task.CompletedTask;
+        }
+
+        public Task<AccessOutcome> AccessWithPasswordAsync(RemoteHost host, string password, CancellationToken cancellationToken = default) =>
+            _inner.AccessWithPasswordAsync(host, password, cancellationToken);
+
+        public Task<RemoteSession> CreateSessionAsync(RemoteProject project, NewSessionRequest request, CancellationToken cancellationToken = default) =>
+            _inner.CreateSessionAsync(project, request, cancellationToken);
+
+        public ITerminalConnectionFactory OpenTerminal(RemoteSession session) => _inner.OpenTerminal(session);
+        public Task ReplyAsync(RemoteSession session, string text, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendKeysAsync(RemoteSession session, string text, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ClaimSizeAsync(RemoteSession session, int columns, int rows) => _inner.ClaimSizeAsync(session, columns, rows);
+        public Task ReleaseSizeAsync(RemoteSession session) => _inner.ReleaseSizeAsync(session);
+        public PairingAttempt BeginPairing(RemoteHost host) => _inner.BeginPairing(host);
+        public PairingAttempt AddHost(string target) => _inner.AddHost(target);
+        public Task RefreshAsync() => Task.CompletedTask;
+        public Task RemoveHostAsync(RemoteHost host) => Task.CompletedTask;
+        public Task RemoveDeviceAsync(AccountDevice device) => Task.CompletedTask;
+    }
+
+    private sealed class NoOpNavigator : INavigator
+    {
+        public void ShowHost(RemoteHost host) { }
+        public void ShowSession(RemoteSession session) { }
+        public void ShowConversation(RemoteSession session) { }
+        public void ShowSessionDetails(RemoteSession session) { }
+        public void ShowFolderPicker(RemoteHost host, Action<RemoteProject>? created = null) { }
+        public void ShowFiles(RemoteProject project, string? folder = null) { }
+        public void ShowFile(RemoteProject project, string path, string? location = null) { }
+        public void ShowChanges(RemoteProject project, string? workspacePath = null) { }
+        public void ShowDiff(RemoteProject project, string? workspacePath, RemoteChange change) { }
+        public void ShowPairing(RemoteHost host) { }
+        public void ShowAccessPassword(RemoteHost host) { }
+        public void ShowPairing(string hostName, PairingAttempt attempt) { }
+        public void ShowAddHost() { }
+        public void ShowSignIn() { }
+        public void ShowCustomServer() { }
+        public void ShowFirst() { }
+        public void Back() { }
+    }
+}

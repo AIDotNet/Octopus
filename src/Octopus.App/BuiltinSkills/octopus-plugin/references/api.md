@@ -198,10 +198,14 @@ ctx.subscriptions.push(
 - **Live Telemetry (no extra permission required)**:
   - `sessions.activeTelemetry` — snapshot `{ itemId, agentId, agentName, modelId, isStreaming, currentTps, averageTps, isTpsEstimated, cacheHitRate, sessionCacheHitRate, lastInputTokens, lastOutputTokens, lastThoughtTokens, lastCachedReadTokens, lastCachedWriteTokens, totalTokens, turnCount, contextUsed, contextSize, costAmount, costCurrency }`
   - `sessions.onDidChangeTelemetry(snapshot => ...)`
+- **Resumable Privacy-Minimal Lifecycle Events** (requires `agents.sessions.lifecycle`, **Low** risk; opt-in per project — non-opted-in projects emit nothing and revoking opt-in immediately purges stored history):
+  - `await sessions.readLifecycleEvents({ cursor?, projectId?, limit?, fromStart? })` -> `LifecycleEventsPage` (`{ events, nextCursor, hasMore, cursorExpired, oldestCursor?, latestSequence, retentionDays, reconciliation? }`). Each `AgentLifecycleEvent` contains only `{ schemaVersion, sequence, cursor, eventId, occurredAt, projectId, sessionId, agentId, surface, kind, turnId?, waitReason?, failureKind? }` — never prompts, transcripts, paths, tool inputs, or raw error text. Omitting `cursor` with `fromStart: false` returns an empty page positioned at the tail cursor; when `cursorExpired` is `true`, `reconciliation` contains active `LifecycleSessionSnapshot[]` (`{ projectId, sessionId, agentId, surface, state, turnId?, waitReason?, updatedAt }`).
+  - `await sessions.lifecycleSnapshot({ projectId? })` -> `{ cursor, sessions: LifecycleSessionSnapshot[] }`
+  - `sessions.onDidEmitLifecycleEvent(cb)` — live push of committed `AgentLifecycleEvent` records for opted-in projects.
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
-  - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)`
-  - `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`
+  - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)` — fired for both local sessions and mirrored remote/cloud sessions (even when no local tab view is open for the remote item).
+  - `sessions.onDidChangeState(cb)`, `sessions.onDidStartTurn(cb)`, `sessions.onDidFinishTurn(cb)` — forwarded for both local and remote/cloud sessions; the finished-turn payload includes `itemId`, `agentId`, `stopReason` (e.g. `"end_turn"`, `"cancelled"`, `"auth-required"`, `"error"`), `cancelled`, `durationSeconds`, `totalTokens`, `error` (the failure text when the turn ended with an API/agent error; `null` on success or cancellation), and `timestamp`.
   - `sessions.onDidToolCall(cb)`
 - **Session Draft Attachments & Context** (requires `agents.sessions.draft`, **Medium** risk — never auto-sends):
   - `await sessions.appendDraft({ itemId?, targetPolicy?, text?, attachments?, focus? })` -> `{ itemId, attachmentIds, preservedExistingDraft }`
@@ -214,7 +218,8 @@ ctx.subscriptions.push(
 
 ### 3.6 Other `agents` APIs
 
-- `await agents.list()`, `await agents.launch(agentId, options)` (`agents.launch`)
+- `await agents.list(options?)`: lists agents and their availability. With no options (or `{ device: "local" }`), returns the local catalog with `{ id, name, installed, version, device, supportsAcp, supportsPluginTools }`. Pass `{ device: "remote:<hostId>" }` (or a bare paired host id) or `{ projectId }` (plus optional `refresh: true`) to query the installed/available agents on that remote/cloud host; querying a non-current `projectId` requires the `projects` permission. Each entry includes `supportsPluginTools` (`true` locally, `false` on remote/cloud hosts unless bridged) so plugins can check whether local plugin-hosted MCP tools can be injected before dispatching. `devices.current` and `devices.list()` also expose `supportsPluginTools` (`"plugin.tools"` in `capabilities` on local).
+- `await agents.launch(agentId, options)` (`agents.launch`): launches an agent in the current project (local or remote/cloud) and resolves to the new or mirrored item id.
 - `await agents.launchOnSurface(agentId, { surface, model?, effort?, prompt? })` (`agents.launch`): launches a local agent explicitly on `surface: "gui"` or `surface: "terminal"` and resolves to the new item id. Detect support before use with `typeof agents.launchOnSurface === "function"`; older SDKs omit the function and `agents.launch` ignores a `surface` option. The host validates the requested surface before creating the item and returns `Unsupported` without launching for remote/SSH projects or when the GUI surface is not actually supported locally.
 - `agents.onSignal(agentId, channel, cb)`, `agents.lastSignal(agentId, channel, itemId)`
 - `await agents.runProbe(agentId, probe, options)`, `agents.accounts(agentId)`, `await agents.discoverAccounts(agentId)`
@@ -414,7 +419,7 @@ Native Skottie renders vectors without loading external images or fonts. Image-b
 - **`net.fetch(url, init)`**, **`process.run(program, args, options)`**, **`git`**, **`secrets`**, **`config`**, **`devices`**, **`system`**, **`clipboard`**, **`notifications`**, **`shell.open`**, **`l10n`**, **`scheduler`**, and **`permissions`** are handled by the current desktop host.
 - **`notifications.show(title, body, options?)` takes positional strings**, not an object. Options: `kind` (`info` default, `success`, `warning`, `danger`/`error`), `id` (reusing it replaces the prior notification), `duration` in milliseconds (`0` keeps it visible; positive values clamp to 500 ms–24 h), and `actions` (`{ label, onClick }`; the in-app toast host currently displays the first action button). The legacy top-level `onClick` is shown as a fallback action when `actions` is empty. Example: `await notifications.show('Title', 'Body', { kind: 'warning', id: 'acme.todo.daily', duration: 0, actions: [{ label: 'Open', onClick: () => openTodo() }] })`.
 - **`notifications.dismiss(id)`** closes a notification by the same plugin-scoped `id`: `await notifications.dismiss('acme.todo.daily')`. These notification options and `dismiss` require `"engines": { "engine": ">=2.3.0" }` when the plugin depends on them.
-- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.3.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
+- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.8.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
 
 ### 6.1 Current handled vs export-only API boundary
 
@@ -422,17 +427,22 @@ This boundary is the current desktop host implementation, not a promise of futur
 
 | Surface | Current host status |
 | --- | --- |
-| `terminals.*` | **Export-only / unimplemented.** `terminals.list()`, `getScreenText()`, `sendText()`, and `create()` have no router handlers and reject `Unsupported`; no host module emits `terminals.opened`, `closed`, `title`, `cwd`, `command`, or `bell`. |
+| `terminals.*` | **Handled (Engine >= 2.6.0).** `terminals.list()`, `getScreenText()`, `sendText()`, `create()`, `onDidOpen`/`Close`/`Title`/`Cwd`/`Bell`, `onDidWriteData` (100 ms coalesced chunks), and `registerLinkProvider` (gated by `permissions.terminal`: `read` / `write` / `create`). |
 | `fs.open(path, mode)` and `fs.handle.*` | **Export-only / unimplemented.** `fs.open`, `fs.handle.read`, `fs.handle.write`, and `fs.handle.close` have no router handlers. Use the bounded whole-file, line, tail, search, or scan APIs above. |
 | `workers.spawn()` | **Explicitly unsupported in the SDK.** It throws `OctopusError` code `Unsupported` locally before any host call. |
 | `tasks.registerProvider()` | **Export-only / unimplemented.** `tasks.register`, `tasks.unregister`, and `tasks.refresh` have no host handlers. |
-| `decorations.*` | **Export-only / unimplemented.** File decoration registration, refresh, item decorations, and project badges have no host handlers. |
+| `decorations.*` | **Handled (Engine >= 2.5.0).** File tree badges/tooltips (`registerFileDecorationProvider`), sidebar item badges/dots (`setItemDecoration`), and project rail counts (`setProjectBadge`). |
+| `textEditor.*` | **Handled (Engine >= 2.5.0).** Built-in code editor inspection, gutter markers, line/inline decorations, ViewZones, edits, and lifecycle events (`permissions.textEditor`: `decorate` / `read` / `write`). |
 | `agents.registerStatusProvider()` | **Export-only / unimplemented.** `status.register` and `status.unregister` have no host handlers. Other documented `agents` hooks/providers listed in §3 are separate and are handled. |
-| `editors.register()` / `document.*` | **Manifest/export surface without a host consumer.** The current host never opens contributed editors; `document.readText`, `readBytes`, `writeText`, and `writeBytes` have no router handlers. |
+| `editors.register()` / `document.*` | **Handled (Engine >= 2.6.0).** Custom file editors declared via `contributes.editors` (both declarative `ui.*` and `renderer: "webview"`) with scoped `document.readText`/`readBytes`/`writeText`/`writeBytes` and `document.changed`. |
+| `slots.*` / `ui.canvas` / `webview` | **Handled (Engine >= 2.6.0).** Unified workbench UI slots (`contributes.slots`), interactive `ui.canvas` + layout props, and sandboxed loopback `webview` renderer (`permissions.webview`). |
+| `context.*` / `keybindings` / `octopus.*` catalog | **Handled (Engine >= 2.7.0).** Read-only host context keys + plugin-namespaced `context.set`, global `contributes.keybindings` with `when` evaluation, and built-in `octopus.*` command catalog listed by `commands.list()`. |
+| `textEditor.onWillSave` / `composer.onWillSendPrompt` / `agents.registerToolMiddleware` | **Handled (Engine >= 2.7.0).** Circuit-broken pipeline interceptors (500 ms save timeout, 300 ms prompt/tool timeout) gated by `textEditor.write`, `agents.promptIntercept`, and `agents.toolMiddleware`. |
+| `plugins.exports` / `extensionDependencies` | **Handled (Engine >= 2.7.0).** Cross-plugin async RPC via `activate()` return value + `plugins.getExports(pluginId)` with automatic dependency activation and cycle/depth guards. |
 | `sidebar.registerLayout()` / `registerSection()` | **Handled** for declared layouts/sections. The imperative `sidebar.refresh()` notification is currently unhandled, so model refreshes through host re-rendering or state invalidation rather than depending on that call. |
-| `views`, `panels`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, `overlays`, `composer`, `timeline`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
+| `views`, `panels`, `editors`, `slots`, `terminals`, `statusBar`, `indicators`, `layout`, `sessions`, `mcp`, `overlays`, `composer`, `timeline`, `textEditor`, `decorations`, agent launch/context/approval providers | **Handled** subject to their manifest contributions, permissions, and the desktop-only constraints documented above. |
 
-Event caveat: `settings.onDidChange`, `git.onDidChange`, `view` focus events, editor `document.*` events, and all `terminals.*` events currently have no host emitter even where related snapshot/request APIs exist. Project, workspace, app state/wake, theme appearance, language, configuration, permission, device, usage, layout, session, file-watch/search, resize, and progress-cancellation events do have host emitters.
+Event caveat: `settings.onDidChange` and `view` focus events currently have no host emitter even where related snapshot/request APIs exist. Project, workspace, app state/wake, theme appearance, language, configuration, permission, device, usage, layout, session, `git.onDidChange`, `textEditor.*`, `document.changed`, `terminals.*`, file-watch/search, resize, and progress-cancellation events do have host emitters.
 
 Activation has two independent limits. The host waits at most **30 seconds** for `activate()`'s result before failing activation (`PluginHost.ActivateTimeout`). Separately, Jaunt budgets the lifecycle dispatch turn itself at **10 seconds / 300,000,000 instructions**; normal and render turns have smaller budgets. Do not treat the 30-second host response deadline as the engine turn budget.
 
@@ -460,7 +470,7 @@ Declare `"engine": ">=2.1.0"` if the plugin requires group or icon metadata.
 
 ### Plugin Engine Version Gating (`engines.engine`)
 
-Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.3.0`):
+Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.8.0`):
 
 ```json
 "engines": {
@@ -471,6 +481,6 @@ Octopus versions its plugin runtime independently from the desktop app release v
 ```
 
 - `engines.api` (required, currently `0`): coarse manifest/protocol major.
-- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata; `2.2.0` = managed binaries, supervised spawned processes, QR/image components; `2.3.0` = persistent/replaceable notifications and `notifications.dismiss`).
+- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata; `2.2.0` = managed binaries, supervised spawned processes, QR/image components; `2.3.0` = persistent/replaceable notifications and `notifications.dismiss`; `2.4.0` = dialog sizing options on `ui.showDialog`; `2.5.0` = built-in `textEditor` primitives, structured `git.show`/`git.diffHunks`/`git.onDidChange`/`octopus.git.stageHunk`, and workspace `decorations.*`; `2.6.0` = sandboxed `webview` renderer, interactive `ui.canvas` + layout props, unified `slots`, custom `editors.register` + `document.*`, and live `terminals.*`; `2.7.0` = built-in `octopus.*` command catalog, `context.*` + `keybindings`, circuit-broken pipeline interceptors, and cross-plugin `plugins.exports`; `2.8.0` = reactive `context.*` keys in `contributes.panels[].when`, reserved clickable editor gutter columns + `arrow` shape, `workspace.openFile` line/column navigation, project `runConfigurations`, and rich `ui.tree`).
 - `engines.octopus` (optional): semver range checked against the desktop app version when a plugin depends on a specific app build.
 - Malformed `engines.engine` ranges are manifest errors. Packages whose `engines.engine` range does not include the host's engine version are rejected at **install time** (`.octoplugin` / marketplace / deep link) before files are copied, and marked `Incompatible` if present on disk or in dev directories.

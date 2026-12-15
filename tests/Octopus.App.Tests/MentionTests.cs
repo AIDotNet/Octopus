@@ -366,4 +366,196 @@ public sealed class MentionTests
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void MentionPicker_two_level_root_shows_compact_suggested_and_ordered_categories_and_drills_in()
+    {
+        FileMentionSuggestion? inserted = null;
+        var categoryChanges = new List<MentionPickerCategory?>();
+        var picker = new MentionPickerViewModel(s => inserted = s, c => categoryChanges.Add(c));
+
+        var candidates = new List<FileMentionSuggestion>
+        {
+            new("session", "s-idle", "Idle Session", "codex", "main · idle", "idle"),
+            new("session", "s-run", "Active Build", "claude", "feat · running", "running"),
+            new("session", "s-other", "Extra Peer", "agy", "dev · idle", "idle"),
+            new("agent", "claude", "Claude Code", "claude", "Gui"),
+            new("agent", "codex", "Codex", "codex", "Gui"),
+            new("agent", "agy", "Antigravity CLI", "agy", "Gui"),
+            new(Octopus.Core.Agents.CollabMentionKinds.DeviceAgent, "dev1:claude", "MacMini/Claude Code", "claude", "New branch on MacMini"),
+            new(Octopus.Core.Agents.CollabMentionKinds.DeviceAgent, "dev1:codex", "MacMini/Codex", "codex", "New branch on MacMini"),
+            new(Octopus.Core.Agents.CollabMentionKinds.DeviceAgent, "dev2:agy", "LinuxBox/Antigravity CLI", "agy", "New branch on LinuxBox"),
+            new("src/App.cs", "/repo/src/App.cs"),
+            new("src/Program.cs", "/repo/src/Program.cs"),
+            new("docs/README.md", "/repo/docs/README.md"),
+            new("plugin", "p1::issue-1", "Issue #42", agentId: null, subtitle: "GitHub", customBadge: "PR"),
+        };
+
+        picker.Update(candidates, "", preserveCategory: false);
+
+        // Root mode stays compact: up to 2 sessions (running first) + 2 files + 5 category entries in priority order.
+        Assert.True(picker.IsRootMode);
+        var suggestedRows = picker.Rows.Where(r => r.IsSuggestion).ToList();
+        Assert.Equal(4, suggestedRows.Count);
+        Assert.Equal("s-run", suggestedRows[0].Suggestion?.TargetId);
+        Assert.True(suggestedRows[0].IsStatusRunning);
+        Assert.Equal("s-idle", suggestedRows[1].Suggestion?.TargetId);
+        Assert.Equal("src/App.cs", suggestedRows[2].Suggestion?.RelativePath);
+        Assert.Equal("src/Program.cs", suggestedRows[3].Suggestion?.RelativePath);
+
+        var categoryEntries = picker.Rows.Where(r => r.IsCategoryEntry).ToList();
+        Assert.Equal(
+            [
+                MentionPickerCategory.Sessions,
+                MentionPickerCategory.Files,
+                MentionPickerCategory.Agents,
+                MentionPickerCategory.Devices,
+                MentionPickerCategory.Plugins,
+            ],
+            categoryEntries.Select(e => e.Category).ToArray());
+
+        // Move selection past suggested items (4 items) onto the Devices category entry, then drill in with Right arrow.
+        Assert.Same(suggestedRows[0], picker.SelectedRow);
+        for (var i = 0; i < 7; i++) Assert.True(picker.MoveSelection(1));
+        Assert.True(picker.SelectedRow?.IsCategoryEntry);
+        Assert.Equal(MentionPickerCategory.Devices, picker.SelectedRow?.Category);
+
+        Assert.True(picker.TryDrillIntoSelected());
+        Assert.True(picker.IsInCategory);
+        Assert.Equal(MentionPickerCategory.Devices, picker.ActiveCategory);
+        Assert.Equal(MentionPickerCategory.Devices, categoryChanges[^1]);
+
+        // Devices Level 2 groups agents cleanly under their device sub-headers instead of repeating Device/Agent.
+        var deviceHeaders = picker.Rows.Where(r => r.IsSectionHeader).Select(r => r.Title).ToList();
+        Assert.Equal(["MacMini", "LinuxBox"], deviceHeaders);
+        var deviceSuggestions = picker.Rows.Where(r => r.IsSuggestion).ToList();
+        Assert.Equal(3, deviceSuggestions.Count);
+        Assert.Equal("@Claude Code", deviceSuggestions[0].Title);
+        Assert.True(deviceSuggestions[0].IsSelected);
+
+        // Back returns to Root and restores selection onto the Devices category entry.
+        Assert.True(picker.TryGoBack());
+        Assert.True(picker.IsRootMode);
+        Assert.True(picker.SelectedRow?.IsCategoryEntry);
+        Assert.Equal(MentionPickerCategory.Devices, picker.SelectedRow?.Category);
+
+        // Typing a query switches directly to grouped global search in priority order (Sessions -> Files -> Agents -> Devices -> Plugins).
+        picker.Update(candidates, "a", preserveCategory: true);
+        Assert.True(picker.IsSearchMode);
+        var searchSectionOrder = picker.Rows.Where(r => r.IsSectionHeader).Select(r => r.Category).ToList();
+        Assert.Equal(
+            [
+                MentionPickerCategory.Sessions,
+                MentionPickerCategory.Files,
+                MentionPickerCategory.Agents,
+                MentionPickerCategory.Devices,
+                MentionPickerCategory.Plugins,
+            ],
+            searchSectionOrder);
+        Assert.True(picker.CommitSelected());
+        Assert.NotNull(inserted);
+        Assert.Equal("s-run", inserted!.TargetId);
+    }
+
+    [Fact]
+    public void MentionPicker_category_empty_query_fallback_searches_all_categories()
+    {
+        var picker = new MentionPickerViewModel(_ => { });
+        var candidates = new List<FileMentionSuggestion>
+        {
+            new("agent", "codex", "Codex", "codex", "Gui"),
+            new("src/App.cs", "/repo/src/App.cs"),
+        };
+
+        picker.Update(candidates, "", preserveCategory: false);
+        picker.EnterCategory(MentionPickerCategory.Files);
+        Assert.False(picker.ShowEmptyCategoryState);
+
+        // User types "codex" while inside Files -> only an agent matched globally.
+        picker.Update([candidates[0]], "codex", preserveCategory: true);
+        Assert.True(picker.ShowEmptyCategoryState);
+        Assert.Empty(picker.Rows);
+
+        // Committing or clicking "Search all categories" exits Files and shows the matching agent.
+        Assert.True(picker.CommitSelected());
+        Assert.False(picker.IsInCategory);
+        Assert.False(picker.ShowEmptyCategoryState);
+        var row = Assert.Single(picker.Rows, r => r.IsSuggestion);
+        Assert.Equal("codex", row.Suggestion?.TargetId);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Composer_at_mention_renders_two_level_picker_and_navigates_with_keyboard()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-mention-picker-ui-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Program.cs"), "");
+            File.WriteAllText(Path.Combine(dir, "App.axaml"), "");
+            AppHost.Get<Octopus.FileSystem.IWorkspaceFileIndex>().WarmAsync(dir).GetAwaiter().GetResult();
+
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var lead = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Peer Task", Surface = AgentSurface.Gui };
+            projects.AddItem(project, lead);
+            projects.AddItem(project, peer, activate: false);
+            AppHost.Get<ICollabCoordinator>().Server.Start();
+
+            var view = AppHost.Get<ITabContentRegistry>().GetOrCreate(project, lead);
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            var window = new Window { Width = 900, Height = 640, Content = view };
+            window.Show();
+            try
+            {
+                Frames.Pump();
+                vm.InputText = "@";
+                vm.ComposerCaretIndex = 1;
+                Frames.Pump();
+
+                Assert.True(vm.IsFilePopupOpen);
+                Assert.True(vm.MentionPicker.IsRootMode);
+                Assert.Contains(vm.MentionPicker.Rows, r => r.IsCategoryEntry && r.Category == MentionPickerCategory.Sessions);
+                Assert.Contains(vm.MentionPicker.Rows, r => r.IsCategoryEntry && r.Category == MentionPickerCategory.Files);
+                Assert.Contains(vm.MentionPicker.Rows, r => r.IsCategoryEntry && r.Category == MentionPickerCategory.Agents);
+
+                var pickerView = view.GetVisualDescendants().OfType<MentionPickerView>().FirstOrDefault();
+                Assert.NotNull(pickerView);
+
+                // Navigate to Files category and drill into Level 2.
+                while (vm.MentionPicker.SelectedRow is not { IsCategoryEntry: true, Category: MentionPickerCategory.Files })
+                {
+                    Assert.True(vm.MovePickerSelection(1));
+                }
+                Assert.True(vm.TryDrillMentionCategory());
+                Frames.Pump();
+
+                Assert.True(vm.MentionPicker.IsInCategory);
+                Assert.Equal(MentionPickerCategory.Files, vm.MentionPicker.ActiveCategory);
+                Assert.All(vm.MentionPicker.Rows.Where(r => r.IsSuggestion), r => Assert.Equal(MentionPickerCategory.Files, r.Category));
+
+                // Going back returns to Root with empty query.
+                Assert.True(vm.TryGoBackMentionCategory());
+                Assert.True(vm.MentionPicker.IsRootMode);
+
+                // Typing a filename jumps straight into Global Search and inserts the file on commit.
+                vm.InputText = "@Program";
+                vm.ComposerCaretIndex = vm.InputText.Length;
+                Frames.Pump();
+
+                Assert.True(vm.MentionPicker.IsSearchMode);
+                Assert.True(vm.CommitSelectedPickerItem());
+                Assert.False(vm.IsFilePopupOpen);
+                Assert.Contains(vm.Attachments, a => a.Attachment.Kind == "file" && a.Attachment.DisplayName == "Program.cs");
+            }
+            finally
+            {
+                window.Close();
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
+    }
 }

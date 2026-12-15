@@ -139,26 +139,45 @@
                                                            TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" />
 
-                                                <!-- Attachment count badge -->
-                                                <Border Grid.Column="2"
-                                                        IsVisible="{Binding HasAttachments}"
-                                                        Padding="5,1" CornerRadius="4"
-                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
-                                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
-                                                        BorderThickness="1"
-                                                        VerticalAlignment="Center"
-                                                        arc:Tooltip.Tip="{Binding AttachmentTooltip}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="3">
-                                                        <lucide:LucideIcon Kind="{Binding AttachmentIcon}" Size="10"
-                                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                                                           VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding AttachmentCount}"
-                                                                   FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                                   FontSize="10"
-                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                                                   VerticalAlignment="Center" />
-                                                    </StackPanel>
-                                                </Border>
+                                                <!-- Quote + Attachment count badges -->
+                                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                    <Border IsVisible="{Binding HasQuotes}"
+                                                            Padding="5,1" CornerRadius="4"
+                                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center"
+                                                            arc:Tooltip.Tip="{Binding QuoteTooltip}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                            <lucide:LucideIcon Kind="TextQuote" Size="10"
+                                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                               VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding QuoteCount}"
+                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                       FontSize="10"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <Border IsVisible="{Binding HasAttachments}"
+                                                            Padding="5,1" CornerRadius="4"
+                                                            Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                            BorderThickness="1"
+                                                            VerticalAlignment="Center"
+                                                            arc:Tooltip.Tip="{Binding AttachmentTooltip}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="3">
+                                                            <lucide:LucideIcon Kind="{Binding AttachmentIcon}" Size="10"
+                                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                               VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding AttachmentCount}"
+                                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                       FontSize="10"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </StackPanel>
 
                                                 <!-- Per-item quick actions -->
                                                 <StackPanel Grid.Column="3" Classes="queueActions" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">

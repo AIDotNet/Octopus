@@ -5,7 +5,8 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              xmlns:common="using:Octopus.App.Common"
              x:Class="Octopus.App.Sidebar.ProjectChipView"
-             x:DataType="vm:ProjectChipViewModel">
+             x:DataType="vm:ProjectChipViewModel"
+             UseLayoutRounding="True">
     <Grid Width="{DynamicResource OctopusProjectSlotSize}" Height="{DynamicResource OctopusProjectSlotSize}" HorizontalAlignment="Center">
         <!-- While a dragged square is over this one: the middle makes a group of the two; the edges place it before or after. -->
         <Border x:Name="IntoMark" IsVisible="False" Background="{arc:ArcDesignTokenResource Accent}" Opacity="0.22"
@@ -76,6 +77,16 @@
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
             <Ellipse Width="7" Height="7" HorizontalAlignment="Center" VerticalAlignment="Center"
                      Fill="{arc:ArcDesignTokenResource Warning}" />
+        </Border>
+        <!-- Plugin-contributed numeric badge in the top-right corner (never overlaps bottom-right activity indicators). -->
+        <Border IsVisible="{Binding HasPluginBadge}" IsHitTestVisible="False"
+                MinWidth="15" Height="15" Padding="3,0" CornerRadius="8"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-2,0"
+                Background="{arc:ArcDesignTokenResource Accent}"
+                BorderBrush="{arc:ArcDesignTokenResource Background}" BorderThickness="1">
+            <TextBlock Text="{Binding PluginBadgeText}" Foreground="White"
+                       FontSize="9" FontWeight="Bold"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
     </Grid>
 </UserControl>

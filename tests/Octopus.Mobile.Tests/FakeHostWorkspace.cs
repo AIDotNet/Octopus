@@ -904,6 +904,7 @@ internal sealed class FakeConversation(string itemId)
     private string _selectedModel = "opus-5";
     public bool RecoverOnReconnect { get; set; }
     private List<AcpSlashCommandMessage> _commands = [];
+    private string? _promptSuggestion;
     private int _nextId = 2;
 
     public ConcurrentQueue<AcpPromptMessage> Prompts { get; } = new();
@@ -1052,6 +1053,34 @@ internal sealed class FakeConversation(string itemId)
         lock (_gate) _commands = [.. commands];
     }
 
+    public void SetState(string state, string? statusDetail = null)
+    {
+        lock (_gate)
+        {
+            _state = state;
+            _statusDetail = statusDetail;
+        }
+    }
+
+    public void SetPromptSuggestion(string? suggestion)
+    {
+        lock (_gate) _promptSuggestion = suggestion;
+    }
+
+    public void PushPromptSuggestion(string? suggestion)
+    {
+        AcpComposerMessage composer;
+        Action<AcpUpdateMessage>[] listeners;
+        lock (_gate)
+        {
+            _promptSuggestion = suggestion;
+            composer = BuildComposer();
+            listeners = [.. _listeners];
+        }
+        var update = new AcpUpdateMessage { ItemId = itemId, Composer = composer };
+        foreach (var listener in listeners) listener(update);
+    }
+
     /// <summary>Pushes an arbitrary update to every attached listener (state changes, errors, removals).</summary>
     public void Push(AcpUpdateMessage update)
     {
@@ -1099,6 +1128,7 @@ internal sealed class FakeConversation(string itemId)
         Models = [new() { Id = "opus-5", Label = "Opus 5.5" }, new() { Id = "sonnet-5", Label = "Sonnet 5.5" }],
         Model = _selectedModel,
         Commands = _commands.Count > 0 ? [.. _commands] : null,
+        PromptSuggestion = _promptSuggestion,
     };
 
     private sealed class Attachment(FakeConversation owner, Action<AcpUpdateMessage> listener, AcpSnapshotMessage snapshot) : IAcpAttachment

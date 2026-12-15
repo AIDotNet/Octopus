@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Localization;
 using TKCode.Arc;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Explorer.Git;
 
@@ -24,6 +25,7 @@ public partial class GitTabView : UserControl
     private GitPanelViewModel? _model;
     private ScrollViewer? _scrollViewer;
     private BranchGraph? _branchGraph;
+    private MenuSurface? _activeChangeMenu;
     private bool _subscribed;
     private bool _branchMenuDirty = true;
 
@@ -57,6 +59,7 @@ public partial class GitTabView : UserControl
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        CloseChangeMenu();
         if (_model is not null && _subscribed)
         {
             _model.PropertyChanged -= OnModelChanged;
@@ -67,6 +70,7 @@ public partial class GitTabView : UserControl
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        CloseChangeMenu();
         if (_model is not null && _subscribed)
         {
             _model.PropertyChanged -= OnModelChanged;
@@ -418,13 +422,108 @@ public partial class GitTabView : UserControl
         }
     }
 
+    private void CloseChangeMenu()
+    {
+        _activeChangeMenu?.Close(returnFocus: false);
+        _activeChangeMenu = null;
+    }
+
+    private void OnChangeContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.Handled || IsActionButtonSource(e)) return;
+        if (DataContext is not GitPanelViewModel model || sender is not Control { DataContext: GitChangeRowViewModel row } anchor) return;
+
+        model.SelectedChange = row;
+        var menu = BuildChangeContextMenu(model, row);
+        CloseChangeMenu();
+        _activeChangeMenu = menu;
+        if (e.TryGetPosition(anchor, out var pos))
+        {
+            menu.OpenAt(anchor, pos, MenuOpenFocus.None);
+        }
+        else
+        {
+            menu.Open(anchor, MenuOpenFocus.First);
+        }
+        e.Handled = true;
+    }
+
+    internal static MenuSurface BuildChangeContextMenu(GitPanelViewModel model, GitChangeRowViewModel row)
+    {
+        var menu = new MenuSurface();
+        menu.Items.Add(new MenuEntry
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.ExplorerOpenSourceFile),
+            Icon = ArcIcons.FileText,
+            Command = model.OpenSourceFileCommand,
+            CommandParameter = row,
+        });
+        menu.Items.Add(new MenuEntry
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff),
+            Icon = Lucide.Geometry(LucideIconKind.FileDiff),
+            Command = model.OpenDiffCommand,
+            CommandParameter = row,
+        });
+        if (row.IsConflicted)
+        {
+            menu.Items.Add(new MenuEntry
+            {
+                Header = row.OpenMergeTooltip,
+                Icon = Lucide.Geometry(LucideIconKind.GitMerge),
+                Command = model.OpenMergeViewCommand,
+                CommandParameter = row,
+                HasSeparatorBefore = true,
+            });
+            menu.Items.Add(new MenuEntry
+            {
+                Header = row.UseOursTooltip,
+                Icon = ArcIcons.Check,
+                Command = model.ResolveUseOursCommand,
+                CommandParameter = row,
+            });
+            menu.Items.Add(new MenuEntry
+            {
+                Header = row.UseTheirsTooltip,
+                Icon = ArcIcons.Check,
+                Command = model.ResolveUseTheirsCommand,
+                CommandParameter = row,
+            });
+        }
+        else
+        {
+            menu.Items.Add(new MenuEntry
+            {
+                Header = row.ActionText,
+                Icon = Lucide.Geometry(row.ActionIcon),
+                Command = model.ToggleStageCommand,
+                CommandParameter = row,
+                HasSeparatorBefore = true,
+            });
+            if (row.CanDiscard)
+            {
+                menu.Items.Add(new MenuEntry
+                {
+                    Header = row.DiscardText,
+                    Icon = Lucide.Geometry(row.DiscardIcon),
+                    Command = model.DiscardCommand,
+                    CommandParameter = row,
+                    IsDestructive = true,
+                });
+            }
+        }
+        return menu;
+    }
+
     private void OnChangePressed(object? sender, PointerPressedEventArgs e)
     {
         if (IsActionButtonSource(e)) return;
         if (DataContext is GitPanelViewModel model && sender is Control { DataContext: GitChangeRowViewModel row })
         {
             model.SelectedChange = row;
-            if (e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) model.RequestDiff(row);
+            var props = e.GetCurrentPoint(this).Properties;
+            var isMacContextClick = OperatingSystem.IsMacOS() && props.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Control);
+            if (props.IsLeftButtonPressed && !isMacContextClick) model.RequestDiff(row);
         }
     }
 

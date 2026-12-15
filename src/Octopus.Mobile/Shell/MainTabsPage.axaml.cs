@@ -247,7 +247,8 @@ public partial class MainTabsPage : Page, IClosablePage
     private void OnForegrounded() => Dispatcher.UIThread.Post(() =>
     {
         if (!_attached || MobileHost.IsBackgrounded) return;
-        _ = _viewModel.RefreshAsync();
-        _refresh.Start();
+        // Workspace.OnAppForegrounded() already probes stale sockets first and then refreshes;
+        // only restart the periodic timer when this root page is actually visible.
+        if (IsVisible) _refresh.Start();
     });
 }

@@ -110,12 +110,14 @@ public partial class AgentTimelineView
     private string? _selectionText;
     private bool _selectionPointerDown;
     private bool _crossDragging;
+    private bool _suppressSyntheticPointerRelease;
     private Point _selectionPressPoint;
     private Point _lastDragTimelinePoint;
-    private int _selectionPressTargetIndex = -1;
+    private Control? _selectionPressControl;
     private TimelinePosition? _selectionPressAnchor;
     private TimelinePosition? _lastSelectionAnchor;
     private (TimelinePosition Anchor, TimelinePosition Active)? _activeSelectionRange;
+    private List<SelectableTarget>? _cachedSelectableTargets;
     private MenuSurface? _activeContextMenu;
 
     private DispatcherTimer? _edgeAutoScrollTimer;
@@ -242,6 +244,7 @@ public partial class AgentTimelineView
         TrackFocusedStandaloneBlock(e.Source);
 
         var targets = CollectSelectableTargets();
+        _cachedSelectableTargets = targets;
         if (targets.Count == 0) return;
 
         var sourceVisual = e.Source as Visual;
@@ -296,7 +299,7 @@ public partial class AgentTimelineView
         _crossDragging = false;
         _selectionPressPoint = point;
         _lastDragTimelinePoint = point;
-        _selectionPressTargetIndex = hitIndex;
+        _selectionPressControl = hitIndex >= 0 ? targets[hitIndex].Control : null;
         var logical = CollectLogicalTargets(targets);
         _selectionPressAnchor = HitTestTimeline(point, targets, logical, preferTargetIndex: hitIndex, anchor: null);
         _lastSelectionAnchor = _selectionPressAnchor;
@@ -314,7 +317,7 @@ public partial class AgentTimelineView
         var point = e.GetPosition(this);
         _lastDragTimelinePoint = point;
 
-        var targets = CollectSelectableTargets();
+        var targets = GetOrCollectSelectableTargets();
         if (targets.Count == 0)
         {
             StopEdgeAutoScroll();
@@ -331,9 +334,10 @@ public partial class AgentTimelineView
             var dy = point.Y - _selectionPressPoint.Y;
             if (dx * dx + dy * dy < CrossDragThreshold * CrossDragThreshold) return;
 
-            if (_selectionPressTargetIndex >= 0 && _selectionPressTargetIndex < targets.Count)
+            var originIndex = ResolveSelectionPressTargetIndex(targets);
+            if (originIndex >= 0)
             {
-                var origin = targets[_selectionPressTargetIndex];
+                var origin = targets[originIndex];
                 // Keep native single-control drag while pointer stays inside the originating control AND
                 // cannot edge-scroll further (either in interior or already at scroll boundary).
                 if (!canEdgeScroll && TryGetTargetRect(origin.Control, out var originRect) && originRect.Contains(point))
@@ -342,8 +346,15 @@ public partial class AgentTimelineView
                 }
 
                 // Snapshot the exact starting anchor from the control before taking over unified drag.
-                _selectionPressAnchor = CaptureCurrentAnchor(origin, _selectionPressTargetIndex) ?? _selectionPressAnchor;
+                _selectionPressAnchor = CaptureCurrentAnchor(origin, originIndex) ?? _selectionPressAnchor;
                 if (_selectionPressAnchor is null) return;
+                // StreamMark's SelectionController listens to PointerMoved with handledEventsToo=true and does
+                // not handle PointerCaptureLost. Release its internal drag state before stealing capture so it
+                // neither steals capture back on Bubble nor leaves _dragging=true stuck on future hover (#385).
+                if (origin.Markdown is { } originMarkdown)
+                {
+                    CancelMarkdownNativeDrag(originMarkdown, e);
+                }
                 _crossDragging = true;
                 _lastSelectionAnchor = _selectionPressAnchor;
                 HideBlockCopyOverlay();
@@ -351,6 +362,10 @@ public partial class AgentTimelineView
             }
             else if (_selectionPressAnchor is not null)
             {
+                if (_selectionPressControl is MarkdownView detachedOriginMarkdown)
+                {
+                    CancelMarkdownNativeDrag(detachedOriginMarkdown, e);
+                }
                 _crossDragging = true;
                 _lastSelectionAnchor = _selectionPressAnchor;
                 HideBlockCopyOverlay();
@@ -367,8 +382,59 @@ public partial class AgentTimelineView
         e.Handled = true;
     }
 
+    private int ResolveSelectionPressTargetIndex(List<SelectableTarget> targets)
+    {
+        if (_selectionPressControl is { } pressControl)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (ReferenceEquals(targets[i].Control, pressControl))
+                {
+                    return i;
+                }
+            }
+        }
+        if (_selectionPressAnchor is { } anchor)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (targets[i].Key == anchor.Key)
+                {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void CancelMarkdownNativeDrag(MarkdownView markdownView, PointerEventArgs sourceEvent)
+    {
+        var root = (Visual?)TopLevel.GetTopLevel(markdownView) ?? this;
+        var rootPosition = sourceEvent.GetPosition(root);
+        var props = sourceEvent.GetCurrentPoint(root).Properties;
+        var syntheticRelease = new PointerReleasedEventArgs(
+            markdownView,
+            sourceEvent.Pointer,
+            root,
+            rootPosition,
+            sourceEvent.Timestamp,
+            props,
+            sourceEvent.KeyModifiers,
+            MouseButton.Left);
+        _suppressSyntheticPointerRelease = true;
+        try
+        {
+            markdownView.RaiseEvent(syntheticRelease);
+        }
+        finally
+        {
+            _suppressSyntheticPointerRelease = false;
+        }
+    }
+
     private void OnSelectionPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_suppressSyntheticPointerRelease) return;
         var wasCrossDragging = _crossDragging;
         EndCrossDrag(e.Pointer);
 
@@ -404,6 +470,8 @@ public partial class AgentTimelineView
         }
         _crossDragging = false;
         _selectionPointerDown = false;
+        _selectionPressControl = null;
+        InvalidateSelectableTargetsCache();
     }
 
     private void ClearActiveModelSelection()
@@ -411,7 +479,7 @@ public partial class AgentTimelineView
         _activeSelectionRange = null;
         _lastSelectionAnchor = null;
         _selectionPressAnchor = null;
-        _selectionPressTargetIndex = -1;
+        _selectionPressControl = null;
     }
 
     private bool CanScrollInDirection(double velocityPxPerSec)
@@ -538,7 +606,7 @@ public partial class AgentTimelineView
     private void UpdateCrossDragSelectionAt(Point timelinePoint, List<SelectableTarget>? existingTargets = null)
     {
         if (_selectionPressAnchor is not { } anchor) return;
-        var targets = existingTargets ?? CollectSelectableTargets();
+        var targets = existingTargets ?? GetOrCollectSelectableTargets();
         if (targets.Count == 0) return;
         var logicalTargets = CollectLogicalTargets(targets);
         var active = HitTestTimeline(timelinePoint, targets, logicalTargets, preferTargetIndex: -1, anchor: anchor);
@@ -725,7 +793,7 @@ public partial class AgentTimelineView
     {
         if (entry.UserTurn is { } user)
         {
-            var text = ResolveUserModelText(user, preferFullPrompt: true);
+            var text = user.IsCollabMessage ? user.DisplayText : user.PromptText;
             return string.IsNullOrEmpty(text) ? null : MarkdownRichHtml.FromPlainText(text, inlineIfSingleParagraph: false);
         }
         if (entry.MarkdownBlock is { } md)
@@ -939,7 +1007,7 @@ public partial class AgentTimelineView
     {
         if (preferFullPrompt)
         {
-            return user.IsCollabMessage ? user.DisplayText : user.PromptText;
+            return user.IsCollabMessage ? user.DisplayText : user.BodyDisplayText;
         }
         return user.IsCollabSignal ? user.DisplayText : user.VisibleText;
     }
@@ -1282,6 +1350,12 @@ public partial class AgentTimelineView
         return null;
     }
 
+    private void OnTimelineLayoutUpdated(object? sender, EventArgs e) => InvalidateSelectableTargetsCache();
+
+    private void InvalidateSelectableTargetsCache() => _cachedSelectableTargets = null;
+
+    private List<SelectableTarget> GetOrCollectSelectableTargets() => _cachedSelectableTargets ??= CollectSelectableTargets();
+
     private List<SelectableTarget> CollectSelectableTargets()
     {
         List<SelectableTarget> result = [with(capacity: 8)];
@@ -1333,7 +1407,7 @@ public partial class AgentTimelineView
         {
             // Controls inside expanded tool details / permission cards / work steps stay keyed by control so they
             // never collide with the enclosing turn's primary UserTurnItem or AssistantTurnItem text.
-            if (visual.DataContext is ToolCallItemViewModel or WorkStepViewModel or PermissionCardItem or UrlElicitationCardItem or PlanApprovalCardItem or DiffLineViewModel)
+            if (visual.DataContext is ToolCallItemViewModel or WorkStepViewModel or PermissionCardItem or UrlElicitationCardItem or PlanApprovalCardItem or DiffLineViewModel or SentQuoteItemViewModel)
             {
                 return new TimelineTargetKey(textBlock, TimelineTargetKind.ControlFallback);
             }
@@ -1394,7 +1468,7 @@ public partial class AgentTimelineView
                     if (user.IsRegularUserMessage || user.IsCollabTaskMessage || (user.IsCollabSignal && user.IsCollabSignalExpanded))
                     {
                         var text = ResolveUserModelText(user, preferFullPrompt: false);
-                        if (!string.IsNullOrEmpty(text))
+                        if (!string.IsNullOrEmpty(text) || user.HasQuotes)
                         {
                             AddEntry(new LogicalTarget(new TimelineTargetKey(user, TimelineTargetKind.UserText), user, null, null, null));
                         }
@@ -1479,6 +1553,19 @@ public partial class AgentTimelineView
         Dictionary<object, (int TurnIndex, int ItemIndex)> itemLocations,
         int lastKnownLogicalIndex)
     {
+        if (TryFindOwningSegmentContext(fallbackControl, out var owningAssistant, out var owningSegmentIndex))
+        {
+            var segmentInsertAt = ResolveSegmentFallbackInsertIndex(owningAssistant, owningSegmentIndex, logicalResult);
+            if (segmentInsertAt >= 0)
+            {
+                while (segmentInsertAt < logicalResult.Count && logicalResult[segmentInsertAt].FallbackRealized is not null)
+                {
+                    segmentInsertAt++;
+                }
+                return Math.Clamp(segmentInsertAt, 0, logicalResult.Count);
+            }
+        }
+
         // 1. If we already saw a preceding realized model target in this pass, insert right after it unless the
         //    owning timeline item actually belongs to a later turn.
         var ownerItem = FindOwningTimelineItem(fallbackControl);
@@ -1530,6 +1617,62 @@ public partial class AgentTimelineView
         }
 
         return logicalResult.Count;
+    }
+
+    private bool TryFindOwningSegmentContext(
+        Visual? visual,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out AssistantTurnItem? assistant,
+        out int segmentIndex)
+    {
+        AssistantSegment? segment = null;
+        for (var current = visual; current is not null && !ReferenceEquals(current, this); current = current.GetVisualParent())
+        {
+            if (segment is null && current.DataContext is AssistantSegment candidate)
+            {
+                segment = candidate;
+            }
+            if (segment is not null && current.DataContext is AssistantTurnItem owner)
+            {
+                var index = owner.Segments.IndexOf(segment);
+                if (index >= 0)
+                {
+                    assistant = owner;
+                    segmentIndex = index;
+                    return true;
+                }
+            }
+        }
+        assistant = null;
+        segmentIndex = -1;
+        return false;
+    }
+
+    private static int ResolveSegmentFallbackInsertIndex(
+        AssistantTurnItem assistant,
+        int segmentIndex,
+        List<LogicalTarget> logicalResult)
+    {
+        for (var i = segmentIndex + 1; i < assistant.Segments.Count; i++)
+        {
+            if (assistant.Segments[i] is MarkdownSegment next && !string.IsNullOrEmpty(next.Block.Text))
+            {
+                var nextIndex = FindLogicalIndex(logicalResult, new TimelineTargetKey(next.Block, TimelineTargetKind.MarkdownBlock));
+                if (nextIndex >= 0) return nextIndex;
+            }
+        }
+
+        var errorIndex = FindLogicalIndex(logicalResult, new TimelineTargetKey(assistant, TimelineTargetKind.AssistantError));
+        if (errorIndex >= 0) return errorIndex;
+
+        for (var i = segmentIndex - 1; i >= 0; i--)
+        {
+            if (assistant.Segments[i] is MarkdownSegment previous && !string.IsNullOrEmpty(previous.Block.Text))
+            {
+                var previousIndex = FindLogicalIndex(logicalResult, new TimelineTargetKey(previous.Block, TimelineTargetKind.MarkdownBlock));
+                if (previousIndex >= 0) return previousIndex + 1;
+            }
+        }
+        return -1;
     }
 
     private AgentTimelineItem? FindOwningTimelineItem(Visual? visual)

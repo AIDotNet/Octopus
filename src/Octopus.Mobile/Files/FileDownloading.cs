@@ -66,18 +66,7 @@ public static class FileDownloading
                     CodeLines.Size(MaxDownloadBytes));
             }
 
-            var saved = await MobileHost.SaveDownloadedFile(topLevel, tempFile, fileName, mimeType, cancellationToken);
-            return saved.Outcome switch
-            {
-                SavedFileOutcome.Saved => string.Format(
-                    MobileLangResources.Get(MobileLangResourceKind.FileDownloadSaved),
-                    string.IsNullOrWhiteSpace(saved.Location) ? fileName : saved.Location),
-                SavedFileOutcome.Shared => string.Format(
-                    MobileLangResources.Get(MobileLangResourceKind.FileDownloadShared),
-                    fileName),
-                SavedFileOutcome.Cancelled => null,
-                _ => null,
-            };
+            return FormatSavedOutcome(await MobileHost.SaveDownloadedFile(topLevel, tempFile, fileName, mimeType, cancellationToken), fileName);
         }
         catch (OperationCanceledException)
         {
@@ -92,6 +81,44 @@ public static class FileDownloading
             TryDeleteDirectory(tempDir);
         }
     }
+
+    /// <summary>
+    /// Exports an already-cached local file (for example a streamed video cache) directly through
+    /// <see cref="MobileHost.SaveDownloadedFile"/> without downloading it from the host a second time.
+    /// </summary>
+    public static async Task<string?> SaveLocalFileAsync(
+        string localFilePath,
+        string remotePath,
+        TopLevel? topLevel,
+        CancellationToken cancellationToken = default)
+    {
+        var fileName = SanitizeFileName(FilesViewModel.NameOf(remotePath));
+        var mimeType = GuessMimeType(fileName);
+        try
+        {
+            return FormatSavedOutcome(await MobileHost.SaveDownloadedFile(topLevel, localFilePath, fileName, mimeType, cancellationToken), fileName);
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (IOException e)
+        {
+            return string.Format(MobileLangResources.Get(MobileLangResourceKind.FileDownloadFailed), e.Message);
+        }
+    }
+
+    private static string? FormatSavedOutcome(SavedFileResult saved, string fileName) => saved.Outcome switch
+    {
+        SavedFileOutcome.Saved => string.Format(
+            MobileLangResources.Get(MobileLangResourceKind.FileDownloadSaved),
+            string.IsNullOrWhiteSpace(saved.Location) ? fileName : saved.Location),
+        SavedFileOutcome.Shared => string.Format(
+            MobileLangResources.Get(MobileLangResourceKind.FileDownloadShared),
+            fileName),
+        SavedFileOutcome.Cancelled => null,
+        _ => null,
+    };
 
     /// <summary>
     /// Default cross-platform saver: uses Avalonia's <see cref="IStorageProvider.SaveFilePickerAsync"/> (Desktop preview)
@@ -187,9 +214,14 @@ public static class FileDownloading
             or ".txt" or ".log" => "text/plain",
         ".md" or ".markdown" or ".mdx" => "text/markdown",
         ".csv" => "text/csv",
-        ".mp4" => "video/mp4",
+        ".mp4" or ".m4v" => "video/mp4",
         ".mov" => "video/quicktime",
         ".webm" => "video/webm",
+        ".mkv" => "video/x-matroska",
+        ".avi" => "video/x-msvideo",
+        ".ogv" => "video/ogg",
+        ".mpeg" or ".mpg" => "video/mpeg",
+        ".3gp" => "video/3gpp",
         ".mp3" => "audio/mpeg",
         ".wav" => "audio/wav",
         ".m4a" => "audio/mp4",

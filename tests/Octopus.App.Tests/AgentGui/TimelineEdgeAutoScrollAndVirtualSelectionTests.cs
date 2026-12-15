@@ -406,13 +406,13 @@ public sealed class TimelineEdgeAutoScrollAndVirtualSelectionTests
             foreach (var expected in new[]
             {
                 "alpha beta gamma",
-                "Reply-01 with **strong-01** content.",
+                "Reply-01 with strong-01 content.",
                 "Prompt-02: alpha beta gamma",
-                "Reply-03 with **strong-03** content.",
+                "Reply-03 with strong-03 content.",
                 "Prompt-04: alpha beta gamma",
-                "Reply-05 with **strong-05** content.",
+                "Reply-05 with strong-05 content.",
                 "Prompt-06: alpha beta gamma",
-                "Reply-06 with **strong-06** content.",
+                "Reply-06 with strong-06 content.",
                 "Prompt-07: alpha beta gamma",
             })
             {

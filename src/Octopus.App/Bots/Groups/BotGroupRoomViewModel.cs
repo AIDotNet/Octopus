@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Octopus.Agents;
+using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
@@ -342,6 +343,7 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     private string _lastRenderedMarkdown = "";
     private string _lastStreamingPlain = "";
     private string _lastCopyableText = "";
+    private MarkdownBlockViewModel? _markdownBlock;
 
     public BotGroupTurnItemViewModel(
         BotGroupTurn turn,
@@ -465,6 +467,7 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
     public bool UseMarkdownBody => HasBody && !UsePlainStreamingBody;
     public string RenderedMarkdown => UseMarkdownBody ? BodyMarkdown : "";
     public string StreamingPlainText => UsePlainStreamingBody ? BodyMarkdown : "";
+    public MarkdownBlockViewModel? MarkdownBlock => _markdownBlock;
 
     partial void OnBodyMarkdownChanged(string value)
     {
@@ -604,6 +607,7 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
             _lastRenderedMarkdown = renderedMd;
             _lastStreamingPlain = streamingPlain;
             _lastCopyableText = copyable;
+            SyncMarkdownBlock(useMarkdown, renderedMd, IsRunning, notify: false);
             return;
         }
 
@@ -641,6 +645,71 @@ public sealed partial class BotGroupTurnItemViewModel : ObservableObject
         {
             _lastCopyableText = copyable;
             OnPropertyChanged(nameof(CopyableText));
+        }
+        SyncMarkdownBlock(useMarkdown, renderedMd, IsRunning, notify: true);
+    }
+
+    private void SyncMarkdownBlock(bool useMarkdown, string renderedMd, bool isRunning, bool notify)
+    {
+        if (!useMarkdown)
+        {
+            if (_markdownBlock is { } existing)
+            {
+                _markdownBlock = null;
+                existing.Dispose();
+                if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+            }
+            return;
+        }
+
+        if (isRunning)
+        {
+            if (_markdownBlock is null)
+            {
+                _markdownBlock = new MarkdownBlockViewModel(renderedMd, sealedInitial: false);
+                if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+            }
+            else if (!_markdownBlock.TryAppendMonotonicSnapshot(renderedMd))
+            {
+                _markdownBlock.Dispose();
+                _markdownBlock = new MarkdownBlockViewModel(renderedMd, sealedInitial: false);
+                if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+            }
+            return;
+        }
+
+        if (_markdownBlock is null)
+        {
+            _markdownBlock = new MarkdownBlockViewModel(renderedMd, sealedInitial: true);
+            if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+        }
+        else if (_markdownBlock.Stream is not null)
+        {
+            if (_markdownBlock.TryAppendMonotonicSnapshot(renderedMd))
+            {
+                _markdownBlock.Seal();
+            }
+            else
+            {
+                _markdownBlock.Dispose();
+                _markdownBlock = new MarkdownBlockViewModel(renderedMd, sealedInitial: true);
+                if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+            }
+        }
+        else if (!string.Equals(_markdownBlock.StaticText, renderedMd, StringComparison.Ordinal))
+        {
+            _markdownBlock.Dispose();
+            _markdownBlock = new MarkdownBlockViewModel(renderedMd, sealedInitial: true);
+            if (notify) OnPropertyChanged(nameof(MarkdownBlock));
+        }
+    }
+
+    internal void ReleaseMarkdown()
+    {
+        if (_markdownBlock is { } existing)
+        {
+            _markdownBlock = null;
+            existing.Dispose();
         }
     }
 
@@ -990,6 +1059,16 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             _streamFlushTimer?.Dispose();
             _streamFlushTimer = null;
         }
+        ReleaseAllTurns();
+    }
+
+    private void ReleaseAllTurns()
+    {
+        foreach (var turn in _turnsByOp.Values)
+        {
+            turn.ReleaseMarkdown();
+        }
+        _turnsByOp.Clear();
     }
 
     public ObservableCollection<BotGroupAvatarTile> GroupAvatars { get; } = [];
@@ -1352,7 +1431,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             _liveMembersShown = null;
             RoomTabs.Clear();
             Messages.Clear();
-            _turnsByOp.Clear();
+            ReleaseAllTurns();
             Approvals.Clear();
             ApprovalSelectorOptions.Clear();
             PermissionModeChoices.Clear();
@@ -1553,7 +1632,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
 
         if (alignOffset < 0)
         {
-            _turnsByOp.Clear();
+            ReleaseAllTurns();
             Messages.Clear();
             foreach (var msg in incoming)
             {
@@ -1569,6 +1648,7 @@ public sealed partial class BotGroupRoomViewModel : ObservableObject, IRecipient
             var evicted = Messages[0];
             foreach (var turnVm in evicted.Turns)
             {
+                turnVm.ReleaseMarkdown();
                 _turnsByOp.Remove(turnVm.OperationId);
             }
             Messages.RemoveAt(0);

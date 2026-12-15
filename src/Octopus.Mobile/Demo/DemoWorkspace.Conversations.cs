@@ -487,6 +487,7 @@ public sealed partial class DemoWorkspace
                 Efforts = composer.Efforts,
                 Effort = composer.Effort,
                 Commands = composer.Commands is null ? null : [.. composer.Commands],
+                PromptSuggestion = composer.PromptSuggestion,
             } : null,
         };
 

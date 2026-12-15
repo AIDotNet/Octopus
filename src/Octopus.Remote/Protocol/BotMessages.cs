@@ -67,6 +67,8 @@ public sealed class BotConnectorMessage
     public string AppId { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public string? Url { get; set; }
+    public string? VariableValue { get; set; }
+    public string? Description { get; set; }
     public string Transport { get; set; } = "http";
     public string AuthMode { get; set; } = "none";
     public bool HasSecret { get; set; }
@@ -218,12 +220,22 @@ public sealed class DeleteBotItemMessage
 public sealed class ConfigureBotConnectorMessage
 {
     public string BotId { get; set; } = "";
-    /// <summary>The catalog id (for example <c>luckin</c>).</summary>
+    /// <summary>Optional existing connector id when editing an existing binding (including custom URLs).</summary>
+    public string? ConnectorId { get; set; }
+    /// <summary>The catalog id (for example <c>luckin</c> or <c>custom-url</c>).</summary>
     public string AppId { get; set; } = "";
+    /// <summary>Optional display name (used for custom MCP URL connectors).</summary>
+    public string? DisplayName { get; set; }
+    /// <summary>Optional endpoint URL (used for custom MCP URL connectors).</summary>
+    public string? Url { get; set; }
+    /// <summary>Optional transport (<c>http</c> or <c>sse</c>).</summary>
+    public string? Transport { get; set; }
     /// <summary>The value of the connector's URL variable, when the catalog entry has one.</summary>
     public string? VariableValue { get; set; }
-    /// <summary>The bearer token or API key; null or empty keeps the stored one.</summary>
+    /// <summary>The bearer token or API key; null or empty keeps the stored one unless <see cref="ClearToken"/> is true.</summary>
     public string? BearerToken { get; set; }
+    /// <summary>When true, removes the stored bearer token/API key for this connector.</summary>
+    public bool ClearToken { get; set; }
 }
 
 public sealed class ToggleBotConnectorMessage
@@ -231,4 +243,34 @@ public sealed class ToggleBotConnectorMessage
     public string BotId { get; set; } = "";
     public string ConnectorId { get; set; } = "";
     public bool Enabled { get; set; }
+}
+
+public sealed class RemoveBotConnectorMessage
+{
+    public string BotId { get; set; } = "";
+    public string ConnectorId { get; set; } = "";
+}
+
+public sealed class ProbeBotConnectorMessage
+{
+    public string BotId { get; set; } = "";
+    public string ConnectorId { get; set; } = "";
+    public string? UrlOverride { get; set; }
+    public string? TransportOverride { get; set; }
+    public string? BearerTokenOverride { get; set; }
+}
+
+public sealed class ProbeBotConnectorResultMessage
+{
+    public bool Ok { get; set; }
+    public string Status { get; set; } = "";
+    public int? HttpStatusCode { get; set; }
+    public string Message { get; set; } = "";
+    public bool SupportsOAuth { get; set; }
+}
+
+public sealed class BotContinueInTerminalMessage
+{
+    public string BotId { get; set; } = "";
+    public string ChatId { get; set; } = "";
 }

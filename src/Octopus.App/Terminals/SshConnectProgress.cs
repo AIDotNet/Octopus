@@ -46,6 +46,7 @@ public sealed partial class SshConnectStep(SshStage stage, string label) : Obser
 public sealed partial class SshConnectProgress : ObservableObject, IDisposable
 {
     private const int RecentCount = 14;
+    private const long MaxPollDurationMs = 60_000;
 
     private readonly string _host;
     private readonly string _logPath;
@@ -53,6 +54,7 @@ public sealed partial class SshConnectProgress : ObservableObject, IDisposable
     private readonly Timer _timer;
     private readonly Lock _ioGate = new();
     private long _offset;
+    private long _startedTick;
     private string _partial = "";
     private SshStage? _reached;
     private volatile bool _disposed;
@@ -106,6 +108,7 @@ public sealed partial class SshConnectProgress : ObservableObject, IDisposable
         RecentLines.Clear();
         foreach (var step in Steps) step.State = SshStepState.Pending;
         Steps[0].State = SshStepState.Current;
+        Volatile.Write(ref _startedTick, Environment.TickCount64);
         StartTimer();
         Read();
     }
@@ -128,13 +131,29 @@ public sealed partial class SshConnectProgress : ObservableObject, IDisposable
 
     private void StartTimer() => _timer.Change(TimeSpan.Zero, TimeSpan.FromMilliseconds(150));
 
-    private void StopTimer() => _timer.Change(Timeout.Infinite, Timeout.Infinite);
+    private void StopTimer()
+    {
+        if (_disposed) return;
+        try
+        {
+            _timer.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
 
     private void PollLogBackground()
     {
         var lines = ReadPendingLines();
-        if (lines is not { Length: > 0 } || _disposed) return;
-        Dispatcher.UIThread.Post(() => ApplyLines(lines));
+        if (lines is { Length: > 0 } && !_disposed)
+        {
+            Dispatcher.UIThread.Post(() => ApplyLines(lines));
+        }
+        if (!_disposed && Environment.TickCount64 - Volatile.Read(ref _startedTick) >= MaxPollDurationMs)
+        {
+            StopTimer();
+        }
     }
 
     /// <summary>Reads what ssh wrote since the last read. A log that was emptied for a new run is read from its start.</summary>

@@ -20,6 +20,9 @@ public partial interface IRemoteWorkspace
     /// <summary>True when this phone is paired with a computer already, whether or not <see cref="Hosts"/> shows it right now.</summary>
     bool HasPairedHosts => Hosts.Any(host => host.IsPaired);
 
+    bool? GetLanPreference(string hostId) => null;
+    Task SetLanPreferenceAsync(string hostId, bool enabled) => Task.CompletedTask;
+
     /// <summary>
     /// While signed in, the account's devices that are not computers to operate: phones, this one too
     /// (<see cref="AccountDevice.IsCurrent"/>). Only shown, never connected to. Empty without an account.
@@ -254,6 +257,12 @@ public partial interface IRemoteWorkspace
         string orderNo,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new CoWorkRechargeOrderResult(false, null, "cowork_unavailable"));
+
+    /// <summary>Immediately cancels any stuck dial and triggers a fresh reconnect attempt for <paramref name="hostId"/>.</summary>
+    Task ReconnectHostAsync(string hostId) => Task.CompletedTask;
+
+    /// <summary>Notifies the workspace that the OS network path changed (Wi-Fi/Cellular/VPN transition).</summary>
+    void OnNetworkChanged() { }
 }
 
 public enum PairingOutcome

@@ -161,7 +161,6 @@ public partial class HostsPage : Page, IClosablePage
     private void OnForegrounded() => Dispatcher.UIThread.Post(() =>
     {
         if (!_attached || MobileHost.IsBackgrounded) return;
-        _ = _viewModel.RefreshAsync();
-        _refresh.Start();
+        if (IsVisible) _refresh.Start();
     });
 }

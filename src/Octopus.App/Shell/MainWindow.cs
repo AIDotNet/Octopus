@@ -94,9 +94,11 @@ public class MainWindow : ArcWindow
         };
 
         AppHost.Get<IWindowAccessor>().Window = this;
-        _shellView = new ShellView { DataContext = _shell };
+        _shellView = new ShellView();
         _memoryTrim.AttachShellView(_shellView);
+        // Attach ShellView to the window before setting DataContext so initial styling and layout see Application.Styles.
         Content = _shellView;
+        _shellView.DataContext = _shell;
 
         // Tunnel phase: the shortcuts work while a terminal has the focus.
         AddHandler(KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -181,6 +183,7 @@ public class MainWindow : ArcWindow
             }
 
             var actualNative = wantsNativeBackdrop && ActualTransparencyLevel != WindowTransparencyLevel.None;
+            WindowTextRendering.Apply(this, actualNative);
             if (glass is not null)
             {
                 // Cross-platform safety invariant: only make the window surface transparent when the OS compositor

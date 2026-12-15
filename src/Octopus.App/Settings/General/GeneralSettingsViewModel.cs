@@ -7,9 +7,11 @@ using Octopus.Agents;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Common;
+using Octopus.Core.Import;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Runtime.Import;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Localization;
@@ -51,6 +53,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     private readonly IAgentCatalog? _agentCatalog;
     private readonly ITeamConfigService? _teamConfig;
     private readonly IProjectService? _projects;
+    private readonly IDialogService? _dialogs;
+    private readonly IExternalImportService? _externalImport;
     private Task? _refreshTask;
 
     public GeneralSettingsViewModel(
@@ -61,7 +65,9 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         IPickerService? pickers = null,
         IAgentCatalog? agentCatalog = null,
         ITeamConfigService? teamConfig = null,
-        IProjectService? projects = null)
+        IProjectService? projects = null,
+        IDialogService? dialogs = null,
+        IExternalImportService? externalImport = null)
     {
         _settings = settings;
         _autoStart = autoStart;
@@ -71,6 +77,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         _agentCatalog = agentCatalog;
         _teamConfig = teamConfig;
         _projects = projects;
+        _dialogs = dialogs;
+        _externalImport = externalImport;
         Languages = [.. AppLanguages.All.Select(l => new SelectOption(l.Tag.ToString(), l.Name))];
         CloseActions = BuildCloseActions();
         CacheLimits = BuildCacheLimits();
@@ -135,6 +143,61 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
     public bool HasCacheDetail => !string.IsNullOrEmpty(CacheUsageDetail);
     public bool HasCacheNotice => !string.IsNullOrEmpty(CacheNotice);
     public bool CanClearCache => !IsClearingCache && !IsLoadingCacheUsage && (CacheDiskBytes > 0 || CacheMemoryBytes > 0);
+
+    public bool SystemNotificationsEnabled
+    {
+        get => _settings.Current.Notifications.SystemNotificationsEnabled;
+        set
+        {
+            if (value == _settings.Current.Notifications.SystemNotificationsEnabled) return;
+            _settings.Update(s => s.Notifications.SystemNotificationsEnabled = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnTaskComplete
+    {
+        get => _settings.Current.Notifications.NotifyOnTaskComplete;
+        set
+        {
+            if (value == _settings.Current.Notifications.NotifyOnTaskComplete) return;
+            _settings.Update(s => s.Notifications.NotifyOnTaskComplete = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnWaiting
+    {
+        get => _settings.Current.Notifications.NotifyOnWaiting;
+        set
+        {
+            if (value == _settings.Current.Notifications.NotifyOnWaiting) return;
+            _settings.Update(s => s.Notifications.NotifyOnWaiting = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyOnlyWhenUnfocused
+    {
+        get => _settings.Current.Notifications.OnlyWhenUnfocused;
+        set
+        {
+            if (value == _settings.Current.Notifications.OnlyWhenUnfocused) return;
+            _settings.Update(s => s.Notifications.OnlyWhenUnfocused = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool NotifyPlaySound
+    {
+        get => _settings.Current.Notifications.PlaySound;
+        set
+        {
+            if (value == _settings.Current.Notifications.PlaySound) return;
+            _settings.Update(s => s.Notifications.PlaySound = value);
+            OnPropertyChanged();
+        }
+    }
     public string ClearCacheButtonText => AppLangResources.Get(IsClearingCache
         ? AppLangResourceKind.SettingsCacheClearing
         : AppLangResourceKind.SettingsCacheClear);
@@ -232,6 +295,7 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             }
             _settings.Update(s => s.Terminal.RestoreItemsOnStartup = value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         }
     }
 
@@ -246,8 +310,25 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
             }
             _settings.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
             OnPropertyChanged();
+            OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         }
     }
+
+    public bool AutoResumeInterruptedTurns
+    {
+        get => _settings.Current.Terminal.AutoResumeInterruptedTurns;
+        set
+        {
+            if (value == AutoResumeInterruptedTurns)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+            OnPropertyChanged();
+        }
+    }
+
+    public bool CanAutoResumeInterruptedTurns => RestoreItemsOnStartup && ResumeAgentsOnRestart;
 
     public string PreventSleep
     {
@@ -518,6 +599,35 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         BackupError = null;
     }
 
+    public bool CanImportExternalTools => _dialogs is not null && _externalImport is not null;
+
+    [RelayCommand]
+    public Task ImportFromOrcaAsync() => ImportFromExternalToolAsync(ExternalImportSourceKind.Orca);
+
+    [RelayCommand]
+    public Task ImportFromT3CodeAsync() => ImportFromExternalToolAsync(ExternalImportSourceKind.T3Code);
+
+    private async Task ImportFromExternalToolAsync(ExternalImportSourceKind source)
+    {
+        if (_dialogs is null)
+        {
+            return;
+        }
+        var result = await _dialogs.ShowExternalImportAsync(source);
+        if (result is null)
+        {
+            return;
+        }
+        BackupError = null;
+        BackupNotice = AppLangResources.Format(
+            AppLangResourceKind.ExternalImportCompletedSummary,
+            ExternalImportSourceKinds.DisplayName(result.Kind),
+            result.ProjectsAdded,
+            result.WorkspacesAdded,
+            result.SessionsAdded,
+            result.BotsAdded);
+    }
+
     partial void OnIsExportingTeamConfigChanged(bool value) => OnPropertyChanged(nameof(CanExportTeamConfig));
     partial void OnPendingTeamExportWarningsTextChanged(string value) => OnPropertyChanged(nameof(HasPendingTeamExportWarnings));
 
@@ -633,6 +743,8 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(StartInTray));
         OnPropertyChanged(nameof(RestoreItemsOnStartup));
         OnPropertyChanged(nameof(ResumeAgentsOnRestart));
+        OnPropertyChanged(nameof(AutoResumeInterruptedTurns));
+        OnPropertyChanged(nameof(CanAutoResumeInterruptedTurns));
         OnPropertyChanged(nameof(PreventSleep));
         OnPropertyChanged(nameof(TrayEnabled));
         OnPropertyChanged(nameof(CloseToTray));

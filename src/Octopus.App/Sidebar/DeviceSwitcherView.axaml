@@ -6,7 +6,8 @@
              xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.DeviceSwitcherView"
-             x:DataType="vm:DeviceSwitcherViewModel">
+             x:DataType="vm:DeviceSwitcherViewModel"
+             UseLayoutRounding="True">
     <UserControl.Resources>
         <DataTemplate x:Key="DeviceRowTemplate" x:DataType="vm:DeviceEntryViewModel">
             <Grid ColumnDefinitions="*,Auto" Margin="0,1">

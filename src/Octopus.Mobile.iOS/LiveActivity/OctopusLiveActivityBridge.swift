@@ -157,3 +157,22 @@ public func octopus_live_activity_clear() {
         }
     }
 }
+
+@_cdecl("octopus_widgets_reload_all")
+public func octopus_widgets_reload_all() {
+    OctopusWidgetShared.reloadAllWidgetsAndControls()
+}
+
+@_cdecl("octopus_widgets_sync_mute_state")
+public func octopus_widgets_sync_mute_state(_ isMuted: Int32) {
+    OctopusWidgetShared.syncMuteFromMainApp(isMuted != 0)
+}
+
+@_cdecl("octopus_widgets_consume_mute_override")
+public func octopus_widgets_consume_mute_override(_ outIsMuted: UnsafeMutablePointer<Int32>?) -> Int32 {
+    guard let pending = OctopusWidgetShared.consumePendingMuteOverride() else {
+        return 0
+    }
+    outIsMuted?.pointee = pending ? 1 : 0
+    return 1
+}

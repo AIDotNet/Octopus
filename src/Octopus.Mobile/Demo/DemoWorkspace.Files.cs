@@ -15,6 +15,9 @@ public sealed partial class DemoWorkspace
     /// <summary>The changes and diffs asked for, by path, for tests.</summary>
     internal List<string> DiffsRead { get; } = [];
 
+    /// <summary>Optional simulated byte sizes for specific relative paths so tests can exercise TooLarge without allocating memory.</summary>
+    internal Dictionary<string, long> SimulatedFileSizes { get; } = new(StringComparer.Ordinal);
+
     private const string BigLog = "logs/build.log";
     private const long BigLogLines = 6000;
 
@@ -310,6 +313,10 @@ public sealed partial class DemoWorkspace
         Supported();
         FileBytesRead.Add(path);
         var relative = RelativeOf(project, path);
+        if (SimulatedFileSizes.TryGetValue(relative, out var simulatedSize) && simulatedSize > maxBytes)
+        {
+            return Task.FromResult(new RemoteFileBytes(RemoteFileBytesKind.TooLarge, [], simulatedSize));
+        }
         var store = FilesFor(project);
         if (!store.TryGetValue(relative, out var text)) throw new IOException($"“{path}”不存在。");
         byte[] data;

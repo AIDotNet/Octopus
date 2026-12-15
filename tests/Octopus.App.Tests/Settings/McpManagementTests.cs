@@ -2,10 +2,15 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
+using Octopus.Acp.Dialects;
+using Octopus.Acp.Process;
+using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.Agents.Mcp;
+using Octopus.App.AgentGui;
 using Octopus.App.Collab;
 using Octopus.App.Composition;
+using Octopus.App.Launcher;
 using Octopus.App.Services;
 using Octopus.App.Settings.Mcp;
 using Octopus.Core.Agents;
@@ -315,6 +320,357 @@ public sealed class McpManagementTests : IDisposable
         finally
         {
             try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Issue333_McpSettingsViewModel_VisualAgentPickerSelectsFiltersAndPreservesUnknownIds()
+    {
+        var settings = new InMemorySettingsStore();
+        using var client = new McpJsonRpcClient();
+        var catalog = AppHost.Get<IAgentCatalog>();
+        using var vm = new McpSettingsViewModel(settings, client, catalog);
+
+        vm.OpenAddFormCommand.Execute(null);
+        vm.EditName = "scoped-docs";
+        vm.EditTransport = McpTransportKinds.Stdio;
+        vm.EditCommand = "npx";
+        vm.EditArgsText = "-y docs-mcp";
+        vm.EditAssignMode = McpAssignModes.Selected;
+
+        vm.ClearSelectedAgentsCommand.Execute(null);
+        Assert.Equal(0, vm.SelectedAgentCount);
+
+        vm.AgentSearchQuery = "claude";
+        Assert.Contains(vm.FilteredAgentChoices, c => c.Id == "claude");
+        vm.SelectAllVisibleAgentsCommand.Execute(null);
+        Assert.True(vm.SelectedAgentCount >= 1);
+
+        vm.SaveFormCommand.Execute(null);
+        var saved = Assert.Single(settings.Current.Agents.McpServers);
+        Assert.Equal(McpAssignModes.Selected, saved.AssignMode);
+        Assert.Contains("claude", saved.AssignedAgentIds);
+        Assert.Contains("Claude", vm.Servers[0].AgentAssignmentSummary, StringComparison.OrdinalIgnoreCase);
+
+        // Editing a record with a legacy/unknown custom agent ID preserves it until explicitly removed.
+        settings.Update(s => s.Agents.McpServers[0].AssignedAgentIds.Add("legacy-custom-agent"));
+        vm.ReloadServers();
+        vm.Servers[0].EditCommand.Execute(null);
+        Assert.True(vm.HasUnknownAssignedAgents);
+        Assert.Contains("legacy-custom-agent", vm.UnknownAssignedAgentIds);
+
+        vm.SaveFormCommand.Execute(null);
+        Assert.Contains("legacy-custom-agent", settings.Current.Agents.McpServers[0].AssignedAgentIds);
+
+        vm.Servers[0].EditCommand.Execute(null);
+        vm.RemoveUnknownAgentCommand.Execute("legacy-custom-agent");
+        Assert.False(vm.HasUnknownAssignedAgents);
+        vm.SaveFormCommand.Execute(null);
+        Assert.DoesNotContain("legacy-custom-agent", settings.Current.Agents.McpServers[0].AssignedAgentIds);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Issue333_AgentLaunchViewModel_PerSessionMcpOverrideEmitsNullWhenDefaultAndAllowlistWhenCustomized()
+    {
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var compiler = AppHost.Get<IAgentCommandCompiler>();
+        var discovery = AppHost.Get<IModelDiscovery>();
+        var claude = catalog.Find("claude")!;
+
+        var candidates = new List<SessionMcpCandidate>
+        {
+            new(
+                "docs",
+                new McpServerRecord { Name = "docs", Transport = McpTransportKinds.Stdio, Command = "npx", Enabled = true },
+                IsDefaultEnabled: true,
+                IsGloballyEnabled: true,
+                IsAssignedToAgent: true),
+            new(
+                "playwright",
+                new McpServerRecord { Name = "playwright", Transport = McpTransportKinds.Stdio, Command = "npx", Enabled = false },
+                IsDefaultEnabled: false,
+                IsGloballyEnabled: false,
+                IsAssignedToAgent: true),
+        };
+
+        using var vm = new AgentLaunchViewModel(
+            claude,
+            new AgentProfile(),
+            PermissionModes.Default,
+            compiler,
+            discovery,
+            executable: null,
+            launch: _ => { },
+            mcpCandidates: candidates);
+
+        Assert.True(vm.HasMcpOptions);
+        Assert.False(vm.IsMcpCustomized);
+        Assert.Null(vm.BuildOptions().McpServers);
+
+        // Opt into the globally disabled server and disable the default one.
+        vm.FilteredMcpChoices[0].IsSelected = false;
+        vm.FilteredMcpChoices[1].IsSelected = true;
+        Assert.True(vm.IsMcpCustomized);
+        Assert.Equal(["playwright"], vm.BuildOptions().McpServers);
+
+        // Clearing all emits an explicit empty list (distinct from null).
+        vm.ClearAllMcpCommand.Execute(null);
+        var cleared = vm.BuildOptions().McpServers;
+        Assert.NotNull(cleared);
+        Assert.Empty(cleared!);
+
+        // Resetting restores null (follow default rules).
+        vm.ResetMcpToDefaultCommand.Execute(null);
+        Assert.False(vm.IsMcpCustomized);
+        Assert.Null(vm.BuildOptions().McpServers);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public void Issue333_ItemLaunchService_RespectsSessionMcpOverrideAndPopulatesTerminalSummary()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-mcp333-cli-").FullName;
+        try
+        {
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s =>
+            {
+                s.Agents.McpServers.Add(new McpServerRecord
+                {
+                    Name = "default-docs",
+                    Transport = McpTransportKinds.Stdio,
+                    Scope = McpScopes.Global,
+                    Enabled = true,
+                    Command = "npx",
+                    Args = ["-y", "docs-mcp"],
+                    AssignMode = McpAssignModes.All,
+                });
+                s.Agents.McpServers.Add(new McpServerRecord
+                {
+                    Name = "opt-in-browser",
+                    Transport = McpTransportKinds.Stdio,
+                    Scope = McpScopes.Global,
+                    Enabled = false,
+                    Command = "npx",
+                    Args = ["-y", "@playwright/mcp"],
+                    AssignMode = McpAssignModes.Selected,
+                    AssignedAgentIds = ["codex"],
+                });
+            });
+
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var customItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "claude",
+                Title = "Claude Custom MCP",
+                Surface = AgentSurface.Terminal,
+                Launch = new AgentLaunchOptions { McpServers = ["opt-in-browser"] },
+            };
+            projects.AddItem(project, customItem);
+
+            using var launch = AppHost.Get<IItemLaunchService>().PlanLaunch(project, customItem);
+            Assert.NotNull(launch.McpServers);
+            var attached = Assert.Single(launch.McpServers!, m => m.Name == "opt-in-browser");
+            Assert.Equal(SessionMcpLoadState.Loaded, attached.State);
+            Assert.DoesNotContain(launch.McpServers!, m => m.Name == "default-docs");
+
+            var disabledAllItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = "claude",
+                Title = "Claude Zero MCP",
+                Surface = AgentSurface.Terminal,
+                Launch = new AgentLaunchOptions { McpServers = [] },
+            };
+            projects.AddItem(project, disabledAllItem);
+            using var zeroLaunch = AppHost.Get<IItemLaunchService>().PlanLaunch(project, disabledAllItem);
+            Assert.True(zeroLaunch.McpServers is null || zeroLaunch.McpServers.All(m => m.Source != SessionMcpSourceKind.User));
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Issue333_AgentGuiTabViewModel_InspectsLoadedMcpReportAndAppliesReconnectOverride()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Directory.CreateTempSubdirectory("octopus-mcp333-gui-").FullName;
+        try
+        {
+            var settings = AppHost.Get<ISettingsStore>();
+            settings.Update(s =>
+            {
+                s.Agents.Collab.Enabled = false;
+                s.Agents.McpServers.Add(new McpServerRecord
+                {
+                    Name = "alpha-stdio",
+                    Transport = McpTransportKinds.Stdio,
+                    Scope = McpScopes.Global,
+                    Enabled = true,
+                    Command = "/usr/bin/alpha-mcp",
+                    AssignMode = McpAssignModes.All,
+                });
+                s.Agents.McpServers.Add(new McpServerRecord
+                {
+                    Name = "beta-http",
+                    Transport = McpTransportKinds.Http,
+                    Scope = McpScopes.Global,
+                    Enabled = true,
+                    Url = "https://mcp.example.com/beta",
+                    AssignMode = McpAssignModes.All,
+                });
+                s.Agents.McpServers.Add(new McpServerRecord
+                {
+                    Name = "gamma-optin",
+                    Transport = McpTransportKinds.Stdio,
+                    Scope = McpScopes.Global,
+                    Enabled = false,
+                    Command = "/usr/bin/gamma-mcp",
+                    AssignMode = McpAssignModes.All,
+                });
+            });
+
+            var catalog = AppHost.Get<IAgentCatalog>();
+            var claude = catalog.Find("claude")!;
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(dir);
+            var item = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = claude.Id,
+                Title = "Claude MCP Inspector",
+                Surface = AgentSurface.Gui,
+            };
+            projects.AddItem(project, item);
+
+            var factory = new RecordingMcpAcpSessionFactory(callbacks =>
+            {
+                var report = new List<AcpMcpAttachmentStatus>();
+                foreach (var srv in callbacks.McpServers)
+                {
+                    if (srv.Name == "beta-http")
+                    {
+                        report.Add(new AcpMcpAttachmentStatus(srv.Name, "http", null, AcpMcpAttachmentState.SkippedUnsupportedTransport, "Agent lacks HTTP MCP"));
+                    }
+                    else
+                    {
+                        report.Add(new AcpMcpAttachmentStatus(srv.Name, srv.Transport, srv.Transport, AcpMcpAttachmentState.Loaded));
+                    }
+                }
+                return report;
+            });
+
+            using var vm = new AgentGuiTabViewModel(
+                project,
+                item,
+                claude,
+                settings,
+                AppHost.Get<IAgentScanner>(),
+                AppHost.Get<IAgentCommandCompiler>(),
+                AppHost.Get<AcpLaunchResolver>(),
+                factory,
+                AppHost.Get<AcpDialectRegistry>(),
+                projects,
+                AppHost.Get<IItemOpener>());
+
+            await vm.ConnectAsync();
+            Assert.Equal(1, vm.LoadedMcpCount);
+            Assert.Equal(1, vm.SkippedMcpCount);
+            Assert.True(vm.HasMcpIssues);
+            Assert.Equal(2, vm.SessionMcpServers.Count);
+            var skipped = Assert.Single(vm.SessionMcpServers, m => m.Name == "beta-http");
+            Assert.Equal(SessionMcpLoadState.SkippedUnsupportedTransport, skipped.Entry.State);
+            Assert.Contains("HTTP", skipped.Reason ?? "", StringComparison.Ordinal);
+
+            // Open popover, swap selection to gamma-optin only, and apply + reconnect.
+            vm.IsMcpPopoverOpen = true;
+            Assert.Equal(3, vm.SessionMcpEditChoices.Count);
+            Assert.False(vm.HasPendingMcpChanges);
+
+            foreach (var choice in vm.SessionMcpEditChoices)
+            {
+                choice.IsSelected = choice.NormalizedName == "gamma-optin";
+            }
+            Assert.True(vm.HasPendingMcpChanges);
+
+            await vm.ApplySessionMcpChangesCommand.ExecuteAsync(null);
+            Assert.False(vm.IsMcpPopoverOpen);
+            Assert.Equal(["gamma-optin"], item.Launch?.McpServers);
+            Assert.Equal(2, factory.CapturedServerNames.Count);
+            Assert.Equal(["gamma-optin"], factory.CapturedServerNames[1]);
+            Assert.Equal(1, vm.LoadedMcpCount);
+            Assert.Equal(0, vm.SkippedMcpCount);
+            Assert.False(vm.HasMcpIssues);
+            Assert.True(vm.HasSessionMcpOverride);
+            _ = ct;
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class RecordingMcpAcpSessionFactory(
+        Func<AcpSessionCallbacks, List<AcpMcpAttachmentStatus>> buildReport) : IAcpSessionFactory
+    {
+        public List<string[]> CapturedServerNames { get; } = [];
+
+        public IAcpSession Create(AcpLaunchPlan plan, AcpSessionCallbacks callbacks)
+        {
+            CapturedServerNames.Add(callbacks.McpServers.Select(static s => s.Name).ToArray());
+            return new StubMcpAcpSession(buildReport(callbacks));
+        }
+    }
+
+    private sealed class StubMcpAcpSession(List<AcpMcpAttachmentStatus> report) : IAcpSession
+    {
+        public event Action<AcpRuntimeEvent>? EventReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public bool IsConnected { get; private set; } = true;
+        public string? SessionId { get; private set; }
+        public AcpInitializeResult? Initialized { get; } = new() { ProtocolVersion = 2 };
+        public AcpSessionModeState? Modes => null;
+        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+        public AcpSessionModelState? Models => null;
+        public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+        public IReadOnlyList<AcpMcpAttachmentStatus> McpAttachments => report;
+        public IAcpDialect Dialect => AppHost.Get<AcpDialectRegistry>().Resolve(null);
+        public string SourceLabel => "stub";
+        public string GetStderrSnapshot() => "";
+
+        public Task<AcpSessionStartResult> StartAsync(
+            string workingDirectory,
+            IReadOnlyList<string>? additionalDirectories = null,
+            string? resumeSessionId = null,
+            CancellationToken cancellationToken = default)
+        {
+            SessionId = resumeSessionId ?? "sess-mcp-333";
+            return Task.FromResult(new AcpSessionStartResult
+            {
+                Kind = string.IsNullOrWhiteSpace(resumeSessionId) ? "new" : "load",
+                SessionId = SessionId,
+                McpAttachments = report,
+            });
+        }
+
+        public Task<AcpPromptResult> PromptAsync(string text, IReadOnlyList<AcpPromptAttachment>? attachments = null, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AcpPromptResult());
+        public Task CancelAsync() => Task.CompletedTask;
+        public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public ValueTask DisposeAsync()
+        {
+            IsConnected = false;
+            return ValueTask.CompletedTask;
         }
     }
 

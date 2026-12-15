@@ -3,7 +3,7 @@
          packages on it, and all TKCode.Arc packages on the same Arc version. -->
     <PropertyGroup>
         <AvaloniaVersion>12.2.1</AvaloniaVersion>
-        <ArcVersion>1.3.4-preview.3</ArcVersion>
+        <ArcVersion>1.3.5-preview.2</ArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <PackageVersion Include="Avalonia" Version="$(AvaloniaVersion)" />
@@ -32,11 +32,16 @@
         <PackageVersion Include="TKCode.Arc.Highlighting" Version="$(ArcVersion)" />
         <!-- Mermaid diagrams in the Markdown preview (Mermaider and Svg.Skia, no browser). -->
         <PackageVersion Include="TKCode.Arc.StreamMark.Mermaid" Version="$(ArcVersion)" />
+        <!-- Native LaTeX math typesetting in Agent GUI chat and Markdown preview. -->
+        <PackageVersion Include="TKCode.Arc.StreamMark.RaTeX" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Icons.Lucide" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Themes.Corners" Version="$(ArcVersion)" />
         <PackageVersion Include="TKCode.Arc.Terminal" Version="$(ArcVersion)" />
         <!-- Touch-first controls for the phone app (src/Octopus.Mobile). -->
         <PackageVersion Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
+        <!-- Video playback controls (VideoPlayer, VideoSurface) and desktop native system backends (AVFoundation, Media Foundation, GStreamer). -->
+        <PackageVersion Include="TKCode.Arc.Video" Version="$(ArcVersion)" />
+        <PackageVersion Include="TKCode.Arc.Video.Native" Version="$(ArcVersion)" />
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
         <PackageVersion Include="Jaunt" Version="1.0.5" />

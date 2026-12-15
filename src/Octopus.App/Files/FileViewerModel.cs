@@ -34,7 +34,7 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
     public string Path => Context.Path;
 
     /// <summary>Updates the target file location after a project folder relocation while keeping in-memory edits intact.</summary>
-    public void Relocate(FileLocation location, string? projectRoot = null)
+    public virtual void Relocate(FileLocation location, string? projectRoot = null)
     {
         Context = Context with { Location = location, ProjectRoot = projectRoot ?? Context.ProjectRoot };
         OnPropertyChanged(nameof(Location));

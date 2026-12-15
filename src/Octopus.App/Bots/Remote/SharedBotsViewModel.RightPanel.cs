@@ -70,4 +70,14 @@ public sealed partial class SharedBotsViewModel
             }
         });
     }
+
+    internal async Task<ProbeBotConnectorResultMessage> ProbePanelConnectorAsync(
+        SharedBotRowViewModel owner,
+        ProbeBotConnectorMessage request,
+        CancellationToken ct = default)
+    {
+        var client = _runtime.ClientOf(owner.HostId)
+            ?? throw new IOException("主机未连接。请等待重连或点击刷新。");
+        return await client.ProbeBotConnectorAsync(request, ct);
+    }
 }

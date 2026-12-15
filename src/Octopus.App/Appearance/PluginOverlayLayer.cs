@@ -183,23 +183,19 @@ public sealed class PluginOverlayLayer : Control
         var overlays = cached ?? CollectMatchingOverlays();
         if (!_attached
             || !IsEffectivelyVisible
-            || _window?.WindowState == WindowState.Minimized
+            || _window is { WindowState: WindowState.Minimized }
+            || _window is { IsActive: false }
             || PluginThemes.IsReduceMotionEnabled
             || !RequiresAnimation(overlays))
         {
             StopTimer();
             return;
         }
-        var interval = TimeSpan.FromMilliseconds(_window?.IsActive == false ? 67 : 33);
         if (_timer is null)
         {
             _lastTick = Stopwatch.GetTimestamp();
-            _timer = new DispatcherTimer(interval, DispatcherPriority.Render, OnTick);
+            _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(33), DispatcherPriority.Render, OnTick);
             _timer.Start();
-        }
-        else
-        {
-            _timer.Interval = interval;
         }
     }
 

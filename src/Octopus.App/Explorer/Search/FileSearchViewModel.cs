@@ -20,6 +20,7 @@ public sealed partial class FileSearchViewModel(
     ITabContentRegistry? tabs = null) : ObservableObject
 {
     public static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(250);
+    public static readonly TimeSpan IndexedDebounceDelay = TimeSpan.FromMilliseconds(80);
 
     private CancellationTokenSource? _cancel;
     private string? _root;
@@ -109,7 +110,7 @@ public sealed partial class FileSearchViewModel(
         OnPropertyChanged(nameof(IsActive));
         OnPropertyChanged(nameof(CanReplaceAll));
         OnPropertyChanged(nameof(HasSummary));
-        _ = SearchAfterDelayAsync();
+        _ = SearchAfterDelayAsync(allowIndexedSearch: true);
     }
 
     partial void OnModeKeyChanged(string value)
@@ -173,7 +174,7 @@ public sealed partial class FileSearchViewModel(
         old.Dispose();
     }
 
-    private async Task SearchAfterDelayAsync()
+    private async Task SearchAfterDelayAsync(bool allowIndexedSearch = false)
     {
         CancelCurrent();
         if (!IsActive)
@@ -182,15 +183,19 @@ public sealed partial class FileSearchViewModel(
             return;
         }
         var cts = _cancel = new CancellationTokenSource();
+        var delay = allowIndexedSearch && Mode == SearchMode.Content && _root is { } root
+            && service.HasIndexedContentSearch(root, Query.Trim(), CurrentOptions)
+            ? IndexedDebounceDelay
+            : DebounceDelay;
         try
         {
-            await Task.Delay(DebounceDelay, cts.Token);
+            await Task.Delay(delay, cts.Token);
         }
         catch (OperationCanceledException)
         {
             return;
         }
-        await RunAsync(cts);
+        if (ReferenceEquals(_cancel, cts)) await RunAsync(cts);
     }
 
     /// <summary>Searches now (without the typing delay); a search that is still running is cancelled.</summary>
@@ -220,6 +225,7 @@ public sealed partial class FileSearchViewModel(
 
     private async Task RunAsync(CancellationTokenSource cts)
     {
+        var cancellationToken = cts.Token;
         var root = _root;
         var query = Query.Trim();
         var mode = Mode;
@@ -244,8 +250,9 @@ public sealed partial class FileSearchViewModel(
             if (mode == SearchMode.Name)
             {
                 var nameCount = 0;
-                await foreach (var entry in service.SearchNamesAsync(root, query, cts.Token))
+                await foreach (var entry in service.SearchNamesAsync(root, query, cancellationToken))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     nameCount++;
                     batch.Add(SearchRowViewModel.ForName(entry.FullPath, entry.Name, RelativeDirectory(root, entry.FullPath), entry.IsDirectory));
                     if (batch.Count >= flushBatchSize)
@@ -254,6 +261,7 @@ public sealed partial class FileSearchViewModel(
                         batch.Clear();
                     }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (batch.Count > 0)
                 {
                     _results.AddRange(batch);
@@ -271,8 +279,9 @@ public sealed partial class FileSearchViewModel(
                 var fileCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
                 var headerByFile = new Dictionary<string, SearchRowViewModel>(StringComparer.OrdinalIgnoreCase);
 
-                await foreach (var match in service.SearchContentAsync(root, query, options, t => truncated |= t, cts.Token))
+                await foreach (var match in service.SearchContentAsync(root, query, options, t => truncated |= t, cancellationToken))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     _allMatches.Add(match);
                     if (!headerByFile.TryGetValue(match.FilePath, out var header))
                     {
@@ -291,6 +300,7 @@ public sealed partial class FileSearchViewModel(
                         batch.Clear();
                     }
                 }
+                cancellationToken.ThrowIfCancellationRequested();
                 if (batch.Count > 0)
                 {
                     _results.AddRange(batch);
@@ -308,6 +318,7 @@ public sealed partial class FileSearchViewModel(
         }
         catch (ArgumentException ex)
         {
+            if (cancellationToken.IsCancellationRequested) return;
             SearchError = PluginText.Get($"正则表达式无效：{ex.Message}", $"Invalid regex: {ex.Message}");
         }
         if (ReferenceEquals(_cancel, cts)) IsSearching = false;

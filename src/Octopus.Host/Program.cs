@@ -25,7 +25,8 @@ internal static class Program
     {
         _ = args;
         var options = CloudHostOptions.FromEnvironment();
-        var logDirectory = CrashLogCore.ResolveLogDirectory(options.DataDirectory);
+        var resolvedPaths = CloudDataMigration.ResolvePaths(options);
+        var logDirectory = CrashLogCore.ResolveLogDirectory(resolvedPaths.StateDirectory);
         CrashLogCore.Install(logDirectory, out _);
 
         using var cts = new CancellationTokenSource();
@@ -136,13 +137,23 @@ internal static class Program
 
     internal static void ConfigureCloudOverrides(IServiceCollection services, CloudHostOptions options)
     {
-        if (!string.IsNullOrWhiteSpace(options.DataDirectory))
+        if (!string.IsNullOrWhiteSpace(options.DataDirectory)
+            || !string.IsNullOrWhiteSpace(options.StateDirectory)
+            || !string.IsNullOrWhiteSpace(options.IdentityDirectory)
+            || !string.IsNullOrWhiteSpace(options.MachineId))
         {
-            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ => new CloudAppPaths(options.DataDirectory)));
+            var resolved = CloudDataMigration.ResolvePaths(options);
+            var migrated = CloudDataMigration.MigrateLegacyDataIfNeeded(resolved);
+            if (migrated > 0)
+            {
+                Console.WriteLine($"[octopus-host] migrated {migrated} persistent data item(s) to {resolved.DataDirectory}");
+            }
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(_ =>
+                new CloudAppPaths(resolved.DataDirectory, resolved.CacheDirectory, resolved.RemoteDirectory)));
         }
 
         // Containers have no OS keyring (D-Bus/libsecret); keep remote identity/session files under
-        // <DataDirectory>/remote/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
+        // <RemoteDirectory>/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
         services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new CloudSecretStore(sp.GetRequiredService<IAppPaths>())));
     }
 
@@ -176,6 +187,13 @@ internal static class Program
         // provision a default ~/workspace project on brand-new cloud machines, and start local signal/MCP listeners so
         // Relay connects immediately while full agent scanning & plugin activation run concurrently in the background.
         await workspace.InitializeAsync(deferAgentScan: true, cancellationToken).ConfigureAwait(false);
+        var recoveredBots = CloudDataMigration.RecoverOrphanedBotHomes(
+            services.GetRequiredService<IBotStore>(),
+            services.GetRequiredService<Octopus.App.Bots.BotHomeManager>());
+        if (recoveredBots > 0)
+        {
+            Console.WriteLine($"[octopus-host] recovered {recoveredBots} orphaned bot definition(s) from ~/.octopus/bots/");
+        }
         await EnsureDefaultWorkspaceProjectAsync(projects, options.TeamId).ConfigureAwait(false);
         bootstrapper.StartCoreServices();
 
@@ -262,6 +280,7 @@ internal static class Program
         var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         Octopus.Remote.Host.HostTeamAuthenticator? teamAuthenticator = null;
         Octopus.Remote.Host.TeamGatewayLoopbackProxy? teamProxy = null;
+        Octopus.Remote.Host.HostAuditCollector? auditCollector = null;
         TeamConfigSyncService? teamConfigSync = null;
         Action<string, string?>? onPolicyHashObserved = null;
         try
@@ -293,6 +312,13 @@ internal static class Program
                 {
                     teamProxy = new Octopus.Remote.Host.TeamGatewayLoopbackProxy(serverUri, options.TeamId, options.MachineId);
                     teamProxy.EnsureStarted();
+                    var spoolPath = Path.Combine(paths.DataDirectory, "audit-spool.jsonl");
+                    auditCollector = new Octopus.Remote.Host.HostAuditCollector(
+                        serverUri,
+                        service.Identity.Id,
+                        options.TeamHostCredential,
+                        spoolPath);
+                    service.AuditCollector = auditCollector;
                     hostRuntime.TeamGatewayProxy = teamProxy;
                 }
 
@@ -358,6 +384,15 @@ internal static class Program
                 hostRuntime.TeamGatewayProxy = null;
             }
             teamConfigSync?.Dispose();
+            if (auditCollector is not null)
+            {
+                await auditCollector.FlushAsync(CancellationToken.None).ConfigureAwait(false);
+                auditCollector.Dispose();
+                if (ReferenceEquals(service.AuditCollector, auditCollector))
+                {
+                    service.AuditCollector = null;
+                }
+            }
             if (teamProxy is not null)
             {
                 await teamProxy.DisposeAsync().ConfigureAwait(false);

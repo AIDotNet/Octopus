@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Security;
+
 namespace Octopus.FileSystem.Tests;
 
 public class FolderBrowserTests
@@ -74,5 +78,87 @@ public class FolderBrowserTests
             unc.Select(s => (s.Label, s.FullPath)).ToArray());
 
         Assert.Empty(FolderBrowserPaths.SplitBreadcrumb("", @"\"));
+    }
+
+    [Fact]
+    public async Task Windows_drive_enumerator_does_not_block_on_hung_drive_and_reuses_inflight_probe()
+    {
+        using var gate = new ManualResetEventSlim(false);
+        var probeCounts = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        WindowsDriveCandidate[] candidates =
+        [
+            new(@"C:\", DriveType.Fixed),
+            new(@"D:\", DriveType.CDRom),
+            new(@"Z:\", DriveType.Network),
+            new(@"E:\", DriveType.Removable),
+        ];
+
+        var enumerator = new WindowsDriveRootEnumerator(
+            () => candidates,
+            candidate =>
+            {
+                probeCounts.AddOrUpdate(candidate.RootPath, 1, static (_, c) => c + 1);
+                return candidate.RootPath switch
+                {
+                    @"C:\" => new WindowsDriveProbeResult(true, "Windows"),
+                    @"D:\" => new WindowsDriveProbeResult(false, null),
+                    _ => WaitThenUnready(gate),
+                };
+            },
+            probeTimeout: TimeSpan.FromMilliseconds(50),
+            cacheTtl: TimeSpan.FromSeconds(15));
+
+        try
+        {
+            var first = await enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
+            Assert.Equal([("C: (Windows)", @"C:\"), ("Z:", @"Z:\")], first.Select(e => (e.Name, e.Path)).ToArray());
+
+            // Subsequent navigation while Z:\ is still hung must return immediately without spawning duplicate probes.
+            var sw = Stopwatch.StartNew();
+            var second = await enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
+            sw.Stop();
+
+            Assert.Equal([("C: (Windows)", @"C:\"), ("Z:", @"Z:\")], second.Select(e => (e.Name, e.Path)).ToArray());
+            Assert.Equal(1, probeCounts[@"Z:\"]);
+            Assert.Equal(1, probeCounts[@"C:\"]);
+            Assert.True(sw.Elapsed < TimeSpan.FromSeconds(2), $"Expected immediate fallback while hung probe is in flight, got {sw.Elapsed}.");
+        }
+        finally
+        {
+            gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task Windows_drive_enumerator_isolates_security_and_unexpected_probe_exceptions()
+    {
+        WindowsDriveCandidate[] candidates =
+        [
+            new(@"C:\", DriveType.Fixed),
+            new(@"X:\", DriveType.Network),
+            new(@"Y:\", DriveType.Fixed),
+        ];
+
+        var enumerator = new WindowsDriveRootEnumerator(
+            () => candidates,
+            static candidate => candidate.RootPath switch
+            {
+                @"C:\" => new WindowsDriveProbeResult(true, "OS"),
+                @"X:\" => throw new SecurityException("Access denied by policy."),
+                _ => throw new InvalidOperationException("Driver fault."),
+            },
+            probeTimeout: TimeSpan.FromMilliseconds(200),
+            cacheTtl: TimeSpan.FromSeconds(15));
+
+        var roots = await enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
+        var only = Assert.Single(roots);
+        Assert.Equal("C: (OS)", only.Name);
+        Assert.Equal(@"C:\", only.Path);
+    }
+
+    private static WindowsDriveProbeResult WaitThenUnready(ManualResetEventSlim gate)
+    {
+        gate.Wait(TimeSpan.FromSeconds(10));
+        return new WindowsDriveProbeResult(false, null);
     }
 }

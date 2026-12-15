@@ -21,6 +21,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
     private readonly TimeSpan _sweepInterval;
     private CancellationTokenSource? _cts;
     private int _started;
+    private int _hasSandboxCandidate = 1;
 
     public SandboxLifecycleCoordinator(
         IProjectService projects,
@@ -46,6 +47,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
         }
 
         _sandboxes.BindingChanged += OnBindingChanged;
+        _projects.Changed += OnProjectsChanged;
         _cts = new CancellationTokenSource();
         var ct = _cts.Token;
 
@@ -55,6 +57,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
             {
                 await Task.Delay(TimeSpan.FromSeconds(5), _time, ct).ConfigureAwait(false);
                 var snapshot = await SnapshotProjectsAsync().ConfigureAwait(false);
+                Volatile.Write(ref _hasSandboxCandidate, HasAnySandboxCandidate(snapshot) ? 1 : 0);
                 await _sandboxes.ReconcileOrphansAsync(snapshot, ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -90,8 +93,14 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
 
     internal async Task SweepIdleOnceAsync(CancellationToken cancellationToken = default)
     {
+        if (Volatile.Read(ref _started) != 0 && Volatile.Read(ref _hasSandboxCandidate) == 0)
+        {
+            return;
+        }
+
         var now = _time.GetUtcNow();
         var projectsSnapshot = await SnapshotProjectsAsync().ConfigureAwait(false);
+        Volatile.Write(ref _hasSandboxCandidate, HasAnySandboxCandidate(projectsSnapshot) ? 1 : 0);
         foreach (var project in projectsSnapshot)
         {
             if (!ProjectLocation.IsOnThisComputer(project) || project.Sandbox?.Enabled != true)
@@ -183,13 +192,47 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
         return false;
     }
 
+    private static bool HasAnySandboxCandidate(IReadOnlyList<Project> projects)
+    {
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var project = projects[i];
+            if (!ProjectLocation.IsOnThisComputer(project))
+            {
+                continue;
+            }
+            if (project.Sandbox?.Enabled == true)
+            {
+                return true;
+            }
+            for (var j = 0; j < project.Workspaces.Count; j++)
+            {
+                var ws = project.Workspaces[j];
+                if (!ws.IsOnOtherDevice()
+                    && ws.Sandbox is { State: SandboxInstanceState.Running } binding
+                    && !string.IsNullOrWhiteSpace(binding.InstanceId))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        Volatile.Write(ref _hasSandboxCandidate, HasAnySandboxCandidate(_projects.Projects) ? 1 : 0);
+    }
+
     private void OnBindingChanged(object? sender, SandboxBindingChangedEventArgs e)
     {
+        Volatile.Write(ref _hasSandboxCandidate, 1);
         UiContext.PostToUi(() =>
         {
             var project = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, e.ProjectId, StringComparison.Ordinal));
             if (project is null)
             {
+                Volatile.Write(ref _hasSandboxCandidate, HasAnySandboxCandidate(_projects.Projects) ? 1 : 0);
                 return;
             }
             if (!string.IsNullOrWhiteSpace(e.WorkspaceId))
@@ -204,6 +247,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
             {
                 _projects.SetProjectSandbox(project.Id, project.Sandbox);
             }
+            Volatile.Write(ref _hasSandboxCandidate, HasAnySandboxCandidate(_projects.Projects) ? 1 : 0);
         });
     }
 
@@ -247,6 +291,7 @@ public sealed class SandboxLifecycleCoordinator : IDisposable
     public void Dispose()
     {
         _sandboxes.BindingChanged -= OnBindingChanged;
+        _projects.Changed -= OnProjectsChanged;
         _cts?.Cancel();
         _cts?.Dispose();
         _cts = null;

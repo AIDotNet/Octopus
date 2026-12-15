@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Octopus.App.Appearance;
+using Octopus.App.Common;
 using TKCode.Arc;
 
 namespace Octopus.App.AgentGui;
@@ -52,6 +54,7 @@ public sealed class BoundMarkdown : Decorator
     {
         base.OnAttachedToVisualTree(e);
         _attached = true;
+        ThemeService.StreamRevealPreferencesChanged += OnStreamRevealPreferencesChanged;
         UpdateSubscription(Block);
         SyncSource();
     }
@@ -60,6 +63,7 @@ public sealed class BoundMarkdown : Decorator
     {
         base.OnDetachedFromVisualTree(e);
         _attached = false;
+        ThemeService.StreamRevealPreferencesChanged -= OnStreamRevealPreferencesChanged;
         UpdateSubscription(null);
         // Release the completed stream once off-screen so GC can reclaim its parser state; re-attach hydrates from StaticText.
         if (_sealedInPlace)
@@ -69,6 +73,15 @@ public sealed class BoundMarkdown : Decorator
             _sealedInPlace = false;
         }
     }
+
+    private void OnStreamRevealPreferencesChanged() =>
+        UiContext.Run(() =>
+        {
+            if (_attached && _activeStream is { } stream)
+            {
+                stream.Reveal = StreamRevealPreferences.ResolveRevealOptions(visual: this);
+            }
+        });
 
     private void UpdateSubscription(MarkdownBlockViewModel? target)
     {
@@ -102,6 +115,7 @@ public sealed class BoundMarkdown : Decorator
         if (block.Stream is { } stream)
         {
             _sealedInPlace = false;
+            stream.Reveal = StreamRevealPreferences.ResolveRevealOptions(visual: this);
             if (!ReferenceEquals(_markdown.Stream, stream))
             {
                 _activeStream = stream;

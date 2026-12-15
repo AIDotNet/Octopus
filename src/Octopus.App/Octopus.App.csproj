@@ -4,6 +4,8 @@
         <AssemblyName>Octopus</AssemblyName>
         <!-- The exe's own icon: explorer, the taskbar and the task manager. Rebuilt from /icon.png by tools/generate-icons.py. -->
         <ApplicationIcon>Assets/Icon/octopus.ico</ApplicationIcon>
+        <!-- Required on Windows so DirectComposition windows can host native child HWNDs such as WebView2 (#350). -->
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <RootNamespace>Octopus.App</RootNamespace>
         <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
         <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
@@ -68,8 +70,11 @@
         <PackageReference Include="TKCode.Arc.Fonts" />
         <PackageReference Include="TKCode.Arc.Highlighting" />
         <PackageReference Include="TKCode.Arc.StreamMark.Mermaid" />
+        <PackageReference Include="TKCode.Arc.StreamMark.RaTeX" />
         <PackageReference Include="TKCode.Arc.Icons.Lucide" />
         <PackageReference Include="TKCode.Arc.Themes.Corners" />
+        <PackageReference Include="TKCode.Arc.Video" />
+        <PackageReference Include="TKCode.Arc.Video.Native" />
         <PackageReference Include="CommunityToolkit.Mvvm" />
         <PackageReference Include="Svg.Skia" />
         <PackageReference Include="SkiaSharp.Skottie" />

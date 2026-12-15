@@ -1,0 +1,445 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:common="using:Octopus.App.Common"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:gui="using:Octopus.App.AgentGui"
+             x:Class="Octopus.App.AgentGui.MentionPickerView"
+             x:DataType="gui:MentionPickerViewModel">
+    <UserControl.Styles>
+        <!-- Outer card matching the composer's floating tray language -->
+        <Style Selector="Border.mentionPickerCard">
+            <Setter Property="Margin" Value="0,5,0,0" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+
+        <!-- Compact header & footer chrome -->
+        <Style Selector="Border.mentionPickerHeader">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="10,6" />
+        </Style>
+        <Style Selector="Border.mentionPickerFooter">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="Padding" Value="10,4" />
+        </Style>
+
+        <!-- Back button in Level 2 category header -->
+        <Style Selector="Button.mentionBackBtn">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="Center"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            </Style>
+        </Style>
+
+        <!-- Section header strip -->
+        <Style Selector="Border.mentionSectionHeader">
+            <Setter Property="Margin" Value="0,6,0,2" />
+            <Setter Property="Padding" Value="8,2" />
+        </Style>
+        <Style Selector="Border.mentionSectionHeader.first">
+            <Setter Property="Margin" Value="0,2,0,2" />
+        </Style>
+
+        <!-- Selectable mention row (both category entries and item suggestions) -->
+        <Style Selector="Button.mentionRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Name="PART_MentionRow"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}"
+                                          HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                          VerticalContentAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Style Selector="^:pointerover">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            </Style>
+            <Style Selector="^.selected">
+                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+            </Style>
+        </Style>
+
+        <!-- Category icon tile (distinct subtle tint per category) -->
+        <Style Selector="Border.mentionCatIconTile">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.mentionCatIconTile.session">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionCatIconTile.agent">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionCatIconTile.device">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionCatIconTile.plugin">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+
+        <Style Selector="lucide|LucideIcon.mentionCatIcon">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        </Style>
+        <Style Selector="lucide|LucideIcon.mentionCatIcon.session">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="lucide|LucideIcon.mentionCatIcon.agent">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="lucide|LucideIcon.mentionCatIcon.device">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="lucide|LucideIcon.mentionCatIcon.plugin">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+
+        <!-- Semantic category badges shown in mixed views (Suggested) -->
+        <Style Selector="Border.mentionBadge">
+            <Setter Property="Padding" Value="5,1" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.mentionBadge.session">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SuccessSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionBadge.agent">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionBadge.device">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource WarningSubtle}" />
+        </Style>
+        <Style Selector="Border.mentionBadge.plugin">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        </Style>
+
+        <Style Selector="TextBlock.mentionBadgeText">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        </Style>
+        <Style Selector="TextBlock.mentionBadgeText.session">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+        </Style>
+        <Style Selector="TextBlock.mentionBadgeText.agent">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="TextBlock.mentionBadgeText.device">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
+        </Style>
+        <Style Selector="TextBlock.mentionBadgeText.plugin">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+
+        <!-- Session live indicator dot -->
+        <Style Selector="Border.mentionStatusDot">
+            <Setter Property="Width" Value="6" />
+            <Setter Property="Height" Value="6" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+        <Style Selector="Border.mentionStatusDot.running">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Success}" />
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+
+        <!-- Monospace file path subtitle -->
+        <Style Selector="TextBlock.mentionSubtitle">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.mentionSubtitle.mono">
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="10" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Classes="mentionPickerCard">
+        <Grid RowDefinitions="Auto,*,Auto">
+            <!-- Top header: Root title / Search query / Level-2 category with Back button -->
+            <Border Grid.Row="0" Classes="mentionPickerHeader">
+                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
+                    <Button x:Name="MentionPickerBackButton"
+                            Grid.Column="0"
+                            Classes="mentionBackBtn"
+                            Focusable="False"
+                            IsVisible="{Binding IsInCategory}"
+                            Command="{Binding GoBackCommand}"
+                            AutomationProperties.Name="{l:AppLangResource MentionPickerBackTip}"
+                            arc:Tooltip.Tip="{l:AppLangResource MentionPickerBackTip}">
+                        <lucide:LucideIcon Kind="ChevronLeft" Size="13" />
+                    </Button>
+                    <lucide:LucideIcon Grid.Column="1"
+                                       Kind="{Binding HeaderIcon}"
+                                       Size="12"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2"
+                               Text="{Binding HeaderTitle}"
+                               FontSize="11.5"
+                               FontWeight="SemiBold"
+                               Foreground="{arc:ArcDesignTokenResource Foreground}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                    <Border Grid.Column="3"
+                            IsVisible="{Binding HasHeaderSummary}"
+                            Padding="6,1"
+                            CornerRadius="999"
+                            Background="{arc:ArcDesignTokenResource Surface}"
+                            BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                            BorderThickness="1"
+                            VerticalAlignment="Center">
+                        <TextBlock Text="{Binding HeaderSummary}"
+                                   FontSize="10"
+                                   Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- Scrollable rows or empty-category fallback -->
+            <Panel Grid.Row="1">
+                <arc:ScrollArea x:Name="MentionPickerScrollArea"
+                                MaxHeight="264"
+                                Padding="4"
+                                Orientation="Vertical"
+                                FadeLength="0"
+                                IsVisible="{Binding !ShowEmptyCategoryState}">
+                    <ItemsControl x:Name="MentionPickerList" ItemsSource="{Binding Rows}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Spacing="1" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="gui:MentionPickerRow">
+                                <Panel>
+                                    <!-- 1. Section Header -->
+                                    <Border IsVisible="{Binding IsSectionHeader}"
+                                            Classes="mentionSectionHeader"
+                                            Classes.first="{Binding IsFirstSection}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5">
+                                            <lucide:LucideIcon Grid.Column="0"
+                                                               Kind="{Binding Icon}"
+                                                               Size="10.5"
+                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                               VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding Title}"
+                                                       FontSize="10.5"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2"
+                                                       IsVisible="{Binding HasCountText}"
+                                                       Text="{Binding CountText}"
+                                                       FontSize="10"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                       Opacity="0.8"
+                                                       VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+
+                                    <!-- 2. Selectable Row (Category Entry or Suggestion Item) -->
+                                    <Button IsVisible="{Binding IsSelectable}"
+                                            Classes="mentionRow"
+                                            Classes.selected="{Binding IsSelected}"
+                                            Focusable="False"
+                                            common:ScrollIntoView.When="{Binding IsSelected}"
+                                            Command="{Binding $parent[gui:MentionPickerView].((gui:MentionPickerViewModel)DataContext).ActivateRowCommand}"
+                                            CommandParameter="{Binding}">
+                                        <Panel>
+                                            <!-- Level-1 Category Entry Layout -->
+                                            <Grid IsVisible="{Binding IsCategoryEntry}"
+                                                  ColumnDefinitions="Auto,Auto,*,Auto,Auto"
+                                                  ColumnSpacing="8">
+                                                <Border Grid.Column="0"
+                                                        Classes="mentionCatIconTile"
+                                                        Classes.session="{Binding IsSessionCategory}"
+                                                        Classes.agent="{Binding IsAgentCategory}"
+                                                        Classes.device="{Binding IsDeviceCategory}"
+                                                        Classes.plugin="{Binding IsPluginCategory}"
+                                                        VerticalAlignment="Center">
+                                                    <lucide:LucideIcon Classes="mentionCatIcon"
+                                                                       Classes.session="{Binding IsSessionCategory}"
+                                                                       Classes.agent="{Binding IsAgentCategory}"
+                                                                       Classes.device="{Binding IsDeviceCategory}"
+                                                                       Classes.plugin="{Binding IsPluginCategory}"
+                                                                       Kind="{Binding Icon}"
+                                                                       Size="12"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Title}"
+                                                           FontSize="12"
+                                                           FontWeight="Medium"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2"
+                                                           Classes="mentionSubtitle"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           Text="{Binding Subtitle}"
+                                                           Opacity="0.82" />
+                                                <Border Grid.Column="3"
+                                                        IsVisible="{Binding HasCountText}"
+                                                        Padding="6,1"
+                                                        CornerRadius="999"
+                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding CountText}"
+                                                               FontSize="10"
+                                                               FontWeight="Medium"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                                </Border>
+                                                <lucide:LucideIcon Grid.Column="4"
+                                                                   Kind="ChevronRight"
+                                                                   Size="12"
+                                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                   VerticalAlignment="Center" />
+                                            </Grid>
+
+                                            <!-- Selectable Suggestion Item Layout -->
+                                            <Grid IsVisible="{Binding IsSuggestion}"
+                                                  ColumnDefinitions="Auto,*,Auto,Auto"
+                                                  ColumnSpacing="7">
+                                                <Panel Grid.Column="0" Width="16" Height="16" VerticalAlignment="Center">
+                                                    <common:AgentIcon IsVisible="{Binding HasAgentIcon}"
+                                                                      AgentId="{Binding AgentId}"
+                                                                      AgentName="{Binding AgentName}"
+                                                                      Size="14"
+                                                                      HorizontalAlignment="Center"
+                                                                      VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon IsVisible="{Binding !HasAgentIcon}"
+                                                                       Kind="{Binding Icon}"
+                                                                       Size="13"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       HorizontalAlignment="Center"
+                                                                       VerticalAlignment="Center" />
+                                                    <Border IsVisible="{Binding ShowStatusDot}"
+                                                            Classes="mentionStatusDot"
+                                                            Classes.running="{Binding IsStatusRunning}"
+                                                            BorderBrush="{arc:ArcDesignTokenResource Surface}"
+                                                            BorderThickness="1"
+                                                            HorizontalAlignment="Right"
+                                                            VerticalAlignment="Bottom"
+                                                            Margin="0,0,-2,-2" />
+                                                </Panel>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Title}"
+                                                           FontSize="12"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="2"
+                                                           Classes="mentionSubtitle"
+                                                           Classes.mono="{Binding IsFileSubtitleMono}"
+                                                           IsVisible="{Binding HasSubtitle}"
+                                                           Text="{Binding Subtitle}"
+                                                           MaxWidth="280" />
+                                                <Border Grid.Column="3"
+                                                        IsVisible="{Binding HasBadge}"
+                                                        Classes="mentionBadge"
+                                                        Classes.session="{Binding IsSessionCategory}"
+                                                        Classes.agent="{Binding IsAgentCategory}"
+                                                        Classes.device="{Binding IsDeviceCategory}"
+                                                        Classes.plugin="{Binding IsPluginCategory}"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Classes="mentionBadgeText"
+                                                               Classes.session="{Binding IsSessionCategory}"
+                                                               Classes.agent="{Binding IsAgentCategory}"
+                                                               Classes.device="{Binding IsDeviceCategory}"
+                                                               Classes.plugin="{Binding IsPluginCategory}"
+                                                               Text="{Binding BadgeText}" />
+                                                </Border>
+                                            </Grid>
+                                        </Panel>
+                                    </Button>
+                                </Panel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </arc:ScrollArea>
+
+                <!-- Empty state when drilled into a category and typed query matches other categories -->
+                <StackPanel IsVisible="{Binding ShowEmptyCategoryState}"
+                            Margin="16,20"
+                            Spacing="8"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                    <TextBlock Text="{l:AppLangResource MentionPickerEmptyCategory}"
+                               FontSize="11.5"
+                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                               HorizontalAlignment="Center" />
+                    <arc:Button x:Name="MentionPickerSearchAllButton"
+                                Variant="Secondary"
+                                Size="Small"
+                                Focusable="False"
+                                HorizontalAlignment="Center"
+                                Command="{Binding SearchAllCategoriesCommand}"
+                                Content="{l:AppLangResource MentionPickerSearchAllAction}" />
+                </StackPanel>
+            </Panel>
+
+            <!-- Compact keyboard navigation footer -->
+            <Border Grid.Row="2" Classes="mentionPickerFooter">
+                <TextBlock Text="{Binding FooterHint}"
+                           FontSize="10"
+                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                           Opacity="0.85"
+                           TextTrimming="CharacterEllipsis" />
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

@@ -27,6 +27,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
     private long _cachedVersion = -1;
     private IReadOnlyList<(TerminalInlineImagePlacement Placement, TerminalInlineImageData Image)> _cachedItems = [];
     private long _accessClock;
+    private long _clearGeneration;
     private bool _disposed;
 
     private sealed class CachedBitmap(TerminalInlineImageData source, Bitmap bitmap)
@@ -217,7 +218,8 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
             if (_decodingIds.Add(img.ImageId))
             {
                 var imageId = img.ImageId;
-                _ = Task.Run(() => DecodeEncodedImageAsync(store, img, imageId));
+                var generation = Volatile.Read(ref _clearGeneration);
+                _ = Task.Run(() => DecodeEncodedImageAsync(store, img, imageId, generation));
             }
             return null;
         }
@@ -225,7 +227,7 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
         return DecodeSynchronously(store, img);
     }
 
-    private void DecodeEncodedImageAsync(TerminalInlineImageStore store, TerminalInlineImageData img, uint imageId)
+    private void DecodeEncodedImageAsync(TerminalInlineImageStore store, TerminalInlineImageData img, uint imageId, long generation)
     {
         Bitmap? decoded = null;
         try
@@ -241,8 +243,12 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
 
         Dispatcher.UIThread.Post(() =>
         {
-            _decodingIds.Remove(imageId);
-            if (_disposed || decoded is null)
+            var isCurrentGeneration = Volatile.Read(ref _clearGeneration) == generation;
+            if (isCurrentGeneration)
+            {
+                _decodingIds.Remove(imageId);
+            }
+            if (_disposed || decoded is null || !isCurrentGeneration)
             {
                 decoded?.Dispose();
                 return;
@@ -351,16 +357,22 @@ public sealed class TerminalInlineImageLayer : ITerminalRenderLayer, IDisposable
 
     public void ClearBitmaps()
     {
+        Interlocked.Increment(ref _clearGeneration);
         foreach (var entry in _bitmaps.Values)
         {
             entry.Bitmap.Dispose();
         }
         _bitmaps.Clear();
+        _decodingIds.Clear();
+        _cachedStore = null;
+        _cachedVersion = -1;
+        _cachedItems = [];
     }
 
     public void Dispose()
     {
         _disposed = true;
+        Interlocked.Increment(ref _clearGeneration);
         ClearBitmaps();
     }
 }

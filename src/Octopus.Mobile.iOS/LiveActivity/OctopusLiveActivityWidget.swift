@@ -205,5 +205,14 @@ struct OctopusLiveActivityWidget: Widget {
 struct OctopusLiveActivityWidgetBundle: WidgetBundle {
     var body: some Widget {
         OctopusLiveActivityWidget()
+        OctopusStatusHomeWidget()
+        OctopusQuickToolsHomeWidget()
+        if #available(iOS 18.0, *) {
+            OctopusDispatchControlWidget()
+            OctopusVoiceDispatchControlWidget()
+            OctopusActivityControlWidget()
+            OctopusScanControlWidget()
+            OctopusMuteControlWidget()
+        }
     }
 }

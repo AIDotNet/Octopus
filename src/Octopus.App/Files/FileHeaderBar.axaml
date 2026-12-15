@@ -3,6 +3,7 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:plugins="using:Octopus.App.Plugins"
              x:Class="Octopus.App.Files.FileHeaderBar">
     <!-- The thin bar above a file or a diff: where the file is on the left, quiet facts and the viewer's own buttons (as Trailing) on the right, then copy path and reveal. -->
     <Border Height="{DynamicResource OctopusFileHeaderHeight}" Background="{arc:ArcDesignTokenResource Background}"
@@ -13,11 +14,18 @@
                 <Run x:Name="FolderRun" /><Run x:Name="NameRun" Foreground="{arc:ArcDesignTokenResource Foreground}" FontWeight="Medium" />
             </TextBlock>
             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="12,0,0,0">
+                <plugins:PluginSlot x:Name="HeaderActionsSlot" SlotId="file.header.actions" Orientation="Horizontal"
+                                    Spacing="4" VerticalAlignment="Center" Margin="0,0,6,0" />
                 <ContentPresenter x:Name="TrailingHost" VerticalAlignment="Center" Margin="0,0,8,0" />
                 <arc:Button x:Name="CopyButton" Classes="icon" Variant="Ghost" Click="OnCopyClick"
                             AutomationProperties.Name="{l:AppLangResource ExplorerCopyPath}"
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerCopyPath}">
                     <lucide:LucideIcon Kind="Copy" Size="14" />
+                </arc:Button>
+                <arc:Button x:Name="OpenExternalButton" Classes="icon" Variant="Ghost" Click="OnOpenExternalClick"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerOpenExternal}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerOpenExternal}">
+                    <lucide:LucideIcon Kind="ExternalLink" Size="14" />
                 </arc:Button>
                 <arc:Button x:Name="RevealButton" Classes="icon" Variant="Ghost" Click="OnRevealClick"
                             AutomationProperties.Name="{l:AppLangResource RevealInFileManager}"

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
+using Avalonia.Threading;
 
 namespace Octopus.App.AgentGui;
 
@@ -199,10 +200,23 @@ public sealed class ToolOutputSpillStore : IDisposable
 
     private async Task DrainWritesAsync()
     {
+        SpillOp? lookahead = null;
         try
         {
-            await foreach (var op in _ops.Reader.ReadAllAsync().ConfigureAwait(false))
+            while (true)
             {
+                SpillOp op;
+                if (lookahead.HasValue)
+                {
+                    op = lookahead.Value;
+                    lookahead = null;
+                }
+                else if (!_ops.Reader.TryRead(out op))
+                {
+                    if (!await _ops.Reader.WaitToReadAsync().ConfigureAwait(false)) break;
+                    continue;
+                }
+
                 if (op.Kind == SpillOpKind.Fence)
                 {
                     op.Fence?.TrySetResult();
@@ -213,6 +227,8 @@ public sealed class ToolOutputSpillStore : IDisposable
                     Volatile.Write(ref _completedSeq, op.Seq);
                     continue;
                 }
+
+                var lastSeq = op.Seq;
                 try
                 {
                     EnsureDirectoryCreated();
@@ -229,19 +245,19 @@ public sealed class ToolOutputSpillStore : IDisposable
                         using var stream = new FileStream(op.Path, exists ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
                         using var writer = new StreamWriter(stream, Utf8NoBom);
                         var hasPrior = exists && stream.Length > 0;
-                        if (!exists && !string.IsNullOrEmpty(op.InitialPrefix))
+                        WriteAppendOp(writer, op, fileAlreadyExisted: exists, ref hasPrior);
+
+                        // Coalesce consecutive Append ops for the same path into a single open/write/close.
+                        while (!Volatile.Read(ref _disposed) && _ops.Reader.TryRead(out var next))
                         {
-                            writer.Write(op.InitialPrefix);
-                            hasPrior = true;
-                        }
-                        if (op.Chunks is { Length: > 0 } chunks)
-                        {
-                            for (var i = 0; i < chunks.Length; i++)
+                            if (next.Kind == SpillOpKind.Append && string.Equals(next.Path, op.Path, StringComparison.Ordinal))
                             {
-                                if (hasPrior && op.SeparateWithNewline) writer.Write('\n');
-                                writer.Write(chunks[i]);
-                                hasPrior = true;
+                                WriteAppendOp(writer, next, fileAlreadyExisted: true, ref hasPrior);
+                                lastSeq = next.Seq;
+                                continue;
                             }
+                            lookahead = next;
+                            break;
                         }
                     }
                 }
@@ -250,12 +266,16 @@ public sealed class ToolOutputSpillStore : IDisposable
                 }
                 finally
                 {
-                    Volatile.Write(ref _completedSeq, op.Seq);
+                    Volatile.Write(ref _completedSeq, lastSeq);
                 }
             }
         }
         finally
         {
+            if (lookahead is { Kind: SpillOpKind.Fence } pendingFence)
+            {
+                pendingFence.Fence?.TrySetResult();
+            }
             while (_ops.Reader.TryRead(out var leftover))
             {
                 leftover.Fence?.TrySetResult();
@@ -263,11 +283,29 @@ public sealed class ToolOutputSpillStore : IDisposable
         }
     }
 
+    private static void WriteAppendOp(StreamWriter writer, SpillOp op, bool fileAlreadyExisted, ref bool hasPrior)
+    {
+        if (!fileAlreadyExisted && !string.IsNullOrEmpty(op.InitialPrefix))
+        {
+            writer.Write(op.InitialPrefix);
+            hasPrior = true;
+        }
+        if (op.Chunks is { Length: > 0 } chunks)
+        {
+            for (var i = 0; i < chunks.Length; i++)
+            {
+                if (hasPrior && op.SeparateWithNewline) writer.Write('\n');
+                writer.Write(chunks[i]);
+                hasPrior = true;
+            }
+        }
+    }
+
     private void EnsureDirectoryCreated()
     {
-        if (_directoryCreated) return;
+        if (Volatile.Read(ref _directoryCreated)) return;
         Directory.CreateDirectory(_rootDirectory);
-        _directoryCreated = true;
+        Volatile.Write(ref _directoryCreated, true);
     }
 
     private string ComputeFilePath(string key) => Path.Combine(_rootDirectory, SanitizeFileName(key));
@@ -304,17 +342,61 @@ public sealed class ToolOutputSpillStore : IDisposable
             PathOwners.TryRemove(new KeyValuePair<string, ToolOutputSpillStore>(p, this));
         }
         _latestSnapshots.Clear();
+
+        var created = Volatile.Read(ref _directoryCreated);
+        if (!created && writer is null) return;
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            var cleanupPath = _rootDirectory;
+            if (created && Directory.Exists(_rootDirectory))
+            {
+                // O(1) same-volume rename hides spilled files immediately without blocking the UI thread on recursive unlink.
+                var tombstoned = $"{_rootDirectory}.deleting-{Guid.NewGuid():N}";
+                try
+                {
+                    Directory.Move(_rootDirectory, tombstoned);
+                    cleanupPath = tombstoned;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+            var rootDir = _rootDirectory;
+            _ = Task.Run(async () =>
+            {
+                if (writer is not null)
+                {
+                    try { await writer.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is TimeoutException or OperationCanceledException) { }
+                }
+                DeleteDirectorySafe(cleanupPath);
+                if (!string.Equals(cleanupPath, rootDir, StringComparison.Ordinal))
+                {
+                    DeleteDirectorySafe(rootDir);
+                }
+            });
+            return;
+        }
+
         if (writer is not null)
         {
             try { writer.Wait(TimeSpan.FromSeconds(2)); }
             catch (AggregateException) { }
         }
-        if (!_directoryCreated) return;
+        if (created || Directory.Exists(_rootDirectory))
+        {
+            DeleteDirectorySafe(_rootDirectory);
+        }
+    }
+
+    private static void DeleteDirectorySafe(string path)
+    {
         try
         {
-            if (Directory.Exists(_rootDirectory))
+            if (Directory.Exists(path))
             {
-                Directory.Delete(_rootDirectory, recursive: true);
+                Directory.Delete(path, recursive: true);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

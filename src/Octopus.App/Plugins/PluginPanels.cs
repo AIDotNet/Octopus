@@ -37,15 +37,64 @@ public sealed class PluginPanels
     public const string TabKeyPrefix = "panel:";
 
     private readonly PluginManager _manager;
+    private readonly PluginContextService? _contextService;
     private readonly ConcurrentDictionary<string, (string? Text, string? Color, string? Tooltip)> _badges = new(StringComparer.Ordinal);
     private List<PluginPanelItem> _items = [];
+    private volatile HashSet<string> _watchedContextKeys = new(StringComparer.Ordinal);
+    private int _contextRefreshQueued;
 
-    public PluginPanels(PluginManager manager)
+    public PluginPanels(PluginManager manager, PluginContextService? contextService = null)
     {
         _manager = manager;
+        _contextService = contextService;
         _manager.HostChanged += (_, _) => Rebuild();
         _manager.RegistrationsChanged += (_, _) => Rebuild();
+        _contextService?.Changed += OnContextChanged;
         Rebuild();
+    }
+
+    public PluginContextService? ContextService => _contextService;
+
+    private void OnContextChanged(object? sender, string key)
+    {
+        // Only trigger a UI-thread explorer tab sync when at least one panel's `when` clause references this key.
+        if (!_watchedContextKeys.Contains(key)) return;
+        if (Interlocked.Exchange(ref _contextRefreshQueued, 1) != 0) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _contextRefreshQueued, 0);
+            Changed?.Invoke(this, EventArgs.Empty);
+        });
+    }
+
+    private static HashSet<string> CollectWatchedContextKeys(IEnumerable<PluginPanelItem> items)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            var expr = item.Contribution.When;
+            if (string.IsNullOrWhiteSpace(expr) || expr.Equals("any", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var orPart in expr.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                foreach (var andPart in orPart.Split("&&", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var clause = andPart.Trim().TrimStart('!').Trim();
+                    var opIdx = clause.IndexOf("!=", StringComparison.Ordinal);
+                    if (opIdx < 0) opIdx = clause.IndexOf("==", StringComparison.Ordinal);
+                    var key = (opIdx >= 0 ? clause[..opIdx] : clause).Trim();
+                    if (key.Length == 0) continue;
+                    var lower = key.ToLowerInvariant();
+                    if (lower is "true" or "false" or "any" or "hasproject" or "isgitrepo" or "islocal" or "isssh" or "isremote" or "devicekind")
+                    {
+                        continue;
+                    }
+                    if (lower == "editortextfocus") keys.Add("editor.active");
+                    else if (lower == "terminalfocus") keys.Add("terminal.active");
+                    else keys.Add(key);
+                }
+            }
+        }
+        return keys;
     }
 
     public IReadOnlyList<PluginPanelItem> Items => _items;
@@ -109,7 +158,7 @@ public sealed class PluginPanels
     }
 
     /// <summary>Checks whether <paramref name="panel"/> should appear in the current explorer context.</summary>
-    public static bool MatchesContext(PanelContribution panel, bool hasProject, bool isGitRepo, string deviceKey)
+    public static bool MatchesContext(PanelContribution panel, bool hasProject, bool isGitRepo, string deviceKey, PluginContextService? contextService = null)
     {
         if (panel.Scope == PanelScope.Project && !hasProject) return false;
         if (string.IsNullOrWhiteSpace(panel.When) || panel.When.Equals("any", StringComparison.OrdinalIgnoreCase)) return true;
@@ -121,10 +170,10 @@ public sealed class PluginPanels
             ProjectLocationKind.Remote => "remote",
             _ => "local",
         };
-        return EvaluateWhen(panel.When, hasProject, isGitRepo, kindName);
+        return EvaluateWhen(panel.When, hasProject, isGitRepo, kindName, contextService);
     }
 
-    private static bool EvaluateWhen(string expr, bool hasProject, bool isGitRepo, string deviceKind)
+    private static bool EvaluateWhen(string expr, bool hasProject, bool isGitRepo, string deviceKind, PluginContextService? contextService)
     {
         // Supports simple OR (||) of AND (&&) clauses with optional negation (!).
         foreach (var orPart in expr.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -135,7 +184,7 @@ public sealed class PluginPanels
                 var clause = andPart.Trim();
                 var negate = clause.StartsWith('!');
                 if (negate) clause = clause[1..].Trim();
-                var matched = EvaluateAtom(clause, hasProject, isGitRepo, deviceKind);
+                var matched = EvaluateAtom(clause, hasProject, isGitRepo, deviceKind, contextService);
                 if (negate) matched = !matched;
                 if (!matched) { allTrue = false; break; }
             }
@@ -144,17 +193,8 @@ public sealed class PluginPanels
         return false;
     }
 
-    private static bool EvaluateAtom(string atom, bool hasProject, bool isGitRepo, string deviceKind)
+    private static bool EvaluateAtom(string atom, bool hasProject, bool isGitRepo, string deviceKind, PluginContextService? contextService)
     {
-        if (atom.Contains("==", StringComparison.Ordinal))
-        {
-            var parts = atom.Split("==", 2, StringSplitOptions.TrimEntries);
-            if (parts[0].Equals("deviceKind", StringComparison.OrdinalIgnoreCase))
-            {
-                return string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
-            }
-            return false;
-        }
         if (atom.Contains("!=", StringComparison.Ordinal))
         {
             var parts = atom.Split("!=", 2, StringSplitOptions.TrimEntries);
@@ -162,7 +202,16 @@ public sealed class PluginPanels
             {
                 return !string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
             }
-            return true;
+            return contextService is null || contextService.EvaluateWhen(atom);
+        }
+        if (atom.Contains("==", StringComparison.Ordinal))
+        {
+            var parts = atom.Split("==", 2, StringSplitOptions.TrimEntries);
+            if (parts[0].Equals("deviceKind", StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
+            }
+            return contextService is not null && contextService.EvaluateWhen(atom);
         }
         return atom.ToLowerInvariant() switch
         {
@@ -173,7 +222,7 @@ public sealed class PluginPanels
             "islocal" => deviceKind == "local",
             "isssh" => deviceKind == "ssh",
             "isremote" => deviceKind == "remote",
-            _ => true,
+            _ => contextService is null || contextService.EvaluateWhen(atom),
         };
     }
 
@@ -197,6 +246,7 @@ public sealed class PluginPanels
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();
 
+        _watchedContextKeys = CollectWatchedContextKeys(list);
         Dispatcher.UIThread.Post(() =>
         {
             _items = list;
@@ -221,6 +271,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
     private PluginHost? _plugin;
     private UiRenderer? _renderer;
     private Control? _rendered;
+    private PluginWebviewHostControl? _webviewHost;
     private bool _opening;
     private bool _open;
     private bool _disposed;
@@ -244,6 +295,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
     {
         if (_panelVisible == visible) return;
         _panelVisible = visible;
+        _webviewHost?.SetHostVisible(visible);
         if (visible && !_open && !_opening && !_disposed)
         {
             _ = OpenAsync();
@@ -279,6 +331,26 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
                     $"octopus.panels.register('{_panelId}', …) was not called in activate().");
                 return;
             }
+            PluginWebviewHostControl? pendingWebview = null;
+            if (item.Contribution.Renderer == ViewRendererKind.Webview)
+            {
+                if (_workbench.Webviews is null || string.IsNullOrWhiteSpace(item.Contribution.Entry))
+                {
+                    ShowError(PluginText.Get("WebView 渲染器不可用。", "The WebView renderer is unavailable."), item.Contribution.Entry);
+                    return;
+                }
+                try
+                {
+                    var session = _workbench.Webviews.CreateSession(plugin, InstanceId, item.Contribution.Entry);
+                    pendingWebview = new PluginWebviewHostControl(session);
+                    pendingWebview.SetHostVisible(_panelVisible);
+                }
+                catch (PluginApiException e)
+                {
+                    ShowError(PluginText.Get("无法打开 WebView 面板。", "Unable to open WebView panel."), e.Message);
+                    return;
+                }
+            }
             _plugin = plugin;
             _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
             _workbench.Attach(plugin.Id, InstanceId, this);
@@ -300,14 +372,48 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
                 ["visible"] = _panelVisible,
                 ["size"] = SizeOf(Bounds.Size),
             };
-            var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("panel"), JsonValue.Create(_panelId), context), OpenTimeout);
-            var result = JsonNode.Parse(json) as JsonObject;
-            _open = true;
-            Render(result?["tree"]);
-            // Visibility may have changed while opening.
-            if (!_panelVisible)
+            if (pendingWebview is not null)
             {
-                _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(false)));
+                context["webview"] = new JsonObject
+                {
+                    ["baseUrl"] = pendingWebview.Session.BaseUri.AbsoluteUri,
+                    ["supported"] = pendingWebview.IsNativeWebView,
+                };
+            }
+            try
+            {
+                var json = await plugin.InvokeAsync("view.open", new JsonArray(JsonValue.Create("panel"), JsonValue.Create(_panelId), context), OpenTimeout);
+                var result = JsonNode.Parse(json) as JsonObject;
+                _open = true;
+                if (pendingWebview is not null)
+                {
+                    DisposeWebview();
+                    _webviewHost = pendingWebview;
+                    pendingWebview = null;
+                    if (_webviewHost.IsNativeWebView)
+                    {
+                        UiRenderer.DisposeTree(_rendered);
+                        _rendered = null;
+                        _host.Child = _webviewHost;
+                    }
+                    else
+                    {
+                        Render(result?["tree"]);
+                    }
+                }
+                else
+                {
+                    Render(result?["tree"]);
+                }
+                // Visibility may have changed while opening.
+                if (!_panelVisible)
+                {
+                    _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(false)));
+                }
+            }
+            finally
+            {
+                pendingWebview?.Dispose();
             }
         }
         catch (PluginInvokeException e) { ShowError(PluginText.Get("面板打开失败。", "The panel failed to open."), e.Message); }
@@ -355,10 +461,24 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
 
     private void Render(JsonNode? tree)
     {
+        if (_webviewHost is { IsNativeWebView: true }) return;
         if (_renderer is null) return;
         var previous = _rendered;
         _rendered = _renderer.Render(tree, previous);
+        if (_webviewHost is not null)
+        {
+            _webviewHost.SetFallbackContent(_rendered);
+            if (!ReferenceEquals(_host.Child, _webviewHost)) _host.Child = _webviewHost;
+            return;
+        }
         if (!ReferenceEquals(_host.Child, _rendered)) _host.Child = _rendered;
+    }
+
+    private void DisposeWebview()
+    {
+        if (_webviewHost is null) return;
+        _webviewHost.Dispose();
+        _webviewHost = null;
     }
 
     private void OnHostChanged(object? sender, PluginHost host)
@@ -371,6 +491,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
             {
                 case PluginHostState.Crashed or PluginHostState.Stopped or PluginHostState.Failed or PluginHostState.Inactive when _open && host.Id == _plugin?.Id:
                     _open = false;
+                    DisposeWebview();
                     _workbench.Detach(host.Id, InstanceId, this);
                     if (host.State == PluginHostState.Crashed) ShowLoading();
                     else ShowError(PluginText.Get("插件已停止。", "The plugin stopped."), host.LastError);
@@ -437,6 +558,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
             _workbench.Detach(plugin.Id, InstanceId, this);
             _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.close", new JsonArray(JsonValue.Create(InstanceId)));
         }
+        DisposeWebview();
         UiRenderer.DisposeTree(_rendered);
         _rendered = null;
     }

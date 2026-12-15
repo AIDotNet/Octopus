@@ -557,6 +557,45 @@ public class RemoteConversationTests
     }
 
     [AvaloniaFact]
+    public async Task Prompt_suggestions_are_exported_in_snapshots_and_live_updates_and_cleared_on_send()
+    {
+        var fakes = AppHost.Get<FakeAcpSessionFactory>();
+        await using var host = new HostSide();
+        using var device = DeviceIdentity.Create();
+        host.Devices.Add(device.PublicKey, Phone);
+        var project = host.Projects.AddProject(Directory.CreateTempSubdirectory("octopus-acp-prompt-suggestion-").FullName);
+        var item = AddGuiAgent(host, project);
+        try
+        {
+            var model = ModelOf(host, project, item);
+            await Until(() => model.State == AgentGuiState.Ready, "the host conversation becomes ready");
+
+            var session = fakes.Created[^1];
+            session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Run unit tests for mobile"]));
+            await Until(() => model.PromptSuggestion == "Run unit tests for mobile", "the host model receives the initial suggestion");
+
+            await using var client = await Connect(host, device);
+            var mirror = new Mirror(client, item.Id);
+            var snapshot = await Wait(client.AttachConversationAsync(item.Id));
+            mirror.Begin(snapshot);
+
+            Assert.Equal("Run unit tests for mobile", snapshot.Composer.PromptSuggestion);
+
+            session.Emit(new AcpPromptSuggestionsUpdatedEvent(["Verify formatting and release build"]));
+            await Until(() => mirror.Updates.Any(u => u.Composer?.PromptSuggestion == "Verify formatting and release build"),
+                "live prompt suggestion update reaches the remote device");
+
+            await Wait(client.SendPromptAsync(item.Id, "Verify formatting and release build"));
+            await Until(() => mirror.Composer.PromptSuggestion is null,
+                "sending a prompt clears the exported prompt suggestion on the remote device");
+        }
+        finally
+        {
+            await host.Tabs.ReleaseAsync(item.Id);
+        }
+    }
+
+    [AvaloniaFact]
     public async Task Oversized_slash_command_catalogs_are_bounded_in_snapshots_and_live_updates()
     {
         static string Noise(int bytes, int seed)

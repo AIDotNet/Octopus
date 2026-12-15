@@ -339,7 +339,9 @@ public sealed class TabContentRegistry(
             collab: services.GetService<Collab.ICollabCoordinator>(),
             projects: services.GetService<IProjectService>(),
             workspaces: services.GetService<Services.Workspaces.IWorkspaceManager>(),
-            tunnelProviderFactory: client => remote.TryTunnelProviderFor(hostId, client, project, item));
+            tunnelProviderFactory: client => remote.TryTunnelProviderFor(hostId, client, project, item),
+            subagents: services.GetService<ISubagentService>(),
+            pluginAgents: services.GetService<PluginAgentBridge>());
         createdModel = vm;
         return new RemoteAgentGuiTabView { DataContext = vm };
     }

@@ -13,6 +13,7 @@ using Octopus.App.Collab;
 using Octopus.App.Plugins;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Remote.Host;
@@ -273,6 +274,9 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private string? _resolvedModelPrefix;
     private IReadOnlyList<AcpSessionConfigOption> _configOptions = [];
     private IReadOnlyList<AcpAvailableCommand> _availableCommands = [];
+    private string? _promptSuggestion;
+    private long _contextUsed;
+    private long _contextSize;
     private List<AcpWorkflowTaskMessage>? _tasks;
     private AcpComposerMessage _composer = new();
 
@@ -467,11 +471,20 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _queuedPrompts.Add(queuedItem);
             }
 
+            AcpComposerMessage? clearedComposer = null;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+
             queueUpdate = new AcpUpdateMessage
             {
                 ItemId = _item.Id,
                 QueuedCount = _queuedPrompts.Count,
                 QueuedPrompts = BuildQueuedPromptsLocked(),
+                Composer = clearedComposer,
             };
 
             if (_session is null or { IsConnected: false } && _connectTask is null)
@@ -905,11 +918,18 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private void EnsureConnectStarted()
     {
+        AcpComposerMessage? clearedComposer = null;
         lock (_gate)
         {
             if (_disposed || _connectTask is not null)
             {
                 return;
+            }
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
             }
             _state = AcpStates.Connecting;
             _statusDetail = $"Starting {_definition.Name}...";
@@ -923,6 +943,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             State = AcpStates.Connecting,
             StatusDetail = $"Starting {_definition.Name}...",
             ErrorText = "",
+            Composer = clearedComposer,
         });
         ActivityChanged?.Invoke();
     }
@@ -996,6 +1017,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 EnableClientFileSystem = true,
                 EnableClientTerminal = true,
+                EnablePromptSuggestions = agentSettings.IsPromptSuggestionsEnabled(_definition.Id),
                 AllowedFileSystemRoots = string.Equals(workingDirectory, _project.Path, StringComparison.Ordinal)
                     ? [_project.Path]
                     : [_project.Path, workingDirectory],
@@ -1324,6 +1346,14 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _statusDetail = null;
             _errorText = null;
 
+            AcpComposerMessage? clearedComposer = null;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+
             if (_subscribers.Count > 0)
             {
                 startUpdate = new AcpUpdateMessage
@@ -1333,6 +1363,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     State = AcpStates.Working,
                     StatusDetail = "",
                     ErrorText = "",
+                    Composer = clearedComposer,
                 };
             }
         }
@@ -1449,8 +1480,27 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         ActivityChanged?.Invoke();
     }
 
+    private bool IsChildSession(string? sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return false;
+        string? root;
+        lock (_gate)
+        {
+            root = _session?.SessionId ?? _item.AcpSessionId;
+        }
+        return !string.IsNullOrWhiteSpace(root) && !string.Equals(sessionId, root, StringComparison.Ordinal);
+    }
+
     private void OnRuntimeEvent(AcpRuntimeEvent evt)
     {
+        if (evt is AcpSubagentUpdatedEvent or AcpSessionMessageEvent)
+        {
+            return;
+        }
+        if (IsChildSession(evt.SessionId))
+        {
+            return;
+        }
         switch (evt)
         {
             case AcpReplayResetEvent:
@@ -1517,6 +1567,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 BroadcastComposerUpdate();
                 break;
 
+            case AcpPromptSuggestionsUpdatedEvent suggestions:
+                HandlePromptSuggestionsUpdated(suggestions);
+                break;
+
             case AcpTitleUpdatedEvent titleEvt when !string.IsNullOrWhiteSpace(titleEvt.Title):
                 var cleanTitle = titleEvt.Title.Trim();
                 var changed = false;
@@ -1534,18 +1588,76 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 }
                 break;
 
+            case AcpSessionNoticeEvent noticeEvt:
+                HandleSessionNotice(noticeEvt.Notice);
+                break;
+
+            case AcpUsageEvent usageEvt:
+                lock (_gate)
+                {
+                    _contextUsed = usageEvt.Usage.Used;
+                    _contextSize = usageEvt.Usage.Size;
+                }
+                _telemetry?.RecordContextUsage(_item.Id, usageEvt.Usage.Used, usageEvt.Usage.Size, usageEvt.Usage.CostAmount, usageEvt.Usage.CostCurrency);
+                BroadcastTelemetry();
+                break;
+
+            case AcpCompactionEvent compactionEvt:
+                if (string.Equals(compactionEvt.Update.Status, "completed", StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_gate)
+                    {
+                        _contextUsed = compactionEvt.Update.PostTokens ?? 0;
+                    }
+                }
+                break;
+
             case AcpClosedEvent closedEvt:
                 HandleTransportClosed(closedEvt.Reason);
                 break;
         }
     }
 
+    private void HandlePromptSuggestionsUpdated(AcpPromptSuggestionsUpdatedEvent evt)
+    {
+        if (evt.IsReplay) return;
+        var next = evt.Suggestions
+            .Select(AcpProtocolParser.ValidatePromptSuggestionText)
+            .FirstOrDefault(static text => !string.IsNullOrEmpty(text));
+        var enabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
+        var changed = false;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            var acceptNonEmpty = enabled
+                && _queuedPrompts.Count == 0
+                && _session is { IsConnected: true }
+                && (!_isTurnActive || evt.AfterTurnSettled);
+            if (next is not null && !acceptNonEmpty) return;
+            if (string.Equals(_promptSuggestion, next, StringComparison.Ordinal)) return;
+            _promptSuggestion = next;
+            _composer = BuildComposerLocked();
+            changed = true;
+        }
+        if (changed)
+        {
+            BroadcastComposerUpdate();
+        }
+    }
+
     private void HandleReplayReset()
     {
         List<string> removed;
+        AcpComposerMessage? clearedComposer = null;
         lock (_gate)
         {
-            if (_entries.Count == 0) return;
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
+            if (_entries.Count == 0 && clearedComposer is null) return;
             removed = [.. _entries.Select(static e => e.Id)];
             _entries.Clear();
             _activeAssistant = null;
@@ -1555,7 +1667,60 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             ItemId = _item.Id,
             Removed = removed,
+            Composer = clearedComposer,
         });
+    }
+
+    private void HandleSessionNotice(AcpSessionNotice notice)
+    {
+        var text = notice.FormatDisplayText();
+        if (string.IsNullOrWhiteSpace(text)) return;
+
+        var isError = string.Equals(notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+        AcpUpdateMessage? update = null;
+        lock (_gate)
+        {
+            if (notice.WillRetry || !isError)
+            {
+                _statusDetail = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        StatusDetail = text,
+                    };
+                }
+            }
+            else if (_activeAssistant is { IsStreaming: true } active)
+            {
+                active.ErrorText = text;
+                _statusDetail = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        Upserts = [CloneEntry(active)],
+                        StatusDetail = text,
+                    };
+                }
+            }
+            else
+            {
+                _errorText = text;
+                if (_subscribers.Count > 0)
+                {
+                    update = new AcpUpdateMessage
+                    {
+                        ItemId = _item.Id,
+                        ErrorText = text,
+                    };
+                }
+            }
+        }
+
+        if (update is not null) Broadcast(update);
     }
 
     private void HandleReplayedUserMessage(string text)
@@ -1718,7 +1883,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private void HandleToolCallEvent(AcpToolCallEvent evt)
     {
         var toolUpdate = evt.Update;
-        if (string.IsNullOrWhiteSpace(toolUpdate.ToolCallId))
+        if (string.IsNullOrWhiteSpace(toolUpdate.ToolCallId)
+            || !string.IsNullOrWhiteSpace(toolUpdate.ParentToolCallId)
+            || toolUpdate.WorkflowAction is "subagent_stop" or "subagent_stop_all" or "subagent_wait"
+                or "subagent_interact" or "subagent_resume" or "subagent_complete" or "subagent_list")
         {
             return;
         }
@@ -1900,11 +2068,19 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         List<PendingPermission> permissions;
         List<PendingQuestion> questions;
         AcpEntryMessage? finishedEntry = null;
+        AcpComposerMessage? clearedComposer = null;
         var errorMessage = Blank(reason.Message) ?? "Agent connection closed.";
 
         lock (_gate)
         {
             if (_disposed) return;
+
+            if (_promptSuggestion is not null)
+            {
+                _promptSuggestion = null;
+                _composer = BuildComposerLocked();
+                clearedComposer = CloneComposer(_composer);
+            }
 
             permissions = [.. _pendingPermissions.Values];
             _pendingPermissions.Clear();
@@ -1937,6 +2113,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             State = AcpStates.Error,
             StatusDetail = "",
             ErrorText = errorMessage,
+            Composer = clearedComposer,
         };
         if (finishedEntry is not null)
         {
@@ -2464,6 +2641,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             }
         }
 
+        if (!string.IsNullOrEmpty(_promptSuggestion))
+        {
+            composer.PromptSuggestion = _promptSuggestion;
+        }
+
         return composer;
     }
 
@@ -2554,7 +2736,118 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             Composer = CloneComposer(_composer),
             Tasks = _tasks is { Count: > 0 } ? [.. _tasks.Select(CloneWorkflowTask)] : null,
             SwitchableAgents = switchable is { Count: > 0 } ? switchable : null,
+            Telemetry = BuildTelemetryLocked(),
+            CanFork = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsFork == true,
+            CanListSessions = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsList == true,
         };
+    }
+
+    private AcpTelemetryMessage? BuildTelemetryLocked()
+    {
+        var live = _telemetry?.Get(_item.Id);
+        if (live is null && _contextUsed <= 0 && _contextSize <= 0)
+        {
+            return null;
+        }
+        return new AcpTelemetryMessage
+        {
+            CurrentTps = live is { CurrentTps: > 0 } ? Math.Round(live.CurrentTps, 2) : null,
+            IsTpsEstimated = live?.IsTpsEstimated ?? false,
+            AverageTps = live is { AverageTps: > 0 } ? Math.Round(live.AverageTps, 2) : null,
+            CacheHitRate = live?.CacheHitRate,
+            SessionCacheHitRate = live?.SessionCacheHitRate,
+            IsStreaming = live?.IsStreaming ?? _state == AcpStates.Working,
+            TurnCount = live?.TurnCount ?? 0,
+            InputTokens = live?.TotalInputTokens ?? 0,
+            OutputTokens = live?.TotalOutputTokens ?? 0,
+            CachedTokens = live?.TotalCachedReadTokens ?? 0,
+            ThoughtTokens = live?.TotalThoughtTokens ?? 0,
+            TotalTokens = live?.TotalTokens ?? 0,
+            LastTurnDurationSeconds = live is { LastTurnDurationSeconds: > 0 } ? Math.Round(live.LastTurnDurationSeconds, 2) : null,
+            ContextUsed = _contextUsed > 0 ? _contextUsed : live is { ContextUsed: > 0 } ? live.ContextUsed : null,
+            ContextSize = _contextSize > 0 ? _contextSize : live is { ContextSize: > 0 } ? live.ContextSize : null,
+            CostAmount = live?.CostAmount is { } c ? (decimal)c : null,
+            CostCurrency = live?.CostCurrency,
+            ModelId = live?.ModelId ?? _composer.Model,
+            AgentName = live?.AgentName ?? _definition.Name,
+        };
+    }
+
+    private void BroadcastTelemetry()
+    {
+        AcpTelemetryMessage? telemetry;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            telemetry = BuildTelemetryLocked();
+        }
+        if (telemetry is not null)
+        {
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                Telemetry = telemetry,
+            });
+        }
+    }
+
+    public async Task<AcpSessionStartResult> ForkSessionAsync(CancellationToken cancellationToken = default)
+    {
+        IAcpSession? session;
+        lock (_gate) session = _session;
+        if (session is not { IsConnected: true })
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The conversation is not connected.");
+        }
+        return await session.ForkSessionAsync(_project.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AcpSessionListMessage> ListSessionsAsync(CancellationToken cancellationToken = default)
+    {
+        IAcpSession? session;
+        string? currentSessionId;
+        lock (_gate)
+        {
+            session = _session;
+            currentSessionId = _session?.SessionId ?? _item.AcpSessionId;
+        }
+        if (session is not { IsConnected: true } || session.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsList != true)
+        {
+            return new AcpSessionListMessage { Supported = false };
+        }
+        var listed = await session.ListSessionsAsync(_project.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new AcpSessionListMessage
+        {
+            Supported = true,
+            Sessions =
+            [
+                .. listed.Sessions.Select(s => new AcpSessionSummaryMessage
+                {
+                    SessionId = s.SessionId,
+                    Title = s.Title,
+                    Cwd = s.Cwd,
+                    UpdatedAt = s.UpdatedAt?.ToString("O"),
+                    IsCurrent = string.Equals(s.SessionId, currentSessionId, StringComparison.Ordinal),
+                }),
+            ],
+        };
+    }
+
+    public async Task LoadSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Session id is required.");
+        }
+        IAcpSession? session;
+        lock (_gate) session = _session;
+        if (session is not { IsConnected: true })
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The conversation is not connected.");
+        }
+        var started = await session.StartAsync(_project.Path, resumeSessionId: sessionId.Trim(), cancellationToken: cancellationToken).ConfigureAwait(false);
+        _item.AcpSessionId = started.SessionId;
+        BroadcastTelemetry();
     }
 
     public void PushSwitchableAgents()
@@ -2745,7 +3038,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                             Kind = "image",
                             Path = full,
                             DisplayName = fileName,
-                            MimeType = mime,
+                            MimeType = ImageMimeSniffer.Sniff(bytes) ?? mime,
                             Base64Data = Convert.ToBase64String(bytes),
                         });
                         continue;
@@ -2777,11 +3070,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         var effectiveMcpServers = _teamConfig is not null
             ? _teamConfig.ResolveEffectiveMcpServers(_project, projectPath)
             : agentSettings.McpServers;
-        foreach (var cfg in _mcpInjector.ResolveForAgent(effectiveMcpServers, agentId, projectPath))
+        var sessionMcpNames = _item.Launch?.McpServers;
+        foreach (var cfg in _mcpInjector.ResolveForAgent(effectiveMcpServers, agentId, projectPath, sessionMcpNames))
         {
             if (seen.Add(cfg.Name)) list.Add(cfg);
         }
-        foreach (var cfg in agentSettings.AcpMcpServers)
+        var legacyAcpServers = Octopus.Agents.Mcp.McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames);
+        foreach (var cfg in legacyAcpServers)
         {
             if (cfg.Enabled && !string.IsNullOrWhiteSpace(cfg.Name) && seen.Add(cfg.Name))
             {
@@ -3066,6 +3361,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 Prefix = cmd.Prefix,
             })]
             : null,
+        PromptSuggestion = c.PromptSuggestion,
     };
 
     private static AcpEntryMessage CloneEntry(AcpEntryMessage e) => new()

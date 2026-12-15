@@ -16,6 +16,7 @@ using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Preview;
 using TKCode.Arc;
+using TKCode.Arc.Icons.Lucide;
 using TKCode.Arc.Motion;
 
 namespace Octopus.App.Workspace;
@@ -210,13 +211,18 @@ public partial class WorkspaceView : UserControl
         // A file tab names its own folder here: reveal it in the file manager, or copy the path to hand to someone else.
         if (_model?.GetPaneFile(pane.Id) is { } file)
         {
-            var revealRow = TabMenuRow(
+            var openExternalRow = TabMenuRow(
+                AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal),
+                enabled: !file.IsRemoteCopy,
+                () => AppHost.Get<Octopus.Platform.IFileOpener>().Open(file.LocalPath),
+                Lucide.Geometry(LucideIconKind.ExternalLink));
+            openExternalRow.HasSeparatorBefore = _tabContextMenu.Items.Count > 0;
+            _tabContextMenu.Items.Add(openExternalRow);
+            _tabContextMenu.Items.Add(TabMenuRow(
                 AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 enabled: !file.IsRemoteCopy,
                 () => AppHost.Get<Octopus.Platform.IFileOpener>().Reveal(file.LocalPath),
-                ArcIcons.FolderOpen);
-            revealRow.HasSeparatorBefore = _tabContextMenu.Items.Count > 0;
-            _tabContextMenu.Items.Add(revealRow);
+                ArcIcons.FolderOpen));
             _tabContextMenu.Items.Add(TabMenuRow(
                 AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
                 enabled: true,
@@ -451,6 +457,7 @@ public partial class WorkspaceView : UserControl
             _model.PropertyChanged += OnModelPropertyChanged;
             _model.LayoutDisposed += OnLayoutDisposed;
         }
+        SyncWarmAgentLogicalOwner(previous);
         if (!ReferenceEquals(previous, _model))
         {
             ClearResidentLayouts();
@@ -458,6 +465,27 @@ public partial class WorkspaceView : UserControl
         SyncCurrentLayout(allowAnimation: false);
         UpdateNonDockChrome();
         ApplyStrips();
+    }
+
+    private void SyncWarmAgentLogicalOwner(WorkspaceViewModel? previous)
+    {
+        if (previous?.WarmAgentLogicalOwner is { } oldOwner
+            && !ReferenceEquals(oldOwner, _model?.WarmAgentLogicalOwner))
+        {
+            RootGrid.Children.Remove(oldOwner);
+        }
+        if (_model?.WarmAgentLogicalOwner is not { } owner)
+        {
+            return;
+        }
+        if (owner.Parent is Panel oldPanel && !ReferenceEquals(oldPanel, RootGrid))
+        {
+            oldPanel.Children.Remove(owner);
+        }
+        if (!RootGrid.Children.Contains(owner))
+        {
+            RootGrid.Children.Insert(0, owner);
+        }
     }
 
     private void OnModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)

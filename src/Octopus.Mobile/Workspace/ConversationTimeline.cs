@@ -368,6 +368,11 @@ public sealed class ConversationTimeline
             command.IsSkill,
             string.IsNullOrEmpty(command.Prefix) ? "/" : command.Prefix)).ToList();
         if (!composer.Commands.SequenceEqual(commands)) composer.Commands = commands;
+        var promptSuggestion = AcpPromptSuggestionValidation.Validate(message.PromptSuggestion);
+        if (!string.Equals(composer.PromptSuggestion, promptSuggestion, StringComparison.Ordinal))
+        {
+            composer.PromptSuggestion = promptSuggestion;
+        }
     }
 
     private static void ApplyTasks(ObservableCollection<ConversationWorkflowTask> target, IReadOnlyList<AcpWorkflowTaskMessage> incoming)

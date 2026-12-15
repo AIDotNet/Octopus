@@ -62,6 +62,7 @@ public static class AppSetup
                    .UseArcHighlighting() // Monarch syntax highlighting for CodeBlock, the Markdown editor and fenced code
                    .UseArcCodeEditor()   // Monaco-based code editor for editable source and config file tabs
                    .UseArcDock()         // the workspace: tab groups and splits
+                   .UseArcVideo()        // in-tab VideoPlayer with controls, captions and full screen
                    .UseArcCorners()      // compact corners: the whole app is a dense tool, not a landing page
                    .UsePackage("Octopus", static p => TKCode.Arc.Generated.Octopus.ArcGeneratedAssets.AddTo(p)) // own text + Arc controls
                    .WithTheme(AppHost.Get<ThemeService>().ApplyStartupTheme)); // saved appearance + accent, before the first frame

@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Files.Code;
 using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.Core.Common;
@@ -81,10 +82,22 @@ public partial class MarkdownViewerView : UserControl, IFileViewerView
 
     public void FocusViewer()
     {
-        if (_model?.ShowSourceEditor == true) Source.Focus();
-        else if (_model?.ShowSourceFallback == true) SourceFallback.CodeView.Focus();
-        else if (Editor is not null && _model?.ShowEditor == true) Editor.FocusEditor();
-        else Focus();
+        if (_model?.ShowSourceEditor == true)
+        {
+            Source.Focus();
+        }
+        else if (_model?.ShowSourceFallback == true)
+        {
+            (SourceFallbackSlot.Content as CodeSurface ?? SourceFallbackSlot.Realize() as CodeSurface)?.CodeView.Focus();
+        }
+        else if (Editor is not null && _model?.ShowEditor == true)
+        {
+            Editor.FocusEditor();
+        }
+        else
+        {
+            Focus();
+        }
     }
 
     protected override void OnDetachedFromVisualTree(Avalonia.VisualTreeAttachmentEventArgs e)

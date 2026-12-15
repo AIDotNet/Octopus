@@ -43,6 +43,7 @@
                     PointerExited="OnLeftCardPointerExited">
             <Border x:Name="SidebarIsland"
                     Classes="chrome-island"
+                    UseLayoutRounding="True"
                     Margin="{DynamicResource OctopusThemeSidebarIslandMargin}"
                     CornerRadius="{DynamicResource OctopusThemeIslandCornerRadius}"
                     BorderThickness="{DynamicResource OctopusThemeIslandBorderThickness}"
@@ -208,10 +209,10 @@
                                     PointerExited="OnLeftEdgePeekExited"
                                     AutomationProperties.Name="{l:AppLangResource ToggleSidebar}"
                                     arc:Tooltip.Tip="{l:AppLangResource ToggleSidebar}" arc:Tooltip.Side="Bottom">
-                                <Panel Width="20" Height="20">
-                                    <lucide:LucideIcon Kind="PanelLeftOpen" Size="13.5" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Panel Width="20" Height="20" Background="Transparent">
+                                    <lucide:LucideIcon Kind="PanelLeftOpen" Size="14" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                     <Ellipse x:Name="CollapsedAttentionPip"
-                                             Width="5.5" Height="5.5"
+                                             Width="6" Height="6"
                                              HorizontalAlignment="Right" VerticalAlignment="Top"
                                              Margin="0,1,1,0"
                                              Fill="{arc:ArcDesignTokenResource Warning}"

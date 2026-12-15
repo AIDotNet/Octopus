@@ -45,7 +45,17 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
             Remote: TryCreateRemoteCopy(project, item, Path, dialogs ?? AppHost.Get<IDialogService>()),
             ProjectRoot: root,
             Settings: settings);
-        Viewer = FileViewers.For(Kind).CreateModel(context);
+        if (Path.Length > 0
+            && AppHost.Services.GetService(typeof(Plugins.PluginCustomEditorService)) is Plugins.PluginCustomEditorService customEditors
+            && customEditors.FindDefaultEditor(Path, root) is var (pluginHost, editorContribution)
+            && AppHost.Services.GetService(typeof(Plugins.PluginWorkbench)) is Plugins.PluginWorkbench pluginWorkbench)
+        {
+            Viewer = new Plugins.PluginCustomEditorModel(context, pluginHost, editorContribution, customEditors, pluginWorkbench);
+        }
+        else
+        {
+            Viewer = FileViewers.For(Kind).CreateModel(context);
+        }
         Viewer.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(FileViewerModel.HasUnsavedChanges)) OnPropertyChanged(nameof(HasUnsavedChanges));

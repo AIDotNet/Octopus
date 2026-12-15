@@ -28,7 +28,7 @@ public sealed partial class GitChangeRowViewModel(GitChange change) : Observable
     public bool IsStaged => Change.IsStaged;
 
     /// <summary>The same file in the same group across refreshes.</summary>
-    public string Key => (Change.IsStaged ? "s:" : "w:") + Change.Path;
+    public string Key { get; } = (change.IsStaged ? "s:" : "w:") + change.Path;
 
     public LucideIconKind ActionIcon => IsStaged ? LucideIconKind.Minus : LucideIconKind.Plus;
     public string ActionText => AppLangResources.Get(IsStaged ? AppLangResourceKind.ExplorerUnstage : AppLangResourceKind.ExplorerStage);

@@ -43,10 +43,15 @@ public enum ConnectorStatusTone
     Danger
 }
 
+public sealed record RemoteBotConnectorOperations(
+    Func<string, string?, string, string?, string?, bool, CancellationToken, Task> ConfigureAsync,
+    Func<string, string?, string?, string?, CancellationToken, Task<ProbeBotConnectorResultMessage>> ProbeAsync);
+
 public sealed partial class BotConnectorItemViewModel : ObservableObject, IDisposable
 {
     private readonly string _botId;
     private readonly IBotService? _bots;
+    private readonly RemoteBotConnectorOperations? _remoteOps;
     private readonly Action<string, bool>? _setEnabled;
     private readonly Action<string> _remove;
     private readonly Action<string>? _openUrl;
@@ -58,11 +63,13 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
         IBotService? bots,
         Action<string, bool> setEnabled,
         Action<string> remove,
-        Action<string>? openUrl = null)
+        Action<string>? openUrl = null,
+        RemoteBotConnectorOperations? remoteOps = null)
     {
         _botId = botId;
         _openUrl = openUrl;
         _bots = bots;
+        _remoteOps = remoteOps;
         Id = binding.Id;
         AppId = binding.AppId;
         var app = BotCatalog.FindConnectorApp(binding.AppId);
@@ -115,7 +122,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     }
 
     public string Id { get; }
-    public bool CanConfigure => _bots is not null;
+    public bool CanConfigure => _bots is not null || _remoteOps is not null;
     public string AppId { get; }
     public string Name { get; }
     public string Subtitle { get; }
@@ -199,7 +206,7 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     public bool HasEffectiveUrl => BotConnectorRuntime.TryValidateHttpUrl(EffectiveTargetUrl, out _);
 
     public bool CanUseOAuth =>
-        !IsApiKeyMode && HasEffectiveUrl && (IsOAuthPreferred || DetectedOAuth || string.Equals(AppId, "custom-url", StringComparison.OrdinalIgnoreCase));
+        _bots is not null && !IsApiKeyMode && HasEffectiveUrl && (IsOAuthPreferred || DetectedOAuth || string.Equals(AppId, "custom-url", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>One-click "get token" shortcut for connectors that still need a token or API key.</summary>
     public bool ShowQuickTokenBar => !IsEditing && HasTokenUrl && !IsAuthenticated && !IsNoAuth && !IsOAuthPreferred;
@@ -284,17 +291,34 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     [RelayCommand]
     private async Task TestAsync()
     {
-        if (_bots is null) return;
-        if (IsProbing) return;
+        if ((_bots is null && _remoteOps is null) || IsProbing) return;
         var targetUrl = EffectiveTargetUrl;
         IsProbing = true;
         SetStatus(AppLangResources.Get(AppLangResourceKind.BotConnectorTesting), ConnectorStatusTone.Neutral);
         try
         {
+            if (_remoteOps is not null)
+            {
+                var remoteResult = await _remoteOps.ProbeAsync(
+                    Id,
+                    targetUrl,
+                    EditTransport,
+                    string.IsNullOrWhiteSpace(EditBearerToken) ? null : EditBearerToken,
+                    CancellationToken.None);
+                var (rText, rTone) = remoteResult.Status switch
+                {
+                    "reachable" => (AppLangResources.Format(AppLangResourceKind.BotConnectorTestOk, remoteResult.Message), ConnectorStatusTone.Success),
+                    "authRequired" => (AppLangResources.Format(AppLangResourceKind.BotConnectorTestAuthRequired, remoteResult.Message), ConnectorStatusTone.Warning),
+                    _ when remoteResult.Ok => (AppLangResources.Format(AppLangResourceKind.BotConnectorTestOk, remoteResult.Message), ConnectorStatusTone.Success),
+                    _ => (AppLangResources.Format(AppLangResourceKind.BotConnectorTestFailed, remoteResult.Message), ConnectorStatusTone.Danger),
+                };
+                SetStatus(rText, rTone);
+                return;
+            }
             var token = !string.IsNullOrWhiteSpace(EditBearerToken)
                 ? EditBearerToken
-                : await _bots.ConnectorRuntime.GetTokenAsync(_botId, Id);
-            var result = await _bots.ConnectorRuntime.ProbeAsync(targetUrl, EditTransport, token);
+                : await _bots!.ConnectorRuntime.GetTokenAsync(_botId, Id);
+            var result = await _bots!.ConnectorRuntime.ProbeAsync(targetUrl, EditTransport, token);
             if (result.SupportsOAuth)
             {
                 DetectedOAuth = true;
@@ -307,6 +331,10 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
             };
             SetStatus(text, tone);
         }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            SetStatus(AppLangResources.Format(AppLangResourceKind.BotConnectorTestFailed, ex.Message), ConnectorStatusTone.Danger);
+        }
         finally
         {
             IsProbing = false;
@@ -316,13 +344,26 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     [RelayCommand]
     private async Task SaveConfigAsync()
     {
-        if (_bots is null) return;
+        if (_bots is null && _remoteOps is null) return;
         var app = BotCatalog.FindConnectorApp(AppId);
         var urlToSave = HasUrlVariable && app is not null
             ? BotCatalog.ResolveMcpUrl(app, EditVariableValue)
             : EditUrl;
         IsEditing = false;
-        await _bots.ConfigureConnectorAsync(
+        if (_remoteOps is not null)
+        {
+            await _remoteOps.ConfigureAsync(
+                Id,
+                urlToSave,
+                EditTransport,
+                HasUrlVariable ? EditVariableValue : null,
+                EditBearerToken,
+                false,
+                CancellationToken.None);
+            EditBearerToken = "";
+            return;
+        }
+        await _bots!.ConfigureConnectorAsync(
             _botId,
             Id,
             urlToSave,
@@ -336,8 +377,21 @@ public sealed partial class BotConnectorItemViewModel : ObservableObject, IDispo
     [RelayCommand]
     private async Task ClearTokenAsync()
     {
-        if (_bots is null) return;
-        await _bots.ConfigureConnectorAsync(
+        if (_bots is null && _remoteOps is null) return;
+        if (_remoteOps is not null)
+        {
+            await _remoteOps.ConfigureAsync(
+                Id,
+                EffectiveTargetUrl,
+                EditTransport,
+                HasUrlVariable ? EditVariableValue : null,
+                null,
+                true,
+                CancellationToken.None);
+            EditBearerToken = "";
+            return;
+        }
+        await _bots!.ConfigureConnectorAsync(
             _botId,
             Id,
             EffectiveTargetUrl,
@@ -555,6 +609,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private readonly Dictionary<string, IReadOnlyList<AgentOption>> _discoveredModels = new(StringComparer.OrdinalIgnoreCase);
     private CancellationTokenSource? _modelDiscoveryCts;
     private string? _modelDiscoveryKey;
+    private int _localDiskRefreshGeneration;
     private bool _disposed;
     private string? _loadedFilesRoot;
     private bool _hydrating;
@@ -791,6 +846,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public void Dispose()
     {
         _disposed = true;
+        Interlocked.Increment(ref _localDiskRefreshGeneration);
         _shared?.PropertyChanged -= OnSharedChanged;
         _remoteRow?.PropertyChanged -= OnRemoteRowChanged;
         _remoteFilesWatch?.Dispose();
@@ -823,6 +879,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public ObservableCollection<BotScheduleRowViewModel> ScheduledTasks { get; } = [];
     public ObservableCollection<BotChatRowViewModel> FilteredChats { get; } = [];
     public ObservableCollection<SelectOption> StaleDayOptions { get; } = [];
+    public ObservableCollection<SelectOption> AutoCompactThresholdOptions { get; } = [];
     public ObservableCollection<SelectOption> AgentOptions { get; } = [];
     public ObservableCollection<SelectOption> ProviderOptions { get; } = [];
     public ObservableCollection<SelectOption> ModelOptions { get; } = [];
@@ -878,6 +935,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [ObservableProperty] public partial bool LookAroundEnabled { get; set; } = true;
     [ObservableProperty] public partial string LookAroundIntervalText { get; private set; } = "";
     [ObservableProperty] public partial bool TidyUpMemoryEnabled { get; set; } = true;
+    [ObservableProperty] public partial bool AutoCompactEnabled { get; set; } = true;
+    [ObservableProperty] public partial string AutoCompactThresholdKey { get; set; } = "80";
     [ObservableProperty] public partial string StaleAfterDaysKey { get; set; } = "5";
     [ObservableProperty] public partial string MemoryFilesSummary { get; private set; } = "";
     [ObservableProperty] public partial string ConnectorsCountSummary { get; private set; } = "";
@@ -1012,6 +1071,22 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         UpdateSettings(bot, b => b.TidyUpMemoryEnabled = value);
     }
 
+    partial void OnAutoCompactEnabledChanged(bool value)
+    {
+        if (_hydrating || CurrentBot is not { } bot) return;
+        UpdateSettings(bot, b => b.AutoCompactEnabled = value);
+    }
+
+    partial void OnAutoCompactThresholdKeyChanged(string value)
+    {
+        if (_hydrating || CurrentBot is not { } bot) return;
+        if (int.TryParse(value, out var pct))
+        {
+            var clamped = BotScheduler.ClampAutoCompactThreshold(pct);
+            UpdateSettings(bot, b => b.AutoCompactThresholdPercent = clamped);
+        }
+    }
+
     partial void OnStaleAfterDaysKeyChanged(string value)
     {
         if (_hydrating || CurrentBot is not { } bot) return;
@@ -1097,6 +1172,12 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         foreach (var d in new[] { 3, 5, 7, 14 })
         {
             StaleDayOptions.Add(new SelectOption(d.ToString(), AppLangResources.Format(AppLangResourceKind.BotSettingsDays, d)));
+        }
+
+        AutoCompactThresholdOptions.Clear();
+        foreach (var pct in new[] { 50, 55, 60, 65, 70, 75, 80, 85, 90, 95 })
+        {
+            AutoCompactThresholdOptions.Add(new SelectOption(pct.ToString(), $"{pct}%"));
         }
 
         PermissionOptions.Clear();
@@ -1193,10 +1274,11 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             else
             {
                 var definition = string.IsNullOrWhiteSpace(agentId) ? null : _catalog.Find(agentId);
+                var profile = definition is null ? null : _settings?.Current.Agents.ProfileOf(definition.Id);
                 var compatibleProviders = definition is not null && _providers is not null && definition.SupportsManagedProviders
                     ? _providers.ListCompatibleProviders(definition)
                     : null;
-                next = NewBotDialogViewModel.BuildLocalProviderSelectOptions(compatibleProviders, currentBackendRef);
+                next = NewBotDialogViewModel.BuildLocalProviderSelectOptions(compatibleProviders, currentBackendRef, profile?.DefaultBackend);
             }
         }
 
@@ -1358,6 +1440,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         var bot = CurrentBot;
         if (bot is null)
         {
+            Interlocked.Increment(ref _localDiskRefreshGeneration);
             CancelModelDiscovery();
             HasBot = false;
             IsSettingsOpen = false;
@@ -1394,7 +1477,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             return;
         }
 
-        if (!string.Equals(BotId, bot.Id, StringComparison.Ordinal))
+        var botSwitched = !string.Equals(BotId, bot.Id, StringComparison.Ordinal);
+        if (botSwitched)
         {
             IsSettingsOpen = false;
         }
@@ -1406,7 +1490,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             BotId = bot.Id;
             BotName = bot.Name;
             BotSlug = bot.Slug;
-            BotHomePath = _remoteRow is null ? _bots.Home.EnsureHome(bot) : _remoteRow.Message.HomePath;
+            BotHomePath = _remoteRow is null ? _bots.Home.GetHomePath(bot) : _remoteRow.Message.HomePath;
             BotWorkingDirectory = bot.WorkingDirectory ?? "";
             BuildBotGroupOptions(bot.Group);
             SelectedBotGroup = bot.Group ?? "";
@@ -1435,6 +1519,9 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             LookAroundEnabled = bot.LookAroundEnabled;
             LookAroundIntervalText = AppLangResources.Format(AppLangResourceKind.BotSettingsEveryHours, Math.Max(1, bot.LookAroundIntervalHours));
             TidyUpMemoryEnabled = bot.TidyUpMemoryEnabled;
+            AutoCompactEnabled = bot.AutoCompactEnabled;
+            var normalizedThreshold = ((BotScheduler.ClampAutoCompactThreshold(bot.AutoCompactThresholdPercent) + 2) / 5) * 5;
+            AutoCompactThresholdKey = Math.Clamp(normalizedThreshold, 50, 95).ToString();
             StaleAfterDaysKey = (bot.StaleAfterDays is 3 or 5 or 7 or 14 ? bot.StaleAfterDays : 5).ToString();
             NotifyNeedsPermission = bot.NotifyNeedsPermission;
             NotifyTaskCompleted = bot.NotifyTaskCompleted;
@@ -1445,11 +1532,6 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             HomeAutomationsHint = AppLangResources.Format(AppLangResourceKind.BotHomeAutomationsHint, bot.Name);
             ConnectorsEmptyDescription = AppLangResources.Format(AppLangResourceKind.BotConnectorsEmptyDescription, bot.Name);
 
-            var memCount = IsLocal ? _bots.Home.CountMemoryFiles(bot) : _remoteRow!.Message.MemoryFileCount.GetValueOrDefault();
-            MemoryFilesSummary = !IsLocal && _remoteRow?.Message.MemoryFileCount is null ? "—" : memCount > 0
-                ? AppLangResources.Format(AppLangResourceKind.BotSettingsFileCount, memCount)
-                : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
-
             var enabledConns = bot.Connectors.Count(c => c.Enabled);
             ConnectorsCountSummary = enabledConns > 0
                 ? enabledConns.ToString()
@@ -1457,10 +1539,23 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
 
             ToolsCountSummary = (4 + enabledConns).ToString();
 
-            var skillCount = IsLocal ? _bots.Home.CountSkillEntries(bot) : _remoteRow!.Message.SkillCount.GetValueOrDefault();
-            SkillsCountSummary = !IsLocal && _remoteRow?.Message.SkillCount is null ? "—" : skillCount > 0
-                ? skillCount.ToString()
-                : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
+            if (!IsLocal)
+            {
+                var memCount = _remoteRow!.Message.MemoryFileCount.GetValueOrDefault();
+                MemoryFilesSummary = _remoteRow.Message.MemoryFileCount is null ? "—" : memCount > 0
+                    ? AppLangResources.Format(AppLangResourceKind.BotSettingsFileCount, memCount)
+                    : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
+
+                var skillCount = _remoteRow.Message.SkillCount.GetValueOrDefault();
+                SkillsCountSummary = _remoteRow.Message.SkillCount is null ? "—" : skillCount > 0
+                    ? skillCount.ToString()
+                    : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
+            }
+            else if (botSwitched)
+            {
+                MemoryFilesSummary = "";
+                SkillsCountSummary = "";
+            }
         }
         finally
         {
@@ -1470,24 +1565,57 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         TriggerModelDiscovery(bot);
 
         var remote = _remoteRow;
-        var soul = remote is null ? _bots.Home.ReadSoulSummary(bot) : remote.Message.SoulSummary ?? "";
-        SoulSummary = soul;
-        HasSoul = !string.IsNullOrWhiteSpace(soul);
+        if (remote is not null)
+        {
+            Interlocked.Increment(ref _localDiskRefreshGeneration);
+            var soul = remote.Message.SoulSummary ?? "";
+            SoulSummary = soul;
+            HasSoul = !string.IsNullOrWhiteSpace(soul);
+            MemoryLines.Clear();
+            HasMemory = false;
+        }
+        else
+        {
+            if (botSwitched)
+            {
+                SoulSummary = "";
+                HasSoul = false;
+                MemoryLines.Clear();
+                HasMemory = false;
+            }
+            var diskGen = Interlocked.Increment(ref _localDiskRefreshGeneration);
+            _ = RefreshLocalDiskStateAsync(bot, bot.Id, diskGen);
+        }
 
         // Work items
         RefreshWorkItems();
 
-        // Memory preview
-        MemoryLines.Clear();
-        foreach (var line in IsLocal ? _bots.Home.ReadMemoryLines(bot) : Array.Empty<string>())
-        {
-            MemoryLines.Add(line);
-        }
-        HasMemory = MemoryLines.Count > 0;
-
         // Connectors (preserve expanded edit state across non-save refreshes)
         var editingIds = Connectors.Where(c => c.IsEditing).Select(c => c.Id).ToHashSet(StringComparer.Ordinal);
         DisposeConnectors();
+        var remoteConnectorOps = remote is null
+            ? null
+            : new RemoteBotConnectorOperations(
+                ConfigureAsync: (connectorId, url, transport, variable, token, clearToken, ct) =>
+                    _shared!.RunPanelActionAsync(remote, (client, innerCt) => client.ConfigureBotConnectorAsync(new ConfigureBotConnectorMessage
+                    {
+                        BotId = bot.Id,
+                        ConnectorId = connectorId,
+                        Url = url,
+                        Transport = transport,
+                        VariableValue = variable,
+                        BearerToken = token,
+                        ClearToken = clearToken,
+                    }, innerCt)),
+                ProbeAsync: (connectorId, url, transport, token, ct) =>
+                    _shared!.ProbePanelConnectorAsync(remote, new ProbeBotConnectorMessage
+                    {
+                        BotId = bot.Id,
+                        ConnectorId = connectorId,
+                        UrlOverride = url,
+                        TransportOverride = transport,
+                        BearerTokenOverride = token,
+                    }, ct));
         foreach (var conn in bot.Connectors)
         {
             var item = new BotConnectorItemViewModel(
@@ -1499,8 +1627,13 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                     if (remote is null) _bots.SetConnectorEnabled(bot.Id, id, enabled);
                     else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.ToggleBotConnectorAsync(bot.Id, id, enabled, ct));
                 },
-                remove: id => { if (remote is null) _bots.RemoveConnector(bot.Id, id); },
-                openUrl: url => _fileOpener.OpenUrl(url));
+                remove: id =>
+                {
+                    if (remote is null) _bots.RemoveConnector(bot.Id, id);
+                    else _ = _shared!.RunPanelActionAsync(remote, (client, ct) => client.RemoveBotConnectorAsync(bot.Id, id, ct));
+                },
+                openUrl: url => _fileOpener.OpenUrl(url),
+                remoteOps: remoteConnectorOps);
             if (editingIds.Contains(conn.Id))
             {
                 item.IsEditing = true;
@@ -1519,6 +1652,58 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
 
         RefreshStatusAndChats();
+    }
+
+    private async Task RefreshLocalDiskStateAsync(BotDefinition bot, string botId, int generation)
+    {
+        try
+        {
+            var result = await Task.Run(() =>
+            {
+                var homePath = _bots.Home.EnsureHome(bot);
+                var memCount = _bots.Home.CountMemoryFiles(bot);
+                var skillCount = _bots.Home.CountSkillEntries(bot);
+                var soul = _bots.Home.ReadSoulSummary(bot);
+                var memoryLines = _bots.Home.ReadMemoryLines(bot);
+                return (homePath, memCount, skillCount, soul, memoryLines);
+            }).ConfigureAwait(false);
+
+            if (_disposed || generation != Volatile.Read(ref _localDiskRefreshGeneration)) return;
+
+            UiContext.Run(() =>
+            {
+                if (_disposed || !IsLocal || generation != Volatile.Read(ref _localDiskRefreshGeneration)) return;
+                if (CurrentBot is not { } current || !string.Equals(current.Id, botId, StringComparison.Ordinal)) return;
+
+                BotHomePath = result.homePath;
+                MemoryFilesSummary = result.memCount > 0
+                    ? AppLangResources.Format(AppLangResourceKind.BotSettingsFileCount, result.memCount)
+                    : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
+                SkillsCountSummary = result.skillCount > 0
+                    ? result.skillCount.ToString()
+                    : AppLangResources.Get(AppLangResourceKind.BotSettingsNone);
+                SoulSummary = result.soul;
+                HasSoul = !string.IsNullOrWhiteSpace(result.soul);
+
+                if (!MemoryLines.SequenceEqual(result.memoryLines))
+                {
+                    MemoryLines.Clear();
+                    foreach (var line in result.memoryLines)
+                    {
+                        MemoryLines.Add(line);
+                    }
+                }
+                HasMemory = MemoryLines.Count > 0;
+
+                if (_loadedFilesHost is not null || !string.Equals(_loadedFilesRoot, BotHomePath, StringComparison.Ordinal))
+                {
+                    LoadHomeTree();
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+        }
     }
 
     private void RefreshWorkItems()
@@ -2044,8 +2229,14 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void RevealSkillsFolder()
     {
-        if (!IsLocal) return;
         if (CurrentBot is not { } bot) return;
+        if (!IsLocal)
+        {
+            IsSettingsOpen = false;
+            Tab = BotRightTab.Files;
+            LoadHomeTree();
+            return;
+        }
         _bots.Home.EnsureHome(bot);
         _fileOpener.Reveal(_bots.Home.GetSkillsDirectory(bot));
     }
@@ -2170,8 +2361,33 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private async Task OpenConnectorCatalogAsync()
     {
-        if (!IsLocal) return;
         if (CurrentBot is not { } bot) return;
+        if (!IsLocal)
+        {
+            if (_remoteRow is not { } remote || !CanChangeSettings) return;
+            var remoteOps = new RemoteConnectorCatalogOperations(
+                GetBindings: () => CurrentBot?.Connectors ?? [],
+                AddCatalogAppAsync: (appId, ct) => _shared!.RunPanelActionAsync(remote, (client, innerCt) =>
+                    client.ConfigureBotConnectorAsync(new ConfigureBotConnectorMessage
+                    {
+                        BotId = bot.Id,
+                        AppId = appId,
+                    }, innerCt)),
+                RemoveConnectorAsync: (connectorId, ct) => _shared!.RunPanelActionAsync(remote, (client, innerCt) =>
+                    client.RemoveBotConnectorAsync(bot.Id, connectorId, innerCt)),
+                AddCustomUrlAsync: (name, url, transport, token, ct) => _shared!.RunPanelActionAsync(remote, (client, innerCt) =>
+                    client.ConfigureBotConnectorAsync(new ConfigureBotConnectorMessage
+                    {
+                        BotId = bot.Id,
+                        AppId = "custom-url",
+                        DisplayName = name,
+                        Url = url,
+                        Transport = transport,
+                        BearerToken = token,
+                    }, innerCt)));
+            await _dialogs.ShowConnectorCatalogAsync(bot, _bots, remoteOps);
+            return;
+        }
         await _dialogs.ShowConnectorCatalogAsync(bot, _bots);
     }
 

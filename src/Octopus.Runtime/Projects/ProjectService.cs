@@ -1357,6 +1357,20 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers)
+    {
+        var project = FindProjectOf(itemId);
+        var item = project?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (project is null || item is null)
+        {
+            return;
+        }
+        var normalized = mcpServers?.ToList();
+        item.Launch ??= new Octopus.Core.Agents.AgentLaunchOptions();
+        item.Launch.McpServers = normalized;
+        Raise(ProjectChangeKind.Items, project, item);
+    }
+
     public void SetProjectSandbox(string projectId, Octopus.Core.Sandboxes.ProjectSandboxConfig? sandbox)
     {
         var project = Find(projectId);
@@ -2112,6 +2126,9 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Order, project, save: false);
     }
 
+    public void NotifyRemoteItemMetadataChanged(Project project, ProjectItem item) =>
+        Raise(ProjectChangeKind.Items, project, item, save: false);
+
     public void RenameItem(string itemId, string? customTitle)
     {
         var item = FindItem(itemId);
@@ -2244,6 +2261,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         ScheduleSave();
     }
 
+    public void SetItemPendingTurn(string itemId, bool pending)
+    {
+        var item = FindItem(itemId);
+        if (item is null || item.Kind != ProjectItemKind.Agent || item.PendingTurn == pending)
+        {
+            return;
+        }
+        item.PendingTurn = pending;
+        Raise(ProjectChangeKind.Layout, FindProjectOf(itemId), item);
+    }
+
     public void SwitchItemAgent(
         string itemId,
         string agentId,
@@ -2349,6 +2377,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         }
         project.DockLayout = layout;
         Raise(ProjectChangeKind.Layout, project);
+    }
+
+    public void SetLifecycleEventsEnabled(string projectId, bool enabled)
+    {
+        var project = Find(projectId);
+        if (project is null || project.LifecycleEventsEnabled == enabled)
+        {
+            return;
+        }
+        project.LifecycleEventsEnabled = enabled;
+        Raise(ProjectChangeKind.Projects, project);
     }
 
     // ---- internals ----
@@ -2467,46 +2506,102 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     /// remote host) are omitted, while projects, groups, workspaces, tunnels, open files/plugin tabs and restorable
     /// agents are preserved.
     /// </summary>
-    private ProjectsDocument SnapshotForSave() => new()
+    private ProjectsDocument SnapshotForSave()
     {
-        Version = _document.Version,
-        ActiveProjectId = _document.ActiveProjectId,
-        ExpandedGroupId = _document.ExpandedGroupId,
-        ActiveDeviceKey = ActiveDeviceKey,
-        LastProjectByDevice = new Dictionary<string, string>(_document.LastProjectByDevice, StringComparer.Ordinal),
-        DeviceAppearances = _document.DeviceAppearances.ToDictionary(
-            kv => kv.Key,
-            kv => new DeviceAppearance { Color = kv.Value.Color, Icon = kv.Value.Icon, Image = kv.Value.Image },
-            StringComparer.Ordinal),
-        Groups =
-        [
-            .. _document.Groups.Select(g => new ProjectGroup
+        var snapshot = new ProjectsDocument
+        {
+            Version = _document.Version,
+            ActiveProjectId = _document.ActiveProjectId,
+            ExpandedGroupId = _document.ExpandedGroupId,
+            ActiveDeviceKey = ActiveDeviceKey,
+        };
+
+        if (_document.LastProjectByDevice.Count > 0)
+        {
+            snapshot.LastProjectByDevice = new Dictionary<string, string>(_document.LastProjectByDevice, StringComparer.Ordinal);
+        }
+
+        if (_document.DeviceAppearances.Count > 0)
+        {
+            var appearances = new Dictionary<string, DeviceAppearance>(_document.DeviceAppearances.Count, StringComparer.Ordinal);
+            foreach (var (key, value) in _document.DeviceAppearances)
             {
-                Id = g.Id,
-                Name = g.Name,
-                Color = g.Color,
-                MergeWorkspaces = g.MergeWorkspaces,
-                RemoteHost = g.RemoteHost,
-                RemoteId = g.RemoteId,
-            }),
-        ],
-        Projects = [.. _document.Projects.Select(SnapshotProject)],
-    };
+                appearances[key] = new DeviceAppearance
+                {
+                    Color = value.Color,
+                    Icon = value.Icon,
+                    Image = value.Image,
+                };
+            }
+            snapshot.DeviceAppearances = appearances;
+        }
+
+        if (_document.Groups.Count > 0)
+        {
+            var groups = new List<ProjectGroup>(_document.Groups.Count);
+            foreach (var g in _document.Groups)
+            {
+                groups.Add(new ProjectGroup
+                {
+                    Id = g.Id,
+                    Name = g.Name,
+                    Color = g.Color,
+                    MergeWorkspaces = g.MergeWorkspaces,
+                    RemoteHost = g.RemoteHost,
+                    RemoteId = g.RemoteId,
+                });
+            }
+            snapshot.Groups = groups;
+        }
+
+        if (_document.Projects.Count > 0)
+        {
+            var projects = new List<Project>(_document.Projects.Count);
+            foreach (var project in _document.Projects)
+            {
+                projects.Add(SnapshotProject(project));
+            }
+            snapshot.Projects = projects;
+        }
+
+        return snapshot;
+    }
 
     private Project SnapshotProject(Project project)
     {
-        var hasTransient = project.Items.Any(i => IsTransientItem(project, i));
-        var items = hasTransient ? project.Items.Where(i => !IsTransientItem(project, i)).ToList() : [.. project.Items];
-        var activeItemId = project.ActiveItemId is { } active && items.Any(i => i.Id == active)
-            ? active
-            : items.FirstOrDefault()?.Id;
-        var savedIds = items.Select(i => i.Id).ToHashSet(StringComparer.Ordinal);
-        return new Project
+        var sourceItems = project.Items;
+        var hasTransient = false;
+        List<ProjectItem>? items = null;
+        string? activeItemId = null;
+        var activeCandidate = project.ActiveItemId;
+
+        if (sourceItems.Count > 0)
+        {
+            foreach (var item in sourceItems)
+            {
+                if (IsTransientItem(project, item))
+                {
+                    hasTransient = true;
+                    continue;
+                }
+                items ??= new List<ProjectItem>(sourceItems.Count);
+                items.Add(item);
+                if (activeCandidate is not null && item.Id == activeCandidate)
+                {
+                    activeItemId = activeCandidate;
+                }
+            }
+            if (activeItemId is null && items is { Count: > 0 })
+            {
+                activeItemId = items[0].Id;
+            }
+        }
+
+        var snapshot = new Project
         {
             Id = project.Id,
             Name = project.Name,
             Path = project.Path,
-            PreviousPaths = [.. project.PreviousPaths],
             SshHost = project.SshHost,
             RemoteHost = project.RemoteHost,
             RemoteId = project.RemoteId,
@@ -2518,18 +2613,90 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             GroupId = project.GroupId,
             ActiveItemId = activeItemId,
             DockLayout = hasTransient ? null : project.DockLayout,
-            Items = items,
-            Workspaces = [.. project.Workspaces],
-            Tunnels = [.. project.Tunnels],
-            RunConfigurations = [.. project.RunConfigurations.Select(c => c.Clone())],
             ItemSortMode = project.ItemSortMode,
-            PinnedItemIds = project.PinnedItemIds.Where(savedIds.Contains).ToList(),
-            ManualItemOrder = project.ManualItemOrder.Where(savedIds.Contains).ToList(),
-            AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal),
-            AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal),
-            RemoteItemBackends = new Dictionary<string, string>(project.RemoteItemBackends, StringComparer.Ordinal),
+            LifecycleEventsEnabled = project.LifecycleEventsEnabled,
             Sandbox = project.Sandbox,
             CreatedAt = project.CreatedAt,
         };
+
+        if (project.PreviousPaths.Count > 0)
+        {
+            snapshot.PreviousPaths = [.. project.PreviousPaths];
+        }
+        if (items is { Count: > 0 })
+        {
+            snapshot.Items = items;
+        }
+        if (project.Workspaces.Count > 0)
+        {
+            snapshot.Workspaces = [.. project.Workspaces];
+        }
+        if (project.Tunnels.Count > 0)
+        {
+            snapshot.Tunnels = [.. project.Tunnels];
+        }
+        if (project.RunConfigurations.Count > 0)
+        {
+            var runConfigs = new List<ProjectRunConfiguration>(project.RunConfigurations.Count);
+            foreach (var config in project.RunConfigurations)
+            {
+                runConfigs.Add(config.Clone());
+            }
+            snapshot.RunConfigurations = runConfigs;
+        }
+
+        if (items is { Count: > 0 } && (project.PinnedItemIds.Count > 0 || project.ManualItemOrder.Count > 0))
+        {
+            var savedIds = new HashSet<string>(items.Count, StringComparer.Ordinal);
+            foreach (var item in items)
+            {
+                savedIds.Add(item.Id);
+            }
+            if (project.PinnedItemIds.Count > 0)
+            {
+                List<string>? pinned = null;
+                foreach (var id in project.PinnedItemIds)
+                {
+                    if (savedIds.Contains(id))
+                    {
+                        (pinned ??= new List<string>(project.PinnedItemIds.Count)).Add(id);
+                    }
+                }
+                if (pinned is not null)
+                {
+                    snapshot.PinnedItemIds = pinned;
+                }
+            }
+            if (project.ManualItemOrder.Count > 0)
+            {
+                List<string>? manual = null;
+                foreach (var id in project.ManualItemOrder)
+                {
+                    if (savedIds.Contains(id))
+                    {
+                        (manual ??= new List<string>(project.ManualItemOrder.Count)).Add(id);
+                    }
+                }
+                if (manual is not null)
+                {
+                    snapshot.ManualItemOrder = manual;
+                }
+            }
+        }
+
+        if (project.AgentAccounts.Count > 0)
+        {
+            snapshot.AgentAccounts = new Dictionary<string, string>(project.AgentAccounts, StringComparer.Ordinal);
+        }
+        if (project.AgentBackends.Count > 0)
+        {
+            snapshot.AgentBackends = new Dictionary<string, string>(project.AgentBackends, StringComparer.Ordinal);
+        }
+        if (project.RemoteItemBackends.Count > 0)
+        {
+            snapshot.RemoteItemBackends = new Dictionary<string, string>(project.RemoteItemBackends, StringComparer.Ordinal);
+        }
+
+        return snapshot;
     }
 }

@@ -82,6 +82,7 @@ internal static class UiComponents
         map["LineChart"] = new LineChartComponent();
         map["Sparkline"] = new SparklineComponent();
         map["JsonView"] = new JsonViewComponent();
+        map["Canvas"] = new CanvasComponent();
         map["Button"] = new ButtonComponent(icon: false);
         map["IconButton"] = new ButtonComponent(icon: true);
         map["Input"] = new TextFieldComponent<Input>();
@@ -1422,16 +1423,31 @@ internal sealed class CountdownComponent : IUiComponent
     }
 }
 
-/// <summary>"3 minutes ago", refreshed by the host every 30 seconds.</summary>
+/// <summary>"3 minutes ago", refreshed by a single shared 30-second clock while any instance is attached.</summary>
 internal sealed class RelativeTimeComponent : IUiComponent
 {
+    private static DispatcherTimer? s_clock;
+    private static Action? s_tick;
+    private static int s_subscribers;
+
     public Control Create(NodeState state, UiRenderer renderer)
     {
         var text = new TextBlock();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        timer.Tick += (_, _) => Refresh(text, state);
-        text.AttachedToVisualTree += (_, _) => timer.Start();
-        text.DetachedFromVisualTree += (_, _) => timer.Stop();
+        var onTick = () => Refresh(text, state);
+        var subscribed = false;
+        text.AttachedToVisualTree += (_, _) =>
+        {
+            if (subscribed) return;
+            subscribed = true;
+            Subscribe(onTick);
+            Refresh(text, state);
+        };
+        text.DetachedFromVisualTree += (_, _) =>
+        {
+            if (!subscribed) return;
+            subscribed = false;
+            Unsubscribe(onTick);
+        };
         return text;
     }
 
@@ -1439,6 +1455,32 @@ internal sealed class RelativeTimeComponent : IUiComponent
     {
         UiRenderer.BindToken(state, control, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextSecondary);
         Refresh((TextBlock)control, state);
+    }
+
+    private static void Subscribe(Action handler)
+    {
+        s_tick += handler;
+        if (++s_subscribers == 1)
+        {
+            s_clock ??= CreateClock();
+            s_clock.Start();
+        }
+    }
+
+    private static void Unsubscribe(Action handler)
+    {
+        s_tick -= handler;
+        if (s_subscribers > 0 && --s_subscribers == 0)
+        {
+            s_clock?.Stop();
+        }
+    }
+
+    private static DispatcherTimer CreateClock()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        timer.Tick += static (_, _) => s_tick?.Invoke();
+        return timer;
     }
 
     private static void Refresh(TextBlock text, NodeState state)
@@ -2918,11 +2960,36 @@ internal sealed class PathPickerComponent : IUiComponent
 
 internal sealed class ListRow(JsonObject item)
 {
+    private List<ListRow>? _children;
+    private bool _childrenBuilt;
+
     public JsonObject Item { get; } = item;
     public string Id => Str(Item, "id") ?? "";
     public string Title => Str(Item, "title") ?? "";
     public string? Subtitle => Str(Item, "subtitle") ?? Str(Item, "description");
     public string? Badge => Item["badge"] is JsonValue v ? v.ToString() : null;
+
+    public List<ListRow>? Children
+    {
+        get
+        {
+            if (!_childrenBuilt)
+            {
+                _childrenBuilt = true;
+                if (Item["children"] is JsonArray children && children.Count > 0)
+                {
+                    List<ListRow> list = [with(capacity: children.Count)];
+                    foreach (var child in children)
+                    {
+                        if (child is JsonObject obj) list.Add(new ListRow(obj));
+                    }
+                    if (list.Count > 0) _children = list;
+                }
+            }
+            return _children;
+        }
+    }
+
     public override bool Equals(object? obj) => obj is ListRow other && JsonNode.DeepEquals(Item, other.Item);
     public override int GetHashCode() => Id.GetHashCode(StringComparison.Ordinal);
 }
@@ -2937,6 +3004,7 @@ internal sealed class ListComponent : IUiComponent
             SelectionMode = SelectionMode.Single,
             ItemTemplate = new FuncDataTemplate<ListRow>((row, _) => Row(row, renderer), supportsRecycling: false),
         };
+        list.Classes.Add("plugin-list");
         list.SelectionChanged += (_, _) =>
         {
             if (!Equals(state.Extra, "applying") && list.SelectedItem is ListRow row) renderer.Fire(state, "onSelect", JsonValue.Create(row.Id));
@@ -3021,7 +3089,7 @@ internal sealed class ListComponent : IUiComponent
         return grid;
     }
 
-    private static void BindTokenWhileAttached(Control target, AvaloniaProperty property, ArcDesignTokenKind kind)
+    internal static void BindTokenWhileAttached(Control target, AvaloniaProperty property, ArcDesignTokenKind kind)
     {
         IDisposable? subscription = null;
         target.AttachedToVisualTree += (_, _) =>
@@ -3078,22 +3146,172 @@ internal sealed class ListComponent : IUiComponent
 
 internal sealed class TreeComponent : IUiComponent
 {
+    private sealed class TreeHostState(ArcTreeView tree, TextBlock empty)
+    {
+        public ArcTreeView Tree { get; } = tree;
+        public TextBlock Empty { get; } = empty;
+        public HashSet<string> ExpandedIds { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> UserCollapsedIds { get; } = new(StringComparer.Ordinal);
+        public bool Applying { get; set; }
+    }
+
     public Control Create(NodeState state, UiRenderer renderer)
     {
         var tree = new ArcTreeView
         {
             HeaderSelector = o => ((ListRow)o).Title,
-            ChildrenSelector = o => ((ListRow)o).Item["children"] is JsonArray children ? children.OfType<JsonObject>().Select(c => new ListRow(c)).ToList() : null,
+            ChildrenSelector = o => BuildChildren((ListRow)o),
+            ShowIcons = false,
             RowHeight = 26,
+            Background = Brushes.Transparent,
+            BorderThickness = new Thickness(0),
+            ItemTemplate = new FuncDataTemplate<ListRow>((row, _) => RenderTreeRow(row, renderer), supportsRecycling: false),
         };
-        tree.SelectionChanged += (_, _) => { if (tree.SelectedItem is ListRow row) renderer.Fire(state, "onSelect", JsonValue.Create(row.Id)); };
-        tree.ItemInvoked += (_, _) => { if (tree.SelectedItem is ListRow row) renderer.Fire(state, "onActivate", JsonValue.Create(row.Id)); };
-        return tree;
+        var empty = new TextBlock
+        {
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 12),
+            IsVisible = false,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var hostState = new TreeHostState(tree, empty);
+        tree.SelectionChanged += (_, _) =>
+        {
+            if (!hostState.Applying && tree.SelectedItem is ListRow row)
+            {
+                renderer.Fire(state, "onSelect", JsonValue.Create(row.Id));
+            }
+        };
+        tree.ItemInvoked += (_, e) =>
+        {
+            var row = e.Item as ListRow ?? tree.SelectedItem as ListRow;
+            if (row is not null) renderer.Fire(state, "onActivate", JsonValue.Create(row.Id));
+        };
+        tree.ItemExpanded += (_, e) =>
+        {
+            if (e.Item is not ListRow row) return;
+            hostState.ExpandedIds.Add(row.Id);
+            hostState.UserCollapsedIds.Remove(row.Id);
+            if (!hostState.Applying) renderer.Fire(state, "onExpand", JsonValue.Create(row.Id));
+        };
+        tree.ItemCollapsed += (_, e) =>
+        {
+            if (e.Item is not ListRow row) return;
+            hostState.ExpandedIds.Remove(row.Id);
+            if (!hostState.Applying)
+            {
+                hostState.UserCollapsedIds.Add(row.Id);
+                renderer.Fire(state, "onCollapse", JsonValue.Create(row.Id));
+            }
+        };
+        state.Extra = hostState;
+        return new Grid { Children = { tree, empty } };
+    }
+
+    private static List<ListRow>? BuildChildren(ListRow row) => row.Children;
+
+    private static Control RenderTreeRow(ListRow row, UiRenderer renderer)
+    {
+        if (row is null) return new Panel();
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto,Auto,Auto"), ColumnSpacing = 6, Margin = new Thickness(2, 0) };
+        if (UiIcons.Create(Str(row.Item, "icon"), 14) is { } icon)
+        {
+            icon.VerticalAlignment = VerticalAlignment.Center;
+            grid.Children.Add(icon);
+        }
+        var title = new TextBlock
+        {
+            Text = row.Title,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        Grid.SetColumn(title, 1);
+        grid.Children.Add(title);
+
+        var detailText = Str(row.Item, "detail") ?? row.Subtitle;
+        if (!string.IsNullOrWhiteSpace(detailText))
+        {
+            var detail = new TextBlock
+            {
+                Text = detailText,
+                FontSize = 11,
+                MaxWidth = 120,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            ListComponent.BindTokenWhileAttached(detail, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+            Grid.SetColumn(detail, 2);
+            grid.Children.Add(detail);
+        }
+
+        if (row.Badge is { } badge)
+        {
+            var b = new TextBlock
+            {
+                Text = badge,
+                FontSize = 11,
+                FontWeight = FontWeight.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(2, 0, 2, 0),
+            };
+            var token = Str(row.Item, "color") switch
+            {
+                "success" => ArcDesignTokenKind.Success,
+                "warning" => ArcDesignTokenKind.Warning,
+                "danger" => ArcDesignTokenKind.Danger,
+                "accent" => ArcDesignTokenKind.AccentStrong,
+                _ => ArcDesignTokenKind.TextSecondary,
+            };
+            ListComponent.BindTokenWhileAttached(b, TextBlock.ForegroundProperty, token);
+            Grid.SetColumn(b, 3);
+            grid.Children.Add(b);
+        }
+
+        if (row.Item["trailing"] is JsonArray trailing && trailing.Count > 0)
+        {
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+            foreach (var action in trailing.OfType<JsonObject>())
+            {
+                var button = new TKCode.Arc.Button
+                {
+                    Content = UiIcons.Create(Str(action, "icon"), 12),
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    MinHeight = 0,
+                    MinWidth = 0,
+                    Width = 20,
+                    Height = 20,
+                    Padding = new Thickness(0),
+                };
+                ToolTip.SetTip(button, Str(action, "tooltip"));
+                var command = Str(action, "command");
+                var handler = UiRenderer.Handler(action, "onClick");
+                button.Click += (_, e) =>
+                {
+                    e.Handled = true;
+                    if (handler is not null) renderer.Sink.Fire(handler, []);
+                    else if (command is not null) renderer.Sink.ExecuteCommand(command, action["args"] is not JsonArray args ? [] : (JsonArray)args.DeepClone());
+                };
+                actions.Children.Add(button);
+            }
+            Grid.SetColumn(actions, 4);
+            grid.Children.Add(actions);
+        }
+
+        if (Str(row.Item, "tooltip") is { Length: > 0 } tip)
+        {
+            ToolTip.SetTip(grid, tip);
+        }
+        return grid;
     }
 
     public void Update(Control control, NodeState state, UiRenderer renderer)
     {
-        var tree = (ArcTreeView)control;
+        var hostState = (TreeHostState)state.Extra!;
+        var tree = hostState.Tree;
+        var empty = hostState.Empty;
+
         var rawItems = Arr(state.Props, "items");
         List<ListRow> rows = [with(capacity: rawItems?.Count ?? 0)];
         if (rawItems is not null)
@@ -3103,7 +3321,79 @@ internal sealed class TreeComponent : IUiComponent
                 if (item is JsonObject obj) rows.Add(new ListRow(obj));
             }
         }
-        if (tree.ItemsSource is not List<ListRow> old || !old.SequenceEqual(rows)) tree.ItemsSource = rows;
+
+        var emptyText = Str(state.Props, "emptyText");
+        empty.Text = emptyText ?? "";
+        UiRenderer.BindToken(state, empty, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextMuted);
+        UiRenderer.BindToken(state, empty, TextBlock.FontSizeProperty, ArcDesignTokenKind.TypeXS);
+        var showEmpty = rows.Count == 0 && !string.IsNullOrWhiteSpace(emptyText);
+        empty.IsVisible = showEmpty;
+        tree.IsVisible = !showEmpty;
+
+        if (Arr(state.Props, "expandedIds") is { } explicitExpanded)
+        {
+            hostState.ExpandedIds.Clear();
+            hostState.UserCollapsedIds.Clear();
+            foreach (var idNode in explicitExpanded)
+            {
+                if (idNode is JsonValue v && v.TryGetValue<string>(out var idStr)) hostState.ExpandedIds.Add(idStr);
+            }
+        }
+
+        hostState.Applying = true;
+        try
+        {
+            var selectedId = Str(state.Props, "selected") ?? (tree.SelectedItem as ListRow)?.Id;
+            List<ListRow> activeRows;
+            if (tree.ItemsSource is not List<ListRow> old || !old.SequenceEqual(rows))
+            {
+                tree.ItemsSource = rows;
+                activeRows = rows;
+                RestoreExpanded(tree, rows, hostState.ExpandedIds, hostState.UserCollapsedIds);
+            }
+            else
+            {
+                activeRows = old;
+            }
+            if (selectedId is not null)
+            {
+                var found = FindById(activeRows, selectedId);
+                if (found is not null && !ReferenceEquals(tree.SelectedItem, found))
+                {
+                    tree.SelectedItem = found;
+                }
+            }
+        }
+        finally
+        {
+            hostState.Applying = false;
+        }
+    }
+
+    private static void RestoreExpanded(ArcTreeView tree, IEnumerable<ListRow> nodes, HashSet<string> expandedIds, HashSet<string> userCollapsedIds)
+    {
+        foreach (var node in nodes)
+        {
+            var wantExpand = expandedIds.Contains(node.Id)
+                || (!userCollapsedIds.Contains(node.Id) && node.Item["expanded"] is JsonValue ev && ev.TryGetValue<bool>(out var b) && b);
+            if (!wantExpand) continue;
+            expandedIds.Add(node.Id);
+            tree.Expand(node);
+            if (BuildChildren(node) is { } children)
+            {
+                RestoreExpanded(tree, children, expandedIds, userCollapsedIds);
+            }
+        }
+    }
+
+    private static ListRow? FindById(IEnumerable<ListRow> nodes, string id)
+    {
+        foreach (var node in nodes)
+        {
+            if (string.Equals(node.Id, id, StringComparison.Ordinal)) return node;
+            if (BuildChildren(node) is { } children && FindById(children, id) is { } found) return found;
+        }
+        return null;
     }
 }
 
@@ -3169,13 +3459,48 @@ internal sealed class TableComponent : IUiComponent
         if (Str(state.Props, "emptyText") is { } emptyText) table.EmptyMessage = emptyText;
         if (Str(state.Props, "caption") is { } caption) table.Caption = caption;
 
+        var rawRows = Arr(state.Props, "rows");
+        List<TableRow> rows = [with(capacity: Math.Min(rawRows?.Count ?? 0, 5000))];
+        if (rawRows is not null)
+        {
+            foreach (var item in rawRows)
+            {
+                if (item is not JsonObject r) continue;
+                rows.Add(new TableRow(r["id"], r["cells"] as JsonArray ?? []));
+                if (rows.Count == 5000) break;
+            }
+        }
+
+        var explicitMinWidth = Num(state.Props, "minWidth");
+        var hasExplicitColumnWidths = columns.Any(static c => ParseColumnWidth(c["width"]) is not null);
+        double[]? autoWidths = null;
+        if (explicitMinWidth is null && !hasExplicitColumnWidths && columns.Count >= 4)
+        {
+            autoWidths = EstimateColumnWidths(columns, rows);
+        }
+
         var minWidthKey = TableTokens.Key(TableTokenKind.MinTableWidth);
         var compactBpKey = TableTokens.Key(TableTokenKind.CompactBreakpoint);
-        if (Num(state.Props, "minWidth") is { } minWidth)
+        if (explicitMinWidth is { } minWidth)
         {
             table.Resources[minWidthKey] = Math.Clamp(minWidth, 240, 4000);
             // Let wide analytics tables scroll horizontally instead of collapsing into two-line compact rows prematurely.
             table.Resources[compactBpKey] = 360.0;
+        }
+        else if (autoWidths is not null)
+        {
+            var total = 0.0;
+            for (var i = 0; i < autoWidths.Length; i++) total += autoWidths[i];
+            if (total > 560)
+            {
+                table.Resources[minWidthKey] = Math.Clamp(total, 560, 4000);
+                table.Resources[compactBpKey] = 360.0;
+            }
+            else
+            {
+                table.Resources.Remove(minWidthKey);
+                table.Resources.Remove(compactBpKey);
+            }
         }
         else
         {
@@ -3214,19 +3539,20 @@ internal sealed class TableComponent : IUiComponent
                 {
                     col.Width = width;
                 }
+                else if (autoWidths is not null)
+                {
+                    col.Width = new GridLength(autoWidths[i], GridUnitType.Pixel);
+                }
                 table.Columns.Add(col);
             }
             state.Extra = signature;
         }
-        var rawRows = Arr(state.Props, "rows");
-        List<TableRow> rows = [with(capacity: Math.Min(rawRows?.Count ?? 0, 5000))];
-        if (rawRows is not null)
+        else if (autoWidths is not null && table.Columns.Count == autoWidths.Length)
         {
-            foreach (var item in rawRows)
+            for (var i = 0; i < autoWidths.Length; i++)
             {
-                if (item is not JsonObject r) continue;
-                rows.Add(new TableRow(r["id"], r["cells"] as JsonArray ?? []));
-                if (rows.Count == 5000) break;
+                var desired = new GridLength(autoWidths[i], GridUnitType.Pixel);
+                if (table.Columns[i].Width != desired) table.Columns[i].Width = desired;
             }
         }
         // Only a real change (or new columns, whose cells are read from the rows again): new rows rebuild every row.
@@ -3244,6 +3570,26 @@ internal sealed class TableComponent : IUiComponent
             }
         }
         if (!sameRows) table.ItemsSource = rows;
+    }
+
+    private static double[] EstimateColumnWidths(List<JsonObject> columns, List<TableRow> rows)
+    {
+        var widths = new double[columns.Count];
+        var sampleCount = Math.Min(rows.Count, 30);
+        for (var i = 0; i < columns.Count; i++)
+        {
+            var format = Str(columns[i], "format");
+            var maxChars = (Str(columns[i], "title") ?? "").Length;
+            for (var r = 0; r < sampleCount; r++)
+            {
+                if (rows[r].Cells.Count <= i) continue;
+                var len = Display(rows[r].Cells[i], format).Length;
+                if (len > maxChars) maxChars = len;
+            }
+            // Cap wide columns (e.g. JSON blobs) so they cannot starve sibling columns down to ellipses.
+            widths[i] = Math.Clamp(Math.Max(96, maxChars * 8 + 28), 96, 260);
+        }
+        return widths;
     }
 
     private static GridLength? ParseColumnWidth(JsonNode? node) => node switch

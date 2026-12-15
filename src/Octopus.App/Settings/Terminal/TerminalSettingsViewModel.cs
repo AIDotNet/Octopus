@@ -311,6 +311,21 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
         }
     }
 
+    public decimal LineHeight
+    {
+        get => (decimal)Octopus.Core.Settings.TerminalSettings.NormalizeLineHeight(_settings.Current.Terminal.LineHeight);
+        set
+        {
+            var normalized = Octopus.Core.Settings.TerminalSettings.NormalizeLineHeight((double)value);
+            if (Math.Abs(normalized - _settings.Current.Terminal.LineHeight) < 0.001)
+            {
+                return;
+            }
+            _settings.Update(s => s.Terminal.LineHeight = normalized);
+            OnPropertyChanged();
+        }
+    }
+
     public decimal ScrollbackLines
     {
         get => _settings.Current.Terminal.ScrollbackLines;

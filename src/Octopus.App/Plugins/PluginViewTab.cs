@@ -7,6 +7,7 @@ using Avalonia.Threading;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
+using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
 using TKCode.Arc;
@@ -33,6 +34,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     private Task _closingView = Task.CompletedTask;
     private UiRenderer? _renderer;
     private Control? _rendered;
+    private PluginWebviewHostControl? _webviewHost;
     private bool _waitingForProvider;
     private bool _opening;
     private bool _open;
@@ -77,6 +79,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
     {
         if (_visible == visible) return;
         _visible = visible;
+        _webviewHost?.SetHostVisible(visible);
         if (_open && _plugin is { } plugin)
         {
             _ = PluginWorkbench.InvokeQuietlyAsync(plugin, "view.visibility", new JsonArray(JsonValue.Create(InstanceId), JsonValue.Create(visible)));
@@ -108,7 +111,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 }
 
                 ShowLoading();
-                await OpenViewAsync(owner, view.Id);
+                await OpenViewAsync(owner, view);
             }
             // Host or registration changes may have arrived while the attempt was in flight.
             while (!_open && ShouldReopen());
@@ -119,8 +122,9 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         }
     }
 
-    private async Task OpenViewAsync(PluginHost owner, string viewId)
+    private async Task OpenViewAsync(PluginHost owner, ViewContribution view)
     {
+        var viewId = view.Id;
         var plugin = await _workbench.Manager.EnsureActiveAsync(owner.Id, waitForActivation: true);
         if (_closed || !IsCurrentOwner(owner)) return;
         if (plugin is null)
@@ -137,6 +141,27 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         {
             ShowWaitingForProvider(viewId);
             return;
+        }
+
+        PluginWebviewHostControl? pendingWebview = null;
+        if (view.Renderer == ViewRendererKind.Webview)
+        {
+            if (_workbench.Webviews is null || string.IsNullOrWhiteSpace(view.Entry))
+            {
+                ShowError(PluginText.Get("WebView 渲染器不可用。", "The WebView renderer is unavailable."), view.Entry);
+                return;
+            }
+            try
+            {
+                var session = _workbench.Webviews.CreateSession(plugin, InstanceId, view.Entry);
+                pendingWebview = new PluginWebviewHostControl(session);
+                pendingWebview.SetHostVisible(_visible);
+            }
+            catch (PluginApiException e)
+            {
+                ShowError(PluginText.Get("无法打开 WebView 视图。", "Unable to open WebView."), e.Message);
+                return;
+            }
         }
 
         var context = new JsonObject
@@ -158,6 +183,14 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
             ["visible"] = _visible,
             ["size"] = SizeOf(Bounds.Size),
         };
+        if (pendingWebview is not null)
+        {
+            context["webview"] = new JsonObject
+            {
+                ["baseUrl"] = pendingWebview.Session.BaseUri.AbsoluteUri,
+                ["supported"] = pendingWebview.IsNativeWebView,
+            };
+        }
         _renderer = new UiRenderer(_workbench.SinkFor(plugin, InstanceId), plugin.Package.Directory, () => plugin.Grants.Has("net") ? plugin.Grants.Details("net") : []);
         _workbench.Attach(plugin.Id, InstanceId, this);
         Exception? failure = null;
@@ -167,7 +200,26 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
             if (!_closed && IsCurrentOwner(plugin) && IsRunningActivation(plugin, activation))
             {
                 var result = JsonNode.Parse(json) as JsonObject;
-                Render(result?["tree"]);
+                if (pendingWebview is not null)
+                {
+                    DisposeWebview();
+                    _webviewHost = pendingWebview;
+                    pendingWebview = null;
+                    if (_webviewHost.IsNativeWebView)
+                    {
+                        UiRenderer.DisposeTree(_rendered);
+                        _rendered = null;
+                        _host.Child = _webviewHost;
+                    }
+                    else
+                    {
+                        Render(result?["tree"]);
+                    }
+                }
+                else
+                {
+                    Render(result?["tree"]);
+                }
                 _open = true;
             }
         }
@@ -179,10 +231,12 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         }
         finally
         {
+            pendingWebview?.Dispose();
             if (!_open)
             {
                 _workbench.Detach(plugin.Id, InstanceId, this);
                 _renderer = null;
+                DisposeWebview();
                 if (IsRunningActivation(plugin, activation)) await CloseViewAsync(plugin);
             }
         }
@@ -253,10 +307,24 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private void Render(JsonNode? tree)
     {
+        if (_webviewHost is { IsNativeWebView: true }) return;
         if (_renderer is null) return;
         var previous = _rendered;
         _rendered = _renderer.Render(tree, previous);
+        if (_webviewHost is not null)
+        {
+            _webviewHost.SetFallbackContent(_rendered);
+            if (!ReferenceEquals(_host.Child, _webviewHost)) _host.Child = _webviewHost;
+            return;
+        }
         if (!ReferenceEquals(_host.Child, _rendered)) _host.Child = _rendered;
+    }
+
+    private void DisposeWebview()
+    {
+        if (_webviewHost is null) return;
+        _webviewHost.Dispose();
+        _webviewHost = null;
     }
 
     public void Chrome(JsonObject change)
@@ -303,6 +371,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
                 _open = false;
                 _workbench.Detach(plugin.Id, InstanceId, this);
                 _renderer = null;
+                DisposeWebview();
                 if (IsRunningActivation(plugin, _activationVersion)) _closingView = CloseViewAsync(plugin);
                 ShowLoading();
             }
@@ -398,6 +467,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
         _workbench.Manager.RegistrationsChanged -= OnRegistrationsChanged;
         await _closingView;
         await ReleaseViewAsync();
+        DisposeWebview();
         UiRenderer.DisposeTree(_rendered);
         _rendered = null;
         _renderer = null;
@@ -422,6 +492,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private async Task ReleaseViewAsync()
     {
+        DisposeWebview();
         if (_plugin is not { } plugin) return;
         _workbench.Detach(plugin.Id, InstanceId, this);
         if (!_open) return;

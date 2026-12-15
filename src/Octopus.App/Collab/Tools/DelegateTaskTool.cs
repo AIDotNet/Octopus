@@ -38,12 +38,12 @@ public sealed class DelegateTaskTool : ICollabTool
             ["model"] = new JsonObject
             {
                 ["type"] = "string",
-                ["description"] = "Optional model id override for the target agent. Omit unless the user explicitly requested a specific model; omitting uses the target agent's configured default model in Octopus. Never copy your own model or guess.",
+                ["description"] = "Optional model id override for the target agent. Omit unless the user explicitly requested a specific model; omitting inherits your current model when delegating locally to the same agent type, or uses the target agent's configured default model in Octopus for cross-agent delegation. Never guess or copy an incompatible model across agents.",
             },
             ["effort"] = new JsonObject
             {
                 ["type"] = "string",
-                ["description"] = "Optional reasoning effort override. Omit unless the user explicitly requested a specific reasoning effort; omitting uses the target agent's configured default.",
+                ["description"] = "Optional reasoning effort override. Omit unless the user explicitly requested a specific reasoning effort; omitting inherits your current reasoning effort when delegating locally to the same agent type, or uses the target agent's configured default for cross-agent delegation.",
             },
             ["device"] = new JsonObject
             {
@@ -62,7 +62,7 @@ public sealed class DelegateTaskTool : ICollabTool
             {
                 ["type"] = "string",
                 ["description"] = "Optional account id configured for the target agent (Settings → Agents → Accounts). "
-                    + "Only a newly spawned session can select one; an existing session keeps the account it started with. Omit to use the user's default.",
+                    + "Only a newly spawned session can select one; an existing session keeps the account it started with. Omit to inherit your current backend/account when delegating locally to the same agent type, or use the target agent's default otherwise.",
             },
             ["context_files"] = new JsonObject
             {

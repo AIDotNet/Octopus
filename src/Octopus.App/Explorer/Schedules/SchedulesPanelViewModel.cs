@@ -55,6 +55,9 @@ public sealed partial class SchedulesPanelViewModel : ObservableObject, IDisposa
             new("medium", "medium"),
             new("high", "high"),
             new("xhigh", "xhigh"),
+            new("max", "max"),
+            new("ultra", "ultra"),
+            new("persistent", "persistent"),
         ];
 
         RebuildAgentOptions();

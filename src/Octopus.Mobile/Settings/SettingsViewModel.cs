@@ -17,6 +17,33 @@ using TKCode.Arc.Localization;
 
 namespace Octopus.Mobile.Settings;
 
+public sealed partial class LanPreferenceViewModel : ObservableObject
+{
+    private readonly IRemoteWorkspace _workspace;
+    private readonly string _hostId;
+    private bool _preferLan;
+
+    internal LanPreferenceViewModel(IRemoteWorkspace workspace, RemoteHost host, bool enabled)
+    {
+        _workspace = workspace;
+        _hostId = host.Id;
+        HostName = host.Name;
+        _preferLan = enabled;
+    }
+
+    public string HostName { get; }
+
+    public bool PreferLan
+    {
+        get => _preferLan;
+        set
+        {
+            if (!SetProperty(ref _preferLan, value)) return;
+            _workspace.SetLanPreferenceAsync(_hostId, value).SafeFireAndForget("NETWORK");
+        }
+    }
+}
+
 /// <summary>One paired host row under Settings -> Notifications for per-device mute (Phase 4 P4-4).</summary>
 public sealed partial class MutedHostToggleViewModel : ObservableObject
 {
@@ -90,6 +117,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         _workspace = workspace;
         _navigator = navigator;
         _updater = updater ?? MobileUpdater.Unsupported;
+        LanHosts = [.. workspace.Hosts.Where(host => host.IsPaired && !host.IsCloud)
+            .Select(host => (Host: host, Enabled: workspace.GetLanPreference(host.Id)))
+            .Where(item => item.Enabled.HasValue)
+            .Select(item => new LanPreferenceViewModel(workspace, item.Host, item.Enabled == true))];
 
         ThemeLabels = BuildThemeLabels();
         LanguageLabels = BuildLanguageLabels();
@@ -144,6 +175,8 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public partial bool BackgroundNotificationsEnabled { get; set; }
 
     public ObservableCollection<MutedHostToggleViewModel> HostMuteRows { get; } = [];
+    public IReadOnlyList<LanPreferenceViewModel> LanHosts { get; }
+    public bool HasLanHosts => LanHosts.Count > 0;
     [ObservableProperty] public partial bool NotifyApprovals { get; set; }
     [ObservableProperty] public partial bool NotifyCompleted { get; set; }
     [ObservableProperty] public partial bool NotifyFailed { get; set; }
@@ -194,6 +227,10 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
     public bool CanLargerFont => TerminalFontSize < 19.95;
     public bool IsVoiceSupported => MobileHost.Voice.IsSupported;
     public string VoiceEngineName => VoiceService.NameOf(MobileHost.Voice.Settings.Engine);
+    public bool ShowSystemToolsSection => MobileHost.SystemTools.SupportsSettingsSection;
+    public bool CanPinWidgets => MobileHost.SystemTools.CanPinWidgets;
+    public bool CanAddControlTiles => MobileHost.SystemTools.CanAddControlTiles;
+    public bool SupportsControlCenterGuide => MobileHost.SystemTools.SupportsControlCenterGuide;
     public bool IsUpdateSupported => _updater.IsSupported;
     public bool HasUpdateDeferHint => !string.IsNullOrWhiteSpace(_updater.DeferredHintText);
     public string? UpdateDeferHintText => _updater.DeferredHintText;
@@ -384,6 +421,52 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
 
     [RelayCommand]
     private void OpenVoiceSettings() => _navigator.ShowVoiceSettings();
+
+    [RelayCommand]
+    private Task PinStatusWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.StatusBar4x1);
+
+    [RelayCommand]
+    private Task PinQuickToolsWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.QuickTools2x2);
+
+    [RelayCommand]
+    private Task PinDashboardWidgetAsync() => PinWidgetCoreAsync(MobileWidgetKind.FleetDashboard4x2);
+
+    [RelayCommand]
+    private Task AddDispatchTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.QuickDispatch);
+
+    [RelayCommand]
+    private Task AddStatusTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.FleetStatus);
+
+    [RelayCommand]
+    private Task AddMuteTileAsync() => AddControlTileCoreAsync(MobileControlTileKind.MuteToggle);
+
+    [RelayCommand]
+    private void RefreshSystemTools()
+    {
+        MobileHost.RefreshLiveStatus();
+        MobileHost.SystemTools.RefreshSystemTools();
+        ToastRequested?.Invoke(MobileLangResources.Get(MobileLangResourceKind.SettingsSystemToolsRefreshed));
+    }
+
+    private async Task PinWidgetCoreAsync(MobileWidgetKind kind)
+    {
+        MobileHost.RefreshLiveStatus();
+        var result = await MobileHost.SystemTools.RequestPinWidgetAsync(kind);
+        var messageKey = result == MobileSystemToolActionResult.Requested
+            ? MobileLangResourceKind.SettingsSystemToolsPinRequested
+            : MobileLangResourceKind.SettingsSystemToolsPinManualGuide;
+        ToastRequested?.Invoke(MobileLangResources.Get(messageKey));
+    }
+
+    private async Task AddControlTileCoreAsync(MobileControlTileKind kind)
+    {
+        MobileHost.RefreshLiveStatus();
+        var result = await MobileHost.SystemTools.RequestAddControlTileAsync(kind);
+        var messageKey = result == MobileSystemToolActionResult.Requested
+            ? MobileLangResourceKind.SettingsSystemToolsTileRequested
+            : MobileLangResourceKind.SettingsSystemToolsTileManualGuide;
+        ToastRequested?.Invoke(MobileLangResources.Get(messageKey));
+    }
 
     [RelayCommand]
     private async Task ProbeHostsNowAsync()

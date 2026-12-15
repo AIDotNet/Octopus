@@ -249,6 +249,20 @@
                             ItemsSource="{Binding DeferOptions}"
                             SelectedValue="{Binding DeferDays, Mode=TwoWay}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsUpdateAllowRemote}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsUpdateAllowRemoteHint}">
+                <arc:Switch x:Name="AllowRemoteUpdateSwitch"
+                            IsEnabled="{Binding IsEnabled}"
+                            IsChecked="{Binding AllowRemoteUpdate, Mode=TwoWay}"
+                            AutomationProperties.Name="{l:AppLangResource SettingsUpdateAllowRemote}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsUpdateAllowRemoteRestart}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsUpdateAllowRemoteRestartHint}">
+                <arc:Switch x:Name="AllowRemoteRestartSwitch"
+                            IsEnabled="{Binding IsRemoteRestartEnabled}"
+                            IsChecked="{Binding AllowRemoteRestart, Mode=TwoWay}"
+                            AutomationProperties.Name="{l:AppLangResource SettingsUpdateAllowRemoteRestart}" />
+            </arc:SettingsRow>
         </arc:SettingsGroup>
         <TextBlock Classes="hint" Text="{Binding Updates.InstallNote}" IsVisible="{Binding Updates.HasInstallNote}" TextWrapping="Wrap" />
 

@@ -49,7 +49,8 @@ public sealed partial class AgentGuiTabViewModel
             spillStore: EnsureToolSpillStore(),
             openFullOutput: OpenToolFullOutput,
             openFullDiff: OpenToolFullDiff,
-            exportRaw: tool => _ = ExportToolRawAsync(tool))
+            exportRaw: tool => _ = ExportToolRawAsync(tool),
+            onFork: BeginForkFromAssistantTurn)
         {
             ShowAgentBadge = _hasSwitchedAgents,
             BackendRef = _item.Launch?.BackendRef,

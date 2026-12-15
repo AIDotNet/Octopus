@@ -39,7 +39,6 @@ public static class StartupTrace
         {
             var directory = CrashLog.ResolveLogDirectory();
             Directory.CreateDirectory(directory);
-            PruneOldFiles(directory);
             var stamp = DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
             var path = System.IO.Path.Combine(directory, $"startup-{stamp}-{Environment.ProcessId}.log");
             // Append (O_APPEND) so a line the signal handler writes with write(2) is not overwritten by the next managed write.
@@ -49,6 +48,11 @@ public static class StartupTrace
             s_path = path;
 
             WriteRaw(Header(args, path));
+            // Defer log directory enumeration off the synchronous pre-Avalonia startup path.
+            _ = ThreadPool.QueueUserWorkItem(
+                static state => PruneOldFiles(state.Directory, state.CurrentPath),
+                (Directory: directory, CurrentPath: path),
+                preferLocal: false);
         }
         catch
         {
@@ -488,7 +492,7 @@ public static class StartupTrace
         }
     }
 
-    private static void PruneOldFiles(string directory)
+    private static void PruneOldFiles(string directory, string? currentPath = null)
     {
         try
         {
@@ -497,6 +501,10 @@ public static class StartupTrace
             Array.Sort(files, StringComparer.Ordinal);
             for (var i = 0; i < files.Length - 20; i++)
             {
+                if (currentPath is not null && string.Equals(files[i], currentPath, StringComparison.Ordinal))
+                {
+                    continue;
+                }
                 try { File.Delete(files[i]); } catch { }
             }
         }

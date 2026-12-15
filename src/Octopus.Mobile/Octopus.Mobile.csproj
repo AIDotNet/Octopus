@@ -47,6 +47,8 @@
         <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
         <!-- Header-only image dimension probe so FileViewer and UploadImages decode scaled directly without full-res spikes. -->
         <Compile Include="../Octopus.App/Files/Images/ImageProbe.cs" Link="Files/ImageProbe.cs" />
+        <!-- Shared aspect-ratio fit host so Arc's VideoPlayer never clips its control bar on portrait or short viewports. -->
+        <Compile Include="../Octopus.App/Files/Videos/VideoFitBox.cs" Link="Files/VideoFitBox.cs" />
     </ItemGroup>
 
     <ItemGroup>
@@ -61,6 +63,7 @@
         <PackageReference Include="TKCode.Arc.Fonts" />
         <PackageReference Include="TKCode.Arc.Icons.Lucide" />
         <PackageReference Include="TKCode.Arc.Themes.Corners" />
+        <PackageReference Include="TKCode.Arc.Video" />
         <PackageReference Include="CommunityToolkit.Mvvm" />
     </ItemGroup>
 

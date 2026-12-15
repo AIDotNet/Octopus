@@ -1,8 +1,12 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Octopus.App.Bots;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
+using Octopus.Core.Settings;
+using Octopus.Platform;
+using Octopus.Storage;
 using TKCode.Arc;
 
 namespace Octopus.App.Activity;
@@ -27,7 +31,9 @@ internal sealed class AgentAttentionNotifier(
     IWindowAccessor windows,
     Shell.TrayService tray,
     IBotService? bots = null,
-    Windows.IDetachedWindowService? detachedWindows = null)
+    Windows.IDetachedWindowService? detachedWindows = null,
+    ISettingsStore? settings = null,
+    ISystemNotificationService? systemNotifications = null)
 {
     private static readonly TimeSpan Duration = TimeSpan.FromSeconds(12);
     private readonly Dictionary<string, ItemActivity> _lastActivity = new(StringComparer.Ordinal);
@@ -48,6 +54,11 @@ internal sealed class AgentAttentionNotifier(
         {
             SeedExistingBotState();
             bots.Changed += OnBotsChanged;
+        }
+        if (systemNotifications is not null)
+        {
+            systemNotifications.Initialize();
+            systemNotifications.Activated += OnSystemNotificationActivated;
         }
     }
 
@@ -73,7 +84,12 @@ internal sealed class AgentAttentionNotifier(
         }
     }
 
+    private static string ItemActionId(string projectId, string itemId) => $"item\n{projectId}\n{itemId}";
+    private static string BotActionId(string botId, string? chatId) =>
+        string.IsNullOrWhiteSpace(chatId) ? $"bot\n{botId}" : $"bot\n{botId}\n{chatId}";
+
     private static string WaitingToastId(string itemId) => "agent-waiting-" + itemId;
+    private static string AgentDoneToastId(string itemId) => "agent-done-" + itemId;
     private static string DoneToastId(string itemId) => "bot-done-" + itemId;
     private static string FailedToastId(string itemId) => "bot-failed-" + itemId;
     private static string WorkItemToastId(string workItemId) => "bot-workitem-" + workItemId;
@@ -87,7 +103,15 @@ internal sealed class AgentAttentionNotifier(
         else _lastActivity[itemId] = current;
         var wasCancelled = _cancelledTransitions.Remove(itemId);
 
-        if (windows.Window is not { } window) return;
+        var window = windows.Window;
+        if (window is null)
+        {
+            if (bots is null || bots.FindBotByChatId(itemId) is null)
+            {
+                HandleProjectActivityWithoutWindow(itemId, previous, current, wasCancelled);
+            }
+            return;
+        }
 
         if (bots is not null && bots.FindBotByChatId(itemId) is { } bot
             && bot.Chats.FirstOrDefault(c => string.Equals(c.Id, itemId, StringComparison.Ordinal)) is { } chat)
@@ -96,23 +120,145 @@ internal sealed class AgentAttentionNotifier(
             return;
         }
 
-        if (current != ItemActivity.Waiting)
+        if (current == ItemActivity.Working)
         {
-            // It went on, or ended: the question is answered.
-            Toast.Dismiss(window, WaitingToastId(itemId));
+            TryDismissToast(window, WaitingToastId(itemId));
+            TryDismissToast(window, AgentDoneToastId(itemId));
             return;
         }
-        if (projects.FindItem(itemId) is not { } item || projects.FindProjectOf(itemId) is not { } project) return;
-        // Looking at it already: the tab is the one in front, in the project on screen, in a window that has the focus.
-        if (window is Window { IsActive: true, IsVisible: true } && projects.Current?.Id == project.Id && project.ActiveItemId == itemId) return;
-        Toast.Show(
-            window,
-            AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, item.DisplayTitle),
-            ToastKind.Warning,
-            project.Name,
-            new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => Go(project.Id, itemId)),
-            Duration,
-            WaitingToastId(itemId));
+
+        var prefs = settings?.Current.Notifications ?? new NotificationSettings();
+        if (current == ItemActivity.Waiting)
+        {
+            if (!prefs.NotifyOnWaiting)
+            {
+                TryDismissToast(window, WaitingToastId(itemId));
+                return;
+            }
+            if (projects.FindItem(itemId) is not { } waitItem || projects.FindProjectOf(itemId) is not { } waitProject) return;
+            var msg = AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, waitItem.DisplayTitle);
+            var lookingAt = window is Window { IsActive: true, IsVisible: true } && projects.Current?.Id == waitProject.Id && waitProject.ActiveItemId == itemId;
+            if (!lookingAt)
+            {
+                TryShowToast(
+                    window,
+                    msg,
+                    ToastKind.Warning,
+                    waitProject.Name,
+                    new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => Go(waitProject.Id, itemId)),
+                    WaitingToastId(itemId));
+            }
+            TrySendSystemNotification(window, waitProject.Name, msg, prefs, ItemActionId(waitProject.Id, itemId));
+            return;
+        }
+
+        // It went on, or ended: the question is answered.
+        TryDismissToast(window, WaitingToastId(itemId));
+
+        if (!wasCancelled && (current == ItemActivity.Done || (previous == ItemActivity.Working && current == ItemActivity.Idle)))
+        {
+            if (!prefs.NotifyOnTaskComplete) return;
+            if (projects.FindItem(itemId) is not { } doneItem || projects.FindProjectOf(itemId) is not { } doneProject) return;
+            var msg = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
+            var lookingAt = window is Window { IsActive: true, IsVisible: true } && projects.Current?.Id == doneProject.Id && doneProject.ActiveItemId == itemId;
+            if (!lookingAt)
+            {
+                TryShowToast(
+                    window,
+                    msg,
+                    ToastKind.Success,
+                    doneProject.Name,
+                    new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => Go(doneProject.Id, itemId)),
+                    AgentDoneToastId(itemId));
+            }
+            TrySendSystemNotification(window, doneProject.Name, msg, prefs, ItemActionId(doneProject.Id, itemId));
+        }
+    }
+
+    private void HandleProjectActivityWithoutWindow(string itemId, ItemActivity previous, ItemActivity current, bool wasCancelled)
+    {
+        var prefs = settings?.Current.Notifications ?? new NotificationSettings();
+        if (current == ItemActivity.Waiting && prefs.NotifyOnWaiting)
+        {
+            if (projects.FindItem(itemId) is { } waitItem && projects.FindProjectOf(itemId) is { } waitProject)
+            {
+                var msg = AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, waitItem.DisplayTitle);
+                TrySendSystemNotification(null, waitProject.Name, msg, prefs, ItemActionId(waitProject.Id, itemId));
+            }
+            return;
+        }
+        if (!wasCancelled && prefs.NotifyOnTaskComplete
+            && (current == ItemActivity.Done || (previous == ItemActivity.Working && current == ItemActivity.Idle))
+            && projects.FindItem(itemId) is { } doneItem
+            && projects.FindProjectOf(itemId) is { } doneProject)
+        {
+            var msg = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
+            TrySendSystemNotification(null, doneProject.Name, msg, prefs, ItemActionId(doneProject.Id, itemId));
+        }
+    }
+
+    private static void TryDismissToast(TopLevel window, string toastId)
+    {
+        if (window is Window { IsVisible: false }) return;
+        try { Toast.Dismiss(window, toastId); }
+        catch (InvalidOperationException) { }
+    }
+
+    private static void TryShowToast(TopLevel window, string message, ToastKind kind, string title, ToastAction action, string toastId)
+    {
+        if (window is Window { IsVisible: false }) return;
+        try { Toast.Show(window, message, kind, title, action, Duration, toastId); }
+        catch (InvalidOperationException) { }
+    }
+
+    private void TrySendSystemNotification(
+        TopLevel? window,
+        string title,
+        string body,
+        NotificationSettings? prefs = null,
+        string? actionId = null)
+    {
+        if (systemNotifications is null) return;
+        prefs ??= settings?.Current.Notifications ?? new NotificationSettings();
+        if (!prefs.SystemNotificationsEnabled) return;
+        var windowFocused = window is Window { IsActive: true, IsVisible: true };
+        if (prefs.OnlyWhenUnfocused && windowFocused) return;
+        systemNotifications.Send(title, body, prefs.PlaySound, actionId);
+    }
+
+    private void OnSystemNotificationActivated(object? sender, string? actionId)
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            HandleSystemNotificationActivated(actionId);
+            return;
+        }
+        Dispatcher.UIThread.Post(() => HandleSystemNotificationActivated(actionId));
+    }
+
+    private void HandleSystemNotificationActivated(string? actionId)
+    {
+        if (!string.IsNullOrWhiteSpace(actionId))
+        {
+            var parts = actionId.Split('\n');
+            if (parts.Length == 3 && string.Equals(parts[0], "item", StringComparison.Ordinal))
+            {
+                Go(parts[1], parts[2]);
+                return;
+            }
+            if (parts.Length is 2 or 3 && string.Equals(parts[0], "bot", StringComparison.Ordinal) && bots is not null)
+            {
+                var botId = parts[1];
+                var chatId = parts.Length == 3 ? parts[2] : null;
+                var bot = bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+                var chat = bot is not null && !string.IsNullOrWhiteSpace(chatId)
+                    ? bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal))
+                    : null;
+                GoToBotChat(botId, chat);
+                return;
+            }
+        }
+        tray.ShowWindow();
     }
 
     private void HandleBotChatActivity(
@@ -274,6 +420,7 @@ internal sealed class AgentAttentionNotifier(
             new ToastAction(AppLangResources.Get(AppLangResourceKind.AgentWaitingView), () => GoToBotChat(bot.Id, chat)),
             Duration,
             toastId);
+        TrySendSystemNotification(window, bot.Name, message, actionId: BotActionId(bot.Id, chat?.Id));
         BotNotificationShown?.Invoke(new BotNotificationRecord(bot.Id, targetId, notificationKind, message));
     }
 

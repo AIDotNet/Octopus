@@ -148,7 +148,7 @@ public sealed partial class AgentGuiTabViewModel
         var hasCurrentTps = currentTps is not null;
         var currentTpsText = currentTps ?? "--";
 
-        var avgTps = (snap.TurnCount > 1 || snap.IsStreaming)
+        var avgTps = (snap.TurnCount > 1 || (snap.IsStreaming && snap.TurnCount >= 1 && snap.TotalOutputTokens > 0))
             ? FormatTelemetryTps(snap.AverageTps, estimated: false)
             : null;
 

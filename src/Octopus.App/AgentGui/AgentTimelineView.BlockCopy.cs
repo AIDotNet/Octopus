@@ -32,7 +32,11 @@ public partial class AgentTimelineView
     private BlockView? _trackedPointerBlockView;
     private bool _overlayForcedForCodeBlock;
     private bool _tableOverlayRepositionQueued;
+    private bool _blockCopyRepositionPending;
     private TableBlockView? _tableOverlayRepositionedView;
+    private Size? _cachedBlockCopyOverlaySize;
+    private StandaloneBlockKind? _lastOverlayKind;
+    private string? _lastOverlayLang;
     private Point? _lastPointerPositionInTimeline;
     private WeakReference<Visual>? _focusedStandaloneBlock;
 
@@ -45,6 +49,7 @@ public partial class AgentTimelineView
 
     private void OnBlockCopyCopied(object? sender, StandaloneBlockCopyResult e)
     {
+        _cachedBlockCopyOverlaySize = null;
         if (BlockCopyOverlay.IsVisible && _hoveredBlockView is not null)
         {
             RefreshBlockCopyOverlayPosition();
@@ -78,6 +83,9 @@ public partial class AgentTimelineView
         _hoveredBlockView = null;
         _overlayForcedForCodeBlock = false;
         _tableOverlayRepositionedView = null;
+        _cachedBlockCopyOverlaySize = null;
+        _lastOverlayKind = null;
+        _lastOverlayLang = null;
         if (BlockCopyOverlay.IsVisible)
         {
             BlockCopyOverlay.IsVisible = false;
@@ -104,11 +112,12 @@ public partial class AgentTimelineView
 
         var sourceVisual = e.Source as Visual;
         var blockView = FindOverlayEligibleBlockView(sourceVisual);
-        if (blockView is null or QuoteBlockView or AlertBlockView)
+        if (blockView is null or QuoteBlockView or AlertBlockView && !IsOverPlainProseLeaf(sourceVisual))
         {
             // TableBlockView does not fill body-row cell padding or its top 26px action strip, so moving
             // across cell gaps or up toward the overlay falls through to MarkdownView (or an enclosing quote).
-            // Fall back to geometric bounds lookup so the button never flickers off on internal gaps.
+            // Fall back to geometric bounds lookup so the button never flickers off on internal gaps, while
+            // skipping the descendant walk whenever the pointer is directly over a plain prose leaf.
             var hitAtPoint = FindOverlayEligibleBlockViewAtPoint(sourceVisual, pointerPos);
             if (hitAtPoint is not null)
             {
@@ -146,6 +155,7 @@ public partial class AgentTimelineView
     private void OnBlockCopyFeedbackEnded(object? sender, EventArgs e)
     {
         _overlayForcedForCodeBlock = false;
+        _cachedBlockCopyOverlaySize = null;
         var target = _hoveredBlockView ?? _trackedPointerBlockView;
         if (target is null || !target.IsAttachedToVisualTree() || _lastPointerPositionInTimeline is not { } ptrPos)
         {
@@ -162,6 +172,21 @@ public partial class AgentTimelineView
         }
 
         ShowBlockCopyOverlayFor(target, forceForCodeBlock: false);
+    }
+
+    private void ScheduleBlockCopyOverlayReposition()
+    {
+        if (_hoveredBlockView is null && _trackedPointerBlockView is null) return;
+        if (_blockCopyRepositionPending) return;
+        _blockCopyRepositionPending = true;
+        Dispatcher.UIThread.Post(() =>
+        {
+            _blockCopyRepositionPending = false;
+            if (_isAttached && (_hoveredBlockView is not null || _trackedPointerBlockView is not null))
+            {
+                RefreshBlockCopyOverlayPosition();
+            }
+        }, DispatcherPriority.Render);
     }
 
     /// <summary>
@@ -194,8 +219,7 @@ public partial class AgentTimelineView
     /// </summary>
     internal void ShowBlockCopyOverlayFor(BlockView blockView, bool forceForCodeBlock = true)
     {
-        var extracted = StandaloneBlockCopy.ExtractMarkdownBlock(blockView.Block);
-        if (extracted is null || !extracted.HasContent)
+        if (!StandaloneBlockCopy.TryDescribeMarkdownBlock(blockView.Block, out var kind, out var languageLabel))
         {
             HideBlockCopyOverlay();
             return;
@@ -242,33 +266,47 @@ public partial class AgentTimelineView
             BlockCopyOverlayButton.ResetFeedback();
         }
 
-        var lang = isCodeOrDiff ? extracted.LanguageLabel : null;
-        BlockCopyLanguageLabel.Text = lang ?? "";
-        BlockCopyLanguageLabel.IsVisible = !string.IsNullOrEmpty(lang);
-
-        var (accessibleName, tip) = extracted.Kind switch
+        var lang = isCodeOrDiff ? languageLabel : null;
+        var metadataChanged = switchingBlock
+            || _lastOverlayKind != kind
+            || !string.Equals(_lastOverlayLang, lang, StringComparison.Ordinal);
+        if (metadataChanged)
         {
-            StandaloneBlockKind.Code => (
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode),
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode)),
-            StandaloneBlockKind.Quote => (
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote),
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote)),
-            StandaloneBlockKind.Table => (
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTable),
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTableTip)),
-            _ => (
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopy),
-                AppLangResources.Get(AppLangResourceKind.AgentGuiCopy)),
-        };
-        AutomationProperties.SetName(BlockCopyOverlayButton, accessibleName);
-        Tooltip.SetTip(BlockCopyOverlayButton, tip);
+            _lastOverlayKind = kind;
+            _lastOverlayLang = lang;
+            BlockCopyLanguageLabel.Text = lang ?? "";
+            BlockCopyLanguageLabel.IsVisible = !string.IsNullOrEmpty(lang);
 
-        var capturedView = blockView;
-        BlockCopyOverlayButton.CopyProvider = () => Task.FromResult(StandaloneBlockCopy.ExtractMarkdownBlock(capturedView.Block));
+            var (accessibleName, tip) = kind switch
+            {
+                StandaloneBlockKind.Code => (
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode),
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyCode)),
+                StandaloneBlockKind.Quote => (
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote),
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyQuote)),
+                StandaloneBlockKind.Table => (
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTable),
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopyTableTip)),
+                _ => (
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopy),
+                    AppLangResources.Get(AppLangResourceKind.AgentGuiCopy)),
+            };
+            AutomationProperties.SetName(BlockCopyOverlayButton, accessibleName);
+            Tooltip.SetTip(BlockCopyOverlayButton, tip);
 
-        BlockCopyOverlay.IsVisible = true;
-        var size = MeasureMarginFreeSize(BlockCopyOverlay);
+            var capturedView = blockView;
+            BlockCopyOverlayButton.CopyProvider = () => Task.FromResult(StandaloneBlockCopy.ExtractMarkdownBlock(capturedView.Block));
+            _cachedBlockCopyOverlaySize = null;
+        }
+
+        if (!BlockCopyOverlay.IsVisible)
+        {
+            BlockCopyOverlay.IsVisible = true;
+            _cachedBlockCopyOverlaySize = null;
+        }
+
+        var size = _cachedBlockCopyOverlaySize ??= MeasureMarginFreeSize(BlockCopyOverlay);
 
         var rightAnchor = Math.Min(blockRect.Right, viewportRect.Right) - BlockCopyEdgePad;
         if (blockView is TableBlockView tableView)
@@ -504,6 +542,24 @@ public partial class AgentTimelineView
         return hitLeafBlock ?? hitOutermostQuote;
     }
 
+    private bool IsOverPlainProseLeaf(Visual? source)
+    {
+        for (var visual = source; visual is not null && !ReferenceEquals(visual, this); visual = visual.GetVisualParent())
+        {
+            switch (visual)
+            {
+                case TextBlockView:
+                case ThematicBreakBlockView:
+                case MathBlockView:
+                case DiagramBlockView:
+                    return true;
+                case TableBlockView or CodeBlockView or DiffBlockView or MarkdownView:
+                    return false;
+            }
+        }
+        return false;
+    }
+
     private BlockView? FindOverlayEligibleBlockView(Visual? source)
     {
         BlockView? enclosingQuote = null;
@@ -626,6 +682,7 @@ public partial class AgentTimelineView
 
             ShowBlockCopyOverlayFor(blockView, forceForCodeBlock: true);
             BlockCopyOverlayButton.ShowCopiedFeedback(result.IsPartial);
+            _cachedBlockCopyOverlaySize = null;
             RefreshBlockCopyOverlayPosition();
             return result;
         }

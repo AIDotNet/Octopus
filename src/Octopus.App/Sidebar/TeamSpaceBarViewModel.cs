@@ -156,10 +156,17 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
     [ObservableProperty] public partial bool HasSubscriptionBadge { get; private set; }
     [ObservableProperty] public partial BadgeTone SubscriptionBadgeTone { get; private set; } = BadgeTone.Neutral;
     [ObservableProperty] public partial string MachinesHeaderText { get; private set; } = "";
+    [ObservableProperty] public partial int OnlineColleaguesCount { get; private set; }
+    [ObservableProperty] public partial int PendingApprovalsCount { get; private set; }
+    [ObservableProperty] public partial bool HasPendingApprovals { get; private set; }
+    [ObservableProperty] public partial int SharedSessionsCount { get; private set; }
+    [ObservableProperty] public partial int SelfHostedHostsCount { get; private set; }
+    [ObservableProperty] public partial string CollaborationSummaryText { get; private set; } = "";
 
     public string PersonalSpaceLabel => IsZh() ? "个人空间" : "Personal";
     public string TeamsSectionLabel => IsZh() ? "团队空间" : "Team Spaces";
     public string RefreshLabel => IsZh() ? "刷新" : "Refresh";
+    public string DismissLabel => IsZh() ? "关闭" : "Dismiss";
     public string NoMachinesHint => IsZh() ? "当前团队暂无共享云主机" : "No shared team cloud machines";
     public string SwitchSpaceTooltip => IsZh() ? "切换个人 / 团队空间" : "Switch Personal / Team Space";
 
@@ -168,6 +175,9 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
 
     [RelayCommand]
     private Task RefreshAsync() => _teamSync.RefreshAsync();
+
+    [RelayCommand]
+    private void DismissError() => _teamSync.ClearError();
 
     [RelayCommand]
     private Task RefreshMachinesAsync() => _teamSync.RefreshCloudMachinesAsync();
@@ -270,7 +280,7 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         HasSubscriptionBadge = !string.IsNullOrWhiteSpace(SubscriptionBadgeText);
         SubscriptionBadgeTone = ResolveSubscriptionTone(subStatus, bootstrap?.SubscriptionUsable);
 
-        ErrorMessage = _teamSync.LastError;
+        ErrorMessage = FormatErrorMessage(_teamSync.LastError);
         HasError = !string.IsNullOrWhiteSpace(ErrorMessage);
 
         TeamOptions.Clear();
@@ -304,15 +314,38 @@ public sealed partial class TeamSpaceBarViewModel : ObservableObject, IDisposabl
         }
 
         HasCloudMachines = CloudMachines.Count > 0;
+        SelfHostedHostsCount = IsTeamSpace ? _teamSync.SelfHostedHosts.Count : 0;
+        OnlineColleaguesCount = IsTeamSpace ? _teamSync.OnlinePresence.Count : 0;
+        SharedSessionsCount = IsTeamSpace ? _teamSync.SharedSessions.Count : 0;
+        PendingApprovalsCount = IsTeamSpace ? _teamSync.PendingApprovals.Count + _teamSync.PendingBudgetRequests.Count : 0;
+        HasPendingApprovals = PendingApprovalsCount > 0;
+        var totalHosts = CloudMachines.Count + SelfHostedHostsCount;
         MachinesHeaderText = isZh
-            ? $"团队云主机 ({CloudMachines.Count})"
-            : $"Team Cloud ({CloudMachines.Count})";
+            ? $"团队主机 ({totalHosts})"
+            : $"Team Hosts ({totalHosts})";
+        CollaborationSummaryText = !IsTeamSpace
+            ? ""
+            : isZh
+                ? $"{OnlineColleaguesCount} 人在线 · {SharedSessionsCount} 个共享会话{(HasPendingApprovals ? $" · {PendingApprovalsCount} 项待审" : "")}"
+                : $"{OnlineColleaguesCount} online · {SharedSessionsCount} shared{(HasPendingApprovals ? $" · {PendingApprovalsCount} pending" : "")}";
 
         OnPropertyChanged(nameof(PersonalSpaceLabel));
         OnPropertyChanged(nameof(TeamsSectionLabel));
         OnPropertyChanged(nameof(RefreshLabel));
+        OnPropertyChanged(nameof(DismissLabel));
         OnPropertyChanged(nameof(NoMachinesHint));
         OnPropertyChanged(nameof(SwitchSpaceTooltip));
+    }
+
+    internal static string? FormatErrorMessage(string? error)
+    {
+        if (string.IsNullOrWhiteSpace(error)) return null;
+        var trimmed = error.Trim();
+        if (IsZh() && string.Equals(trimmed, "The server did not answer in time.", StringComparison.Ordinal))
+        {
+            return "请求服务器超时，请重试";
+        }
+        return trimmed;
     }
 
     internal static bool IsZh() =>

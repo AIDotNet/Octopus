@@ -1,8 +1,10 @@
+using System.Security;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
 using Octopus.App.Services;
+using Octopus.FileSystem;
 using Octopus.Ssh;
 using TKCode.Arc;
 using Xunit;
@@ -162,5 +164,68 @@ public class NewProjectDialogTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [AvaloniaFact]
+    public async Task Folder_browser_clears_loading_and_shows_error_on_unexpected_exception()
+    {
+        var browser = new StubFolderBrowser(_ => Task.FromException<FolderBrowsePage>(new SecurityException("Blocked by policy.")));
+        var view = new FolderBrowserView();
+        var window = new Window { Width = 640, Height = 560, Content = view };
+        window.Show();
+        Frames.Pump();
+
+        await view.OpenAsync(browser);
+        Frames.Pump();
+
+        var loading = view.FindControl<Border>("LoadingOverlay")!;
+        var error = view.FindControl<Border>("ErrorOverlay")!;
+        var errorText = view.FindControl<TextBlock>("ErrorText")!;
+        Assert.False(loading.IsVisible);
+        Assert.True(error.IsVisible);
+        Assert.Contains("Blocked by policy.", errorText.Text);
+        window.Close();
+    }
+
+    [AvaloniaFact]
+    public async Task Folder_browser_clears_loading_overlay_when_cancelled()
+    {
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var browser = new StubFolderBrowser(async ct =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("Unreachable");
+        });
+        var view = new FolderBrowserView();
+        var window = new Window { Width = 640, Height = 560, Content = view };
+        window.Show();
+        Frames.Pump();
+
+        var loadTask = view.OpenAsync(browser);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        Frames.Pump();
+
+        var loading = view.FindControl<Border>("LoadingOverlay")!;
+        Assert.True(loading.IsVisible);
+
+        view.CancelPending();
+        await loadTask;
+        Frames.Pump();
+
+        Assert.False(loading.IsVisible);
+        window.Close();
+    }
+
+    private sealed class StubFolderBrowser(Func<CancellationToken, Task<FolderBrowsePage>> browse) : IFolderBrowser
+    {
+        public string HostDisplayName => "Test";
+        public bool CanCreateFolder => false;
+
+        public Task<FolderBrowsePage> BrowseAsync(string? path = null, bool listRoots = false, bool fallbackToParent = false, CancellationToken cancellationToken = default) =>
+            browse(cancellationToken);
+
+        public Task<string> CreateFolderAsync(string parentPath, string name, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

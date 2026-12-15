@@ -462,8 +462,12 @@ public sealed class AgyPermissionTests
             var turn1 = await turn1Done.Task;
             Assert.False(turn1.Cancelled);
             Assert.Null(turn1.Error);
+            // The composer and wire restore run in a continuation after the turn completes; on a slow or busy
+            // worker they can lag the Ready state by a beat.
+            await WaitUntilAsync(
+                () => vm.Composer.SelectedPermissionId == PermissionModes.Plan && wire.CurrentMode == "plan",
+                "the plan permission was not restored after the full-override turn.");
             Assert.Equal(PermissionModes.Plan, vm.Composer.SelectedPermissionId);
-            Assert.Equal("plan", wire.CurrentMode);
             Assert.False(vm.HasErrorBanner);
 
             // Switch tab to Full, then run a Plan-override turn: Full -> Plan -> Full.
@@ -484,8 +488,10 @@ public sealed class AgyPermissionTests
             Assert.Null(turn2.Error);
             await PumpUiAsync();
 
+            await WaitUntilAsync(
+                () => vm.Composer.SelectedPermissionId == PermissionModes.Full && wire.CurrentMode == "default",
+                "the full permission was not restored after the plan-override turn.");
             Assert.Equal(PermissionModes.Full, vm.Composer.SelectedPermissionId);
-            Assert.Equal("default", wire.CurrentMode);
             Assert.False(vm.HasErrorBanner);
             Assert.DoesNotContain(wire.Calls, c => c.Method == "session/set_config_option" && c.Value == "auto");
         }

@@ -28,6 +28,7 @@ public static class PermissionNames
         "none" => AppLangResources.Get(AppLangResourceKind.SettingsEffortNone),
         "minimal" => AppLangResources.Get(AppLangResourceKind.SettingsEffortMinimal),
         "ultra" => AppLangResources.Get(AppLangResourceKind.SettingsEffortUltra),
+        "persistent" => AppLangResources.Get(AppLangResourceKind.SettingsEffortPersistent),
         _ => id
     };
 }

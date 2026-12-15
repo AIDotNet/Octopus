@@ -17,12 +17,26 @@ public static class FileKinds
         ".png", ".apng", ".jpg", ".jpeg", ".jpe", ".jfif", ".gif", ".webp", ".bmp", ".ico", ".svg",
     };
 
-    /// <summary>The kind by extension alone; null when the extension says nothing (no extension, or one that is not a picture or Markdown).</summary>
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".ogv", ".mpeg", ".mpg", ".3gp", ".wmv",
+    };
+
+    /// <summary>True when <paramref name="fileName"/> has a recognized video extension.</summary>
+    public static bool IsVideoExtension(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        var extension = Path.GetExtension(fileName);
+        return extension.Length > 0 && VideoExtensions.Contains(extension);
+    }
+
+    /// <summary>The kind by extension alone; null when the extension says nothing (no extension, or one that is not a picture, video or Markdown).</summary>
     public static FileKind? FromExtension(string fileName)
     {
         if (FileLanguages.IsMarkdown(fileName)) return FileKind.Markdown;
         var extension = Path.GetExtension(fileName);
         if (ImageExtensions.Contains(extension)) return FileKind.Image;
+        if (VideoExtensions.Contains(extension)) return FileKind.Video;
         return null;
     }
 

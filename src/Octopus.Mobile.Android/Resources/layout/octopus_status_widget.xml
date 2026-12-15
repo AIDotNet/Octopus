@@ -11,12 +11,26 @@
               android:paddingRight="12dp"
               android:paddingBottom="10dp">
 
-    <ImageView
-        android:id="@+id/widget_icon"
-        android:layout_width="34dp"
-        android:layout_height="34dp"
-        android:contentDescription="Octopus"
-        android:src="@mipmap/octopus" />
+    <FrameLayout
+        android:layout_width="36dp"
+        android:layout_height="36dp">
+
+        <ImageView
+            android:id="@+id/widget_icon"
+            android:layout_width="34dp"
+            android:layout_height="34dp"
+            android:layout_gravity="center"
+            android:contentDescription="Octopus"
+            android:src="@mipmap/octopus" />
+
+        <ImageView
+            android:id="@+id/widget_status_dot"
+            android:layout_width="10dp"
+            android:layout_height="10dp"
+            android:layout_gravity="bottom|end"
+            android:contentDescription="Status"
+            android:src="@drawable/octopus_widget_dot_idle" />
+    </FrameLayout>
 
     <LinearLayout
         android:layout_width="0dp"
@@ -33,7 +47,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Octopus"
-            android:textColor="#F4F4F5"
+            android:textColor="@color/octopus_widget_text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -45,9 +59,23 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text=""
-            android:textColor="#A1A1AA"
+            android:textColor="@color/octopus_widget_text_secondary"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/widget_voice_button"
+        android:layout_width="wrap_content"
+        android:layout_height="34dp"
+        android:layout_marginEnd="6dp"
+        android:background="@drawable/octopus_widget_tile_bg"
+        android:gravity="center"
+        android:paddingLeft="10dp"
+        android:paddingRight="10dp"
+        android:text="@string/shortcut_voice_short"
+        android:textColor="@color/octopus_widget_text_primary"
+        android:textSize="12sp"
+        android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_dispatch_button"
@@ -57,8 +85,8 @@
         android:gravity="center"
         android:paddingLeft="12dp"
         android:paddingRight="12dp"
-        android:text="+ 派活"
-        android:textColor="#09090B"
+        android:text="@string/shortcut_dispatch_short"
+        android:textColor="@color/octopus_widget_on_accent"
         android:textSize="12sp"
         android:textStyle="bold" />
 </LinearLayout>

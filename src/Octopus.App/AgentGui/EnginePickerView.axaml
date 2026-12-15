@@ -7,38 +7,6 @@
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.EnginePickerView"
              x:DataType="gui:EnginePickerViewModel">
-    <UserControl.Resources>
-        <ResourceDictionary>
-            <ResourceDictionary.ThemeDictionaries>
-                <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#18FFFFFF" />
-                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#243558" />
-                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#3C568A" />
-                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#11FFFFFF" />
-                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#1AFFFFFF" />
-                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#18FFFFFF" />
-                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#2D2410" />
-                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#3A2E14" />
-                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#5C4716" />
-                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#F7F0DC" />
-                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#F5B82E" />
-                </ResourceDictionary>
-                <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="EngineRowHoverBg" Color="#0E0F172A" />
-                    <SolidColorBrush x:Key="EngineTabSelectedBg" Color="#E3EEFF" />
-                    <SolidColorBrush x:Key="EngineTabSelectedBorder" Color="#93B4F5" />
-                    <SolidColorBrush x:Key="EngineFooterPillBg" Color="#0A0F172A" />
-                    <SolidColorBrush x:Key="EngineFooterPillHoverBg" Color="#120F172A" />
-                    <SolidColorBrush x:Key="EngineFooterPillBorder" Color="#180F172A" />
-                    <SolidColorBrush x:Key="EngineFastOnBg" Color="#FEF3C7" />
-                    <SolidColorBrush x:Key="EngineFastOnHoverBg" Color="#FDE68A" />
-                    <SolidColorBrush x:Key="EngineFastOnBorder" Color="#F59E0B" />
-                    <SolidColorBrush x:Key="EngineFastOnFg" Color="#92400E" />
-                    <SolidColorBrush x:Key="EngineFastOnIcon" Color="#D97706" />
-                </ResourceDictionary>
-            </ResourceDictionary.ThemeDictionaries>
-        </ResourceDictionary>
-    </UserControl.Resources>
     <UserControl.Styles>
         <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
 
@@ -957,7 +925,7 @@
 
                                 <!-- Layer 1: Click-away scrim for sub-overlays (never dismisses outer EnginePopover) -->
                                 <Border IsVisible="{Binding HasOpenSubOverlay}"
-                                        Background="#01000000"
+                                        Background="{DynamicResource OctopusScrimClear}"
                                         PointerPressed="OnOverlayScrimPressed" />
 
                                 <!-- Layer 2a: Floating Permissions segmented-icon card (Image 4) -->

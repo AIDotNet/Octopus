@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:files="using:Octopus.App.Files"
+             xmlns:vid="using:Octopus.App.Files.Videos"
+             x:Class="Octopus.App.Files.Videos.VideoViewerView"
+             x:DataType="vid:VideoViewerModel">
+    <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,*">
+        <files:FileHeaderBar Folder="{Binding Location.Folder}" FileName="{Binding Location.Label}"
+                             CopyText="{Binding Path}" RevealPath="{Binding Path}">
+            <files:FileHeaderBar.Trailing>
+                <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Classes="headerMeta" Text="{Binding MetaText}" Margin="0,0,8,0" />
+                    <arc:Button Classes="icon header" Classes.active="{Binding IsLooping}"
+                                Command="{Binding ToggleLoopCommand}"
+                                IsVisible="{Binding ShowPlayer}"
+                                AutomationProperties.Name="{Binding LoopTooltip}"
+                                arc:Tooltip.Tip="{Binding LoopTooltip}">
+                        <lucide:LucideIcon Kind="Repeat" Size="14" />
+                    </arc:Button>
+                </StackPanel>
+            </files:FileHeaderBar.Trailing>
+        </files:FileHeaderBar>
+
+        <Border Grid.Row="1"
+                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                Padding="20"
+                IsVisible="{Binding ShowPlayer}">
+            <vid:VideoFitBox HorizontalAlignment="Center" VerticalAlignment="Center">
+                <arc:VideoPlayer x:Name="Player"
+                                 Title="{Binding Location.Label}"
+                                 IsLooping="{Binding IsLooping, Mode=TwoWay}"
+                                 ShowControls="Auto"
+                                 FullScreenMode="System" />
+            </vid:VideoFitBox>
+        </Border>
+
+        <arc:EmptyState Grid.Row="1" IsVisible="{Binding HasNotice}" Description="{Binding Notice}"
+                        Icon="{x:Static arc:ArcIcons.FilePlay}"
+                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+    </Grid>
+</UserControl>

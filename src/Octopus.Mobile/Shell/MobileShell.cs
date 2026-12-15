@@ -148,10 +148,13 @@ public sealed class MobileShell : ContentControl, INavigator
         var isPair = string.Equals(uri.Host, "pair", StringComparison.OrdinalIgnoreCase);
         var isBotImport = string.Equals(uri.Host, "bot", StringComparison.OrdinalIgnoreCase)
             && string.Equals(uri.AbsolutePath.Trim('/'), "import", StringComparison.OrdinalIgnoreCase);
+        var isBots = string.Equals(uri.Host, "bots", StringComparison.OrdinalIgnoreCase);
+        var isDevices = string.Equals(uri.Host, "devices", StringComparison.OrdinalIgnoreCase);
         var isSession = string.Equals(uri.Host, "session", StringComparison.OrdinalIgnoreCase);
         var isActivity = string.Equals(uri.Host, "activity", StringComparison.OrdinalIgnoreCase);
         var isDispatch = string.Equals(uri.Host, "dispatch", StringComparison.OrdinalIgnoreCase);
-        if (!isPair && !isBotImport && !isSession && !isActivity && !isDispatch) return;
+        var isScan = string.Equals(uri.Host, "scan", StringComparison.OrdinalIgnoreCase);
+        if (!isPair && !isBotImport && !isBots && !isDevices && !isSession && !isActivity && !isDispatch && !isScan) return;
 
         if (isSession)
         {
@@ -186,19 +189,37 @@ public sealed class MobileShell : ContentControl, INavigator
             return;
         }
 
+        if (isBots)
+        {
+            ShowDashboard(HostsViewModel.TabBots);
+            return;
+        }
+
+        if (isDevices)
+        {
+            ShowDevices();
+            return;
+        }
+
+        if (isScan)
+        {
+            LaunchScanFromDeepLinkAsync().SafeFireAndForget("SCAN");
+            return;
+        }
+
         if (isDispatch)
         {
-            if (!ShareDispatchDeepLink.TryParse(uri, out var text, out var title, out var targetKey)) return;
+            if (!ShareDispatchDeepLink.TryParse(uri, out var text, out var title, out var targetKey, out var voiceMode)) return;
             ShowFirst();
             if (_stack?.Root is MainTabsPage mainTabs)
             {
                 mainTabs.ViewModel.SelectedTab = HostsViewModel.TabActivity;
-                mainTabs.ViewModel.QuickDispatch.OpenWithSharedDraft(text, title, targetKey);
+                mainTabs.ViewModel.QuickDispatch.OpenWithSharedDraft(text, title, targetKey, voiceMode);
             }
             else if (_stack?.Root is HostsPage { DataContext: HostsViewModel hosts })
             {
                 hosts.SelectedTab = HostsViewModel.TabActivity;
-                hosts.QuickDispatch.OpenWithSharedDraft(text, title, targetKey);
+                hosts.QuickDispatch.OpenWithSharedDraft(text, title, targetKey, voiceMode);
             }
             return;
         }
@@ -228,6 +249,32 @@ public sealed class MobileShell : ContentControl, INavigator
                 hosts.Bots.ImportLink = uri.AbsoluteUri;
             }
         }
+    }
+
+    private async Task LaunchScanFromDeepLinkAsync()
+    {
+        if (MobileHost.ScanQrCode is not { } scan)
+        {
+            ShowAddHost();
+            return;
+        }
+
+        var scanned = await scan().ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(scanned)) return;
+
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            var trimmed = scanned.Trim();
+            if (Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)
+                && string.Equals(parsed.Scheme, "octopus", StringComparison.OrdinalIgnoreCase))
+            {
+                HandleDeepLink(parsed);
+                return;
+            }
+
+            if (Top is AddHostPage) Back();
+            ShowAddHost(trimmed, autoConnect: false);
+        });
     }
 
     private void OnBackRequested(object? sender, RoutedEventArgs e)

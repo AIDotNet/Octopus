@@ -5,7 +5,8 @@
              xmlns:common="using:Octopus.App.Common"
              xmlns:vm="using:Octopus.App.Sidebar"
              x:Class="Octopus.App.Sidebar.ProjectGroupView"
-             x:DataType="vm:ProjectGroupViewModel">
+             x:DataType="vm:ProjectGroupViewModel"
+             UseLayoutRounding="True">
     <Panel>
         <!-- The frame's height springs between the folder and the capsule while the two cross-fade (code-behind);
              at rest it follows its content and only one of them is shown. -->
@@ -37,7 +38,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:GroupPreviewTile">
-                                    <Border Margin="1.5" CornerRadius="3" ClipToBounds="True" Background="{Binding Background}">
+                                    <Border Margin="1" CornerRadius="3" ClipToBounds="True" Background="{Binding Background}">
                                         <Image IsVisible="{Binding HasImage}" Source="{Binding Image}" Stretch="UniformToFill"
                                                RenderOptions.BitmapInterpolationMode="HighQuality" />
                                     </Border>

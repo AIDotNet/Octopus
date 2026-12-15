@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
+using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using TKCode.Arc;
@@ -317,7 +318,16 @@ internal static class ControlExtensions
 internal static class UiProps
 {
     public static string? Str(JsonObject p, string name) => p[name] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
-    public static double? Num(JsonObject p, string name) => p[name] is JsonValue v && v.TryGetValue<double>(out var d) && double.IsFinite(d) ? d : null;
+
+    public static double? Num(JsonObject p, string name)
+    {
+        if (p[name] is not JsonValue v) return null;
+        if (v.TryGetValue<double>(out var d) && double.IsFinite(d)) return d;
+        if (v.TryGetValue<long>(out var l)) return l;
+        if (v.TryGetValue<int>(out var i)) return i;
+        return null;
+    }
+
     public static bool? Bool(JsonObject p, string name) => p[name] is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
     public static JsonArray? Arr(JsonObject p, string name) => p[name] as JsonArray;
 }
@@ -325,16 +335,31 @@ internal static class UiProps
 /// <summary>Layout properties every node understands (design 05 §3): sizes, spacing levels, visibility.</summary>
 internal static class UiLayout
 {
+    private static readonly Cursor HandCursor = new(StandardCursorType.Hand);
+    private static readonly Cursor IbeamCursor = new(StandardCursorType.Ibeam);
+    private static readonly Cursor MoveCursor = new(StandardCursorType.SizeAll);
+    private static readonly Cursor CrosshairCursor = new(StandardCursorType.Cross);
+    private static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
+
     /// <summary>Spacing level n → n × 4 device-independent pixels (Arc's Space1 … Space24 steps), capped at 12.</summary>
     public static double Space(double level) => Math.Clamp(level, 0, 12) * 4;
 
     public static Thickness Spacing(JsonNode? value) => value switch
     {
-        JsonValue v when v.TryGetValue<double>(out var all) => new Thickness(Space(all)),
-        JsonArray { Count: 2 } a when a[0] is JsonValue y && y.TryGetValue<double>(out var vy) && a[1] is JsonValue x && x.TryGetValue<double>(out var vx)
+        JsonValue v when TryReadNum(v, out var all) => new Thickness(Space(all)),
+        JsonArray { Count: 2 } a when a[0] is JsonValue y && TryReadNum(y, out var vy) && a[1] is JsonValue x && TryReadNum(x, out var vx)
             => new Thickness(Space(vx), Space(vy)),
         _ => default,
     };
+
+    private static bool TryReadNum(JsonValue v, out double result)
+    {
+        if (v.TryGetValue<double>(out var d) && double.IsFinite(d)) { result = d; return true; }
+        if (v.TryGetValue<long>(out var l)) { result = l; return true; }
+        if (v.TryGetValue<int>(out var i)) { result = i; return true; }
+        result = 0;
+        return false;
+    }
 
     public static void ApplyCommon(Control control, JsonObject p, bool applyHeight = true)
     {
@@ -342,7 +367,7 @@ internal static class UiLayout
         if (p["margin"] is { } margin) control.Margin = Spacing(margin);
         switch (p["width"])
         {
-            case JsonValue v when v.TryGetValue<double>(out var w):
+            case JsonValue v when TryReadNum(v, out var w):
                 control.Width = Math.Clamp(w, 0, 4000);
                 break;
             case JsonValue v when v.TryGetValue<string>(out var s) && s == "fill":
@@ -351,13 +376,47 @@ internal static class UiLayout
         }
         switch (p["height"])
         {
-            case JsonValue v when applyHeight && v.TryGetValue<double>(out var h):
+            case JsonValue v when applyHeight && TryReadNum(v, out var h):
                 control.Height = Math.Clamp(h, 0, 4000);
                 break;
             case JsonValue v when v.TryGetValue<string>(out var s) && s == "fill":
                 control.VerticalAlignment = VerticalAlignment.Stretch;
                 break;
         }
+        if (UiProps.Num(p, "minWidth") is { } minW) control.MinWidth = Math.Clamp(minW, 0, 4000);
+        else if (p.ContainsKey("minWidth")) control.MinWidth = 0;
+
+        if (UiProps.Num(p, "maxWidth") is { } maxW) control.MaxWidth = Math.Clamp(maxW, 0, 4000);
+        else if (p.ContainsKey("maxWidth")) control.MaxWidth = double.PositiveInfinity;
+
+        if (UiProps.Num(p, "minHeight") is { } minH) control.MinHeight = Math.Clamp(minH, 0, 4000);
+        else if (p.ContainsKey("minHeight")) control.MinHeight = 0;
+
+        if (UiProps.Num(p, "maxHeight") is { } maxH) control.MaxHeight = Math.Clamp(maxH, 0, 4000);
+        else if (p.ContainsKey("maxHeight")) control.MaxHeight = double.PositiveInfinity;
+
+        if (UiProps.Str(p, "alignSelf") is { } alignSelf)
+        {
+            control.HorizontalAlignment = Horizontal(alignSelf);
+            control.VerticalAlignment = Vertical(alignSelf);
+        }
+
+        if (UiProps.Num(p, "opacity") is { } opacity) control.Opacity = Math.Clamp(opacity, 0, 1);
+        else if (p.ContainsKey("opacity")) control.ClearValue(Visual.OpacityProperty);
+
+        if (UiProps.Str(p, "cursor") is { } cursor)
+        {
+            control.Cursor = cursor switch
+            {
+                "pointer" => HandCursor,
+                "text" => IbeamCursor,
+                "move" => MoveCursor,
+                "crosshair" => CrosshairCursor,
+                "default" => ArrowCursor,
+                _ => null,
+            };
+        }
+
         if (UiProps.Str(p, "tooltip") is { } tip) ToolTip.SetTip(control, tip);
         if (UiProps.Bool(p, "disabled") is { } disabled) control.IsEnabled = !disabled;
     }

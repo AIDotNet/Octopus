@@ -41,7 +41,9 @@ public class NavigationTests
         Assert.Equal("1 等你", mac.PillText);
         // Nothing waits or works on the second one.
         Assert.True(hosts.Online[1].IsIdle);
-        Assert.False(hosts.Offline[0].OpenCommand.CanExecute(null));
+        // Paired offline hosts remain tappable to trigger an immediate reconnect; unpaired offline hosts cannot be opened.
+        Assert.True(hosts.Offline[0].OpenCommand.CanExecute(null));
+        Assert.False(hosts.Offline[1].OpenCommand.CanExecute(null));
         // One takes its access password (a lock), the other only pairs.
         Assert.Equal(("密码", true, "中转 · 可用访问密码进入"), (hosts.Unpaired[0].PillText, hosts.Unpaired[0].IsPasswordAction, hosts.Unpaired[0].Summary));
         Assert.Equal(("配对", false), (hosts.Unpaired[1].PillText, hosts.Unpaired[1].IsPasswordAction));

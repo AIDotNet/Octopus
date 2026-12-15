@@ -37,6 +37,12 @@
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsResumeAgentsHint}">
                 <arc:Switch x:Name="ResumeAgentsSwitch" IsChecked="{Binding ResumeAgentsOnRestart, Mode=TwoWay}" IsEnabled="{Binding RestoreItemsOnStartup}" />
             </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsAutoResumeInterruptedTurns}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsAutoResumeInterruptedTurnsHint}">
+                <arc:Switch x:Name="AutoResumeInterruptedTurnsSwitch"
+                            IsChecked="{Binding AutoResumeInterruptedTurns, Mode=TwoWay}"
+                            IsEnabled="{Binding CanAutoResumeInterruptedTurns}" />
+            </arc:SettingsRow>
             <arc:SettingsRow Header="{l:AppLangResource SettingsPreventSleep}"
                              settings:SettingHelp.Tip="{l:AppLangResource SettingsPreventSleepHint}">
                 <arc:SegmentedControl x:Name="PreventSleepControl"
@@ -60,6 +66,33 @@
                             ItemsSource="{Binding CloseActions}"
                             SelectedValue="{Binding CloseAction, Mode=TwoWay}"
                             IsEnabled="{Binding TrayEnabled}" />
+            </arc:SettingsRow>
+        </arc:SettingsGroup>
+
+        <arc:SettingsGroup Appearance="Plain" Header="{l:AppLangResource SettingsNotificationsGroup}">
+            <arc:SettingsRow Header="{l:AppLangResource SettingsSystemNotifications}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsSystemNotificationsHint}">
+                <arc:Switch x:Name="SystemNotificationsSwitch" IsChecked="{Binding SystemNotificationsEnabled, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnTaskComplete}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnTaskCompleteHint}">
+                <arc:Switch x:Name="NotifyOnTaskCompleteSwitch" IsChecked="{Binding NotifyOnTaskComplete, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnWaiting}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnWaitingHint}">
+                <arc:Switch x:Name="NotifyOnWaitingSwitch" IsChecked="{Binding NotifyOnWaiting, Mode=TwoWay}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyOnlyWhenUnfocused}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyOnlyWhenUnfocusedHint}">
+                <arc:Switch x:Name="NotifyOnlyWhenUnfocusedSwitch"
+                            IsChecked="{Binding NotifyOnlyWhenUnfocused, Mode=TwoWay}"
+                            IsEnabled="{Binding SystemNotificationsEnabled}" />
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource SettingsNotifyPlaySound}"
+                             settings:SettingHelp.Tip="{l:AppLangResource SettingsNotifyPlaySoundHint}">
+                <arc:Switch x:Name="NotifyPlaySoundSwitch"
+                            IsChecked="{Binding NotifyPlaySound, Mode=TwoWay}"
+                            IsEnabled="{Binding SystemNotificationsEnabled}" />
             </arc:SettingsRow>
         </arc:SettingsGroup>
 
@@ -146,6 +179,31 @@
                         <TextBlock Text="{l:AppLangResource TeamConfigExportAction}" VerticalAlignment="Center" />
                     </StackPanel>
                 </arc:Button>
+            </arc:SettingsRow>
+            <arc:SettingsRow Header="{l:AppLangResource ExternalImportSettingsHeader}"
+                             settings:SettingHelp.Tip="{l:AppLangResource ExternalImportSettingsTip}">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <arc:Button x:Name="ImportFromOrcaButton"
+                                Size="Small"
+                                Variant="Secondary"
+                                IsEnabled="{Binding CanImportExternalTools}"
+                                Command="{Binding ImportFromOrcaCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <lucide:LucideIcon Kind="FolderInput" Size="14" />
+                            <TextBlock Text="{l:AppLangResource ExternalImportFromOrca}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                    <arc:Button x:Name="ImportFromT3CodeButton"
+                                Size="Small"
+                                Variant="Secondary"
+                                IsEnabled="{Binding CanImportExternalTools}"
+                                Command="{Binding ImportFromT3CodeCommand}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <lucide:LucideIcon Kind="FolderInput" Size="14" />
+                            <TextBlock Text="{l:AppLangResource ExternalImportFromT3Code}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </arc:Button>
+                </StackPanel>
             </arc:SettingsRow>
         </arc:SettingsGroup>
 

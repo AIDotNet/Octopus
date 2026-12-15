@@ -30,6 +30,14 @@ internal static class ShellModule
         services.AddSingleton<IProjectIconStore, ProjectIconStore>();
         services.AddSingleton<IDialogService, DialogService>();
         services.AddSingleton<IProjectService, ProjectService>();
+        services.AddSingleton<Octopus.Runtime.Import.IExternalImportService>(sp => new Octopus.Runtime.Import.ExternalImportService(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<Octopus.Platform.IExternalToolPaths>(),
+            sp.GetRequiredService<Octopus.App.Common.PathComparer>(),
+            sp.GetService<Octopus.Git.IGitService>(),
+            sp.GetService<Octopus.App.Bots.IBotService>(),
+            sp.GetService<TimeProvider>()));
         services.AddSingleton<WorkbenchLayoutService>();
         services.AddSingleton<IItemLaunchService, ItemLaunchService>();
         services.AddSingleton<Octopus.App.Activity.IItemActivityService>(sp => new Octopus.App.Activity.ItemActivityService(
@@ -49,8 +57,6 @@ internal static class ShellModule
         services.AddSingleton<IItemOpener, ItemOpener>();
         services.AddSingleton<IRunConfigurationService, RunConfigurationService>();
         services.AddSingleton<Octopus.App.Files.Lsp.ILanguageServerManager, Octopus.App.Files.Lsp.LanguageServerManager>();
-        services.AddSingleton<Octopus.App.Debug.IBreakpointStore, Octopus.App.Debug.BreakpointStore>();
-        services.AddSingleton<Octopus.App.Debug.IDebugSessionManager, Octopus.App.Debug.DebugSessionManager>();
         services.AddSingleton<Octopus.App.Services.Workspaces.IGitHubTaskProvider, Octopus.App.Services.Workspaces.GhCliTaskProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestProvider, Octopus.App.Services.Forge.GhCliPullRequestProvider>();
         services.AddSingleton<Octopus.App.Services.Forge.IPullRequestReviewSessionStore, Octopus.App.Services.Forge.PullRequestReviewSessionStore>();
@@ -89,7 +95,8 @@ internal static class ShellModule
             sp.GetRequiredService<Octopus.App.Remote.RemoteIdentityProvider>(),
             sp.GetRequiredService<Octopus.App.Remote.IHostWorkspaceRuntime>(),
             sp.GetService<Octopus.App.Remote.RelayAccess>(),
-            isDark: static () => Avalonia.Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark));
+            isDark: static () => Avalonia.Application.Current?.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark,
+            appNapInhibitor: sp.GetService<Octopus.Platform.IAppNapInhibitor>()));
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartOptions>();
         services.AddSingleton<Octopus.App.Remote.CloudAutoStartService>();
         services.AddSingleton<Octopus.App.Remote.TeamSyncService>();

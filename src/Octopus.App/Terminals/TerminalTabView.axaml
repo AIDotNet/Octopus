@@ -1,20 +1,22 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:gui="using:Octopus.App.AgentGui"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:term="using:Octopus.Terminal.Avalonia"
+             xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:vm="using:Octopus.App.Terminals"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              x:Class="Octopus.App.Terminals.TerminalTabView"
              x:DataType="vm:TerminalTabViewModel">
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*">
         <!-- Shown for worktree workspace tabs and sandboxed tabs: sandbox badge, mapped ports, branch, path, and linked task. -->
         <Border Grid.Row="0" IsVisible="{Binding HasContextBar}"
                 Padding="10,4"
                 Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderThickness="0,0,0,1"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
-            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
                 <Border Grid.Column="0" IsVisible="{Binding IsTeamReadOnlyViewer}"
                         CornerRadius="{arc:ArcDesignTokenResource RadiusPill}" Padding="7,1"
                         Background="{arc:ArcDesignTokenResource Surface}"
@@ -118,7 +120,70 @@
                                    Text="{Binding TaskTitle}" TextTrimming="CharacterEllipsis" />
                     </Grid>
                 </Grid>
-                <arc:Button Grid.Column="5" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
+                <arc:Popover Grid.Column="5" Placement="Bottom" Alignment="End" Offset="6"
+                             IsVisible="{Binding HasAttachedMcpServers}"
+                             IsOpen="{Binding IsMcpPopoverOpen, Mode=TwoWay}">
+                    <arc:Popover.Trigger>
+                        <Button Classes="row" Padding="6,1" VerticalAlignment="Center"
+                                AutomationProperties.Name="{l:AppLangResource SessionMcpButtonTip}"
+                                arc:Tooltip.Tip="{l:AppLangResource SessionMcpButtonTip}">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="Blocks" Size="11" VerticalAlignment="Center"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                <TextBlock FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{arc:ArcDesignTokenResource Foreground}"
+                                           Text="{Binding AttachedMcpBadgeText}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </arc:Popover.Trigger>
+                    <StackPanel Width="360" Spacing="8" Margin="4">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <lucide:LucideIcon Kind="Blocks" Size="13"
+                                                   Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                   VerticalAlignment="Center" />
+                                <TextBlock Text="{l:AppLangResource SessionMcpTitle}"
+                                           FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                           FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border Grid.Column="1" Padding="5,1" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                    Background="{arc:ArcDesignTokenResource SurfaceMuted}" VerticalAlignment="Center">
+                                <TextBlock FontSize="10" Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                           Text="{Binding SessionMcpOverrideBadgeText}" />
+                            </Border>
+                        </Grid>
+                        <arc:ScrollArea MaxHeight="220">
+                            <ItemsControl ItemsSource="{Binding AttachedMcpServers}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="gui:SessionMcpItemViewModel">
+                                        <Border Margin="0,0,0,5" Padding="7,6"
+                                                CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                BorderThickness="1">
+                                            <StackPanel Spacing="3">
+                                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                    <TextBlock FontWeight="SemiBold" FontSize="12" Text="{Binding Name}" VerticalAlignment="Center" />
+                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding SourceBadgeText}" VerticalAlignment="Center" />
+                                                    <arc:Badge Size="Small" Tone="Neutral" Content="{Binding TransportBadge}" VerticalAlignment="Center" />
+                                                    <arc:Badge Size="Small" Tone="{Binding StateBadgeTone}" Content="{Binding StateBadgeText}" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <TextBlock Classes="mono hint" FontSize="10.5"
+                                                           IsVisible="{Binding HasEndpointSummary}"
+                                                           Text="{Binding EndpointSummary}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </arc:ScrollArea>
+                        <TextBlock Classes="hint" FontSize="11" TextWrapping="Wrap"
+                                   Text="{l:AppLangResource SessionMcpTerminalReadOnlyHint}" />
+                    </StackPanel>
+                </arc:Popover>
+                <arc:Button Grid.Column="6" Classes="icon" Variant="Ghost" VerticalAlignment="Center"
                             IsVisible="{Binding HasTaskUrl}"
                             Command="{Binding OpenTaskUrlCommand}"
                             AutomationProperties.Name="{Binding TaskUrl}"
@@ -128,9 +193,12 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1">
+        <plugins:PluginSlot Grid.Row="1" SlotId="terminal.header.actions" Orientation="Horizontal" Spacing="4"
+                            Margin="10,3,10,3" HorizontalAlignment="Right" ItemId="{Binding Item.Id}" />
+        <Grid Grid.Row="2">
         <term:TerminalControl x:Name="Terminal"
                               FontSize="{Binding TerminalFontSize}"
+                              LineHeight="{Binding TerminalLineHeight}"
                               ScrollbackLines="{Binding ScrollbackLines}"
                               ConfirmMultilinePaste="{Binding ConfirmMultilinePaste}"
                               EnableInlineImages="{Binding EnableInlineImages}"

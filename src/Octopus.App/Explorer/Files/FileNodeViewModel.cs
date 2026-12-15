@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common;
+using Octopus.App.Plugins;
 using Octopus.FileSystem;
 using Octopus.Git;
 using TKCode.Arc.Icons.Lucide;
@@ -51,14 +53,38 @@ public sealed partial class FileNodeViewModel : ObservableObject
 
     [ObservableProperty] public partial bool IsExpanded { get; set; }
 
-    /// <summary>The git status of the file; null for a clean file or any folder.</summary>
-    [ObservableProperty] public partial GitChangeKind? GitKind { get; private set; }
+    /// <summary>The git status of the file; null for a clean file, any folder, or when Git status display is hidden.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGitModified), nameof(IsGitAdded), nameof(IsGitDeleted), nameof(IsGitRenamed))]
+    public partial GitChangeKind? GitKind { get; private set; }
+
+    public bool IsGitModified => GitKind == GitChangeKind.Modified;
+    public bool IsGitAdded => GitKind is GitChangeKind.Added or GitChangeKind.Untracked;
+    public bool IsGitDeleted => GitKind is GitChangeKind.Deleted or GitChangeKind.Conflicted;
+    public bool IsGitRenamed => GitKind == GitChangeKind.Renamed;
 
     /// <summary>A folder that contains changed files.</summary>
     [ObservableProperty] public partial bool HasChangedDescendant { get; private set; }
 
     /// <summary>True while external files are dragged over this folder (or one of its direct file children).</summary>
     [ObservableProperty] public partial bool IsDropTarget { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPluginBadge))]
+    public partial string? PluginBadge { get; private set; }
+
+    [ObservableProperty] public partial IBrush? PluginBadgeBrush { get; private set; }
+
+    [ObservableProperty] public partial string? PluginDecorationTooltip { get; private set; }
+
+    public bool HasPluginBadge => !string.IsNullOrEmpty(PluginBadge);
+
+    internal void ApplyPluginDecoration(PluginFileDecoration? decoration)
+    {
+        PluginBadge = decoration?.Badge;
+        PluginBadgeBrush = decoration?.ColorBrush;
+        PluginDecorationTooltip = decoration?.Tooltip;
+    }
 
     /// <summary>VS Code style colored icon key resolved once at creation; switches to open folder variant when expanded.</summary>
     public string IconKey => IsDirectory && IsExpanded ? _openIconKey : _closedIconKey;

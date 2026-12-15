@@ -3,6 +3,7 @@
     <!-- Hosts are reached over the network: on the same network directly, elsewhere through the relay. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- Optional camera permission for scanning desktop pairing / relay QR codes inside the app. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

@@ -21,6 +21,7 @@ public sealed class LiveStatusCoordinator : IDisposable
     private readonly Lock _gate = new();
 
     private MobileLiveStatusSnapshot? _lastSnapshot;
+    private string? _lastWidgetFingerprint;
     private DateTimeOffset? _activeStartedAtUtc;
     private bool _wasActive;
     private int _knownPendingApprovalCount;
@@ -75,14 +76,16 @@ public sealed class LiveStatusCoordinator : IDisposable
     private void EvaluateAndDispatch()
     {
         var platform = _platformProvider();
-        if (!platform.IsSupported) return;
-
         var prefs = MobilePreferences.Current;
-        if (!prefs.BackgroundNotificationsEnabled
+        var isMuted = !prefs.BackgroundNotificationsEnabled
             || prefs.NotificationTier == MobileNotificationTier.Silent
-            || prefs.IsInQuietHours(_timeProvider.GetLocalNow()))
+            || prefs.IsInQuietHours(_timeProvider.GetLocalNow());
+
+        var (onlineHosts, totalHosts, recentItems, quickTargets) = MobileWidgetSnapshot.CollectWorkspaceContext(_workspace, prefs);
+
+        if (isMuted)
         {
-            ClearInternal(platform, resetWasActive: true);
+            ClearInternal(platform, resetWasActive: true, onlineHosts, totalHosts, isMuted: true, quickTargets);
             return;
         }
 
@@ -152,6 +155,7 @@ public sealed class LiveStatusCoordinator : IDisposable
 
         MobileLiveStatusSnapshot? nextSnapshot = null;
         var scheduleClearAfterCompleted = false;
+        var liveStatusChanged = false;
 
         lock (_gate)
         {
@@ -227,36 +231,42 @@ public sealed class LiveStatusCoordinator : IDisposable
 
             if (nextSnapshot is null)
             {
-                if (_lastSnapshot is null) return;
-                CancelLingerLocked();
-                _lastSnapshot = null;
+                if (_lastSnapshot is not null)
+                {
+                    CancelLingerLocked();
+                    _lastSnapshot = null;
+                    liveStatusChanged = true;
+                }
             }
-            else if (nextSnapshot.Equals(_lastSnapshot))
-            {
-                return;
-            }
-            else
+            else if (!nextSnapshot.Equals(_lastSnapshot))
             {
                 _lastSnapshot = nextSnapshot;
+                liveStatusChanged = true;
             }
         }
 
         try
         {
-            if (nextSnapshot is null)
+            if (liveStatusChanged && platform.IsSupported)
             {
-                platform.Clear();
-                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow()));
-            }
-            else
-            {
-                platform.Update(nextSnapshot);
-                MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.FromLiveStatus(nextSnapshot, _timeProvider.GetUtcNow()));
-                if (scheduleClearAfterCompleted)
+                if (nextSnapshot is null)
                 {
-                    ScheduleCompletedClear();
+                    platform.Clear();
+                }
+                else
+                {
+                    platform.Update(nextSnapshot);
+                    if (scheduleClearAfterCompleted)
+                    {
+                        ScheduleCompletedClear();
+                    }
                 }
             }
+
+            var widgetSnapshot = nextSnapshot is null
+                ? MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow(), onlineHosts, totalHosts, isMuted: false, quickTargets)
+                : MobileWidgetSnapshot.FromLiveStatus(nextSnapshot, _timeProvider.GetUtcNow(), onlineHosts, totalHosts, isMuted: false, recentItems, quickTargets);
+            PersistWidgetSnapshotIfChanged(widgetSnapshot);
         }
         catch (Exception ex)
         {
@@ -351,7 +361,12 @@ public sealed class LiveStatusCoordinator : IDisposable
                 await Task.Delay(_completedLinger, _timeProvider, cts.Token).ConfigureAwait(false);
             }
             if (cts.IsCancellationRequested) return;
-            ClearInternal(_platformProvider(), resetWasActive: true);
+            var prefs = MobilePreferences.Current;
+            var isMuted = !prefs.BackgroundNotificationsEnabled
+                || prefs.NotificationTier == MobileNotificationTier.Silent
+                || prefs.IsInQuietHours(_timeProvider.GetLocalNow());
+            var (onlineHosts, totalHosts, _, quickTargets) = MobileWidgetSnapshot.CollectWorkspaceContext(_workspace, prefs);
+            ClearInternal(_platformProvider(), resetWasActive: true, onlineHosts, totalHosts, isMuted, quickTargets);
         }
         catch (OperationCanceledException)
         {
@@ -361,7 +376,13 @@ public sealed class LiveStatusCoordinator : IDisposable
         }
     }
 
-    private void ClearInternal(IMobileLiveStatusPlatform platform, bool resetWasActive)
+    private void ClearInternal(
+        IMobileLiveStatusPlatform platform,
+        bool resetWasActive,
+        int onlineHosts,
+        int totalHosts,
+        bool isMuted,
+        List<MobileWidgetQuickTarget> quickTargets)
     {
         var shouldClear = false;
         lock (_gate)
@@ -379,16 +400,37 @@ public sealed class LiveStatusCoordinator : IDisposable
             }
         }
 
-        if (!shouldClear) return;
         try
         {
-            platform.Clear();
-            MobileHost.WidgetSnapshot.Save(MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow()));
+            if (shouldClear && platform.IsSupported)
+            {
+                platform.Clear();
+            }
+            PersistWidgetSnapshotIfChanged(MobileWidgetSnapshot.CreateIdle(_timeProvider.GetUtcNow(), onlineHosts, totalHosts, isMuted, quickTargets));
         }
         catch (Exception ex)
         {
             MobileDiagnostics.Warn("LIVE_STATUS", $"Live status clear failed: {ex.Message}");
         }
+    }
+
+    private void PersistWidgetSnapshotIfChanged(MobileWidgetSnapshot snapshot)
+    {
+        var recentKey = string.Join("|", snapshot.RecentItems.Select(r => $"{r.Stage}:{r.Title}:{r.Subtitle}:{r.DeepLinkUri}"));
+        var targetsKey = string.Join("|", snapshot.QuickTargets.Select(t => $"{t.Key}:{t.Label}:{t.IsOnline}"));
+        var fingerprint = $"{snapshot.Stage}|{snapshot.RunningCount}|{snapshot.PendingApprovalCount}|{snapshot.ErrorCount}|{snapshot.OnlineHostCount}/{snapshot.TotalHostCount}|{snapshot.IsMuted}|{snapshot.Headline}|{snapshot.Subtitle}|{snapshot.PrimaryDeepLink}|{recentKey}|{targetsKey}";
+
+        lock (_gate)
+        {
+            if (_disposed || string.Equals(_lastWidgetFingerprint, fingerprint, StringComparison.Ordinal))
+            {
+                return;
+            }
+            _lastWidgetFingerprint = fingerprint;
+        }
+
+        MobileHost.WidgetSnapshot.Save(snapshot);
+        MobileHost.SystemTools.SyncDynamicShortcuts(snapshot.QuickTargets);
     }
 
     private void CancelLingerLocked()

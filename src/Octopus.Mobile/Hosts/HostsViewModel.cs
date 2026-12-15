@@ -1737,6 +1737,7 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
     private void OnHostChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(RemoteHost.Link) or nameof(RemoteHost.IsPaired) or nameof(RemoteHost.AcceptsPassword)
+            or nameof(RemoteHost.IsAccountOnline) or nameof(RemoteHost.IsConnecting) or nameof(RemoteHost.ConnectionError)
             or nameof(RemoteHost.IsCloud) or nameof(RemoteHost.CloudState) or nameof(RemoteHost.CloudStage))
         {
             RebuildAll();
@@ -1799,10 +1800,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
 
     private void OpenHostRow(RemoteHost host)
     {
-        // Offline desktop hosts are informational only, whereas a hibernated Octopus Cloud host wakes on tap.
         if (!host.IsOnline)
         {
             if (host.IsCloudHibernated) WakeAndOpenCloudHost(host);
+            else if (host.IsPaired) _workspace.ReconnectHostAsync(host.Id).SafeFireAndForget("RECONNECT");
             return;
         }
         if (host.IsPaired) _navigator.ShowHost(host);
@@ -1828,7 +1829,10 @@ public sealed partial class HostsViewModel : ObservableObject, IDisposable
                 _hostRows[host] = row;
             }
             var isHeroCloud = hideCloudFromLocalLists && host.IsCloud;
-            if (!host.IsOnline)
+            // Paired hosts that the relay reports online or that are actively connecting stay visible in the online
+            // section instead of vanishing into the dimmed offline bucket during brief reconnects.
+            var visibleOnline = host.IsOnline || (host.IsPaired && (host.IsAccountOnline || host.IsConnecting));
+            if (!visibleOnline)
             {
                 nextOffline.Add(row);
                 if (!isHeroCloud) nextOfflineLocal.Add(row);
@@ -2682,15 +2686,17 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
     public bool IsCloudHibernated => Host.IsCloudHibernated;
     public bool IsCloudTransitioning => Host.IsCloudTransitioning;
     public bool IsOnline => Host.IsOnline;
+    public bool IsConnecting => !Host.IsOnline && Host.IsConnecting;
+    public bool IsAccountOnline => !Host.IsOnline && Host.IsAccountOnline;
     public bool IsPaired => Host.IsPaired;
     public bool IsLan => Host.Link == HostLink.Lan;
-    /// <summary>Offline desktop hosts are drawn faded; hibernated/waking cloud hosts stay active and tappable.</summary>
-    public bool IsDimmed => !Host.IsOnline && !Host.IsCloudHibernated && !Host.IsCloudTransitioning;
+    /// <summary>Truly offline desktop hosts are drawn faded; online/connecting or hibernated/waking cloud hosts stay active.</summary>
+    public bool IsDimmed => !Host.IsOnline && !Host.IsAccountOnline && !Host.IsConnecting && !Host.IsCloudHibernated && !Host.IsCloudTransitioning;
     public string LinkLabel => Host.IsCloud
         ? MobileLangResources.Get(MobileLangResourceKind.CloudBadge)
         : MobileLangResources.Get(Host.Link == HostLink.Lan ? MobileLangResourceKind.LinkLan : MobileLangResourceKind.LinkRelay);
-    /// <summary>A paired, online host opens; an unpaired one connects/pairs; a hibernated cloud host wakes on tap.</summary>
-    public bool CanOpen => Host.IsOnline || Host.IsCloudHibernated;
+    /// <summary>Paired hosts are always tappable (open when connected, reconnect immediately when connecting/offline); unpaired online and hibernated cloud hosts are also tappable.</summary>
+    public bool CanOpen => Host.IsOnline || Host.IsPaired || Host.IsCloudHibernated;
     public bool ShowChevron => Host.IsOnline && Host.IsPaired;
     public Geometry RowIcon => Host.IsCloud ? CloudGlyphGeometry : ArcIcons.Monitor;
 
@@ -2712,6 +2718,8 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
             }
             if (!Host.IsOnline)
             {
+                if (Host.IsConnecting) return MobileLangResources.Get(MobileLangResourceKind.LinkConnecting);
+                if (Host.IsPaired && Host.IsAccountOnline) return MobileLangResources.Get(MobileLangResourceKind.LinkTapToReconnect);
                 return Host.LastSeen is { } seen ? LastSeenText(seen, DateTimeOffset.Now) : MobileLangResources.Get(MobileLangResourceKind.LinkOffline);
             }
             var link = LinkLabel;
@@ -2726,7 +2734,7 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 
     public bool IsWaiting => Host.IsPaired && Count(SessionActivity.Waiting) > 0;
     public bool IsError => Host.IsPaired && !IsWaiting && Count(SessionActivity.Error) > 0;
-    public bool IsWorking => (Host.IsPaired && !IsWaiting && !IsError && Count(SessionActivity.Working) > 0) || Host.IsCloudTransitioning;
+    public bool IsWorking => (Host.IsPaired && !IsWaiting && !IsError && Count(SessionActivity.Working) > 0) || Host.IsCloudTransitioning || IsConnecting;
     /// <summary>The pill says "Pair"/"Connect"/"Wake" for actionable unpaired or hibernated cloud hosts.</summary>
     public bool IsPairAction => (!Host.IsPaired && Host.IsOnline) || Host.IsCloudHibernated;
     /// <summary>Not paired, online, and it takes its access password: the pill has a lock.</summary>
@@ -2736,6 +2744,7 @@ public sealed partial class HostRowViewModel : ObservableObject, IDisposable
 
     public string PillText =>
         Host.IsCloudTransitioning ? MobileLangResources.Get(Host.CloudState == "provisioning" ? MobileLangResourceKind.CloudStateProvisioning : MobileLangResourceKind.CloudStateStarting)
+        : IsConnecting ? MobileLangResources.Get(MobileLangResourceKind.LinkConnecting)
         : Host.IsCloudHibernated ? MobileLangResources.Get(MobileLangResourceKind.CloudWakeAction)
         : Host.IsCloud && !Host.IsPaired && Host.IsOnline ? MobileLangResources.Get(MobileLangResourceKind.CloudConnectAction)
         : IsPasswordAction ? MobileLangResources.Get(MobileLangResourceKind.AccessPasswordAction)

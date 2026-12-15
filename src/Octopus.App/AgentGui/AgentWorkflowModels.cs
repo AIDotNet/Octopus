@@ -274,9 +274,12 @@ public sealed partial class SubagentStepViewModel : ObservableObject
 /// <summary>One spawned subagent tracked in the GUI swimlane, HUD popover, slide-over drawer, and sidebar.</summary>
 public sealed partial class SubagentRunViewModel : ObservableObject
 {
+    private const int MaxLiveOutputChars = 64 * 1024;
     private readonly Dictionary<string, SubagentStepViewModel> _stepsById = new(StringComparer.Ordinal);
+    private readonly System.Text.StringBuilder _liveOutput = new();
     private readonly Action<SubagentRunViewModel>? _onSelect;
     private readonly Action<SubagentRunViewModel>? _onStop;
+    private string? _lastAssistantMessageId;
 
     public SubagentRunViewModel(
         string id,
@@ -298,8 +301,10 @@ public sealed partial class SubagentRunViewModel : ObservableObject
     public string Id { get; }
     public DateTimeOffset StartedAt { get; }
     public DateTimeOffset? EndedAt { get; private set; }
-    /// <summary>True when the launch tool returns immediately while the subagent runs asynchronously (e.g. Antigravity <c>invoke_subagent</c>).</summary>
+    /// <summary>True when the launch tool returns immediately while the subagent runs asynchronously (e.g. Antigravity <c>invoke_subagent</c>, Codex <c>spawnAgent</c>).</summary>
     public bool RunsAsynchronously { get; private set; }
+    /// <summary>Child ACP session id bound to this subagent when the agent streams native child sessions (e.g. Codex ACP v2, OpenCode).</summary>
+    public string? ChildSessionId { get; set; }
     /// <summary>Underlying subagent conversation id discovered from the parent transcript (Antigravity CLI).</summary>
     public string? ConversationId { get; set; }
     /// <summary>Path to the subagent's own live transcript file when tracked locally (Antigravity CLI).</summary>
@@ -334,6 +339,7 @@ public sealed partial class SubagentRunViewModel : ObservableObject
     public bool IsDone => Status == "done";
     public bool IsFailed => Status == "failed";
     public bool IsInterrupted => Status == "interrupted";
+    public bool CanStop => IsRunning && _onStop is not null;
     public int ToolCount => Steps.Count;
     public string StepsHeaderText => AppLangResources.Format(AppLangResourceKind.AgentGuiSubagentStepsHeader, Steps.Count);
     public string ToolCountText => Steps.Count > 0 ? AppLangResources.Format(AppLangResourceKind.SubagentToolCount, Steps.Count) : "";
@@ -390,6 +396,216 @@ public sealed partial class SubagentRunViewModel : ObservableObject
             EndedAt ??= now;
         }
 
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplySubagentUpdate(AcpSubagentUpdate update, DateTimeOffset now)
+    {
+        if (!string.IsNullOrWhiteSpace(update.ChildSessionId))
+        {
+            ChildSessionId = update.ChildSessionId;
+        }
+        RunsAsynchronously = true;
+        IsBackground = true;
+
+        if (!string.IsNullOrWhiteSpace(update.Title))
+        {
+            var title = ToolCallItemViewModel.ToSingleLine(update.Title);
+            if (!string.IsNullOrWhiteSpace(title))
+            {
+                Description = title;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(update.Description))
+        {
+            var desc = update.Description.Trim();
+            if (desc.Length <= 40 && !desc.Contains('\n', StringComparison.Ordinal) && !desc.Contains('\r', StringComparison.Ordinal))
+            {
+                AgentType = desc;
+            }
+            if (string.IsNullOrWhiteSpace(Description))
+            {
+                Description = ToolCallItemViewModel.ToSingleLine(desc) ?? desc;
+            }
+        }
+        if (!string.IsNullOrWhiteSpace(update.Prompt))
+        {
+            ApplyPromptFromSessionMessage(update.Prompt, now);
+        }
+
+        if (!string.IsNullOrWhiteSpace(update.State))
+        {
+            var state = update.State.Trim();
+            if (string.Equals(state, "running", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(state, "requires_action", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkRunning(now);
+                return;
+            }
+            if (string.Equals(state, "idle", StringComparison.OrdinalIgnoreCase))
+            {
+                if (string.Equals(update.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
+                {
+                    MarkInterrupted(now);
+                    return;
+                }
+                if (string.Equals(update.StopReason, "error", StringComparison.OrdinalIgnoreCase))
+                {
+                    MarkFailed(update.ErrorMessage, now);
+                    return;
+                }
+                MarkCompleted(null, now);
+                return;
+            }
+            if (string.Equals(state, "completed", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkCompleted(null, now);
+                return;
+            }
+            if (string.Equals(state, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkInterrupted(now);
+                return;
+            }
+            if (string.Equals(state, "failed", StringComparison.OrdinalIgnoreCase))
+            {
+                MarkFailed(update.ErrorMessage, now);
+                return;
+            }
+            if (string.Equals(state, "unknown", StringComparison.OrdinalIgnoreCase) && IsRunning)
+            {
+                if (!string.IsNullOrWhiteSpace(Summary)) MarkCompleted(null, now);
+                else MarkInterrupted(now);
+                return;
+            }
+        }
+
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplySubagentStateSnapshot(AcpSubagentStatusSnapshot snapshot, DateTimeOffset now)
+    {
+        var status = snapshot.Status?.Trim();
+        var message = string.IsNullOrWhiteSpace(snapshot.Message) ? null : snapshot.Message.Trim();
+        if (string.Equals(status, "completed", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkCompleted(message, now);
+        }
+        else if (string.Equals(status, "interrupted", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message is not null) Summary = message;
+            MarkInterrupted(now);
+        }
+        else if (string.Equals(status, "errored", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "failed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "shutdown", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "notFound", StringComparison.OrdinalIgnoreCase))
+        {
+            MarkFailed(message, now);
+        }
+        else if (string.Equals(status, "running", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(status, "pendingInit", StringComparison.OrdinalIgnoreCase))
+        {
+            if (message is not null) LastAction = ToolCallItemViewModel.ToSingleLine(message) ?? message;
+            MarkRunning(now);
+        }
+        else if (message is not null)
+        {
+            Summary = message;
+            Tick(now);
+            NotifyDerived();
+        }
+    }
+
+    public void ApplyPromptFromSessionMessage(string text, DateTimeOffset now)
+    {
+        var trimmed = text.Trim();
+        if (trimmed.Length == 0) return;
+
+        if (string.IsNullOrWhiteSpace(Prompt))
+        {
+            Prompt = trimmed;
+        }
+        else if (!Prompt.Contains(trimmed, StringComparison.Ordinal))
+        {
+            Prompt = $"{Prompt}\n\n{trimmed}";
+        }
+
+        if (string.IsNullOrWhiteSpace(Description))
+        {
+            var firstLine = ToolCallItemViewModel.ToSingleLine(trimmed);
+            if (!string.IsNullOrWhiteSpace(firstLine))
+            {
+                Description = firstLine.Length > 100 ? firstLine[..100] + "…" : firstLine;
+            }
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void AppendAssistantText(string text, string? messageId, DateTimeOffset now)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+
+        if (_liveOutput.Length < MaxLiveOutputChars)
+        {
+            if (_liveOutput.Length > 0
+                && !string.IsNullOrEmpty(messageId)
+                && !string.IsNullOrEmpty(_lastAssistantMessageId)
+                && !string.Equals(_lastAssistantMessageId, messageId, StringComparison.Ordinal))
+            {
+                _liveOutput.Append("\n\n");
+            }
+            var remaining = MaxLiveOutputChars - _liveOutput.Length;
+            if (remaining > 0)
+            {
+                _liveOutput.Append(text.Length <= remaining ? text : text[..remaining]);
+            }
+        }
+        if (!string.IsNullOrEmpty(messageId))
+        {
+            _lastAssistantMessageId = messageId;
+        }
+
+        var nextSummary = _liveOutput.ToString().Trim();
+        if (nextSummary.Length > 0)
+        {
+            Summary = nextSummary;
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void AppendThoughtText(string text, DateTimeOffset now)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        if (Steps.Count == 0 || !Steps[^1].IsRunning)
+        {
+            var single = ToolCallItemViewModel.ToSingleLine(text);
+            if (!string.IsNullOrWhiteSpace(single))
+            {
+                LastAction = single.Length > 100 ? single[..100] + "…" : single;
+            }
+        }
+        Tick(now);
+        NotifyDerived();
+    }
+
+    public void ApplyModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model)) return;
+        var trimmed = model.Trim();
+        if (string.Equals(Model, trimmed, StringComparison.Ordinal)) return;
+        Model = trimmed;
+        NotifyDerived();
+    }
+
+    public void MarkRunning(DateTimeOffset now)
+    {
+        Status = "running";
+        EndedAt = null;
         Tick(now);
         NotifyDerived();
     }
@@ -483,6 +699,59 @@ public sealed partial class SubagentRunViewModel : ObservableObject
         }
     }
 
+    public void SyncFromRemote(Octopus.Remote.Protocol.AcpSubagentMessage msg, DateTimeOffset now)
+    {
+        AgentType = string.IsNullOrWhiteSpace(msg.AgentType) ? "general-purpose" : msg.AgentType;
+        Description = msg.Description ?? "";
+        Prompt = string.IsNullOrWhiteSpace(msg.Prompt) ? null : msg.Prompt;
+        Model = string.IsNullOrWhiteSpace(msg.Model) ? null : msg.Model;
+        WorktreeIsolation = string.IsNullOrWhiteSpace(msg.WorktreeIsolation) ? null : msg.WorktreeIsolation;
+        IsBackground = msg.IsBackground;
+        Status = msg.Status is "done" or "failed" or "interrupted" ? msg.Status : "running";
+        EndedAt = msg.EndedAt ?? (IsRunning ? null : EndedAt ?? now);
+        Summary = string.IsNullOrWhiteSpace(msg.Summary) ? null : msg.Summary;
+
+        var incomingSteps = msg.Steps ?? [];
+        var incomingIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < incomingSteps.Count; i++)
+        {
+            var s = incomingSteps[i];
+            var stepId = string.IsNullOrWhiteSpace(s.Id) ? $"step-{i + 1}" : s.Id;
+            if (!incomingIds.Add(stepId)) continue;
+            if (!_stepsById.TryGetValue(stepId, out var step))
+            {
+                step = new SubagentStepViewModel(stepId);
+                _stepsById[stepId] = step;
+                Steps.Add(step);
+            }
+            step.Apply(new AcpToolCallUpdate
+            {
+                ToolCallId = stepId,
+                Name = s.ToolName,
+                Kind = string.IsNullOrWhiteSpace(s.Kind) ? "other" : s.Kind,
+                Description = s.Target,
+                Title = string.IsNullOrWhiteSpace(s.Target) ? s.ToolName : s.Target,
+                Status = string.IsNullOrWhiteSpace(s.Status) ? "in_progress" : s.Status,
+            });
+        }
+        for (var i = Steps.Count - 1; i >= 0; i--)
+        {
+            if (!incomingIds.Contains(Steps[i].ToolCallId))
+            {
+                _stepsById.Remove(Steps[i].ToolCallId);
+                Steps.RemoveAt(i);
+            }
+        }
+
+        LastAction = !string.IsNullOrWhiteSpace(msg.LastAction)
+            ? msg.LastAction!
+            : Steps.Count > 0
+                ? Steps[^1].ActionSummary
+                : "";
+        Tick(now);
+        NotifyDerived();
+    }
+
     public SubagentRun ToExternalRun()
     {
         var state = Status switch
@@ -517,6 +786,7 @@ public sealed partial class SubagentRunViewModel : ObservableObject
         OnPropertyChanged(nameof(IsDone));
         OnPropertyChanged(nameof(IsFailed));
         OnPropertyChanged(nameof(IsInterrupted));
+        OnPropertyChanged(nameof(CanStop));
         OnPropertyChanged(nameof(ToolCount));
         OnPropertyChanged(nameof(StepsHeaderText));
         OnPropertyChanged(nameof(ToolCountText));

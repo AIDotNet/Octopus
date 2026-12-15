@@ -183,6 +183,97 @@
                 <arc:Switch Grid.Column="1" IsChecked="{Binding Fast, Mode=TwoWay}"
                             AutomationProperties.Name="{l:AppLangResource FastMode}" />
             </Grid>
+            <!-- per-session MCP override (#333) -->
+            <StackPanel Spacing="6" IsVisible="{Binding HasMcpOptions}">
+                <Button Classes="row" Padding="4,4" Command="{Binding ToggleMcpExpandedCommand}"
+                        AutomationProperties.Name="{l:AppLangResource LaunchMcpHeading}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                        <lucide:LucideIcon Grid.Column="0" Kind="Blocks" Size="13" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <TextBlock Grid.Column="1" Classes="body" VerticalAlignment="Center"
+                                   Text="{l:AppLangResource LaunchMcpHeading}" />
+                        <Border Grid.Column="2" Padding="6,1" CornerRadius="{arc:ArcDesignTokenResource RadiusPill}"
+                                Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                VerticalAlignment="Center">
+                            <TextBlock FontSize="10.5" FontWeight="Medium"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                       Text="{Binding McpSummaryText}" />
+                        </Border>
+                        <lucide:LucideIcon Grid.Column="3" Classes="disclosure-chevron" Classes.expanded="{Binding IsMcpExpanded}"
+                                           Kind="ChevronDown" Size="12" VerticalAlignment="Center" />
+                    </Grid>
+                </Button>
+
+                <Border IsVisible="{Binding IsMcpExpanded}"
+                        Padding="8"
+                        CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="6">
+                        <arc:SearchField Size="Small" IsLabelVisible="False"
+                                         IsVisible="{Binding ShowMcpSearch}"
+                                         Label="{l:AppLangResource LaunchMcpSearchPlaceholder}"
+                                         Placeholder="{l:AppLangResource LaunchMcpSearchPlaceholder}"
+                                         Text="{Binding McpSearchQuery, Mode=TwoWay}" />
+
+                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="4">
+                            <arc:Button Grid.Column="0" HorizontalAlignment="Left" Size="Small" Variant="Ghost"
+                                        IsVisible="{Binding IsMcpCustomized}"
+                                        Content="{l:AppLangResource LaunchMcpResetDefault}"
+                                        Command="{Binding ResetMcpToDefaultCommand}" />
+                            <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                        Content="{l:AppLangResource McpAssignSelectAll}"
+                                        Command="{Binding SelectAllMcpCommand}" />
+                            <arc:Button Grid.Column="2" Size="Small" Variant="Ghost"
+                                        Content="{l:AppLangResource McpAssignClearSelection}"
+                                        Command="{Binding ClearAllMcpCommand}" />
+                            <arc:Button Grid.Column="3" Size="Small" Variant="Ghost"
+                                        IsVisible="{Binding CanManageMcp}"
+                                        Content="{l:AppLangResource LaunchMcpManageLink}"
+                                        Command="{Binding OpenMcpSettingsCommand}" />
+                        </Grid>
+
+                        <arc:ScrollArea MaxHeight="148">
+                            <ItemsControl ItemsSource="{Binding FilteredMcpChoices}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:LaunchMcpChoiceViewModel">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  Margin="0,1" Padding="4,2"
+                                                  HorizontalAlignment="Stretch"
+                                                  arc:Tooltip.Tip="{Binding EndpointSummary}">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="5" VerticalAlignment="Center">
+                                                <TextBlock Grid.Column="0" Classes="body" FontSize="12"
+                                                           Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" IsVisible="{Binding HasStatusTag}"
+                                                        Padding="5,0" CornerRadius="4"
+                                                        Background="{arc:ArcDesignTokenResource Background}"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock FontSize="10"
+                                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                               Text="{Binding StatusTagText}" />
+                                                </Border>
+                                                <Border Grid.Column="2" Padding="5,0" CornerRadius="4"
+                                                        Background="{arc:ArcDesignTokenResource Background}"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock FontSize="9.5" FontWeight="SemiBold"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                               Text="{Binding TransportBadge}" />
+                                                </Border>
+                                            </Grid>
+                                        </CheckBox>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </arc:ScrollArea>
+
+                        <TextBlock Classes="hint" FontSize="10.5" TextWrapping="Wrap"
+                                   IsVisible="{Binding ShowMcpAcpOnlyHint}"
+                                   Text="{l:AppLangResource LaunchMcpAcpOnlyHint}" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
             <!-- prompt -->
             <arc:Textarea x:Name="PromptBox" IsVisible="{Binding HasPrompt}" IsLabelVisible="False"
                           Label="{l:AppLangResource AddPrompt}" Placeholder="{l:AppLangResource AddPrompt}"

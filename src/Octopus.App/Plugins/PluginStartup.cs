@@ -27,9 +27,12 @@ public static class PluginStartup
         {
             var manager = AppHost.Get<PluginManager>();
             _ = AppHost.Get<PluginWorkbench>(); // sets the manager's view opener
+            manager.AppCommands = AppHost.Get<PluginAppCommandExecutor>();
             var projects = AppHost.Get<IProjectService>();
             var workbench = AppHost.Get<WorkbenchModule>();
             var context = AppHost.Get<AppProjectContext>();
+            var contextService = AppHost.Get<PluginContextService>();
+            var keybindings = AppHost.Get<PluginKeybindingsService>();
 
             var windowAccessor = AppHost.Get<IWindowAccessor>();
             Avalonia.Controls.Window? window = null;
@@ -53,6 +56,13 @@ public static class PluginStartup
                     ["projectId"] = projects.Current?.Id,
                 };
                 workbench.SetAppState(state);
+                var currentProj = projects.Current;
+                var activeItem = currentProj?.ActiveItemId is { } aid ? currentProj.Items.FirstOrDefault(i => i.Id == aid) : null;
+                contextService.SetHost("project.hasOpen", JsonValue.Create(currentProj is not null));
+                contextService.SetHost("project.id", currentProj is not null ? JsonValue.Create(currentProj.Id) : null);
+                contextService.SetHost("device.kind", JsonValue.Create(currentProj?.RemoteHost is { Length: > 0 } ? "remote" : currentProj?.SshHost is { Length: > 0 } ? "ssh" : "local"));
+                contextService.SetHost("terminal.active", JsonValue.Create(activeItem?.Kind == Octopus.Core.Projects.ProjectItemKind.Terminal));
+                contextService.SetHost("app.appearance", JsonValue.Create(ArcTheme.Manager.IsDark ? "dark" : "light"));
                 return state;
             }
 
@@ -68,6 +78,7 @@ public static class PluginStartup
                 }
             }
             void OnWindowKeyDown(object? _, Avalonia.Input.KeyEventArgs __) => lastInput = DateTimeOffset.Now;
+            void OnWindowBubbleKeyDown(object? _, Avalonia.Input.KeyEventArgs e) => keybindings.TryHandleKeyDown(e);
             void OnWindowPointerPressed(object? _, Avalonia.Input.PointerPressedEventArgs __) => lastInput = DateTimeOffset.Now;
 
             void AttachWindow(Avalonia.Controls.Window? candidate, bool broadcast)
@@ -79,6 +90,7 @@ public static class PluginStartup
                     window.Deactivated -= OnWindowActivatedOrDeactivated;
                     window.PropertyChanged -= OnWindowPropertyChanged;
                     window.RemoveHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown);
+                    window.RemoveHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowBubbleKeyDown);
                     window.RemoveHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed);
                 }
                 window = candidate;
@@ -89,6 +101,7 @@ public static class PluginStartup
                     window.Deactivated += OnWindowActivatedOrDeactivated;
                     window.PropertyChanged += OnWindowPropertyChanged;
                     window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+                    window.AddHandler(Avalonia.Input.InputElement.KeyDownEvent, OnWindowBubbleKeyDown, Avalonia.Interactivity.RoutingStrategies.Bubble, handledEventsToo: false);
                     window.AddHandler(Avalonia.Input.InputElement.PointerPressedEvent, OnWindowPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
                 }
                 if (broadcast)
@@ -105,8 +118,10 @@ public static class PluginStartup
             wakeTimer.Tick += (_, _) =>
             {
                 var now = DateTimeOffset.Now;
-                if (now - tick > TimeSpan.FromMinutes(3)) manager.Broadcast("app.wake", null);
+                var woke = now - tick > TimeSpan.FromMinutes(3);
                 tick = now;
+                if (!HasRunningPlugins(manager)) return;
+                if (woke) manager.Broadcast("app.wake", null);
                 PublishState();
             };
             wakeTimer.Start();
@@ -168,8 +183,14 @@ public static class PluginStartup
             await manager.ProjectOpenedAsync(projects.Current?.Path);
 
             var scanner = AppHost.Get<IAgentScanner>();
-            await FireInstalledAsync(manager, scanner);
-            scanner.Changed += (_, _) => _ = FireInstalledAsync(manager, scanner);
+            var firedAgents = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var firedAgentsGate = new Lock();
+            await FireInstalledAsync(manager, scanner, firedAgents, firedAgentsGate);
+            scanner.Changed += (_, _) =>
+            {
+                if (scanner.IsScanning) return;
+                _ = FireInstalledAsync(manager, scanner, firedAgents, firedAgentsGate);
+            };
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
@@ -178,6 +199,51 @@ public static class PluginStartup
         }
     }
 
-    private static Task FireInstalledAsync(PluginManager manager, IAgentScanner scanner) =>
-        Task.WhenAll(scanner.Current.Installations.Select(i => manager.FireAsync($"onAgentInstalled:{i.AgentId}")));
+    private static bool HasRunningPlugins(PluginManager manager)
+    {
+        foreach (var host in manager.Hosts)
+        {
+            if (host.State == PluginHostState.Running)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Task FireInstalledAsync(
+        PluginManager manager,
+        IAgentScanner scanner,
+        HashSet<string> firedAgents,
+        Lock gate)
+    {
+        var installations = scanner.Current.Installations;
+        if (installations.Count == 0)
+        {
+            lock (gate)
+            {
+                firedAgents.Clear();
+            }
+            return Task.CompletedTask;
+        }
+
+        List<string>? newlyInstalled = null;
+        lock (gate)
+        {
+            var currentIds = new HashSet<string>(installations.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < installations.Count; i++)
+            {
+                var id = installations[i].AgentId;
+                currentIds.Add(id);
+                if (firedAgents.Add(id))
+                {
+                    newlyInstalled ??= [];
+                    newlyInstalled.Add(id);
+                }
+            }
+            firedAgents.IntersectWith(currentIds);
+        }
+        if (newlyInstalled is null) return Task.CompletedTask;
+        return Task.WhenAll(newlyInstalled.Select(id => manager.FireAsync($"onAgentInstalled:{id}")));
+    }
 }

@@ -2,11 +2,14 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Localization;
 using Octopus.App.Preview;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Settings.Sandboxes;
+using Octopus.Core.Mcp;
 using Octopus.Core.Projects;
 using Octopus.Core.Sandboxes;
 using Octopus.Core.Terminals;
@@ -81,7 +84,16 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     public ProjectWorkspace? Workspace { get; }
     public bool HasWorkspaceContext => Workspace is not null;
-    public bool HasContextBar => HasWorkspaceContext || IsSandboxed || IsTeamReadOnlyViewer;
+    public ObservableCollection<SessionMcpItemViewModel> AttachedMcpServers { get; } = [];
+    public bool HasAttachedMcpServers => AttachedMcpServers.Count > 0;
+    public string AttachedMcpBadgeText => $"MCP · {AttachedMcpServers.Count}";
+    public bool HasSessionMcpOverride => Item.Launch?.McpServers is not null;
+    public string SessionMcpOverrideBadgeText => HasSessionMcpOverride
+        ? AppLangResources.Get(AppLangResourceKind.SessionMcpOverrideBadge)
+        : AppLangResources.Get(AppLangResourceKind.SessionMcpDefaultBadge);
+    public bool HasContextBar => HasWorkspaceContext || IsSandboxed || IsTeamReadOnlyViewer || HasAttachedMcpServers || HasSessionMcpOverride;
+
+    [ObservableProperty] public partial bool IsMcpPopoverOpen { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasContextBar))]
@@ -190,6 +202,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
 
     [ObservableProperty] public partial string? TerminalFontFamily { get; set; }
     [ObservableProperty] public partial double TerminalFontSize { get; set; }
+    [ObservableProperty] public partial double TerminalLineHeight { get; set; } = Octopus.Core.Settings.TerminalSettings.DefaultLineHeight;
     [ObservableProperty] public partial int ScrollbackLines { get; set; }
     [ObservableProperty] public partial bool ConfirmMultilinePaste { get; set; }
     [ObservableProperty] public partial bool EnableInlineImages { get; set; } = true;
@@ -223,12 +236,43 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         {
             Error = null;
             Resumed = allowResume && _launcher.Resumes(Item);
-            return _launcher.PlanLaunch(_project, Item, allowResume, leaseId);
+            var launch = _launcher.PlanLaunch(_project, Item, allowResume, leaseId);
+            UpdateAttachedMcpServers(launch.McpServers);
+            return launch;
         }
         catch (Exception e)
         {
             Error = e.Message;
             return null;
+        }
+    }
+
+    private void UpdateAttachedMcpServers(IReadOnlyList<SessionMcpEntry>? entries)
+    {
+        void Apply()
+        {
+            AttachedMcpServers.Clear();
+            if (entries is { Count: > 0 })
+            {
+                foreach (var entry in entries)
+                {
+                    AttachedMcpServers.Add(new SessionMcpItemViewModel(entry));
+                }
+            }
+            OnPropertyChanged(nameof(HasAttachedMcpServers));
+            OnPropertyChanged(nameof(AttachedMcpBadgeText));
+            OnPropertyChanged(nameof(HasSessionMcpOverride));
+            OnPropertyChanged(nameof(SessionMcpOverrideBadgeText));
+            OnPropertyChanged(nameof(HasContextBar));
+        }
+
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            Apply();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(Apply);
         }
     }
 
@@ -341,6 +385,7 @@ public sealed partial class TerminalTabViewModel : ObservableObject, IDisposable
         var terminal = _settings.Current.Terminal;
         TerminalFontFamily = string.IsNullOrWhiteSpace(terminal.FontFamily) ? null : terminal.FontFamily;
         TerminalFontSize = terminal.FontSize;
+        TerminalLineHeight = Octopus.Core.Settings.TerminalSettings.NormalizeLineHeight(terminal.LineHeight);
         ScrollbackLines = terminal.ScrollbackLines;
         ConfirmMultilinePaste = terminal.ConfirmMultilinePaste;
         EnableInlineImages = terminal.EnableInlineImages;

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
@@ -37,6 +38,9 @@ public sealed class TerminalControl : Decorator
 
     public static readonly StyledProperty<double> FontSizeProperty =
         AvaloniaProperty.Register<TerminalControl, double>(nameof(FontSize), 13);
+
+    public static readonly StyledProperty<double> LineHeightProperty =
+        AvaloniaProperty.Register<TerminalControl, double>(nameof(LineHeight), 1.0);
 
     public static readonly StyledProperty<int> ScrollbackLinesProperty =
         AvaloniaProperty.Register<TerminalControl, int>(nameof(ScrollbackLines), 10_000);
@@ -166,7 +170,9 @@ public sealed class TerminalControl : Decorator
     private LinkHit? _hoverLink;
     private ViewportPoint _hoverCell = new(-1, -1);
     private bool _lastLinkHeld;
-    private readonly Dictionary<string, (string? Resolved, long ExpiresAt)> _pathCache = new(StringComparer.Ordinal);
+    private const long PathExistsCacheTtlMs = 3000;
+    private readonly ConcurrentDictionary<string, (bool Exists, long Tick)> _pathExistsCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _pathProbesInFlight = new(StringComparer.Ordinal);
     private string? _pendingLink;
     private bool _searchOpen;
     private string _searchQuery = string.Empty;
@@ -270,6 +276,7 @@ public sealed class TerminalControl : Decorator
 
     /// <summary>Terminal font size in DIP. Changing it recomputes the grid.</summary>
     public double FontSize { get => GetValue(FontSizeProperty); set => SetValue(FontSizeProperty, value); }
+    public double LineHeight { get => GetValue(LineHeightProperty); set => SetValue(LineHeightProperty, value); }
 
     /// <summary>Scrollback limit in lines. Read when the process starts.</summary>
     public int ScrollbackLines { get => GetValue(ScrollbackLinesProperty); set => SetValue(ScrollbackLinesProperty, value); }
@@ -728,6 +735,11 @@ public sealed class TerminalControl : Decorator
             _view.FontSize = FontSize;
             RefitGrid();
         }
+        else if (change.Property == LineHeightProperty)
+        {
+            _view.LineHeight = Math.Clamp(LineHeight, 0.8, 2.5);
+            RefitGrid();
+        }
         else if (change.Property == EnableInlineImagesProperty
             || change.Property == InlineImageMaxMemoryMbProperty
             || change.Property == InlineImageMaxSingleMbProperty)
@@ -978,7 +990,8 @@ public sealed class TerminalControl : Decorator
         _overlay.Update(null);
         _hoverCell = new(-1, -1);
         _lastLinkHeld = false;
-        _pathCache.Clear();
+        _pathExistsCache.Clear();
+        _pathProbesInFlight.Clear();
         SetHover(null);
         if (_searchOpen)
         {
@@ -1283,7 +1296,7 @@ public sealed class TerminalControl : Decorator
                 {
                     if (released.IsPath)
                     {
-                        if (ResolvePath(released.Url) is { } full) PathActivated?.Invoke(this, new TerminalPathActivatedEventArgs(full, released.Line, released.Column));
+                        if (TryGetCachedExistingPath(released.Url) is { } full) PathActivated?.Invoke(this, new TerminalPathActivatedEventArgs(full, released.Line, released.Column));
                     }
                     else if (TerminalLinks.IsWebUrl(url))
                     {
@@ -1360,36 +1373,81 @@ public sealed class TerminalControl : Decorator
     }
 
     private LinkHit? FindLink(ViewportPoint cell) =>
-        _frame is { } frame ? TerminalLinks.Find(frame, cell.Row, cell.Column, PathLinksEnabled ? PathExists : null) : null;
+        _frame is { } frame ? TerminalLinks.Find(frame, cell.Row, cell.Column, PathLinksEnabled ? PathExistsCachedOrProbe : null) : null;
 
-    private bool PathExists(string path) => ResolvePath(path) is not null;
-
-    /// <summary>The full path of an existing file or folder that <paramref name="path"/> names, or null.</summary>
-    private string? ResolvePath(string path)
+    /// <summary>
+    /// Non-blocking path existence check for UI hover/click: returns cached TTL hits immediately and dispatches
+    /// filesystem probes to a background thread on cache miss, re-evaluating hover once the probe finishes.
+    /// </summary>
+    private bool PathExistsCachedOrProbe(string path)
     {
+        var full = TryGetFullPath(path);
+        if (full is null) return false;
         var now = Environment.TickCount64;
-        if (_pathCache.TryGetValue(path, out var cached) && cached.ExpiresAt > now)
+        if (_pathExistsCache.TryGetValue(full, out var cached) && now - cached.Tick < PathExistsCacheTtlMs)
         {
-            return cached.Resolved;
+            return cached.Exists;
         }
-        string? resolved = null;
+        SchedulePathExistsProbe(full);
+        return false;
+    }
+
+    private string? TryGetCachedExistingPath(string path)
+    {
+        var full = TryGetFullPath(path);
+        if (full is null) return null;
+        return _pathExistsCache.TryGetValue(full, out var cached) && cached.Exists ? full : null;
+    }
+
+    private string? TryGetFullPath(string path)
+    {
         try
         {
             var candidate = path;
             if (candidate.StartsWith("~/", StringComparison.Ordinal) || candidate.StartsWith("~\\", StringComparison.Ordinal))
                 candidate = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), candidate[2..]);
-            var full = Path.IsPathRooted(candidate)
+            return Path.IsPathRooted(candidate)
                 ? Path.GetFullPath(candidate)
                 : _spec?.WorkingDirectory is { Length: > 0 } directory ? Path.GetFullPath(Path.Combine(directory, candidate)) : null;
-            resolved = full is not null && (File.Exists(full) || Directory.Exists(full)) ? full : null;
         }
-        catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            resolved = null;
+            return null;
         }
-        if (_pathCache.Count >= 256) _pathCache.Clear();
-        _pathCache[path] = (resolved, now + 3000);
-        return resolved;
+    }
+
+    private void SchedulePathExistsProbe(string full)
+    {
+        if (!_pathProbesInFlight.TryAdd(full, 0)) return;
+        var expectedSession = _session;
+        _ = Task.Run(() =>
+        {
+            var exists = false;
+            try
+            {
+                exists = File.Exists(full) || Directory.Exists(full);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException or UnauthorizedAccessException)
+            {
+                exists = false;
+            }
+            finally
+            {
+                if (_pathExistsCache.Count >= 256) _pathExistsCache.Clear();
+                _pathExistsCache[full] = (exists, Environment.TickCount64);
+                _pathProbesInFlight.TryRemove(full, out _);
+            }
+            if (exists)
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (ReferenceEquals(_session, expectedSession) && _lastLinkHeld && _hoverCell.Row >= 0 && _hoverCell.Column >= 0)
+                    {
+                        SetHover(FindLink(_hoverCell));
+                    }
+                }, DispatcherPriority.Input);
+            }
+        });
     }
 
     private void SetHover(LinkHit? link)

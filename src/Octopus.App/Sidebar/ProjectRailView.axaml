@@ -7,7 +7,8 @@
              xmlns:vm="using:Octopus.App.Sidebar"
              xmlns:account="using:Octopus.App.Account"
              x:Class="Octopus.App.Sidebar.ProjectRailView"
-             x:DataType="vm:ProjectRailViewModel">
+             x:DataType="vm:ProjectRailViewModel"
+             UseLayoutRounding="True">
     <Grid Width="{DynamicResource OctopusRailWidth}" RowDefinitions="Auto,*,Auto"
           Background="{DynamicResource OctopusThemeActivityBarBackground}">
         <!-- Top section: Circular device switcher badge, followed by the rounded-square Bot entry, then a fine divider above projects. -->
@@ -92,7 +93,7 @@
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
                         Background="{arc:ArcDesignTokenResource Warning}"
                         BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
-                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
+                    <TextBlock FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Text="{Binding Devices.OtherWaitingBadgeText}" />
                 </Border>
@@ -165,7 +166,7 @@
                         <Border IsVisible="{Binding ShowBotAvatarGrid}"
                                 Background="{arc:ArcDesignTokenResource Surface}"
                                 CornerRadius="{arc:ArcDesignTokenResource RadiusPanel}"
-                                Padding="1.5" ClipToBounds="True">
+                                Padding="2" ClipToBounds="True">
                             <ItemsControl ItemsSource="{Binding BotAvatars}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
@@ -182,7 +183,7 @@
                                                                    Size="8" Foreground="White"
                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                 <TextBlock IsVisible="{Binding ShowInitial}" Text="{Binding Initial}"
-                                                           FontSize="7.5" FontWeight="Bold" Foreground="White"
+                                                           FontSize="8" FontWeight="Bold" Foreground="White"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             </Panel>
                                         </Border>
@@ -199,7 +200,7 @@
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-1,-1,0"
                         Background="{arc:ArcDesignTokenResource Warning}"
                         BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1.5">
-                    <TextBlock FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
+                    <TextBlock FontSize="10" FontWeight="Bold" Foreground="{DynamicResource OctopusWarningBadgeForeground}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Text="{Binding BotAttentionBadgeText}" />
                 </Border>
@@ -255,6 +256,12 @@
                                 AutomationProperties.Name="{l:AppLangResource NewProject}"
                                 arc:Tooltip.Tip="{l:AppLangResource NewProject}" arc:Tooltip.Side="Right">
                         <lucide:LucideIcon Kind="Plus" Size="{DynamicResource OctopusTopIconSize}" />
+                    </arc:Button>
+                    <arc:Button Classes="icon" Variant="Ghost" HorizontalAlignment="Center"
+                                Command="{Binding ImportExternalCommand}"
+                                AutomationProperties.Name="{l:AppLangResource ExternalImportTooltip}"
+                                arc:Tooltip.Tip="{l:AppLangResource ExternalImportTooltip}" arc:Tooltip.Side="Right">
+                        <lucide:LucideIcon Kind="FolderInput" Size="{DynamicResource OctopusTopIconSize}" />
                     </arc:Button>
                 </StackPanel>
             </Panel>
@@ -313,7 +320,7 @@
                                     HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,0,1,0"
                                     Background="{arc:ArcDesignTokenResource Border}"
                                     BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1">
-                                <TextBlock FontSize="8.5" FontWeight="SemiBold"
+                                <TextBlock FontSize="9" FontWeight="SemiBold"
                                            Foreground="{arc:ArcDesignTokenResource TextSecondary}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                            Text="{Binding HiddenCountBadgeText}" />
@@ -375,7 +382,7 @@
                                             HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,-1,0,0"
                                             Background="{arc:ArcDesignTokenResource Accent}"
                                             BorderBrush="{arc:ArcDesignTokenResource Surface}" BorderThickness="1">
-                                        <TextBlock FontSize="8.5" FontWeight="Bold" Foreground="White"
+                                        <TextBlock FontSize="9" FontWeight="Bold" Foreground="White"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                                    Text="{Binding MarketplaceUpgradeBadgeText}" />
                                     </Border>
@@ -385,7 +392,7 @@
                                             Command="{Binding TogglePluginMarketplacePinCommand}"
                                             AutomationProperties.Name="{Binding MarketplacePinTooltip}"
                                             arc:Tooltip.Tip="{Binding MarketplacePinTooltip}" arc:Tooltip.Side="Right">
-                                        <lucide:LucideIcon Kind="Pin" Size="8.5" />
+                                        <lucide:LucideIcon Kind="Pin" Size="9" />
                                     </Button>
                                 </Grid>
                             </StackPanel>
@@ -420,7 +427,7 @@
                         HorizontalAlignment="Left" VerticalAlignment="Top" Margin="1,-1,0,0"
                         Background="{arc:ArcDesignTokenResource Accent}"
                         BorderBrush="{arc:ArcDesignTokenResource SurfaceMuted}" BorderThickness="1">
-                    <TextBlock FontSize="8.5" FontWeight="Bold" Foreground="White"
+                    <TextBlock FontSize="9" FontWeight="Bold" Foreground="White"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Text="{Binding MarketplaceUpgradeBadgeText}" />
                 </Border>

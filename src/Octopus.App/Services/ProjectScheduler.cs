@@ -111,21 +111,68 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
 
         if (Dispatcher.UIThread.CheckAccess())
         {
-            StartTimerOnUi();
+            StartOnUi();
         }
         else
         {
-            Dispatcher.UIThread.Post(StartTimerOnUi);
+            Dispatcher.UIThread.Post(StartOnUi);
         }
     }
 
-    private void StartTimerOnUi()
+    private void StartOnUi()
     {
-        if (_disposed || _timer is not null) return;
-        _timer = new DispatcherTimer(TickInterval, DispatcherPriority.Background, (_, _) => _ = TickAsync());
-        _timer.Start();
-        // Run an initial check right away so any misfired tasks or pending CLI run-now requests are processed.
-        _ = TickAsync();
+        if (_disposed || !_started) return;
+        SyncTimerOnUi();
+        if (HasActiveSchedules())
+        {
+            // Run an initial check right away so any misfired tasks or pending CLI run-now requests are processed.
+            _ = TickAsync();
+        }
+    }
+
+    private bool HasActiveSchedules()
+    {
+        var schedules = _store.Current.Schedules;
+        for (var i = 0; i < schedules.Count; i++)
+        {
+            var s = schedules[i];
+            if (s.RunNowRequestedAt is not null || (s.Enabled && !s.IsCompleted))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void SyncTimerState()
+    {
+        if (_disposed || !_started) return;
+        if (Dispatcher.UIThread.CheckAccess())
+        {
+            SyncTimerOnUi();
+        }
+        else
+        {
+            Dispatcher.UIThread.Post(SyncTimerOnUi);
+        }
+    }
+
+    private void SyncTimerOnUi()
+    {
+        if (_disposed || !_started) return;
+        if (HasActiveSchedules())
+        {
+            if (_timer is null)
+            {
+                _timer = new DispatcherTimer(TickInterval, DispatcherPriority.Background, (_, _) => _ = TickAsync());
+                _timer.Start();
+            }
+        }
+        else if (_timer is { } timer)
+        {
+            _timer = null;
+            timer.Stop();
+        }
     }
 
     public IReadOnlyList<ProjectSchedule> List(string? projectId = null)
@@ -696,7 +743,9 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
     private void OnStoreChanged(object? sender, EventArgs e)
     {
         Changed?.Invoke(this, EventArgs.Empty);
-        if (_started && !_disposed && _store.Current.Schedules.Any(s => s.RunNowRequestedAt is not null))
+        if (!_started || _disposed) return;
+        SyncTimerState();
+        if (_store.Current.Schedules.Any(s => s.RunNowRequestedAt is not null))
         {
             Dispatcher.UIThread.Post(() => _ = TickAsync());
         }

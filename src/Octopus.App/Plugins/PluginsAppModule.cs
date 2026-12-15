@@ -18,6 +18,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Skills;
 using Octopus.Plugins.Usage;
+using Octopus.Runtime.Activity;
 using Octopus.Ssh;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -84,6 +85,7 @@ internal static class PluginsAppModule
             () => p.GetRequiredService<RemoteFiles>().SharedOptions));
         services.AddSingleton<AppDeviceContext>();
         services.AddSingleton<IPluginDeviceContext>(p => p.GetRequiredService<AppDeviceContext>());
+        services.AddSingleton<IPluginRemoteAgentCatalog, AppRemoteAgentCatalog>();
         services.AddSingleton<IPluginSystemService, AppPluginSystemService>();
         services.AddSingleton<IPluginConsent, AppPluginConsent>();
 
@@ -97,7 +99,23 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule, ProjectsModule>();
         services.AddSingleton<IPluginApiModule, DevicesModule>();
         services.AddSingleton<IPluginApiModule, SystemMetricsModule>();
-        services.AddSingleton<IPluginApiModule, GitModule>();
+        services.AddSingleton<PluginContextService>();
+        services.AddSingleton<PluginTextEditorService>(p => new PluginTextEditorService(
+            new Lazy<PluginManager>(() => p.GetRequiredService<PluginManager>()),
+            new Lazy<PluginWorkbench>(() => p.GetRequiredService<PluginWorkbench>()),
+            p.GetRequiredService<PluginContextService>()));
+        services.AddSingleton<IPluginTextEditorBufferProvider>(p => p.GetRequiredService<PluginTextEditorService>());
+        services.AddSingleton<IRemoteGitServiceResolver>(p => new RemoteGitServiceResolver(
+            p.GetService<Octopus.App.Remote.RemoteProjectAccess>(),
+            p.GetService<Octopus.App.Remote.RemoteClientRuntime>()));
+        services.AddSingleton<GitModule>();
+        services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<GitModule>());
+        services.AddSingleton(p => new PluginAppCommandExecutor(
+            p.GetRequiredService<Octopus.Git.IGitService>(),
+            p.GetRequiredService<GitModule>(),
+            p.GetRequiredService<IPluginProjectContext>(),
+            p.GetRequiredService<PluginTextEditorService>(),
+            p));
         services.AddSingleton<IPluginApiModule, AgentsListModule>();
         services.AddSingleton(p => new ProcessModule(
             p.GetRequiredService<IExecutableLocator>(),
@@ -120,7 +138,10 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<FsModule>());
         services.AddSingleton<IPluginApiModule, AgentSignalsModule>();
         services.AddSingleton<IPickedPathGrants, PickedPathGrants>();
-        services.AddSingleton<WorkbenchModule>();
+        services.AddSingleton(sp => new WorkbenchModule(sp)
+        {
+            LifecycleEvents = sp.GetService<IAgentLifecycleEventService>(),
+        });
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<WorkbenchModule>());
 
         services.AddSingleton(p => new PluginManager(
@@ -129,7 +150,12 @@ internal static class PluginsAppModule
             p.GetRequiredService<IPluginRuntimeFactory>(),
             p.GetServices<IPluginApiModule>(),
             p.GetRequiredService<PluginPaths>(),
-            consent: p.GetRequiredService<IPluginConsent>()));
+            consent: p.GetRequiredService<IPluginConsent>())
+        {
+            AppCommands = p.GetRequiredService<PluginAppCommandExecutor>(),
+        });
+        services.AddSingleton<PluginKeybindingsService>();
+        services.AddSingleton<PluginWebviewAssetServer>();
         services.AddSingleton<PluginWorkbench>();
         services.AddSingleton<PluginIndicators>();
         services.AddSingleton<PluginStatusBar>();
@@ -137,12 +163,25 @@ internal static class PluginsAppModule
         services.AddSingleton<PluginSidebarService>();
         services.AddSingleton<PluginMcpServer>();
         services.AddSingleton<IPluginMcpAttachmentPlanner>(sp => sp.GetRequiredService<PluginMcpServer>());
-        services.AddSingleton<PluginAgentBridge>();
+        services.AddSingleton(sp => new PluginAgentBridge(
+            sp.GetRequiredService<PluginManager>(),
+            sp.GetService<IProjectService>(),
+            sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            sp.GetService<Octopus.App.Remote.RemoteProjects>(),
+            sp.GetService<IItemActivityService>(),
+            sp.GetService<TimeProvider>())
+        {
+            LifecycleEvents = sp.GetService<IAgentLifecycleEventService>(),
+        });
         services.AddSingleton<PluginPanels>();
         services.AddSingleton<PluginThemes>();
         services.AddSingleton<PluginOverlays>();
         services.AddSingleton<PluginComposerService>();
         services.AddSingleton<PluginTimelineService>();
+        services.AddSingleton<PluginDecorationsService>();
+        services.AddSingleton<PluginSlotsService>();
+        services.AddSingleton<PluginCustomEditorService>();
+        services.AddSingleton<PluginTerminalService>();
         services.AddSingleton<PluginMarketplaceClient>();
         services.AddSingleton<PluginDeepLinkInstaller>();
         services.AddSingleton(_ => new PluginSkillInstaller(BuiltinSkillDirectory()));
@@ -325,6 +364,9 @@ public sealed class AppProjectContext : IPluginProjectContext
             GroupColor: group?.Color)
         {
             Icon = IconReference(project.Icon),
+            RunConfigurations = project.RunConfigurations.Count == 0
+                ? null
+                : [.. project.RunConfigurations.Select(rc => new PluginRunConfigurationInfo(rc.Id, rc.Name, rc.Command, rc.WorkingDirectory))],
         };
     }
 }
@@ -491,6 +533,10 @@ internal static class PermissionText
             "terminal.read" => PluginText.Get("读取终端内容", "Read terminal output"),
             "terminal.write" => PluginText.Get("向终端输入", "Type into terminals"),
             "terminal.create" => PluginText.Get("新建终端", "Create terminals"),
+            "textEditor.decorate" => PluginText.Get("在代码编辑器侧边栏和行内添加状态标记与视图卡片", "Add gutter markers, line decorations, and inline views in code editors"),
+            "textEditor.read" => PluginText.Get("读取已打开的代码编辑器内容与选区", "Read open code editor contents and selections"),
+            "textEditor.write" => PluginText.Get("修改已打开的代码编辑器文本", "Edit text in open code editors"),
+            "webview" => PluginText.Get("在沙箱 WebView 中显示插件自带的 HTML 页面", "Render bundled HTML pages in a sandboxed WebView"),
             "net" => PluginText.Get($"访问网络：{List(details)}", $"Network: {List(details)}"),
             "shell.open" => PluginText.Get($"在浏览器中打开 {List(details)}", $"Open {List(details)} in the browser"),
             "process.run" => PluginText.Get($"运行程序：{List(details)}", $"Run programs: {List(details)}"),
@@ -499,11 +545,14 @@ internal static class PermissionText
             "process.run.devices" => PluginText.Get($"在以下设备上运行已允许的程序：{List(details)}", $"Run allowed programs on devices: {List(details)}"),
             "agents.launch" => PluginText.Get("启动智能体", "Launch agents"),
             "agents.launchHooks" => PluginText.Get("在智能体启动前注入 MCP、环境变量或附加指令", "Augment agent launches with MCP servers, env vars, or instructions"),
+            "agents.sessions.lifecycle" => PluginText.Get("读取已启用项目的智能体生命周期事件（仅状态变更，不含对话、提示词或代码内容）", "Read agent lifecycle events for opted-in projects (status transitions only; no prompts, transcripts, or code)"),
             "agents.sessions.read" => PluginText.Get("读取智能体会话状态、轮次事件与工具调用摘要", "Read agent session status, turn lifecycle events, and tool summaries"),
             "agents.sessions.draft" => PluginText.Get("向打开的智能体会话草稿追加文本、图片或上下文卡片（不会自动发送）", "Append text, images, or context cards to an open agent session draft without sending"),
             "agents.sessions.control" => PluginText.Get("向运行中的智能体会话发送提示词或取消执行", "Send prompts to or cancel running agent sessions"),
             "agents.context" => PluginText.Get("向对话输入框提供自定义 @上下文引用", "Provide custom @mention context items to the agent composer"),
             "agents.approval" => PluginText.Get("在智能体执行高风险工具前进行安全审核或拦截", "Audit or guard agent tool approval requests"),
+            "agents.promptIntercept" => PluginText.Get("在发送用户提示词给智能体前拦截、改写或补充上下文", "Intercept, rewrite, or augment prompts before sending to agents"),
+            "agents.toolMiddleware" => PluginText.Get("在智能体调用工具前后进行拦截、审核或观测", "Intercept, guard, or observe agent tool calls before and after execution"),
             "mcp.tools" => PluginText.Get("向智能体暴露插件内置的 MCP 工具", "Expose plugin-hosted JS MCP tools to agents"),
             "mcp.servers" => PluginText.Get("在启动智能体时注入外部 stdio/HTTP MCP 服务器", "Inject external stdio/HTTP MCP servers when launching agents"),
             "unsafeEval" => PluginText.Get("运行动态生成的代码", "Run generated code"),
@@ -565,5 +614,20 @@ public sealed class PickedPathGrants(IPluginStateStore state) : IPickedPathGrant
             var picked = record.PathGrants.Where(g => g.Scope == "picked").ToList();
             foreach (var old in picked.Take(Math.Max(0, picked.Count - MaxPicked))) record.PathGrants.Remove(old);
         });
+    }
+}
+
+internal sealed class RemoteGitServiceResolver(
+    Octopus.App.Remote.RemoteProjectAccess? access,
+    Octopus.App.Remote.RemoteClientRuntime? runtime) : IRemoteGitServiceResolver
+{
+    public Octopus.Git.IGitService? Resolve(string remoteHostId)
+    {
+        if (access is null || string.IsNullOrWhiteSpace(remoteHostId)) return null;
+        if (runtime is not null && runtime.Hosts.Find(remoteHostId) is null && runtime.ClientOf(remoteHostId) is null)
+        {
+            return null;
+        }
+        return access.GitOfHost(remoteHostId);
     }
 }

@@ -42,7 +42,7 @@ public sealed partial class SlashCommandSuggestion(
     [ObservableProperty] public partial bool IsSelected { get; set; }
 }
 
-/// <summary>One selectable item shown in the composer's unified <c>@</c> mention popup (active session, installed agent, or workspace file).</summary>
+/// <summary>One selectable item shown in the composer's unified <c>@</c> mention popup (active session, workspace file, installed agent, remote device agent, or plugin context).</summary>
 public sealed partial class FileMentionSuggestion : ObservableObject
 {
     public FileMentionSuggestion(string relativePath, string fullPath)
@@ -57,7 +57,8 @@ public sealed partial class FileMentionSuggestion : ObservableObject
         string? agentId = null,
         string? subtitle = null,
         string? status = null,
-        IReadOnlyList<string>? aliases = null)
+        IReadOnlyList<string>? aliases = null,
+        string? customBadge = null)
     {
         Kind = kind;
         TargetId = targetId;
@@ -67,9 +68,10 @@ public sealed partial class FileMentionSuggestion : ObservableObject
         Subtitle = subtitle;
         Status = status;
         Aliases = aliases;
+        CustomBadge = customBadge;
     }
 
-    /// <summary><c>session</c>, <c>agent</c>, <c>device-agent</c>, or <c>file</c>.</summary>
+    /// <summary><c>session</c>, <c>agent</c>, <c>device-agent</c>, <c>file</c>, or <c>plugin</c>.</summary>
     public string Kind { get; }
     public string TargetId { get; }
     public string RelativePath { get; }
@@ -78,26 +80,31 @@ public sealed partial class FileMentionSuggestion : ObservableObject
     public string? Subtitle { get; }
     public string? Status { get; }
     public IReadOnlyList<string>? Aliases { get; }
+    public string? CustomBadge { get; }
 
     public bool IsSession => Kind == "session";
     /// <summary>An agent to start, of this computer or (<c>device-agent</c>) of another one.</summary>
     public bool IsAgent => Octopus.Core.Agents.CollabMentionKinds.IsAgentLike(Kind);
     public bool IsDeviceAgent => Kind == Octopus.Core.Agents.CollabMentionKinds.DeviceAgent;
     public bool IsFile => Kind == "file";
+    public bool IsPlugin => Kind == "plugin";
     public bool HasAgentIcon => !string.IsNullOrWhiteSpace(AgentId);
     public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
-    public string DisplayName => IsSession
+    public string DisplayName => IsSession || IsAgent
         ? $"@{RelativePath}"
-        : IsAgent
-            ? $"@{RelativePath}"
-            : ExtractFileName(RelativePath);
-    public string KindBadge => Kind switch
-    {
-        "session" => "会话",
-        "agent" => "智能体",
-        Octopus.Core.Agents.CollabMentionKinds.DeviceAgent => "设备",
-        _ => "",
-    };
+        : IsFile
+            ? ExtractFileName(RelativePath)
+            : RelativePath;
+    public string KindBadge => !string.IsNullOrWhiteSpace(CustomBadge)
+        ? CustomBadge
+        : Kind switch
+        {
+            "session" => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeSession),
+            "agent" => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeAgent),
+            Octopus.Core.Agents.CollabMentionKinds.DeviceAgent => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeDevice),
+            "plugin" => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgePlugin),
+            _ => "",
+        };
     public bool HasKindBadge => KindBadge.Length > 0;
 
     [ObservableProperty] public partial bool IsSelected { get; set; }
@@ -1531,13 +1538,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     internal void UpdateFromRemote(
         Octopus.Remote.Protocol.AcpComposerMessage composer,
         bool supportsUpload = false,
-        bool promoteLegacyPermissions = false)
+        bool promoteLegacyPermissions = false,
+        bool supportsMentions = false)
     {
         _syncing = true;
         try
         {
             _sessionInitialized = true;
-            SupportsFileMentions = false;
+            SupportsFileMentions = supportsMentions;
             SupportsImageAttachments = supportsUpload;
             var commands = (composer.Commands ?? [])
                 .Select(c => new SlashCommandSuggestion(c.Name, c.Description, c.InputHint, c.IsSkill, string.IsNullOrEmpty(c.Prefix) ? '/' : c.Prefix[0]))

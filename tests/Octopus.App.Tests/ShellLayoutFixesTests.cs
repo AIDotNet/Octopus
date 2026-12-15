@@ -1,6 +1,8 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -237,6 +239,61 @@ public class ShellLayoutFixesTests
             Assert.Equal(1, arcTip.Opacity);
             Assert.Equal(new Thickness(1), arcTip.BorderThickness);
             Assert.Equal(new Thickness(8, 4), arcTip.Padding);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
+    [AvaloniaFact]
+    public void Starting_collapsed_styles_and_clicks_expand_button_with_windows_chrome()
+    {
+        var original = AppHost.ConfigureOverrides;
+        AppHost.ConfigureOverrides = services =>
+        {
+            original?.Invoke(services);
+            services.Replace(ServiceDescriptor.Singleton<IWindowChrome>(new WindowChrome(0, true)));
+        };
+        AppHost.Reset();
+        AppHost.Get<ThemeService>().Track();
+        AppHost.ConfigureOverrides = original;
+
+        var shell = AppHost.Get<ShellViewModel>();
+        shell.IsSidebarCollapsed = true;
+
+        var window = new MainWindow();
+        window.Show();
+        Frames.Pump();
+        window.UpdateLayout();
+        try
+        {
+            var capsule = window.GetVisualDescendants().OfType<Border>().First(b => b.Name == "CollapsedLeadCapsule");
+            var expandButton = window.GetVisualDescendants().OfType<Button>().First(b => b.Name == "CollapsedExpandButton");
+            var expandBg = expandButton.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Name == "PART_ExpandBg");
+
+            // AppStyles must attach even when MainWindow launches with IsSidebarCollapsed already true.
+            Assert.Equal(26, capsule.Height);
+            Assert.NotNull(capsule.Background);
+            Assert.NotNull(capsule.BorderBrush);
+            Assert.Equal(new CornerRadius(999), capsule.CornerRadius);
+
+            Assert.Equal(20, expandButton.Width);
+            Assert.Equal(20, expandButton.Height);
+            Assert.NotNull(expandButton.Cursor);
+            Assert.NotNull(expandBg);
+
+            var center = expandButton.TranslatePoint(new Point(expandButton.Bounds.Width / 2, expandButton.Bounds.Height / 2), window)!.Value;
+            var hit = window.InputHitTest(center) as Visual;
+            Assert.NotNull(hit);
+            Assert.True(ReferenceEquals(hit, expandButton) || hit.GetVisualAncestors().Contains(expandButton));
+
+            window.MouseDown(center, MouseButton.Left);
+            window.MouseUp(center, MouseButton.Left);
+            Frames.Pump();
+
+            Assert.False(shell.IsSidebarCollapsed);
         }
         finally
         {

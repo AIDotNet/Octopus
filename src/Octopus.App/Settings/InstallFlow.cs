@@ -20,6 +20,16 @@ internal sealed record InstallOutcome(bool Cancelled, bool Succeeded, bool Needs
 /// <param name="Error">One line to show when it failed; null otherwise.</param>
 internal sealed record AgentInstallAttempt(bool Cancelled, bool Installed, bool NeedsAdmin, string? Error);
 
+/// <summary>What happened when an installed agent was updated and rescanned (see <see cref="InstallFlow.UpgradeAgentAsync"/>).</summary>
+internal sealed record AgentUpgradeAttempt(
+    bool Cancelled,
+    bool Succeeded,
+    bool NeedsAdmin,
+    string? PreviousVersion,
+    string? NewVersion,
+    bool AdapterCacheCleared,
+    string? Error);
+
 /// <summary>
 /// The install button of the Agents and Language server pages. Asks first (showing the exact command), then runs it:
 /// in the background when no rights are needed; through UAC on Windows when they are; in an embedded terminal on
@@ -36,7 +46,10 @@ internal sealed class InstallFlow(
 
     /// <param name="name">Shown in the dialogs ("Install Codex?").</param>
     /// <param name="asAdmin">The user clicked "Install as administrator" after a permission failure.</param>
-    public async Task<InstallOutcome> RunAsync(string name, AgentInstallPlan plan, bool asAdmin)
+    public Task<InstallOutcome> RunAsync(string name, AgentInstallPlan plan, bool asAdmin) =>
+        RunCoreAsync(name, plan, asAdmin, isUpgrade: false, extraNote: null);
+
+    private async Task<InstallOutcome> RunCoreAsync(string name, AgentInstallPlan plan, bool asAdmin, bool isUpgrade, string? extraNote)
     {
         var elevate = asAdmin || plan.Elevation == InstallElevation.Required;
         var inTerminal = !installer.CanElevateInBackground && (elevate || plan.IsScript) && CanUseTerminal;
@@ -61,10 +74,17 @@ internal sealed class InstallFlow(
                     AppLangResources.Format(AppLangResourceKind.SettingsInstallMayPromptDescription, shownCommand),
                 _ => AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentDescription, shownCommand),
             };
-            var confirmed = await dialogs.ConfirmAsync(
-                AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentTitle, name),
-                description,
-                AppLangResources.Get(elevate ? AppLangResourceKind.SettingsInstallAsAdmin : AppLangResourceKind.SettingsInstallAgent));
+            if (!string.IsNullOrWhiteSpace(extraNote))
+            {
+                description = description + "\n\n" + extraNote;
+            }
+            var title = AppLangResources.Format(
+                isUpgrade ? AppLangResourceKind.SettingsUpdateAgentTitle : AppLangResourceKind.SettingsInstallAgentTitle,
+                name);
+            var confirmButton = AppLangResources.Get(isUpgrade
+                ? (elevate ? AppLangResourceKind.SettingsUpdateAsAdmin : AppLangResourceKind.SettingsUpdateAgent)
+                : (elevate ? AppLangResourceKind.SettingsInstallAsAdmin : AppLangResourceKind.SettingsInstallAgent));
+            var confirmed = await dialogs.ConfirmAsync(title, description, confirmButton);
             if (!confirmed) return new InstallOutcome(true, false, false, null);
         }
 
@@ -73,7 +93,9 @@ internal sealed class InstallFlow(
             var command = installer.BuildTerminalCommand(plan, elevate);
             var spec = launchPlanner!.PlanAgent(command, null, settings.Current.Terminal.Shell);
             var done = await dialogs!.RunAccountLoginAsync(
-                AppLangResources.Format(AppLangResourceKind.SettingsInstallTerminalTitle, name),
+                AppLangResources.Format(
+                    isUpgrade ? AppLangResourceKind.SettingsUpdateTerminalTitle : AppLangResourceKind.SettingsInstallTerminalTitle,
+                    name),
                 AppLangResources.Get(elevate
                     ? AppLangResourceKind.SettingsInstallTerminalSudoHint
                     : AppLangResourceKind.SettingsInstallTerminalHint),
@@ -87,7 +109,9 @@ internal sealed class InstallFlow(
         var needsAdmin = result.NeedsAdmin && !elevate;
         var error = needsAdmin
             ? AppLangResources.Get(AppLangResourceKind.SettingsInstallNeedsAdmin)
-            : AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentFailed, LastLine(result.Output));
+            : AppLangResources.Format(
+                isUpgrade ? AppLangResourceKind.SettingsUpdateAgentFailed : AppLangResourceKind.SettingsInstallAgentFailed,
+                LastLine(result.Output));
         return new InstallOutcome(false, false, needsAdmin, error);
     }
 
@@ -112,6 +136,51 @@ internal sealed class InstallFlow(
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return new AgentInstallAttempt(false, false, false, AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentFailed, ex.Message));
+        }
+    }
+
+    /// <summary>
+    /// Updates an already-installed agent without disrupting active sessions, optionally clears its cached ACP adapter
+    /// so new GUI sessions fetch a matching adapter, and rescans to refresh the detected version.
+    /// </summary>
+    public async Task<AgentUpgradeAttempt> UpgradeAgentAsync(
+        string agentId,
+        string name,
+        string? previousVersion,
+        AgentInstallPlan plan,
+        bool asAdmin,
+        bool usesAcpAdapter,
+        IAgentScanner scanner,
+        Func<bool>? clearAdapterCache = null,
+        Func<bool>? isCancelled = null)
+    {
+        try
+        {
+            var note = AppLangResources.Get(usesAcpAdapter
+                ? AppLangResourceKind.SettingsUpdateSessionsAndAdapterNote
+                : AppLangResourceKind.SettingsUpdateSessionsNote);
+            var outcome = await RunCoreAsync(name, plan, asAdmin, isUpgrade: true, extraNote: note);
+            if (outcome.Cancelled || isCancelled?.Invoke() == true)
+            {
+                return new AgentUpgradeAttempt(true, false, false, previousVersion, null, false, null);
+            }
+            if (!outcome.Succeeded)
+            {
+                return new AgentUpgradeAttempt(false, false, outcome.NeedsAdmin, previousVersion, null, false, outcome.Error);
+            }
+            var adapterCleared = clearAdapterCache?.Invoke() == true;
+            await scanner.ScanAsync();
+            if (isCancelled?.Invoke() == true)
+            {
+                return new AgentUpgradeAttempt(true, false, false, previousVersion, null, adapterCleared, null);
+            }
+            var updated = scanner.Find(agentId);
+            return new AgentUpgradeAttempt(false, true, false, previousVersion, updated?.Version, adapterCleared, null);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new AgentUpgradeAttempt(false, false, false, previousVersion, null, false,
+                AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentFailed, ex.Message));
         }
     }
 

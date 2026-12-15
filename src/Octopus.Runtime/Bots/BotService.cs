@@ -2562,7 +2562,8 @@ public sealed class BotService : IBotService
             || accountId is not null
             || backendRef is not null
             || sessionId is not null
-            || env is not null;
+            || env is not null
+            || chat.McpServers is not null;
 
         if (!hasPersistedFields && item.Launch is null)
         {
@@ -2576,6 +2577,7 @@ public sealed class BotService : IBotService
         item.Launch.Permission = effectivePermission;
         item.Launch.AccountId = accountId;
         item.Launch.BackendRef = backendRef;
+        item.Launch.McpServers = chat.McpServers is { } mcps ? [.. mcps] : null;
         if (sessionId is not null)
         {
             item.Launch.SessionId = sessionId;
