@@ -998,6 +998,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         {
             retained.Show(_activity.Of(retained.Id));
         }
+        if (!string.Equals(retained.PluginBadge, derived.PluginBadge, StringComparison.Ordinal)
+            || !Equals(retained.PluginBadgeBrush, derived.PluginBadgeBrush)
+            || retained.PluginDot != derived.PluginDot
+            || !string.Equals(retained.PluginDecorationTip, derived.PluginDecorationTip, StringComparison.Ordinal))
+        {
+            retained.ApplyPluginDecoration(_pluginDecorations?.GetItemDecoration(retained.Id));
+        }
         retained.IsTopLevel = derived.IsTopLevel;
         retained.CanReorder = derived.CanReorder;
         retained.IsPinned = derived.IsPinned;
