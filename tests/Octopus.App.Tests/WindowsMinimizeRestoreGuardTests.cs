@@ -94,6 +94,34 @@ public sealed class WindowsMinimizeRestoreGuardTests
     }
 
     [Fact]
+    public void MultiScreen_Activate_after_taskbar_restore_syncs_state_without_touching_system_menu()
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(
+            MinimizedTaskbarRestorePolicy.WmActivate,
+            wParam: (nint)MinimizedTaskbarRestorePolicy.WaActive,
+            isIconic: false);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
+        Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action));
+
+        // Inactive and minimized activations are ordinary events and must not reconcile anything.
+        Assert.Equal(
+            MinimizedTaskbarRestorePolicy.Action.None,
+            MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam: 0, isIconic: false));
+        Assert.Equal(
+            MinimizedTaskbarRestorePolicy.Action.None,
+            MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam: 2, isIconic: false));
+    }
+
+    [Fact]
+    public void MultiScreen_ShowDesktop_cloak_and_iconic_both_need_a_native_restore()
+    {
+        Assert.True(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: true, isCloaked: false));
+        Assert.True(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: false, isCloaked: true));
+        Assert.False(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: false, isCloaked: false));
+    }
+
+    [Fact]
     public void Issue291_SizeRestored_while_still_iconic_returns_none()
     {
         var action = MinimizedTaskbarRestorePolicy.Decide(
