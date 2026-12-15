@@ -25,6 +25,126 @@ namespace Octopus.App.Tests;
 /// </summary>
 public class ItemOrderTests
 {
+    [AvaloniaFact]
+    public void Opening_another_local_session_keeps_existing_sidebar_views_and_updates_selection_and_order()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var window = new MainWindow { Width = 1600, Height = 1000 };
+        try
+        {
+            window.Show();
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(root.FullName);
+            var opener = AppHost.Get<IItemOpener>();
+            var launch = new Octopus.Core.Agents.AgentLaunchOptions { Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var first = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+            var original = FindRow(first.Id);
+            var second = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+            var current = FindRow(first.Id);
+            var previousModel = Assert.IsType<ItemRowViewModel>(current.DataContext);
+            var activeModel = Assert.IsType<ItemRowViewModel>(FindRow(second.Id).DataContext);
+            Assert.False(previousModel.IsActive);
+            Assert.True(activeModel.IsActive);
+            Assert.Equal(second.Id, project.ActiveItemId);
+            Assert.NotEqual(previousModel.CanMoveToTop, activeModel.CanMoveToTop);
+            Assert.NotEqual(previousModel.CanMoveToBottom, activeModel.CanMoveToBottom);
+            Assert.Same(original, current);
+
+            ItemRowView FindRow(string id) => Assert.Single(window.GetVisualDescendants().OfType<ItemRowView>(),
+                v => v.DataContext is ItemRowViewModel model && model.Id == id);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            root.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Opening_a_manual_order_session_inserted_at_the_top_keeps_existing_sidebar_views()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var window = new MainWindow { Width = 1600, Height = 1000 };
+        try
+        {
+            window.Show();
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(root.FullName);
+            var opener = AppHost.Get<IItemOpener>();
+            var launch = new Octopus.Core.Agents.AgentLaunchOptions { Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var first = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            var second = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+
+            var panel = AppHost.Get<ShellViewModel>().Panel;
+            panel.MoveItemRelative(second.Id, first.Id, after: false);
+            Frames.Pump();
+            Assert.Equal(ProjectItemSortMode.Manual, project.ItemSortMode);
+            var firstView = FindRow(first.Id);
+            var secondView = FindRow(second.Id);
+            AppHost.Get<Octopus.App.Activity.IItemActivityService>().ReportStatus(first.Id, Octopus.App.Activity.ItemActivity.Working);
+            Frames.Pump();
+            Assert.True(Assert.IsType<ItemRowViewModel>(firstView.DataContext).IsWorking);
+
+            var inserted = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+
+            Assert.Equal([inserted.Id, second.Id, first.Id], panel.Items.Select(row => row.Id).ToArray());
+            Assert.Same(firstView, FindRow(first.Id));
+            Assert.Same(secondView, FindRow(second.Id));
+            Assert.True(Assert.IsType<ItemRowViewModel>(firstView.DataContext).IsWorking);
+            Assert.Equal(inserted.Id, project.ActiveItemId);
+            Assert.True(Assert.IsType<ItemRowViewModel>(FindRow(inserted.Id).DataContext).IsActive);
+
+            ItemRowView FindRow(string id) => Assert.Single(window.GetVisualDescendants().OfType<ItemRowView>(),
+                v => v.DataContext is ItemRowViewModel model && model.Id == id);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            root.Delete(true);
+        }
+    }
+
+    [AvaloniaFact]
+    public void Opening_after_an_unpublished_title_change_rebuilds_the_stale_row_with_the_current_title()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        var window = new MainWindow { Width = 1600, Height = 1000 };
+        try
+        {
+            window.Show();
+            var projects = AppHost.Get<IProjectService>();
+            var project = projects.AddProject(root.FullName);
+            var opener = AppHost.Get<IItemOpener>();
+            var launch = new Octopus.Core.Agents.AgentLaunchOptions { Surface = Octopus.Core.Agents.AgentSurface.Gui };
+            var first = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+            var original = FindRow(first.Id);
+
+            first.Title = "Renamed outside the project service";
+            _ = Assert.IsType<ProjectItem>(opener.OpenAgent("claude", launch));
+            Frames.Pump();
+
+            var current = FindRow(first.Id);
+            Assert.NotSame(original, current);
+            Assert.Contains(current.GetVisualDescendants().OfType<TextBlock>(), text => text.Text == first.Title);
+
+            ItemRowView FindRow(string id) => Assert.Single(window.GetVisualDescendants().OfType<ItemRowView>(),
+                v => v.DataContext is ItemRowViewModel model && model.Id == id);
+        }
+        finally
+        {
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            root.Delete(true);
+        }
+    }
+
     [AvaloniaFact, FreshApp]
     public void Terminals_and_agents_share_one_list_that_keeps_the_dragged_order()
     {

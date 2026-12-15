@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using Avalonia.Input.Platform;
 using System.Collections.ObjectModel;
+using Avalonia.Input.Platform;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
@@ -737,7 +737,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
         if (e.Kind is not (ProjectChangeKind.Layout or ProjectChangeKind.GroupExpanded or ProjectChangeKind.Tunnels) && !_moving)
         {
-            Rebuild();
+            Rebuild(e);
         }
     }
 
@@ -956,7 +956,133 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         }
     }
 
-    private void Rebuild()
+    private static bool IsPlainFlatTopLevelRow(Project project, ItemRowViewModel row) =>
+        ProjectItemOrder.IsSession(row.Item)
+        && ProjectItemOrder.IsTopLevelSession(project, row.Item)
+        && row.IsTopLevel
+        && row.SpawnedChildren.Count == 0
+        && string.IsNullOrEmpty(row.Item.ParentItemId)
+        && string.IsNullOrEmpty(row.Item.WorkspaceId)
+        && string.IsNullOrEmpty(row.Item.CollabIsolation)
+        && string.IsNullOrEmpty(row.Item.CollabOriginDevice)
+        && string.IsNullOrEmpty(row.Item.CollabOriginDeviceId)
+        && string.IsNullOrEmpty(row.Item.CollabOriginSession)
+        && string.IsNullOrEmpty(row.Item.CollabOriginSessionId);
+
+    private static bool HasSameMaterializedPresentation(ItemRowViewModel retained, ItemRowViewModel derived) =>
+        ReferenceEquals(retained.Item, derived.Item)
+        && string.Equals(retained.PublishedTitle, derived.PublishedTitle, StringComparison.Ordinal)
+        && string.Equals(retained.ModelName, derived.ModelName, StringComparison.Ordinal)
+        && string.Equals(retained.WorkingDirectoryPath, derived.WorkingDirectoryPath, StringComparison.Ordinal)
+        && retained.IsWorkingDirectoryLocal == derived.IsWorkingDirectoryLocal
+        && retained.IsInsideWorktreeGroup == derived.IsInsideWorktreeGroup
+        && string.Equals(retained.HostBadge, derived.HostBadge, StringComparison.Ordinal)
+        && retained.IsCloudHost == derived.IsCloudHost
+        && string.Equals(retained.HostBadgeTip, derived.HostBadgeTip, StringComparison.Ordinal)
+        && string.Equals(retained.ShortBranchLabel, derived.ShortBranchLabel, StringComparison.Ordinal)
+        && string.Equals(retained.FullBranchTip, derived.FullBranchTip, StringComparison.Ordinal)
+        && string.Equals(retained.OriginText, derived.OriginText, StringComparison.Ordinal)
+        && string.Equals(retained.OriginTip, derived.OriginTip, StringComparison.Ordinal)
+        && string.Equals(retained.SyncStatusText, derived.SyncStatusText, StringComparison.Ordinal)
+        && retained.IsSyncSuccess == derived.IsSyncSuccess
+        && retained.IsSyncWarning == derived.IsSyncWarning
+        && retained.IsSyncDanger == derived.IsSyncDanger;
+
+    private void SyncRetainedRow(ItemRowViewModel retained, ItemRowViewModel derived)
+    {
+        retained.IsActive = derived.IsActive;
+        if (retained.IsWorking != derived.IsWorking
+            || retained.IsWaiting != derived.IsWaiting
+            || retained.HasError != derived.HasError
+            || retained.IsDone != derived.IsDone)
+        {
+            retained.Show(_activity.Of(retained.Id));
+        }
+        retained.IsTopLevel = derived.IsTopLevel;
+        retained.CanReorder = derived.CanReorder;
+        retained.IsPinned = derived.IsPinned;
+        retained.IsManualOrder = derived.IsManualOrder;
+        retained.CanMoveToTop = derived.CanMoveToTop;
+        retained.CanMoveToBottom = derived.CanMoveToBottom;
+        retained.IsDetachedWindow = derived.IsDetachedWindow;
+        retained.IsChildrenExpanded = derived.IsChildrenExpanded;
+        if (!ReferenceEquals(retained.Subagents, derived.Subagents))
+        {
+            retained.Subagents = derived.Subagents;
+        }
+        retained.ActivePeerThreadCount = derived.ActivePeerThreadCount;
+    }
+
+    private bool TryApplySingleFlatInsertion(
+        Project? project,
+        string? previousProjectId,
+        ProjectChangedEventArgs? change,
+        IReadOnlyList<ItemRowViewModel> nextItems)
+    {
+        if (project is null
+            || change is null
+            || change.Kind != ProjectChangeKind.Items
+            || change.Item is not { } changedItem
+            || !ReferenceEquals(change.Project, project)
+            || !string.Equals(previousProjectId, project.Id, StringComparison.Ordinal)
+            || !ProjectLocation.IsOnThisComputer(project)
+            || HasWorkspaces
+            || _workspaceGroups.Count != 0
+            || Filter.Trim().Length != 0
+            || StatusFilter != SessionStatusFilter.All
+            || nextItems.Count != _items.Count + 1
+            || _items.Count != _flatItems.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < _items.Count; i++)
+        {
+            if (!ReferenceEquals(_items[i], _flatItems[i])) return false;
+        }
+        var nextIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var row in nextItems)
+        {
+            if (!nextIds.Add(row.Id)) return false;
+        }
+
+        var insertIndex = -1;
+        var retainedIndex = 0;
+        var retainedRows = new List<(ItemRowViewModel Retained, ItemRowViewModel Derived)>(_items.Count);
+        for (var nextIndex = 0; nextIndex < nextItems.Count; nextIndex++)
+        {
+            if (retainedIndex < _items.Count && string.Equals(nextItems[nextIndex].Id, _items[retainedIndex].Id, StringComparison.Ordinal))
+            {
+                retainedRows.Add((_items[retainedIndex], nextItems[nextIndex]));
+                retainedIndex++;
+                continue;
+            }
+            if (insertIndex >= 0) return false;
+            insertIndex = nextIndex;
+        }
+        if (insertIndex < 0 || retainedIndex != _items.Count) return false;
+
+        var inserted = nextItems[insertIndex];
+        if (!ReferenceEquals(inserted.Item, changedItem) || !IsPlainFlatTopLevelRow(project, inserted)) return false;
+        foreach (var (retained, derived) in retainedRows)
+        {
+            if (!IsPlainFlatTopLevelRow(project, retained)
+                || !IsPlainFlatTopLevelRow(project, derived)
+                || !HasSameMaterializedPresentation(retained, derived))
+            {
+                return false;
+            }
+        }
+
+        foreach (var (retained, derived) in retainedRows)
+        {
+            SyncRetainedRow(retained, derived);
+        }
+        _items.Insert(insertIndex, inserted);
+        _flatItems.Insert(insertIndex, inserted);
+        return true;
+    }
+
+    private void Rebuild(ProjectChangedEventArgs? change = null)
     {
         _dirty = false;
         var project = _projects.Current;
@@ -1236,12 +1362,13 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
         WorkingCount = workingCount;
         CompletedCount = completedCount;
         HasWaiting = hasWaiting;
-        if (_items.Count > 0 || nextItems.Count > 0)
+        var insertedInPlace = TryApplySingleFlatInsertion(project, previousProjectId, change, nextItems);
+        if (!insertedInPlace && (_items.Count > 0 || nextItems.Count > 0))
         {
             _items.ReplaceAll(nextItems);
         }
         var nextFlatItems = HasWorkspaces ? [] : nextItems;
-        if (_flatItems.Count > 0 || nextFlatItems.Count > 0)
+        if (!insertedInPlace && (_flatItems.Count > 0 || nextFlatItems.Count > 0))
         {
             _flatItems.ReplaceAll(nextFlatItems);
         }
