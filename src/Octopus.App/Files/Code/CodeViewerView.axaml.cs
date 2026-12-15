@@ -12,7 +12,6 @@ using Avalonia.VisualTree;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Composition;
-using Octopus.App.Debug;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Plugins;
 using Octopus.App.Preview;
@@ -39,18 +38,13 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     private int _loadedId;
     private IDisposable? _lspAttachment;
     private CancellationTokenSource? _lspCts;
-    private CodeEditorInterop.GutterColumnHandle? _breakpointGutter;
     private CodeEditorInterop.GutterColumnHandle? _pluginBeforeGutter;
     private CodeEditorInterop.GutterColumnHandle? _pluginAfterGutter;
     private CodeEditorInterop.PluginViewZoneHost? _pluginViewZones;
     private CodeEditorInterop.GhostTextHost? _ghostTextHost;
     private DiffEditor? _inlineAiDiff;
     private readonly DispatcherTimer _pluginContentDebounceTimer;
-    private IBreakpointStore? _breakpointStore;
-    private IDebugSessionManager? _debugSessions;
     private ScrollBar? _verticalScrollBar;
-    private string? _pausedLineDecorationId;
-    private int? _pausedLine;
     private string? _registeredPluginEditorId;
     private volatile PluginTextEditorBufferSnapshot? _cachedPluginBuffer;
     private string? _lastGutterHoverTip;
@@ -62,7 +56,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         InitializeComponent();
         CodeEditorActionHostFactory.Attach(Editor, () => _model);
         AttachEditorContextMenu();
-        DebugOverlay.Attach(Editor);
         PluginOverlay.Attach(Editor);
         EnsureEditorHandles();
         InlineAiDiffSlot.Realized += OnInlineAiDiffRealized;
@@ -95,14 +88,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     public DiffEditor InlineAiDiffControl =>
         EnsureInlineAiDiff()
         ?? throw new InvalidOperationException("Inline AI diff editor could not be realized.");
-    public DebugEditorGutterOverlay DebugOverlayControl => DebugOverlay;
     public PluginEditorGutterOverlay PluginOverlayControl => PluginOverlay;
-    internal CodeEditorInterop.GutterColumnHandle? BreakpointGutterColumn => _breakpointGutter;
-    internal string? PausedLineDecorationId => _pausedLineDecorationId;
 
     private void EnsureEditorHandles()
     {
-        _breakpointGutter ??= CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
         _pluginBeforeGutter ??= CodeEditorInterop.RegisterGutterColumn(
             Editor,
             CodeEditorInterop.PluginBeforeGutterColumnId,
@@ -130,11 +119,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         {
             _pluginViewZones = null;
             zones.Dispose();
-        }
-        if (_breakpointGutter is { } bp)
-        {
-            _breakpointGutter = null;
-            bp.Dispose();
         }
         if (_pluginBeforeGutter is { } before)
         {
@@ -260,7 +244,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             _didLayoutSubscribed = true;
         }
         SyncLanguageServer();
-        SyncDebuggerState();
         SyncPluginEditorRegistration();
     }
 
@@ -281,7 +264,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             _inlineAiDiff.OriginalText = "";
             _inlineAiDiff.ModifiedText = "";
         }
-        DetachDebuggerServices();
         DetachVerticalScrollBar();
     }
 
@@ -290,7 +272,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         base.OnDataContextChanged(e);
         DetachPluginEditorRegistration();
         DetachLanguageServer();
-        DetachDebuggerServices();
         if (_model is not null)
         {
             _model.PropertyChanged -= OnModelPropertyChanged;
@@ -325,7 +306,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
                 _inlineAiDiff.ModifiedText = "";
                 _inlineAiDiff.ClearValue(FontFamilyProperty);
             }
-            SyncDebuggerState();
             DisposeEditorHandles();
             return;
         }
@@ -358,7 +338,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             GoToLine(navLine, navCol, navLength);
         }
         SyncLanguageServer();
-        SyncDebuggerState();
         SyncPluginEditorRegistration();
     }
 
@@ -393,14 +372,12 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         var show = e.NewSize.Width >= MinimapMinWidth;
         if (Editor.ShowMinimap != show) Editor.ShowMinimap = show;
         AttachVerticalScrollBarIfNeeded();
-        DebugOverlay.InvalidateVisual();
         PluginOverlay.InvalidateVisual();
     }
 
     private void OnEditorLayoutChanged(Size _)
     {
         AttachVerticalScrollBarIfNeeded();
-        DebugOverlay.InvalidateVisual();
         PluginOverlay.InvalidateVisual();
     }
 
@@ -408,7 +385,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         _model?.EditorChanged();
         _model?.NotifyEditorEditedForCompletion();
-        DebugOverlay.InvalidateVisual();
         PluginOverlay.InvalidateVisual();
         if (_registeredPluginEditorId is not null)
         {
@@ -856,13 +832,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             case nameof(CodeViewerModel.LoadId):
                 LoadEditorIfNeeded();
                 SyncLanguageServer();
-                SyncDebuggerState();
                 break;
             case nameof(CodeViewerModel.UseLanguageServer):
             case nameof(CodeViewerModel.UseCodeEditor):
-            case nameof(CodeViewerModel.UseDebugger):
                 SyncLanguageServer();
-                SyncDebuggerState();
                 break;
         }
     }
@@ -891,7 +864,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         {
             Editor.Text = model.EditorText;
         }
-        _pausedLineDecorationId = null;
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
 
@@ -904,7 +876,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             RestoreViewport(savedVertical, savedHorizontal);
         }
         AttachVerticalScrollBarIfNeeded();
-        SyncDebuggerState();
         SyncPluginEditorRegistration(isContentSync: true, notifyContentChanged: reloading);
     }
 
@@ -1067,32 +1038,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private void OnVerticalScrollChanged(object? sender, RangeBaseValueChangedEventArgs e)
     {
-        DebugOverlay.InvalidateVisual();
         PluginOverlay.UpdateScrollTop(e.NewValue);
-    }
-
-    private void EnsureDebuggerServicesAttached()
-    {
-        if (_breakpointStore is null
-            && AppHost.Services.GetService(typeof(IBreakpointStore)) is IBreakpointStore store)
-        {
-            _breakpointStore = store;
-            _breakpointStore.Changed += OnBreakpointsChanged;
-        }
-        if (_debugSessions is null
-            && AppHost.Services.GetService(typeof(IDebugSessionManager)) is IDebugSessionManager sessions)
-        {
-            _debugSessions = sessions;
-            _debugSessions.StateChanged += OnDebugSessionStateChanged;
-        }
-    }
-
-    private void DetachDebuggerServices()
-    {
-        _breakpointStore?.Changed -= OnBreakpointsChanged;
-        _breakpointStore = null;
-        _debugSessions?.StateChanged -= OnDebugSessionStateChanged;
-        _debugSessions = null;
     }
 
     private void OnEditorPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1106,40 +1052,42 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         var isLeft = props.IsLeftButtonPressed;
         var isRight = props.IsRightButtonPressed;
 
-        // 1. Plugin gutter columns (after-line-numbers & before-line-numbers).
+        // Plugin gutter columns (after-line-numbers & before-line-numbers).
         if ((isLeft || isRight) && _registeredPluginEditorId is { } editorId)
         {
             if (_pluginAfterGutter is { IsVisible: true }
-                && CodeEditorInterop.TryHitTestGutterColumn(Editor, e, CodeEditorInterop.PluginAfterGutterColumnId, out var afterLine)
-                && PluginOverlay.TryFindGutterEntry(isBeforeColumn: false, afterLine, out var afterEntry)
-                && afterEntry.Type.Gutter?.Clickable == true)
+                && CodeEditorInterop.TryHitTestGutterColumn(Editor, e, CodeEditorInterop.PluginAfterGutterColumnId, out var afterLine))
             {
-                TryGetPluginEditorService()?.NotifyGutterClicked(editorId, afterEntry, afterLine, isRightButton: isRight);
-                e.Handled = true;
-                return;
+                if (PluginOverlay.TryFindGutterEntry(isBeforeColumn: false, afterLine, out var afterEntry, clickableOnly: true))
+                {
+                    TryGetPluginEditorService()?.NotifyGutterClicked(editorId, afterEntry, afterLine, isRightButton: isRight);
+                    e.Handled = true;
+                    return;
+                }
+                if (PluginOverlay.Snapshot.HasReservedClickableAfter)
+                {
+                    TryGetPluginEditorService()?.NotifyEmptyGutterClicked(editorId, isBeforeColumn: false, afterLine, isRightButton: isRight);
+                    e.Handled = true;
+                    return;
+                }
             }
             if (_pluginBeforeGutter is { IsVisible: true }
-                && CodeEditorInterop.TryHitTestGutterColumn(Editor, e, CodeEditorInterop.PluginBeforeGutterColumnId, out var beforeLine)
-                && PluginOverlay.TryFindGutterEntry(isBeforeColumn: true, beforeLine, out var beforeEntry)
-                && beforeEntry.Type.Gutter?.Clickable == true)
+                && CodeEditorInterop.TryHitTestGutterColumn(Editor, e, CodeEditorInterop.PluginBeforeGutterColumnId, out var beforeLine))
             {
-                TryGetPluginEditorService()?.NotifyGutterClicked(editorId, beforeEntry, beforeLine, isRightButton: isRight);
-                e.Handled = true;
-                return;
+                if (PluginOverlay.TryFindGutterEntry(isBeforeColumn: true, beforeLine, out var beforeEntry, clickableOnly: true))
+                {
+                    TryGetPluginEditorService()?.NotifyGutterClicked(editorId, beforeEntry, beforeLine, isRightButton: isRight);
+                    e.Handled = true;
+                    return;
+                }
+                if (PluginOverlay.Snapshot.HasReservedClickableBefore)
+                {
+                    TryGetPluginEditorService()?.NotifyEmptyGutterClicked(editorId, isBeforeColumn: true, beforeLine, isRightButton: isRight);
+                    e.Handled = true;
+                    return;
+                }
             }
         }
-
-        // 2. Built-in debug breakpoint gutter column.
-        if (!model.UseDebugger || !isLeft)
-        {
-            return;
-        }
-        if (!CodeEditorInterop.TryHitTestBreakpointGutter(Editor, e, out var modelLine))
-        {
-            return;
-        }
-        ToggleBreakpointAtLine(modelLine);
-        e.Handled = true;
     }
 
     private void OnEditorPointerMoved(object? sender, PointerEventArgs e)
@@ -1186,59 +1134,6 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             _lastGutterHoverTip = tip;
             ToolTip.SetTip(Editor, tip);
         }
-    }
-
-    internal bool ToggleBreakpointAtLine(int modelLine)
-    {
-        if (_model is not { UseDebugger: true } model || string.IsNullOrWhiteSpace(model.Path) || modelLine < 1)
-        {
-            return false;
-        }
-        EnsureDebuggerServicesAttached();
-        if (_breakpointStore is null) return false;
-        var root = ResolveDebugProjectRoot(model);
-        var added = _breakpointStore.Toggle(root, model.Path, modelLine);
-        SyncDebuggerState();
-        return added;
-    }
-
-    private void OnBreakpointsChanged(object? sender, BreakpointsChangedEventArgs e) =>
-        UiContext.PostToUi(SyncDebuggerState);
-
-    private void OnDebugSessionStateChanged(object? sender, DebugSessionStateChangedEventArgs e) =>
-        UiContext.PostToUi(SyncDebuggerState);
-
-    internal void SyncDebuggerState()
-    {
-        var enabled = _model is { ShowCodeEditor: true, UseDebugger: true }
-            && !string.IsNullOrWhiteSpace(_model.Path);
-        _breakpointGutter?.IsVisible = enabled;
-        if (!enabled || _model is null)
-        {
-            _pausedLine = null;
-            _pausedLineDecorationId = CodeEditorInterop.SetPausedLineDecoration(Editor, null);
-            DebugOverlay.UpdateState(isEnabled: false, [], null);
-            PluginOverlay.UpdateDebugColumnState(hasDebugBreakpointColumn: false);
-            return;
-        }
-
-        EnsureDebuggerServicesAttached();
-        var root = ResolveDebugProjectRoot(_model);
-        var breakpoints = _breakpointStore?.GetForFile(root, _model.Path) ?? [];
-        var pausedSnap = _debugSessions?.GetPausedSnapshotForFile(_model.Path);
-        var pausedLine = pausedSnap is { Status: DebugSessionStatus.Paused, PausedLine: >= 1 }
-            ? pausedSnap.PausedLine
-            : null;
-
-        if (_pausedLine != pausedLine || (pausedLine is not null && _pausedLineDecorationId is null))
-        {
-            _pausedLine = pausedLine;
-            _pausedLineDecorationId = CodeEditorInterop.SetPausedLineDecoration(Editor, pausedLine);
-        }
-
-        DebugOverlay.UpdateState(isEnabled: true, breakpoints, pausedLine);
-        PluginOverlay.UpdateDebugColumnState(hasDebugBreakpointColumn: true);
-        _breakpointGutter?.Invalidate();
     }
 
     // ---- Plugin textEditor bridge (IPluginTextEditorHost) ------------------------------------------------------
@@ -1321,15 +1216,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         if (_pluginBeforeGutter is not null)
         {
-            _pluginBeforeGutter.IsVisible = snapshot.HasBeforeGutter;
-            _pluginBeforeGutter.SetCursor(snapshot.HasClickableBefore ? HandCursor : null);
+            _pluginBeforeGutter.IsVisible = snapshot.HasBeforeGutter || snapshot.HasReservedBefore;
+            _pluginBeforeGutter.SetCursor(snapshot.HasClickableBefore || snapshot.HasReservedClickableBefore ? HandCursor : null);
         }
         if (_pluginAfterGutter is not null)
         {
-            _pluginAfterGutter.IsVisible = snapshot.HasAfterGutter;
-            _pluginAfterGutter.SetCursor(snapshot.HasClickableAfter ? HandCursor : null);
+            _pluginAfterGutter.IsVisible = snapshot.HasAfterGutter || snapshot.HasReservedAfter;
+            _pluginAfterGutter.SetCursor(snapshot.HasClickableAfter || snapshot.HasReservedClickableAfter ? HandCursor : null);
         }
-        PluginOverlay.UpdateSnapshot(snapshot, hasDebugBreakpointColumn: _breakpointGutter?.IsVisible == true);
+        PluginOverlay.UpdateSnapshot(snapshot);
     }
 
     void IPluginTextEditorHost.SetPluginViewZone(string zoneKey, int afterLine, double heightInLines, Control control) =>
@@ -1407,7 +1302,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         _pluginViewZones?.ClearAll();
         _pluginBeforeGutter?.IsVisible = false;
         _pluginAfterGutter?.IsVisible = false;
-        PluginOverlay.UpdateSnapshot(PluginEditorRenderSnapshot.Empty, hasDebugBreakpointColumn: _breakpointGutter?.IsVisible == true);
+        PluginOverlay.UpdateSnapshot(PluginEditorRenderSnapshot.Empty);
 
         if (_registeredPluginEditorId is { } id)
         {
@@ -1507,9 +1402,4 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private static PluginTextEditorService? TryGetPluginEditorService() =>
         AppHost.Services.GetService(typeof(PluginTextEditorService)) as PluginTextEditorService;
-
-    private static string ResolveDebugProjectRoot(CodeViewerModel model) =>
-        !string.IsNullOrWhiteSpace(model.ProjectRoot)
-            ? model.ProjectRoot
-            : Path.GetDirectoryName(model.Path) ?? model.Path;
 }

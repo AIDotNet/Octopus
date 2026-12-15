@@ -6318,7 +6318,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 try
                 {
                     var bytes = await File.ReadAllBytesAsync(path);
-                    var mime = ext.ToLowerInvariant() switch
+                    var mime = ImageMimeSniffer.Sniff(bytes) ?? ext.ToLowerInvariant() switch
                     {
                         ".jpg" or ".jpeg" => "image/jpeg",
                         ".gif" => "image/gif",
@@ -6390,12 +6390,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var label = AppLangResources.Format(
             AppLangResourceKind.AgentGuiPastedImageLabel,
             MentionText.NextImageNumber(_draftMentions));
+        var resolvedMime = ImageMimeSniffer.Sniff(pngBytes) ?? mimeType;
         AddAttachment(new AcpPromptAttachment
         {
             Kind = "image",
             Path = "",
             DisplayName = label,
-            MimeType = mimeType,
+            MimeType = resolvedMime,
             Base64Data = Convert.ToBase64String(pngBytes),
         });
         var token = MentionText.BuildImageToken(label);

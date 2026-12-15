@@ -150,13 +150,14 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             EmitToEligible("textEditor.opened", BuildMetadataJson(meta), requireRead: false, coalesced: false);
         }
 
-        // Apply any decorations already submitted for this editorId.
-        var hasExistingDecorations = false;
+        // Apply any decorations already submitted for this editorId, or reserved gutter columns declared by active plugins.
+        var needsSnapshot = false;
         lock (_decorationLock)
         {
-            hasExistingDecorations = _entriesByEditor.TryGetValue(host.EditorId, out var map) && map.Count > 0;
+            needsSnapshot = (_entriesByEditor.TryGetValue(host.EditorId, out var map) && map.Count > 0)
+                || _types.Values.Any(t => t.Gutter?.ReserveColumn == true);
         }
-        if (hasExistingDecorations)
+        if (needsSnapshot)
         {
             PushSnapshotToEditor(host.EditorId);
         }
@@ -304,6 +305,46 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             if (!string.Equals(plugin.Id, entry.Type.PluginId, StringComparison.Ordinal)) continue;
             if (!HasMetadataPermission(plugin)) continue;
             plugin.Emit("textEditor.gutterClicked", payload.DeepClone());
+        }
+    }
+
+    public void NotifyEmptyGutterClicked(string editorId, bool isBeforeColumn, int line, bool isRightButton)
+    {
+        if (!_metadata.TryGetValue(editorId, out var meta)) return;
+
+        var targetPos = isBeforeColumn ? PluginGutterPosition.BeforeLineNumbers : PluginGutterPosition.AfterLineNumbers;
+        List<(string PluginId, string TypeId)> targets = [];
+        lock (_decorationLock)
+        {
+            foreach (var type in _types.Values)
+            {
+                if (type.Gutter is { ReserveColumn: true, Clickable: true } g && g.Position == targetPos)
+                {
+                    targets.Add((type.PluginId, type.TypeId));
+                }
+            }
+        }
+        if (targets.Count == 0) return;
+
+        foreach (var (pluginId, typeId) in targets)
+        {
+            foreach (var (evt, plugin) in _listeners.Keys)
+            {
+                if (evt != "textEditor.gutterClicked") continue;
+                if (!string.Equals(plugin.Id, pluginId, StringComparison.Ordinal)) continue;
+                if (!HasMetadataPermission(plugin)) continue;
+                var payload = new JsonObject
+                {
+                    ["editorId"] = editorId,
+                    ["path"] = meta.Path,
+                    ["typeId"] = typeId,
+                    ["entryId"] = null,
+                    ["line"] = line,
+                    ["button"] = isRightButton ? "right" : "left",
+                    ["data"] = null,
+                };
+                plugin.Emit("textEditor.gutterClicked", payload);
+            }
         }
     }
 
@@ -583,6 +624,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         if (string.IsNullOrWhiteSpace(typeId)) return;
 
         var compiled = CompileDecorationType(plugin.Id, typeId, options);
+        var reservedChanged = false;
         lock (_decorationLock)
         {
             var key = (plugin.Id, typeId);
@@ -591,17 +633,27 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 plugin.Write(PluginLogLevel.Warn, $"Decoration type limit ({MaxDecorationTypesPerPlugin}) reached for plugin \"{plugin.Id}\".");
                 return;
             }
+            var hadReserved = _types.TryGetValue(key, out var prev) && prev.Gutter?.ReserveColumn == true;
             _types[key] = compiled;
+            reservedChanged = hadReserved || compiled.Gutter?.ReserveColumn == true;
+        }
+        if (reservedChanged)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
         }
     }
 
     public void DisposeDecorationType(PluginHost plugin, string typeId)
     {
         List<string> affectedEditors;
+        var hadReserved = false;
         lock (_decorationLock)
         {
             var typeKey = (plugin.Id, typeId);
-            _types.Remove(typeKey);
+            if (_types.Remove(typeKey, out var removedType))
+            {
+                hadReserved = removedType.Gutter?.ReserveColumn == true;
+            }
             affectedEditors = [];
             List<string>? emptyEditors = null;
             foreach (var (editorId, editorMap) in _entriesByEditor)
@@ -621,7 +673,14 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 foreach (var emptyId in emptyEditors) _entriesByEditor.Remove(emptyId);
             }
         }
-        foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        if (hadReserved)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
+        }
+        else
+        {
+            foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        }
     }
 
     public void SetDecorations(PluginHost plugin, string editorId, string typeId, JsonArray? rawEntries)
@@ -798,11 +857,15 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
 
         List<string> affectedEditors;
         List<ActiveViewZone> removedZones;
+        var hadReserved = false;
         lock (_decorationLock)
         {
             foreach (var key in _types.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
             {
-                _types.Remove(key);
+                if (_types.Remove(key, out var removedType) && removedType.Gutter?.ReserveColumn == true)
+                {
+                    hadReserved = true;
+                }
             }
             affectedEditors = [];
             List<string>? emptyEditors = null;
@@ -832,7 +895,14 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             }
         }
 
-        foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        if (hadReserved)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
+        }
+        else
+        {
+            foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        }
 
         if (removedZones.Count > 0)
         {
@@ -861,40 +931,62 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         List<CompiledDecorationEntry> inlines = [];
         List<CompiledDecorationEntry> overview = [];
 
+        var hasReservedBefore = false;
+        var hasReservedAfter = false;
+        var hasReservedClickableBefore = false;
+        var hasReservedClickableAfter = false;
+
         lock (_decorationLock)
         {
-            if (!_entriesByEditor.TryGetValue(editorId, out var editorEntries) || editorEntries.Count == 0)
+            foreach (var type in _types.Values)
             {
-                return PluginEditorRenderSnapshot.Empty;
+                if (type.Gutter is { ReserveColumn: true } g)
+                {
+                    if (g.Position == PluginGutterPosition.BeforeLineNumbers)
+                    {
+                        hasReservedBefore = true;
+                        if (g.Clickable) hasReservedClickableBefore = true;
+                    }
+                    else
+                    {
+                        hasReservedAfter = true;
+                        if (g.Clickable) hasReservedClickableAfter = true;
+                    }
+                }
             }
-            foreach (var list in editorEntries.Values)
+
+            if (_entriesByEditor.TryGetValue(editorId, out var editorEntries) && editorEntries.Count > 0)
             {
-                if (list.Length == 0) continue;
-                var type = list[0].Type;
-                if (type.Gutter is { } g)
+                foreach (var list in editorEntries.Values)
                 {
-                    (g.Position == PluginGutterPosition.BeforeLineNumbers ? before : after).AddRange(list);
-                }
-                if (type.LineBackgroundBrush is not null)
-                {
-                    lineBg.AddRange(list);
-                }
-                if (type.RangeBackgroundBrush is not null || type.RangeBorderPen is not null || type.UnderlineKind != PluginUnderlineKind.None)
-                {
-                    ranges.AddRange(list);
-                }
-                if (type.InlineText is not null)
-                {
-                    inlines.AddRange(list);
-                }
-                if (type.OverviewRulerBrush is not null)
-                {
-                    overview.AddRange(list);
+                    if (list.Length == 0) continue;
+                    var type = list[0].Type;
+                    if (type.Gutter is { } g)
+                    {
+                        (g.Position == PluginGutterPosition.BeforeLineNumbers ? before : after).AddRange(list);
+                    }
+                    if (type.LineBackgroundBrush is not null)
+                    {
+                        lineBg.AddRange(list);
+                    }
+                    if (type.RangeBackgroundBrush is not null || type.RangeBorderPen is not null || type.UnderlineKind != PluginUnderlineKind.None)
+                    {
+                        ranges.AddRange(list);
+                    }
+                    if (type.InlineText is not null)
+                    {
+                        inlines.AddRange(list);
+                    }
+                    if (type.OverviewRulerBrush is not null)
+                    {
+                        overview.AddRange(list);
+                    }
                 }
             }
         }
 
-        if (before.Count == 0 && after.Count == 0 && lineBg.Count == 0 && ranges.Count == 0 && inlines.Count == 0 && overview.Count == 0)
+        if (before.Count == 0 && after.Count == 0 && lineBg.Count == 0 && ranges.Count == 0 && inlines.Count == 0 && overview.Count == 0
+            && !hasReservedBefore && !hasReservedAfter)
         {
             return PluginEditorRenderSnapshot.Empty;
         }
@@ -922,7 +1014,11 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             [.. lineBg],
             [.. ranges],
             [.. inlines],
-            [.. overview]);
+            [.. overview],
+            hasReservedBefore,
+            hasReservedAfter,
+            hasReservedClickableBefore,
+            hasReservedClickableAfter);
     }
 
     private void PushSnapshotToEditor(string editorId)
@@ -1117,6 +1213,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 "ring" => PluginGutterShape.Ring,
                 "icon" => PluginGutterShape.Icon,
                 "text" => PluginGutterShape.Text,
+                "arrow" => PluginGutterShape.Arrow,
                 _ => PluginGutterShape.Bar,
             };
             var placement = ReadString(g, "placement")?.ToLowerInvariant() switch
@@ -1132,13 +1229,20 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 PluginGutterShape.Pill => 3.0,
                 PluginGutterShape.Triangle => 6.0,
                 PluginGutterShape.Dot or PluginGutterShape.Ring => 8.0,
+                PluginGutterShape.Arrow => 10.0,
                 _ => 12.0,
             };
             var width = Math.Clamp(ReadDouble(g, "width") ?? defaultWidth, 1.5, 16.0);
             var radius = Math.Clamp(ReadDouble(g, "radius") ?? (shape is PluginGutterShape.Bar or PluginGutterShape.Pill ? 1.5 : 0), 0, 8.0);
             var clickable = g["clickable"] is JsonValue cv && cv.TryGetValue<bool>(out var c) && c;
-            var strokePen = shape == PluginGutterShape.Ring ? new Pen(brush, 1.5) : null;
-            gutter = new CompiledGutterStyle(position, order, shape, placement, brush, strokePen, width, radius, ReadString(g, "icon"), clickable);
+            var reserveColumn = g["reserveColumn"] is JsonValue rv && rv.TryGetValue<bool>(out var r) && r;
+            var strokePen = shape switch
+            {
+                PluginGutterShape.Ring => new Pen(brush, 1.5),
+                PluginGutterShape.Arrow => new Pen(new SolidColorBrush(Color.FromArgb(0xA0, 0x00, 0x00, 0x00)), 0.7),
+                _ => null,
+            };
+            gutter = new CompiledGutterStyle(position, order, shape, placement, brush, strokePen, width, radius, ReadString(g, "icon"), clickable, reserveColumn);
         }
 
         var lineBg = TryResolveOptionalBrush(ReadString(options, "lineBackground"), defaultAlpha: 0x26);

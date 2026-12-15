@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Octopus.Acp.Dialects;
 using Octopus.Core.Agents;
+using Octopus.Core.Common;
 
 namespace Octopus.Acp.Protocol;
 
@@ -3371,12 +3372,9 @@ public static partial class AcpProtocolParser
 
     private static string? InferImageMime(string? b64, string? pathOrUri)
     {
-        if (!string.IsNullOrEmpty(b64))
+        if (!string.IsNullOrEmpty(b64) && ImageMimeSniffer.SniffFromBase64(b64) is { } sniffed)
         {
-            if (b64.StartsWith("iVBORw0KGgo", StringComparison.Ordinal)) return "image/png";
-            if (b64.StartsWith("/9j/", StringComparison.Ordinal)) return "image/jpeg";
-            if (b64.StartsWith("UklGR", StringComparison.Ordinal)) return "image/webp";
-            if (b64.StartsWith("R0lGOD", StringComparison.Ordinal)) return "image/gif";
+            return sniffed;
         }
         if (!string.IsNullOrEmpty(pathOrUri))
         {
@@ -3483,11 +3481,14 @@ public static partial class AcpProtocolParser
                 {
                     if (agentSupportsImages && !dialect.DropsPromptImages && !string.IsNullOrEmpty(att.Base64Data))
                     {
+                        // Trust the actual image header over an extension-derived MIME type;
+                        // strict agents reject payloads whose header disagrees with mimeType.
+                        var mimeType = ImageMimeSniffer.SniffFromBase64(att.Base64Data) ?? att.MimeType ?? "image/png";
                         var imgObj = new JsonObject
                         {
                             ["type"] = "image",
                             ["data"] = att.Base64Data,
-                            ["mimeType"] = att.MimeType ?? "image/png",
+                            ["mimeType"] = mimeType,
                         };
                         AttachAnnotations(imgObj, att.Annotations);
                         blocks.Add((JsonNode)imgObj);

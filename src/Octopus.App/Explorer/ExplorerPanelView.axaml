@@ -6,13 +6,11 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:ex="using:Octopus.App.Explorer"
              xmlns:files="using:Octopus.App.Explorer.Files"
-             xmlns:sol="using:Octopus.App.Explorer.Solution"
              xmlns:git="using:Octopus.App.Explorer.Git"
              xmlns:tunnels="using:Octopus.App.Explorer.Tunnels"
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
              xmlns:collab="using:Octopus.App.Explorer.Collab"
              xmlns:schedules="using:Octopus.App.Explorer.Schedules"
-             xmlns:dbg="using:Octopus.App.Debug"
              xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:sub="using:Octopus.App.Explorer.Subagent"
              x:Class="Octopus.App.Explorer.ExplorerPanelView"
@@ -166,13 +164,6 @@
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>
-            <Panel IsVisible="{Binding IsSolutionTab}">
-                <common:DeferredContent IsRealized="{Binding IsSolutionTabRealized}">
-                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <sol:SolutionTabView DataContext="{Binding Solution}" />
-                    </DataTemplate>
-                </common:DeferredContent>
-            </Panel>
             <Panel IsVisible="{Binding IsGitTab}">
                 <common:DeferredContent IsRealized="{Binding IsGitTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
@@ -205,13 +196,6 @@
                 <common:DeferredContent IsRealized="{Binding IsSchedulesTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <schedules:SchedulesTabView DataContext="{Binding Schedules}" />
-                    </DataTemplate>
-                </common:DeferredContent>
-            </Panel>
-            <Panel IsVisible="{Binding IsDebugTab}">
-                <common:DeferredContent IsRealized="{Binding IsDebugTabRealized}">
-                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <dbg:DebugPanelView DataContext="{Binding Debug}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

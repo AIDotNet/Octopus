@@ -93,7 +93,7 @@ public partial class ExplorerPanelView : UserControl
         Tabs.LabelsSettled += ScheduleTrailingInset;
         Model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.HasSolutionTab) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasDebugTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
+            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
             {
                 if (Model.IsBatchUpdating) _syncOptionsPending = true;
                 else SyncOptions();
@@ -163,12 +163,10 @@ public partial class ExplorerPanelView : UserControl
     }
 
     private readonly ToggleGroupOption _filesOption;
-    private ToggleGroupOption? _solutionOption;
     private ToggleGroupOption? _gitOption;
     private ToggleGroupOption? _sessionsOption;
     private ToggleGroupOption? _collabOption;
     private ToggleGroupOption? _schedulesOption;
-    private ToggleGroupOption? _debugOption;
     private ToggleGroupOption? _tunnelsOption;
     private ToggleGroupOption? _subagentOption;
     private readonly Dictionary<string, PluginTabVisual> _pluginTabVisuals = new(StringComparer.Ordinal);
@@ -196,11 +194,6 @@ public partial class ExplorerPanelView : UserControl
         if (Model.HasProject)
         {
             wanted.Add(_filesOption);
-            if (Model.HasSolutionTab)
-            {
-                _solutionOption ??= TabOption("solution", LucideIconKind.Boxes, AppLangResourceKind.ExplorerSolutionTab, m => m.IsSolutionTab);
-                wanted.Add(_solutionOption);
-            }
             if (Model.IsGitRepository)
             {
                 _gitOption ??= TabOption("git", LucideIconKind.GitBranch, AppLangResourceKind.ExplorerTabChanges, m => m.IsGitTab,
@@ -208,7 +201,7 @@ public partial class ExplorerPanelView : UserControl
                 _gitOption.Title = Model.GitTabTooltip;
                 wanted.Add(_gitOption);
             }
-            // Sessions, schedules and debug are local-only; Tunnels are SSH-only; Collab works for both local and remote-host projects.
+            // Sessions and schedules are local-only; Tunnels are SSH-only; Collab works for both local and remote-host projects.
             if (Model.IsSshProject)
             {
                 _tunnelsOption ??= TabOption("tunnels", LucideIconKind.Waypoints, AppLangResourceKind.ExplorerTabTunnels, m => m.IsTunnelsTab,
@@ -235,11 +228,6 @@ public partial class ExplorerPanelView : UserControl
                             m => m.ActiveSchedulesText, m => m.HasActiveSchedules, ArcDesignTokenKind.Accent);
                         _schedulesOption.Title = Model.SchedulesTabTooltip;
                         wanted.Add(_schedulesOption);
-                    }
-                    if (Model.HasDebugTab)
-                    {
-                        _debugOption ??= TabOption("debug", LucideIconKind.Bug, AppLangResourceKind.ExplorerTabDebug, m => m.IsDebugTab);
-                        wanted.Add(_debugOption);
                     }
                 }
             }

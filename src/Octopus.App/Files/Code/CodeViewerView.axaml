@@ -186,9 +186,6 @@
                             BorderThickness="0"
                             CornerRadius="0"
                             AutomationProperties.Name="{Binding Location.Label}" />
-            <code:DebugEditorGutterOverlay x:Name="DebugOverlay"
-                                           IsVisible="{Binding ShowCodeEditor}"
-                                           IsHitTestVisible="False" />
             <code:PluginEditorGutterOverlay x:Name="PluginOverlay"
                                             IsVisible="{Binding ShowCodeEditor}"
                                             IsHitTestVisible="False" />

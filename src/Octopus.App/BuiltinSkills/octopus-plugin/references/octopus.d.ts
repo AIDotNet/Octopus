@@ -220,7 +220,7 @@ declare module 'octopus' {
     form(props?: FlexProps, children?: UiNode[]): UiNode;
     field(props?: FlexProps, children?: UiNode[]): UiNode;
     list(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; rev?: string; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
-    tree(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
+    tree(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; expandedIds?: string[]; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void; onExpand?: (id: string) => void; onCollapse?: (id: string) => void }): UiNode;
     table(props?: CommonUiProps & { columns?: Array<Record<string, unknown>>; rows?: Array<Record<string, unknown>>; emptyText?: string; onSelect?: (id: unknown) => void; onActivate?: (id: unknown) => void; onSort?: (key: string, direction: string) => void }): UiNode;
     serverRack(props?: ServerRackProps): UiNode;
     menu(props: { items: Array<Record<string, unknown>> }, child: UiNode): UiNode;
@@ -489,7 +489,7 @@ declare module 'octopus' {
     ): SlotHandle;
   }>;
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
-  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void> }>;
+  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void>; openFile(path: string, options?: { line?: number; column?: number; length?: number }): Promise<string | null> }>;
   export const projects: Readonly<Record<string, unknown>>;
   export interface DeviceInfo {
     key: string;
@@ -822,13 +822,14 @@ declare module 'octopus' {
   export interface TextEditorGutterStyle {
     position?: 'beforeLineNumbers' | 'afterLineNumbers';
     order?: number;
-    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text';
+    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text' | 'arrow';
     placement?: 'line' | 'afterLine' | 'beforeLine';
     color?: string;
     width?: number;
     radius?: number;
     icon?: string;
     clickable?: boolean;
+    reserveColumn?: boolean;
   }
 
   export interface TextEditorInlineTextStyle {

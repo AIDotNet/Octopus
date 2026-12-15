@@ -1400,7 +1400,13 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         call.Plugin.Grants.Require("workspace");
         var path = call.RequiredString("path");
         if (!Path.IsPathFullyQualified(path) || !File.Exists(path)) throw new PluginApiException("NotFound", $"{path} does not exist.") { Path = path };
-        var item = services.GetRequiredService<IItemOpener>().OpenFile(path);
+        var line = call.Long("line") is { } l and >= 1 ? (int?)Math.Min(l, int.MaxValue) : null;
+        var column = call.Long("column") is { } c and >= 1 ? (int?)Math.Min(c, int.MaxValue) : null;
+        var length = call.Long("length") is { } len and >= 1 ? (int?)Math.Min(len, int.MaxValue) : null;
+        var opener = services.GetRequiredService<IItemOpener>();
+        var item = line is not null
+            ? opener.OpenFile(path, line, column, length)
+            : opener.OpenFile(path);
         return OfNullable(item?.Id);
     }
 
