@@ -1192,6 +1192,10 @@ public partial class AgentTimelineView : UserControl
             _subscribedSource = incc;
             _subscribedSource.CollectionChanged += OnSourceCollectionChanged;
         }
+        if (IsPinnedToBottom)
+        {
+            QueueScrollToBottom(force: true);
+        }
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -1251,10 +1255,11 @@ public partial class AgentTimelineView : UserControl
             return;
         }
 
-        if (!IsPinnedToBottom && e.OffsetDelta.Y > 0.5 && distanceFromBottom <= BottomPinThreshold)
+        // Realizing the tail can grow the extent in the same pass that scrolls to the previous end.
+        var reachedPreviousEnd = e.ExtentDelta.Y > 0.5 && distanceFromBottom - e.ExtentDelta.Y + e.ViewportDelta.Y <= 0.5;
+        if (!IsPinnedToBottom && e.OffsetDelta.Y > 0.5 && (distanceFromBottom <= BottomPinThreshold || reachedPreviousEnd))
         {
             IsPinnedToBottom = true;
-            return;
         }
 
         if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
