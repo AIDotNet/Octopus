@@ -34,13 +34,25 @@ internal sealed class WifiNetworkObserver(MobileRemote remote, Func<Task<bool>> 
         _networkHandle = network.NetworkHandle;
         foreach (var link in linkProperties.LinkAddresses ?? [])
         {
-            if (IPAddress.TryParse(link.Address?.HostAddress, out var address) && address.AddressFamily == AddressFamily.InterNetwork)
+            if (IPAddress.TryParse(link.Address?.HostAddress, out var address)
+                && IsPrivateIpv4(address)
+                && link.PrefixLength is >= 8 and <= 30)
             {
                 remote.SetWifiNetworkAsync(address, link.PrefixLength, network.NetworkHandle, ensureAccessAsync).SafeFireAndForget("NETWORK");
                 return;
             }
         }
         remote.SetWifiNetworkAsync(null, 0).SafeFireAndForget("NETWORK");
+    }
+
+    private static bool IsPrivateIpv4(IPAddress address)
+    {
+        if (address.AddressFamily != AddressFamily.InterNetwork) return false;
+        Span<byte> bytes = stackalloc byte[4];
+        if (!address.TryWriteBytes(bytes, out var written) || written != 4) return false;
+        return bytes[0] == 10
+            || (bytes[0] == 172 && bytes[1] is >= 16 and <= 31)
+            || (bytes[0] == 192 && bytes[1] == 168);
     }
 
     public override void OnLost(Network network)

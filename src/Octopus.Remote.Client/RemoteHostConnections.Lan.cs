@@ -156,11 +156,17 @@ public partial class RemoteHostConnections
                     await next.DisposeAsync().ConfigureAwait(false);
                     return;
                 }
-                if (Adopt(hostId, link, next, endpoint: route, replacing: current, wifi: wifi))
+                var adopted = Adopt(hostId, link, next, endpoint: route, replacing: current, wifi: wifi);
+                if (adopted)
                 {
                     await current.DisposeAsync().ConfigureAwait(false);
+                    Hosts.Touch(hostId, verifiedLanAddress: route.AbsoluteUri);
                 }
-                Hosts.Touch(hostId, verifiedLanAddress: route.AbsoluteUri);
+                else if (StillEligible())
+                {
+                    // Only cache when deferred for active streams/RPCs, never after disconnect, Wi-Fi loss, or opt-out.
+                    Hosts.Touch(hostId, verifiedLanAddress: route.AbsoluteUri);
+                }
                 return;
             }
         }
@@ -196,7 +202,7 @@ public partial class RemoteHostConnections
         {
             lock (_gate)
             {
-                return !_disposed && !_retriesPaused && ReferenceEquals(_wifi, wifi) && !current.Completion.IsCompleted
+                return !_disposed && !_retriesPaused && !link.Closed && ReferenceEquals(_wifi, wifi) && !current.Completion.IsCompleted
                     && ReferenceEquals(link.Client, current) && GetLanPreference(hostId) == true;
             }
         }
