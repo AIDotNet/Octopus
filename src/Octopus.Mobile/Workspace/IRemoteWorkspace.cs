@@ -20,6 +20,9 @@ public partial interface IRemoteWorkspace
     /// <summary>True when this phone is paired with a computer already, whether or not <see cref="Hosts"/> shows it right now.</summary>
     bool HasPairedHosts => Hosts.Any(host => host.IsPaired);
 
+    bool? GetLanPreference(string hostId) => null;
+    Task SetLanPreferenceAsync(string hostId, bool enabled) => Task.CompletedTask;
+
     /// <summary>
     /// While signed in, the account's devices that are not computers to operate: phones, this one too
     /// (<see cref="AccountDevice.IsCurrent"/>). Only shown, never connected to. Empty without an account.

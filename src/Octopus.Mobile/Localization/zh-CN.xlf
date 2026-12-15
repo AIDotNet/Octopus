@@ -681,6 +681,8 @@
     <unit id="SettingsSuspendStreamHint"><segment><source>Pause live conversation frames while backgrounded to prevent resume freezes</source><target state="translated">切到后台时暂停活跃会话增量帧，避免切回卡死</target></segment></unit>
     <unit id="SettingsSnapshotResync"><segment><source>Single-snapshot resume sync</source><target state="translated">切回前台单次快照同步</target></segment></unit>
     <unit id="SettingsSnapshotResyncHint"><segment><source>Reattach open conversations with one fresh snapshot instead of replaying queued deltas</source><target state="translated">回到前台后以单次最新快照对齐，不重放积压帧</target></segment></unit>
+    <unit id="SettingsPreferLan"><segment><source>Prefer local connections on Wi-Fi</source><target state="translated">Wi-Fi 下优先局域网直连</target></segment></unit>
+    <unit id="SettingsPreferLanHint"><segment><source>Connect directly to paired computers when possible, otherwise use the original connection. Turn off to use only the original route on the next connection.</source><target state="translated">优先直连已配对的电脑，无法直连时自动使用原连接。关闭后，下次连接只使用原来的方式。</target></segment></unit>
     <unit id="SettingsProbeNow"><segment><source>Probe &amp; reconnect hosts now</source><target state="translated">立即探测并重连全部主机</target></segment></unit>
     <unit id="SettingsProbeNowHint"><segment><source>Evict stale sockets and refresh projects and sessions</source><target state="translated">检测半开连接并拉取最新项目与会话状态</target></segment></unit>
     <unit id="SettingsProbeDone"><segment><source>Connections probed and refreshed</source><target state="translated">已完成连接探测与刷新</target></segment></unit>

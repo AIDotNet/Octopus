@@ -64,6 +64,7 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>The device at the other end.</summary>
     public DevicePublicKey Peer => Volatile.Read(ref _channel).Peer;
     public DeviceDescription PeerDescription => Volatile.Read(ref _channel).PeerDescription;
+    public bool HasPendingRequests => !_pending.IsEmpty;
 
     /// <summary>The negotiated protocol version after <see cref="RemoteHello"/> (1 for legacy peers, 2 for v2 peers).</summary>
     public int NegotiatedVersion => _negotiatedVersion;

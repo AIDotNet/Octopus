@@ -107,6 +107,11 @@ internal sealed partial class RemoteWorkspace : IRemoteWorkspace, IMobileMarkdow
     public ObservableCollection<AccountDevice> OtherDevices { get; } = [];
     public bool MirrorsTerminals => true;
     public bool HasPairedHosts => _connections.Hosts.Peers.Count > 0;
+    internal bool SupportsLanRoaming { get; set; }
+    public bool? GetLanPreference(string hostId) => SupportsLanRoaming ? _connections.GetLanPreference(hostId) : null;
+    public Task SetLanPreferenceAsync(string hostId, bool enabled) =>
+        SupportsLanRoaming ? _connections.SetLanPreferenceAsync(hostId, enabled) : Task.CompletedTask;
+
     public bool IsResuming => _isResuming;
     public event Action<bool>? ResumingChanged;
     public event Action<BackgroundSessionActivityEvent>? BackgroundActivityChanged;
