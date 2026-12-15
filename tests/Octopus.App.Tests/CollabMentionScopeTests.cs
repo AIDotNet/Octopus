@@ -46,6 +46,7 @@ public sealed class CollabMentionScopeTests
             var coordinator = AppHost.Get<ICollabCoordinator>();
 
             var all = coordinator.ListPeers(setup.Caller.Id, "global");
+            Assert.Equal(setup.Alpha.Id, all.First().ProjectId);
             var distant = Assert.Single(all, p => p.ItemId == setup.Distant.Id);
             Assert.Equal("Beta", distant.ProjectName);
             Assert.Equal(setup.Beta.Id, distant.ProjectId);

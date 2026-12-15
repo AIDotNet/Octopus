@@ -1169,9 +1169,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _ = sender;
         // Inline @session / @agent mentions become a context block for the model; the visible user turn keeps the text
         // the person wrote. The desktop host does the same in HostConversations.PromptAsync.
-        var agentText = BuildMentionContext(prompt);
+        var context = BuildMentionContext(prompt);
         var conversation = GetOrCreateConversation(prompt.ItemId);
-        return conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(agentText) ? null : agentText);
+        return conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(context) ? null : prompt.Text + context);
     }
 
     /// <summary>

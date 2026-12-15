@@ -1214,6 +1214,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
             return;
         }
+        ForgetMentionedPeers(itemId);
 
         ClearChildApproval(itemId);
         if (unfulfilledJudge is not null)
@@ -2354,9 +2355,23 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             if (mention.Kind != CollabMentionKinds.Session || string.IsNullOrWhiteSpace(mention.TargetId)) continue;
             var target = mention.TargetId.Trim();
             if (string.Equals(target, callerItemId, StringComparison.Ordinal)) continue;
-            if (_index.FindItem(target) is null || _index.FindProjectOf(target) is null) continue;
+            if (!CanMentionSession(callerItemId) || !CanMentionSession(target)) continue;
             LinkMentionedPeer(callerItemId, target);
             LinkMentionedPeer(target, callerItemId);
+        }
+    }
+
+    private bool CanMentionSession(string id) =>
+        _index.FindItem(id) is { TabClosed: false, Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal }
+        && _index.FindProjectOf(id) is { } owner && !IsBotProject(owner)
+        && (ProjectLocation.IsOnThisComputer(owner) || VisibleRemoteProjects().Contains(owner));
+
+    private void ForgetMentionedPeers(string id)
+    {
+        if (!_mentionedPeers.TryRemove(id, out var peers)) return;
+        foreach (var peer in peers.Keys)
+        {
+            if (_mentionedPeers.TryGetValue(peer, out var reverse)) reverse.TryRemove(id, out _);
         }
     }
 
@@ -8456,7 +8471,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         // A mention the user typed into the composer may target a session in any local project. MCP tools keep the
         // narrower project/group boundary; isDirectUserRelay is only set by the user's own relay paths.
-        if (!isDirectUserRelay && !IsPeerVisible(callerItemId, targetItemId))
+        if (isDirectUserRelay
+            ? !CanMentionSession(callerItemId) || !CanMentionSession(targetItemId)
+            : !IsPeerVisible(callerItemId, targetItemId))
         {
             return (false, null, $"Target session '{targetItemId}' is not visible in this project/group.");
         }
@@ -10692,6 +10709,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private void NotifyTerminalSessionClosed(string itemId, TerminalSession? closedSession)
     {
+        ForgetMentionedPeers(itemId);
         HashSet<string>? closedLinks = null;
         if (closedSession is not null)
         {
@@ -11351,8 +11369,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         // "global" is only used by the user-driven @ picker (never by MCP tools): every local project is reachable.
         if (string.Equals(scope, "global", StringComparison.OrdinalIgnoreCase))
         {
+            var grouped = ResolveVisibleProjects(callerItemId, "group").ToHashSet();
             return _index.Projects
                 .Where(p => !IsBotProject(p) && ProjectLocation.IsOnThisComputer(p))
+                .OrderBy(p => p == current ? 0 : grouped.Contains(p) ? 1 : 2)
                 .ToList();
         }
         if (string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase) || current.GroupId is null)
@@ -11379,7 +11399,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         // One lookup instead of scanning every visible project's items. An explicit user @mention opens that one peer
         // even when it belongs to another project; agent-driven discovery stays project/group-scoped.
         return _index.FindProjectOf(targetItemId) is { } owner
-            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner) || IsMentionedPeer(callerItemId, targetItemId));
+            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner)
+                || (IsMentionedPeer(callerItemId, targetItemId) && CanMentionSession(callerItemId) && CanMentionSession(targetItemId)));
     }
 
     private int ComputeDelegationDepth(string itemId)

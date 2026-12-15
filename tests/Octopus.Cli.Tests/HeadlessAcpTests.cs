@@ -543,6 +543,7 @@ public sealed class HeadlessAcpTests
 
         await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: >= 2 }, signal);
         var sent = fixture.SessionFactory.LastSession!.Prompts[^1].Text;
+        Assert.StartsWith(prompt, sent, StringComparison.Ordinal);
         Assert.Contains("<octopus-mentions>", sent, StringComparison.Ordinal);
         Assert.Contains($"id=\"{peer.Id}\"", sent, StringComparison.Ordinal);
         Assert.Contains("label=\"@Fake ACP（Reviewer）\"", sent, StringComparison.Ordinal);
