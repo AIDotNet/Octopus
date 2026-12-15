@@ -1167,8 +1167,64 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
     {
         _ = sender;
+        // Inline @session / @agent mentions become a context block for the model; the visible user turn keeps the text
+        // the person wrote. The desktop host does the same in HostConversations.PromptAsync.
+        var agentText = BuildMentionContext(prompt);
         var conversation = GetOrCreateConversation(prompt.ItemId);
-        return conversation.EnqueuePromptAsync(prompt);
+        return conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(agentText) ? null : agentText);
+    }
+
+    /// <summary>
+    /// Resolves the prompt's inline mentions into the shared <c>&lt;octopus-mentions&gt;</c> block, or null when there is
+    /// nothing to add. Only mentions that point at a session/agent and whose token appears verbatim in the text count.
+    /// </summary>
+    private string? BuildMentionContext(AcpPromptMessage prompt)
+    {
+        if (prompt.Mentions is not { Count: > 0 } mentions) return null;
+        var text = prompt.Text ?? "";
+        var entries = new List<CollabMentionContextEntry>(mentions.Count);
+        lock (_projectsGate)
+        {
+            foreach (var mention in mentions)
+            {
+                if (!CollabMentionKinds.IsCollab(mention.Kind)
+                    || string.IsNullOrWhiteSpace(mention.TargetId)
+                    || !mention.Text.StartsWith('@')
+                    || !text.Contains(mention.Text, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                switch (mention.Kind)
+                {
+                    case CollabMentionKinds.Session:
+                        if (!TryFindItemLocked(mention.TargetId, out var project, out var item)
+                            || item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal))
+                        {
+                            continue;
+                        }
+                        var workspace = item.WorkspaceId is { } workspaceId
+                            ? project.Workspaces.FirstOrDefault(w => w.Id == workspaceId)
+                            : null;
+                        entries.Add(new CollabMentionContextEntry(
+                            mention.Kind,
+                            mention.TargetId,
+                            mention.Text,
+                            AgentId: mention.AgentId ?? item.AgentId ?? "terminal",
+                            Surface: IsGui(item) ? "gui" : "terminal",
+                            Status: DescribeMentionStatusLocked(item),
+                            Branch: workspace?.Branch));
+                        break;
+                    case CollabMentionKinds.Agent:
+                        entries.Add(new CollabMentionContextEntry(mention.Kind, mention.TargetId, mention.Text));
+                        break;
+                    case CollabMentionKinds.DeviceAgent when CollabMentionKinds.TryParseDeviceAgent(mention.TargetId, out _, out _):
+                        entries.Add(new CollabMentionContextEntry(mention.Kind, mention.TargetId, mention.Text));
+                        break;
+                }
+            }
+        }
+        return CollabMentionContext.Build(entries);
     }
 
     public Task CancelTurnAsync(string itemId) =>

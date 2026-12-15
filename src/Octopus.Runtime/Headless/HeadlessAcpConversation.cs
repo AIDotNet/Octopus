@@ -434,7 +434,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
     }
 
-    public Task EnqueuePromptAsync(AcpPromptMessage prompt)
+    public Task EnqueuePromptAsync(AcpPromptMessage prompt, string? agentText = null)
     {
         ArgumentNullException.ThrowIfNull(prompt);
         var text = prompt.Text ?? "";
@@ -447,7 +447,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         var queuedItem = new QueuedPromptItem(
             Id: $"q{Interlocked.Increment(ref _queueSeq)}",
             Text: text,
-            Attachments: attachments);
+            Attachments: attachments,
+            AgentText: agentText);
 
         var needsConnect = false;
         var cancelActive = false;
@@ -1380,7 +1381,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
         try
         {
-            var result = await session.PromptAsync(prompt.Text, attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
+            var result = await session.PromptAsync(prompt.AgentText ?? prompt.Text, attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
             stopReason = Blank(result.StopReason);
             stopKind = ClassifyStopKind(stopReason, _manualStopRequested);
             turnUsage = result.Usage;
@@ -3462,7 +3463,9 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         string? CollabThreadId = null,
         string? CollabTaskId = null,
         string? CollabDeliveryId = null,
-        string? PermissionOverride = null);
+        string? PermissionOverride = null,
+        // What the model receives when it differs from Text (the display text): e.g. the prompt plus the mention block.
+        string? AgentText = null);
 
     private sealed record PendingPermission(
         AcpPermissionRequest Request,

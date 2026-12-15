@@ -314,6 +314,57 @@ public sealed class HeadlessRuntimeHostTests
             });
             Assert.Contains(mentions.Targets, t => t.TargetId == peer.Id);
 
+            // Terminals are mentionable peers too, and agent aliases travel to remote clients.
+            var terminal = await workspace.CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = project.Id,
+                Kind = ItemKinds.Terminal,
+                Title = "Shell",
+            });
+            var terminalTargets = await workspace.ListMentionTargetsAsync(new AcpMentionTargetsRequestMessage
+            {
+                ItemId = item.Id,
+                Query = "Shell",
+            });
+            Assert.Contains(terminalTargets.Targets, t => t.Kind == "session" && t.TargetId == terminal.Id && t.Name == "Terminal");
+
+            var aliasTargets = await workspace.ListMentionTargetsAsync(new AcpMentionTargetsRequestMessage
+            {
+                ItemId = item.Id,
+                Query = "openai",
+            });
+            var codexPeer = Assert.Single(aliasTargets.Targets, t => t.Kind == "session" && t.TargetId == peer.Id);
+            Assert.Contains("openai", codexPeer.Aliases!);
+
+            // A merged project group widens the peer set exactly like the desktop host.
+            var otherDir = Path.Combine(tempDir, "repo2");
+            Directory.CreateDirectory(otherDir);
+            var otherProject = await workspace.CreateProjectAsync(new CreateProjectMessage
+            {
+                Path = otherDir,
+                Name = "repo2",
+            });
+            var groupPeer = await workspace.CreateItemAsync(new CreateItemMessage
+            {
+                ProjectId = otherProject.Id,
+                Kind = ItemKinds.Agent,
+                AgentId = "claude",
+                Surface = ItemSurfaces.Gui,
+                Title = "Group Peer",
+            });
+            await workspace.CreateProjectGroupAsync(new CreateProjectGroupMessage
+            {
+                Name = "Merged",
+                ProjectIds = [project.Id, otherProject.Id],
+                MergeWorkspaces = true,
+            });
+            var grouped = await workspace.ListMentionTargetsAsync(new AcpMentionTargetsRequestMessage
+            {
+                ItemId = item.Id,
+                Query = "Group Peer",
+            });
+            Assert.Contains(grouped.Targets, t => t.Kind == "session" && t.TargetId == groupPeer.Id);
+
             var usage = await workspace.GetUsageSummaryAsync(new UsageSummaryRequestMessage());
             Assert.NotNull(usage);
 

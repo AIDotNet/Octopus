@@ -600,28 +600,36 @@ public sealed partial class HeadlessHostWorkspace
         lock (_projectsGate)
         {
             (project, currentItem) = FindItemLocked(request.ItemId);
-            foreach (var item in project.Items)
+            // Same scope as the desktop host: the current project, or every local project of the merged group.
+            foreach (var visibleProject in ResolveMentionProjectsLocked(project))
             {
-                if (item.Id == currentItem.Id || item.Kind != ProjectItemKind.Agent || item.TabClosed) continue;
-                var def = item.AgentId is not null ? _catalog.Find(item.AgentId) : null;
-                var name = def?.Name ?? item.AgentId ?? "Agent";
-                var title = item.DisplayTitle;
-                if (query.Length > 0
-                    && !name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    && !title.Contains(query, StringComparison.OrdinalIgnoreCase)
-                    && !(item.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+                foreach (var item in visibleProject.Items)
                 {
-                    continue;
+                    if (item.Id == currentItem.Id || item.TabClosed) continue;
+                    if (item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal)) continue;
+                    var def = item.AgentId is not null ? _catalog.Find(item.AgentId) : null;
+                    var name = item.AgentId is null ? "Terminal" : def?.Name ?? item.AgentId;
+                    var title = item.DisplayTitle;
+                    var aliases = CollabAgentAliases.For(item.AgentId);
+                    if (query.Length > 0
+                        && !name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !(item.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                        && !aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        continue;
+                    }
+                    targets.Add(new AcpMentionTargetMessage
+                    {
+                        Kind = CollabMentionKinds.Session,
+                        TargetId = item.Id,
+                        Name = name,
+                        Detail = title,
+                        AgentId = item.AgentId,
+                        Subtitle = DescribeMentionSubtitleLocked(visibleProject, item),
+                        Aliases = aliases.Count > 0 ? [.. aliases] : null,
+                    });
                 }
-                targets.Add(new AcpMentionTargetMessage
-                {
-                    Kind = "session",
-                    TargetId = item.Id,
-                    Name = name,
-                    Detail = title,
-                    AgentId = item.AgentId,
-                    Subtitle = _conversations.Find(item.Id)?.Activity ?? "idle",
-                });
             }
         }
 
@@ -632,23 +640,61 @@ public sealed partial class HeadlessHostWorkspace
             var installed = _scannedAgents.Installations.Any(i => string.Equals(i.AgentId, def.Id, StringComparison.OrdinalIgnoreCase))
                 || _scanner.Find(def.Id) is not null;
             if (!installed) continue;
+            var aliases = CollabAgentAliases.For(def.Id);
             if (query.Length > 0
                 && !def.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                && !def.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+                && !def.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                && !aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)))
             {
                 continue;
             }
             targets.Add(new AcpMentionTargetMessage
             {
-                Kind = "agent",
+                Kind = CollabMentionKinds.Agent,
                 TargetId = def.Id,
                 Name = def.Name,
                 AgentId = def.Id,
                 Subtitle = def.SupportsAcp ? "ACP" : "CLI",
+                Aliases = aliases.Count > 0 ? [.. aliases] : null,
             });
         }
 
         return Task.FromResult(new AcpMentionTargetsMessage { Targets = targets });
+    }
+
+    /// <summary>The projects whose sessions an <c>@</c> mention may reach: this project, or its merged group's local projects.</summary>
+    private IReadOnlyList<Project> ResolveMentionProjectsLocked(Project project)
+    {
+        if (project.GroupId is null || _projectService is null) return [project];
+        var group = _projectService.Groups.FirstOrDefault(g => g.Id == project.GroupId && g.RemoteHost is null);
+        if (group is null || !group.MergeWorkspaces) return [project];
+        return [.. ActiveProjectsLocked().Where(p => p.GroupId == group.Id && ProjectLocation.IsOnThisComputer(p))];
+    }
+
+    /// <summary>A session's second line in the mention picker: its branch (when in a workspace) and activity.</summary>
+    private string DescribeMentionSubtitleLocked(Project project, ProjectItem item)
+    {
+        var status = DescribeMentionStatusLocked(item);
+        var branch = item.WorkspaceId is { } workspaceId
+            ? project.Workspaces.FirstOrDefault(w => w.Id == workspaceId)?.Branch
+            : null;
+        var surface = IsGui(item) ? "gui" : "terminal";
+        return string.IsNullOrEmpty(branch) ? $"{surface} · {status}" : $"{branch} · {status}";
+    }
+
+    /// <summary>Activity of a mentioned peer, matching the desktop host's status names closely enough for the model.</summary>
+    private string DescribeMentionStatusLocked(ProjectItem item)
+    {
+        if (!IsGui(item))
+        {
+            return _sessions.Find(item.Id)?.IsRunning == true ? ItemActivities.Working : ItemActivities.Idle;
+        }
+        return _conversations.Find(item.Id)?.Activity switch
+        {
+            ItemActivities.Waiting => "waiting_approval",
+            null => ItemActivities.Idle,
+            var activity => activity,
+        };
     }
 
     private List<AcpSwitchableAgentMessage> BuildSwitchableAgentsForConversation(

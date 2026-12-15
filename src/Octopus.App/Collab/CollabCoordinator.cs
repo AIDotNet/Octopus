@@ -276,21 +276,6 @@ public interface ICollabCoordinator
 
 public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, ICollabOperations, IDisposable
 {
-    private static readonly Dictionary<string, string[]> ExtraAliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["claude"] = ["claude", "cc", "claude-code", "claudecode", "克劳德"],
-        ["codex"] = ["codex", "codex-cli", "openai"],
-        ["agy"] = ["agy", "antigravity", "antigravity-cli", "反重力", "反重力cli"],
-        ["gemini"] = ["gemini", "gemini-cli"],
-        ["cursor"] = ["cursor", "cursor-agent"],
-        ["opencode"] = ["opencode"],
-        ["copilot"] = ["copilot", "github-copilot"],
-        ["qwen"] = ["qwen", "qwen-code", "通义"],
-        ["kimi"] = ["kimi", "kimi-code"],
-        ["minimax"] = ["minimax", "mcode", "minimax-code"],
-        ["doubao"] = ["doubao", "doubao-cli", "豆包", "豆包cli"],
-    };
-
     internal enum ReplyDeliveryOutcome
     {
         Delivered,
@@ -2261,7 +2246,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             // Show installed agents first (and always allow known scanned ones; when no scan ran yet in tests, include verified catalog items).
             if (installedIds.Count > 0 && !installedIds.Contains(def.Id)) continue;
             var surface = AgentSurfaceResolver.Resolve(def, settings, acpAvailable: true);
-            var aliases = ExtraAliases.TryGetValue(def.Id, out var a) ? a : [def.Id];
+            var configuredAliases = CollabAgentAliases.For(def.Id);
+            string[] aliases = configuredAliases.Count > 0 ? [.. configuredAliases] : [def.Id];
             var profile = settings.ProfileOf(def.Id);
             var backendRef = _backends?.ResolvePreferredBackendRef(def, profile, callerProject);
             var vendor = VendorEvidenceFor(def, backendRef);
@@ -2281,10 +2267,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         return list;
     }
 
-    public IReadOnlyList<string> GetAgentAliases(string agentId) =>
-        !string.IsNullOrWhiteSpace(agentId) && ExtraAliases.TryGetValue(agentId, out var aliases)
-            ? aliases
-            : [];
+    public IReadOnlyList<string> GetAgentAliases(string agentId) => CollabAgentAliases.For(agentId);
 
     public string? ResolveAgentAlias(string input)
     {
@@ -2292,7 +2275,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var needle = input.Trim().TrimStart('@');
         if (_catalog.Find(needle) is { } exact) return exact.Id;
 
-        foreach (var (agentId, aliases) in ExtraAliases)
+        foreach (var (agentId, aliases) in CollabAgentAliases.All)
         {
             if (aliases.Any(a => string.Equals(a, needle, StringComparison.OrdinalIgnoreCase))
                 && _catalog.Find(agentId) is not null)
@@ -2309,59 +2292,36 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     public string FormatMentionContextBlock(string callerItemId, IReadOnlyList<CollabMentionReference> mentions)
     {
         if (mentions.Count == 0) return "";
-        var sb = new StringBuilder();
-        sb.AppendLine();
-        sb.AppendLine("<octopus-mentions>");
-        var order = 0;
+        var entries = new List<CollabMentionContextEntry>(mentions.Count);
         foreach (var m in mentions)
         {
-            if (m.Kind == "session")
+            if (m.Kind == CollabMentionKinds.Session)
             {
-                var status = DescribeStatus(m.TargetId);
                 var item = _index.FindItem(m.TargetId);
-                var surface = item?.Surface == AgentSurface.Gui ? "gui" : "terminal";
-                sb.Append("  <session order=\"").Append(++order)
-                  .Append("\" id=\"").Append(EscapeXml(m.TargetId))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .Append("\" agent=\"").Append(EscapeXml(m.AgentId ?? item?.AgentId ?? "terminal"))
-                  .Append("\" surface=\"").Append(surface)
-                  .Append("\" status=\"").Append(status).Append('"');
-                if (!string.IsNullOrWhiteSpace(m.Branch))
-                {
-                    sb.Append(" branch=\"").Append(EscapeXml(m.Branch)).Append('"');
-                }
-                sb.AppendLine(" />");
+                entries.Add(new CollabMentionContextEntry(
+                    m.Kind,
+                    m.TargetId,
+                    m.DisplayLabel,
+                    AgentId: m.AgentId ?? item?.AgentId ?? "terminal",
+                    Surface: item?.Surface == AgentSurface.Gui ? "gui" : "terminal",
+                    Status: DescribeStatus(m.TargetId),
+                    Branch: m.Branch));
             }
             else if (m.Kind == CollabMentionKinds.DeviceAgent
-                     && CollabMentionKinds.TryParseDeviceAgent(m.TargetId, out var deviceHost, out var deviceAgent))
+                     && CollabMentionKinds.TryParseDeviceAgent(m.TargetId, out var deviceHost, out _))
             {
-                var deviceName = _remoteHostsFactory?.Invoke()?.HostName(deviceHost) ?? deviceHost;
-                sb.Append("  <device-agent order=\"").Append(++order)
-                  .Append("\" device_id=\"").Append(EscapeXml(deviceHost))
-                  .Append("\" device=\"").Append(EscapeXml(deviceName))
-                  .Append("\" agent=\"").Append(EscapeXml(deviceAgent))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .AppendLine("\" action=\"delegate\" />");
+                entries.Add(new CollabMentionContextEntry(
+                    m.Kind,
+                    m.TargetId,
+                    m.DisplayLabel,
+                    DeviceName: _remoteHostsFactory?.Invoke()?.HostName(deviceHost) ?? deviceHost));
             }
-            else if (m.Kind == "agent")
+            else if (m.Kind == CollabMentionKinds.Agent)
             {
-                sb.Append("  <agent order=\"").Append(++order)
-                  .Append("\" id=\"").Append(EscapeXml(m.TargetId))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .AppendLine("\" action=\"delegate_or_spawn\" />");
+                entries.Add(new CollabMentionContextEntry(m.Kind, m.TargetId, m.DisplayLabel));
             }
         }
-        if (order > 1)
-        {
-            sb.AppendLine("  <!-- The user addressed these participants inline (each label appears verbatim in the message). Give each the part the sentence assigns to it, dispatch them in parallel, then await_events for their results. -->");
-        }
-        sb.AppendLine("  <!-- Use octopus-collab MCP tools: send_message(target_session_id, ...) or read_session(target_session_id) for <session>, and delegate_task(target, goal) for <agent> (omit model/effort unless the user explicitly asked for an override so the target agent uses its configured default model). -->");
-        if (mentions.Any(m => m.Kind == CollabMentionKinds.DeviceAgent))
-        {
-            sb.AppendLine("  <!-- For <device-agent>, call delegate_task(target=<agent>, device=<device_id>, goal): it runs on that computer in a new git worktree of this project. -->");
-        }
-        sb.Append("</octopus-mentions>");
-        return sb.ToString();
+        return CollabMentionContext.Build(entries);
     }
 
     public async Task<CollabThreadRecord?> SendUserDirectMessageAsync(string fromItemId, string targetItemId, string text, CancellationToken ct = default)
@@ -12777,12 +12737,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private static string TruncateBody(string text, int max) =>
         text.Length <= max ? text : text[..max] + "\n…(truncated)";
-
-    private static string EscapeXml(string value) =>
-        value.Replace("&", "&amp;", StringComparison.Ordinal)
-             .Replace("\"", "&quot;", StringComparison.Ordinal)
-             .Replace("<", "&lt;", StringComparison.Ordinal)
-             .Replace(">", "&gt;", StringComparison.Ordinal);
 
     public void Dispose()
     {
