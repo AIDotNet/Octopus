@@ -2,7 +2,6 @@ using System.Text.Json;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Files;
-using Octopus.App.Explorer.Solution;
 using Octopus.App.Files.Code;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Services;
@@ -106,62 +105,6 @@ public class CodeEditorEnhancementsTests
         Assert.NotNull(resBack);
         Assert.Equal("lsp-1", resBack!.SessionId);
         Assert.Equal("/usr/local/bin/csharp-ls", resBack.ExecutablePath);
-    }
-
-    [Fact]
-    public async Task SolutionPanel_loads_slnx_with_folders_projects_dependencies_and_source_files()
-    {
-        var tempRoot = Path.Combine(Path.GetTempPath(), "octopus-sln-test-" + Guid.NewGuid().ToString("N"));
-        var srcDir = Path.Combine(tempRoot, "src", "Demo.App");
-        Directory.CreateDirectory(srcDir);
-        try
-        {
-            await File.WriteAllTextAsync(
-                Path.Combine(tempRoot, "Demo.slnx"),
-                """
-                <Solution>
-                  <Folder Name="/src/">
-                    <Project Path="src/Demo.App/Demo.App.csproj" />
-                  </Folder>
-                </Solution>
-                """,
-                TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(
-                Path.Combine(srcDir, "Demo.App.csproj"),
-                """
-                <Project Sdk="Microsoft.NET.Sdk">
-                  <PropertyGroup>
-                    <TargetFramework>net11.0</TargetFramework>
-                  </PropertyGroup>
-                  <ItemGroup>
-                    <PackageReference Include="Serilog" Version="4.0.0" />
-                  </ItemGroup>
-                </Project>
-                """,
-                TestContext.Current.CancellationToken);
-            await File.WriteAllTextAsync(
-                Path.Combine(srcDir, "Program.cs"),
-                "Console.WriteLine(\"hi\");",
-                TestContext.Current.CancellationToken);
-
-            using var panel = new SolutionPanelViewModel(new FileTreeService());
-            await panel.LoadAsync(tempRoot, cancellationToken: TestContext.Current.CancellationToken);
-
-            Assert.True(panel.HasSolutions);
-            Assert.Equal("Demo.slnx", panel.ActiveSolutionName);
-            var slnNode = Assert.Single(panel.Roots);
-            Assert.Equal(SolutionNodeKind.Solution, slnNode.Kind);
-            var srcFolder = Assert.Single(slnNode.Children, n => n.Kind == SolutionNodeKind.SolutionFolder && n.Name == "src");
-            var projectNode = Assert.Single(srcFolder.Children, n => n.Kind == SolutionNodeKind.Project && n.Name == "Demo.App");
-
-            await panel.EnsureLoadedAsync(projectNode, TestContext.Current.CancellationToken);
-            Assert.Contains(projectNode.Children, n => n.Kind == SolutionNodeKind.Dependencies);
-            Assert.Contains(projectNode.Children, n => n.Kind == SolutionNodeKind.File && n.Name == "Program.cs");
-        }
-        finally
-        {
-            if (Directory.Exists(tempRoot)) Directory.Delete(tempRoot, recursive: true);
-        }
     }
 
     private sealed class FakeNestedFileTree : IFileTreeService

@@ -20,6 +20,9 @@ public sealed class PluginContextService
     private readonly ConcurrentDictionary<string, string> _owners = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<PluginHost, byte> _listeners = new();
 
+    /// <summary>Raised whenever any host- or plugin-owned context key changes.</summary>
+    public event EventHandler<string>? Changed;
+
     /// <summary>Updates a host-owned context key and broadcasts coalesced changes when the value changed.</summary>
     public void SetHost(string key, JsonNode? value)
     {
@@ -180,6 +183,7 @@ public sealed class PluginContextService
 
     private void BroadcastChange(string key, JsonNode? value)
     {
+        Changed?.Invoke(this, key);
         if (_listeners.IsEmpty) return;
         foreach (var plugin in _listeners.Keys)
         {

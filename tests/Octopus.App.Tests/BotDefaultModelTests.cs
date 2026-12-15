@@ -409,4 +409,74 @@ public sealed class BotDefaultModelTests
             window.Close();
         }
     }
+
+    [AvaloniaFact]
+    public async Task NewBotDialog_LocalCustomProviderAndCustomModelId_AreSelectableAndEmitted()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var catalog = AppHost.Get<IAgentCatalog>();
+        var scanner = new StubAgentScanner(
+        [
+            new AgentInstallation { AgentId = "claude", Path = "/usr/local/bin/claude" },
+        ]);
+        var settings = AppHost.Get<ISettingsStore>();
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+
+        var aggregator = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "custom-aggregator",
+            Name = "My Aggregator",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example.com/anthropic",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "agg/claude-sonnet-custom", DisplayName = "Agg Sonnet", Enabled = true },
+            ],
+        }, newApiKey: "sk-test", cancellationToken: ct);
+        var emptyAggregator = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "empty-aggregator",
+            Name = "Open Aggregator",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://open-gateway.example.com/anthropic",
+            Enabled = true,
+            Models = [],
+        }, newApiKey: "sk-test-2", cancellationToken: ct);
+
+        settings.Update(s => s.Agents.Profiles["claude"] = new AgentProfile
+        {
+            DefaultBackend = AgentBackendRefs.Provider(aggregator.Id),
+        });
+
+        using var vm = new NewBotDialogViewModel(
+            catalog,
+            scanner,
+            settings,
+            initialTemplateId: "blank",
+            providers: providers);
+
+        // Following the agent's default custom provider exposes that provider's models even on ACP-discovery agents (#371).
+        Assert.True(vm.HasProviderOptions);
+        Assert.Contains("My Aggregator", vm.ProviderOptions[0].Label, StringComparison.Ordinal);
+        Assert.Contains(vm.ModelOptions, o => Equals(o.Value, "agg/claude-sonnet-custom"));
+        Assert.Contains(vm.ModelOptions, o => Equals(o.Value, NewBotDialogViewModel.CustomModelOption));
+
+        vm.SelectedModelId = "agg/claude-sonnet-custom";
+        Assert.Equal("agg/claude-sonnet-custom", vm.BuildRequest().Model);
+        Assert.Null(vm.BuildRequest().BackendRef);
+
+        // Switching to a custom aggregator without pre-populated models still allows typing any custom model ID.
+        vm.SelectedBackendRef = AgentBackendRefs.Provider(emptyAggregator.Id);
+        Assert.Contains(vm.ModelOptions, o => Equals(o.Value, NewBotDialogViewModel.CustomModelOption));
+        vm.SelectedModelId = NewBotDialogViewModel.CustomModelOption;
+        Assert.True(vm.IsCustomModelSelected);
+        Assert.False(vm.CanCreate);
+
+        vm.CustomModelId = "  deepseek-r1-via-gateway  ";
+        Assert.True(vm.CanCreate);
+        var request = vm.BuildRequest();
+        Assert.Equal("deepseek-r1-via-gateway", request.Model);
+        Assert.Equal(AgentBackendRefs.Provider(emptyAggregator.Id), request.BackendRef);
+    }
 }

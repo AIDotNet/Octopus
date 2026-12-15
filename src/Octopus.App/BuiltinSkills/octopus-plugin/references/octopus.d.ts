@@ -159,6 +159,28 @@ declare module 'octopus' {
     onHover?: (e: CanvasPointerEvent) => void;
   }
 
+  export interface TreeNodeAction {
+    icon?: string;
+    tooltip?: string;
+    command?: string;
+    args?: unknown[];
+    onClick?: () => void;
+  }
+
+  export interface TreeNodeItem {
+    id: string;
+    title: string;
+    icon?: string;
+    detail?: string;
+    subtitle?: string;
+    badge?: string;
+    color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' | string;
+    trailing?: TreeNodeAction[];
+    tooltip?: string;
+    expanded?: boolean;
+    children?: TreeNodeItem[];
+  }
+
   export const ui: Readonly<{
     node(type: string, props?: Record<string, unknown>, children?: UiNode[]): UiNode;
     state<T>(initial: T): { get(): T; set(value: T): void };
@@ -167,14 +189,14 @@ declare module 'octopus' {
     grid(props?: CommonUiProps & { columns?: number; gap?: number }, children?: UiNode[]): UiNode;
     stack(props?: CommonUiProps, children?: UiNode[]): UiNode;
     scroll(props?: CommonUiProps, child?: UiNode): UiNode;
-    card(props?: CommonUiProps & { title?: string; subtitle?: string }, children?: UiNode[]): UiNode;
-    section(props?: CommonUiProps & { title?: string; icon?: string; badge?: string; collapsed?: boolean }, children?: UiNode[]): UiNode;
+    card(props?: CommonUiProps & { title?: string; description?: string; onClick?: () => void; command?: string }, children?: UiNode[]): UiNode;
+    section(props?: CommonUiProps & { title?: string; icon?: string; badge?: string; color?: string; expanded?: boolean; onToggle?: (expanded: boolean) => void }, children?: UiNode[]): UiNode;
     toolbar(props?: FlexProps, children?: UiNode[]): UiNode;
-    tabs(props?: CommonUiProps & { items?: Array<{ id: string; label: string; icon?: string }>; value?: string; onChange?: (id: string) => void }, content?: UiNode): UiNode;
-    split(props?: CommonUiProps & { orientation?: 'horizontal' | 'vertical'; ratio?: number }, children?: UiNode[]): UiNode;
+    tabs(props?: CommonUiProps & { tabs?: Array<{ id: string; title: string }>; selected?: string; onSelect?: (id: string) => void }, content?: UiNode): UiNode;
+    split(props?: CommonUiProps & { direction?: 'horizontal' | 'vertical'; sizes?: number[] }, children?: UiNode[]): UiNode;
     divider(): UiNode;
     spacer(): UiNode;
-    text(value: string, props?: CommonUiProps & { variant?: 'title' | 'heading' | 'body' | 'caption' | 'mono'; color?: string; truncate?: boolean }): UiNode;
+    text(value: string, props?: CommonUiProps & { variant?: 'title' | 'heading' | 'body' | 'caption' | 'mono'; color?: string; align?: 'start' | 'center' | 'end'; selectable?: boolean; truncate?: boolean }): UiNode;
     markdown(source: string, props?: CommonUiProps): UiNode;
     code(source: string, props?: CommonUiProps & { language?: string }): UiNode;
     icon(ref: string, props?: CommonUiProps & { size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string }): UiNode;
@@ -183,45 +205,45 @@ declare module 'octopus' {
     qrCode(value: string, props?: CommonUiProps & { size?: number }): UiNode;
     badge(text: string, props?: CommonUiProps & { color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' }): UiNode;
     kbd(keys: string | string[], props?: CommonUiProps): UiNode;
-    progress(props?: CommonUiProps & { value?: number; max?: number; indeterminate?: boolean }): UiNode;
+    progress(props?: CommonUiProps & { value?: number; max?: number; label?: string; level?: 'default' | 'accent' | 'success' | 'warning' | 'danger'; tone?: string; height?: number; indeterminate?: boolean }): UiNode;
     spinner(props?: CommonUiProps & { size?: number }): UiNode;
     skeleton(props?: CommonUiProps): UiNode;
-    alert(props?: CommonUiProps & { title?: string; message?: string; tone?: 'info' | 'success' | 'warning' | 'danger' }): UiNode;
+    alert(props?: CommonUiProps & { title?: string; description?: string; kind?: 'info' | 'success' | 'warning' | 'danger'; icon?: string; actions?: Array<{ label: string; onClick?: () => void; command?: string }> }): UiNode;
     emptyState(props?: CommonUiProps & { title?: string; description?: string; icon?: string }): UiNode;
     link(props?: CommonUiProps & { label: string; href?: string; onClick?: () => void }): UiNode;
     tooltip(props: { text: string }, child: UiNode): UiNode;
     meter(props?: CommonUiProps & { value: number; max?: number; label?: string; level?: string }): UiNode;
-    ring(props?: CommonUiProps & { value: number; label?: string; level?: string; size?: 'sm' | 'md' | 'lg' }): UiNode;
-    countdown(props?: CommonUiProps & { target?: number }): UiNode;
-    relativeTime(props?: CommonUiProps & { timestamp?: number | string }): UiNode;
-    stat(props?: CommonUiProps & { label: string; value: string; delta?: string; level?: string }): UiNode;
+    ring(props?: CommonUiProps & { value: number; min?: number; max?: number; label?: string; detail?: string; level?: string; size?: 'sm' | 'md' | 'lg' | number }): UiNode;
+    countdown(props?: CommonUiProps & { to?: number; label?: string }): UiNode;
+    relativeTime(props?: CommonUiProps & { at?: number }): UiNode;
+    stat(props?: CommonUiProps & { label: string; value: string; detail?: string; delta?: string; color?: string; level?: string }): UiNode;
     barChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
     lineChart(props?: CommonUiProps & Record<string, unknown>): UiNode;
-    sparkline(props?: CommonUiProps & { values: number[]; color?: string }): UiNode;
+    sparkline(props?: CommonUiProps & { values: number[]; secondaryValues?: number[]; labels?: string[]; color?: string; secondaryColor?: string; level?: string; min?: number; max?: number; threshold?: number; unit?: string; area?: boolean; curve?: string; height?: number; interactive?: boolean }): UiNode;
     jsonView(props?: CommonUiProps & { value: unknown }): UiNode;
     canvas(props?: CanvasProps): UiNode;
     button(props: ButtonProps): UiNode;
     iconButton(props: ButtonProps): UiNode;
-    input(props?: CommonUiProps & { label?: string; value?: string; rev?: string; placeholder?: string; onChange?: (value: string) => void; onSubmit?: (value: string) => void }): UiNode;
-    textarea(props?: CommonUiProps & { label?: string; value?: string; rev?: string; placeholder?: string; rows?: number; onChange?: (value: string) => void }): UiNode;
-    password(props?: CommonUiProps & { label?: string; value?: string; rev?: string; onChange?: (value: string) => void }): UiNode;
-    search(props?: CommonUiProps & { value?: string; rev?: string; placeholder?: string; onChange?: (value: string) => void }): UiNode;
-    numberField(props?: CommonUiProps & { label?: string; value?: number; rev?: string; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
-    select(props?: CommonUiProps & { label?: string; value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    combobox(props?: CommonUiProps & { label?: string; value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    checkbox(props?: CommonUiProps & { label?: string; checked?: boolean; rev?: string; onChange?: (checked: boolean) => void }): UiNode;
-    switch(props?: CommonUiProps & { label?: string; checked?: boolean; rev?: string; onChange?: (checked: boolean) => void }): UiNode;
-    radioGroup(props?: CommonUiProps & { value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    segmented(props?: CommonUiProps & { value?: string; rev?: string; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
-    slider(props?: CommonUiProps & { value?: number; rev?: string; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
-    datePicker(props?: CommonUiProps & { value?: string; rev?: string; onChange?: (value: string) => void }): UiNode;
-    tagInput(props?: CommonUiProps & { value?: string[]; rev?: string; onChange?: (value: string[]) => void }): UiNode;
-    pathPicker(props?: CommonUiProps & { label?: string; value?: string; rev?: string; folder?: boolean; onChange?: (value: string) => void }): UiNode;
+    input(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; placeholder?: string; onChange?: (value: string) => void; onSubmit?: (value: string) => void }): UiNode;
+    textarea(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; placeholder?: string; rows?: number; onChange?: (value: string) => void }): UiNode;
+    password(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; onChange?: (value: string) => void }): UiNode;
+    search(props?: CommonUiProps & { value?: string; rev?: string | number; placeholder?: string; onChange?: (value: string) => void }): UiNode;
+    numberField(props?: CommonUiProps & { label?: string; value?: number; rev?: string | number; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
+    select(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; options?: Array<{ value: string; label: string; description?: string }>; onChange?: (value: string) => void }): UiNode;
+    combobox(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; options?: Array<{ value: string; label: string; description?: string }>; onChange?: (value: string) => void }): UiNode;
+    checkbox(props?: CommonUiProps & { label?: string; description?: string; value?: boolean; rev?: string | number; onChange?: (value: boolean) => void }): UiNode;
+    switch(props?: CommonUiProps & { label?: string; description?: string; value?: boolean; rev?: string | number; onChange?: (value: boolean) => void }): UiNode;
+    radioGroup(props?: CommonUiProps & { value?: string; rev?: string | number; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
+    segmented(props?: CommonUiProps & { value?: string; rev?: string | number; options?: Array<{ value: string; label: string }>; onChange?: (value: string) => void }): UiNode;
+    slider(props?: CommonUiProps & { value?: number; rev?: string | number; min?: number; max?: number; step?: number; onChange?: (value: number) => void }): UiNode;
+    datePicker(props?: CommonUiProps & { value?: string; rev?: string | number; onChange?: (value: string) => void }): UiNode;
+    tagInput(props?: CommonUiProps & { value?: string[]; rev?: string | number; onChange?: (value: string[]) => void }): UiNode;
+    pathPicker(props?: CommonUiProps & { label?: string; value?: string; rev?: string | number; folder?: boolean; onChange?: (value: string) => void }): UiNode;
     form(props?: FlexProps, children?: UiNode[]): UiNode;
     field(props?: FlexProps, children?: UiNode[]): UiNode;
-    list(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; rev?: string; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
-    tree(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
-    table(props?: CommonUiProps & { columns?: Array<Record<string, unknown>>; rows?: Array<Record<string, unknown>>; emptyText?: string; onSelect?: (id: unknown) => void; onActivate?: (id: unknown) => void; onSort?: (key: string, direction: string) => void }): UiNode;
+    list(props?: CommonUiProps & { items?: Array<Record<string, unknown>>; selected?: string; rev?: string | number; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void }): UiNode;
+    tree(props?: CommonUiProps & { items?: TreeNodeItem[]; selected?: string; expandedIds?: string[]; emptyText?: string; onSelect?: (id: string) => void; onActivate?: (id: string) => void; onExpand?: (id: string) => void; onCollapse?: (id: string) => void }): UiNode;
+    table(props?: CommonUiProps & { columns?: Array<Record<string, unknown>>; rows?: Array<Record<string, unknown>>; emptyText?: string; caption?: string; cellPadding?: number; activateOnClick?: boolean; onSelect?: (id: unknown) => void; onActivate?: (id: unknown) => void; onSort?: (key: string, direction: string) => void }): UiNode;
     serverRack(props?: ServerRackProps): UiNode;
     menu(props: { items: Array<Record<string, unknown>> }, child: UiNode): UiNode;
     popover(props: CommonUiProps, trigger: UiNode, content: UiNode): UiNode;
@@ -489,7 +511,7 @@ declare module 'octopus' {
     ): SlotHandle;
   }>;
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
-  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void> }>;
+  export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void>; openFile(path: string, options?: { line?: number; column?: number; length?: number }): Promise<string | null> }>;
   export const projects: Readonly<Record<string, unknown>>;
   export interface DeviceInfo {
     key: string;
@@ -822,13 +844,14 @@ declare module 'octopus' {
   export interface TextEditorGutterStyle {
     position?: 'beforeLineNumbers' | 'afterLineNumbers';
     order?: number;
-    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text';
+    shape: 'bar' | 'pill' | 'triangle' | 'dot' | 'ring' | 'icon' | 'text' | 'arrow';
     placement?: 'line' | 'afterLine' | 'beforeLine';
     color?: string;
     width?: number;
     radius?: number;
     icon?: string;
     clickable?: boolean;
+    reserveColumn?: boolean;
   }
 
   export interface TextEditorInlineTextStyle {

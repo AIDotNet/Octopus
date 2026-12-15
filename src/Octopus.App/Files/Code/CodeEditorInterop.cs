@@ -35,24 +35,13 @@ internal static class CodeEditorInterop
     internal const string ActionFormatSelection = "editor.action.formatSelection";
     internal const string ActionOrganizeImports = "editor.action.organizeImports";
 
-    /// <summary>Stable decoration owner id reserved for Octopus debug paused-line decorations.</summary>
-    internal const int DebugDecorationOwnerId = 9072;
-
     /// <summary>Stable decoration owner id reserved for Octopus inline AI ghost-text decorations.</summary>
     internal const int InlineCompletionDecorationOwnerId = 9073;
-
-    /// <summary>Gutter column id for Octopus debug breakpoints.</summary>
-    internal const string BreakpointGutterColumnId = "octopus.debug.breakpoints";
-
-    /// <summary>Order below 0 places the column before line numbers (<c>IsBeforeLineNumbers == true</c>).</summary>
-    internal const double BreakpointGutterColumnOrder = -150;
-
-    internal const double BreakpointGutterColumnWidth = 18;
 
     /// <summary>Gutter column id for plugin decorations placed before line numbers.</summary>
     internal const string PluginBeforeGutterColumnId = "octopus.plugins.gutter.before";
     internal const double PluginBeforeGutterColumnOrder = -100;
-    internal const double PluginBeforeGutterColumnWidth = 14;
+    internal const double PluginBeforeGutterColumnWidth = 18;
 
     /// <summary>Gutter column id for plugin decorations placed after line numbers (flush at gutter right edge).</summary>
     internal const string PluginAfterGutterColumnId = "octopus.plugins.gutter.after";
@@ -234,16 +223,6 @@ internal static class CodeEditorInterop
     [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")]
     private static extern object CreateDecorationOptionsCore(string description);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_IsWholeLine")]
-    private static extern void SetDecorationIsWholeLineCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
-        bool value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ClassName")]
-    private static extern void SetDecorationClassNameCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
-        string? value);
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddDecoration")]
     private static extern string AddDecorationCore(
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel+ModelDecorationsChangeAccessor, TKCode.Arc.Editor")] object accessor,
@@ -254,11 +233,6 @@ internal static class CodeEditorInterop
     private static extern void RemoveAllDecorationsWithOwnerIdCore(
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
         int ownerId);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetDecorationRange")]
-    private static extern TextRange? GetDecorationRangeCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
-        string decorationId);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineContent")]
     private static extern string GetLineContentCore(
@@ -401,9 +375,6 @@ internal static class CodeEditorInterop
         return widget is not null && IsWidgetReplaceVisibleCore(widget);
     }
 
-    internal static GutterColumnHandle RegisterBreakpointGutterColumn(CodeEditor editor, bool isVisible) =>
-        RegisterGutterColumn(editor, BreakpointGutterColumnId, BreakpointGutterColumnOrder, BreakpointGutterColumnWidth, isVisible, new Cursor(StandardCursorType.Hand));
-
     internal static GutterColumnHandle RegisterGutterColumn(
         CodeEditor editor,
         string id,
@@ -526,9 +497,6 @@ internal static class CodeEditorInterop
         return true;
     }
 
-    internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber) =>
-        TryHitTestGutterColumn(editor, e, BreakpointGutterColumnId, out modelLineNumber);
-
     internal static bool TryHitTestGutterColumn(CodeEditor editor, PointerEventArgs e, string columnId, out int modelLineNumber)
     {
         modelLineNumber = 0;
@@ -578,27 +546,6 @@ internal static class CodeEditorInterop
 
     internal static void UnsubscribeDidLayoutChange(CodeEditor editor, Action<Size> handler) =>
         RemoveDidLayoutChangeCore(editor, handler);
-
-    internal static string? SetPausedLineDecoration(CodeEditor editor, int? lineNumber)
-    {
-        var model = GetModelCore(editor);
-        if (model is null) return null;
-        RemoveAllDecorationsWithOwnerIdCore(model, DebugDecorationOwnerId);
-        if (lineNumber is not { } line || line < 1) return null;
-
-        var options = CreateDecorationOptionsCore("octopus-debug-paused-line");
-        SetDecorationIsWholeLineCore(options, true);
-        SetDecorationClassNameCore(options, "octopus-debug-paused-line");
-        var accessor = CreateDecorationsAccessorCore(model, DebugDecorationOwnerId);
-        return AddDecorationCore(accessor, new TextRange(line, 1, line, 1), options);
-    }
-
-    internal static TextRange? GetDecorationRange(CodeEditor editor, string? decorationId)
-    {
-        if (string.IsNullOrEmpty(decorationId)) return null;
-        var model = GetModelCore(editor);
-        return model is null ? null : GetDecorationRangeCore(model, decorationId);
-    }
 
     internal static bool HasInlineCompletionWidgetConflict(CodeEditor editor)
     {

@@ -363,6 +363,9 @@ public sealed class AppProjectContext : IPluginProjectContext
             GroupColor: group?.Color)
         {
             Icon = IconReference(project.Icon),
+            RunConfigurations = project.RunConfigurations.Count == 0
+                ? null
+                : [.. project.RunConfigurations.Select(rc => new PluginRunConfigurationInfo(rc.Id, rc.Name, rc.Command, rc.WorkingDirectory))],
         };
     }
 }

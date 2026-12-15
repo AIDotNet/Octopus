@@ -32,8 +32,16 @@ public class CatalogTests
             Assert.False(string.IsNullOrEmpty(d.Homepage), d.Id);
             Assert.False(d.IsCustom);
         }
-        // Hints are optional only for agents whose installer is unknown.
-        Assert.All(Builtins.All.Definitions.Where(d => d.Id is not ("grok" or "muse")), d => Assert.NotEmpty(d.Detect.InstallHints));
+        // Hints are optional only for agents whose installer is unknown or withdrawn upstream (#375).
+        Assert.All(Builtins.All.Definitions.Where(d => d.Id is not ("grok" or "muse" or "agoragentic")), d => Assert.NotEmpty(d.Detect.InstallHints));
+    }
+
+    [Fact]
+    public void Agoragentic_does_not_recommend_legacy_npm_installer_or_acp_adapter()
+    {
+        var agoragentic = Builtins.Get("agoragentic");
+        Assert.Empty(agoragentic.Detect.InstallHints);
+        Assert.Null(agoragentic.Acp);
     }
 
     [Fact]
@@ -399,9 +407,9 @@ public class CatalogTests
         var acpAgents = Builtins.All.Definitions.Where(d => d.SupportsAcp).ToList();
         var terminalOnly = Builtins.All.Definitions.Where(d => !d.SupportsAcp).Select(d => d.Id).Order().ToList();
 
-        Assert.Equal(50, acpAgents.Count);
+        Assert.Equal(49, acpAgents.Count);
         Assert.Equal(
-            ["aider", "codebuff", "comate", "continue", "crush", "forge", "jules", "letta", "nanocoder", "openclaw", "oz", "trae"],
+            ["agoragentic", "aider", "codebuff", "comate", "continue", "crush", "forge", "jules", "letta", "nanocoder", "openclaw", "oz", "trae"],
             terminalOnly);
 
         // Native and adapter specs are well-formed.
