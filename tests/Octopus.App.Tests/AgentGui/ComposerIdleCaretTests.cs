@@ -22,8 +22,9 @@ namespace Octopus.App.Tests.AgentGui;
 public sealed class ComposerIdleCaretTests
 {
     private static readonly TimeSpan TestIdleDelay = TimeSpan.FromMilliseconds(50);
-    private static readonly TimeSpan BlinkObservationIdleDelay = TimeSpan.FromMilliseconds(800);
-    private static readonly TimeSpan BlinkObservationTimeout = TimeSpan.FromMilliseconds(600);
+    private static readonly TimeSpan BlinkObservationTimeout = TimeSpan.FromMilliseconds(1500);
+    // Keep the caret awake through the full observation window even when bitmap polling starts late.
+    private static readonly TimeSpan BlinkObservationIdleDelay = BlinkObservationTimeout + TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan TestBlinkInterval = TimeSpan.FromMilliseconds(120);
     private const int MinimumCaretRunPixels = 8;
 
@@ -321,7 +322,7 @@ public sealed class ComposerIdleCaretTests
         Assert.Equal(interval, harness.Presenter.CaretBlinkInterval);
     }
 
-    private static void WaitForIdle(TextPresenter presenter, int milliseconds = 1000)
+    private static void WaitForIdle(TextPresenter presenter, int milliseconds = 3000)
     {
         var timer = Stopwatch.StartNew();
         while (presenter.CaretBlinkInterval != TimeSpan.Zero && timer.ElapsedMilliseconds < milliseconds)
