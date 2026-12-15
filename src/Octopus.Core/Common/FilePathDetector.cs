@@ -9,11 +9,15 @@ public sealed record FilePathReference(string Token, string Path, int? Line = nu
 /// </summary>
 public static class FilePathDetector
 {
-    private static readonly char[] Delimiters = [' ', '\t', '\r', '\n', '"', '\'', '`', '<', '>', '(', ')', '[', ']'];
+    private static readonly char[] Delimiters =
+    [
+        ' ', '\t', '\r', '\n', '"', '\'', '`', '<', '>', '(', ')', '[', ']',
+        '　', '，', '。', '：', '；', '！', '？', '、', '（', '）', '【', '】', '“', '”', '‘', '’', '《', '》',
+    ];
     private static readonly char[] TrailingPunctuation = ['.', ',', ';', '!', '?', ')', ']', '}'];
 
-    /// <summary>Finds the first path-like token in <paramref name="text"/> and resolves it against a working directory.</summary>
-    public static FilePathReference? FindFirst(string? text, string? workingDirectory)
+    /// <summary>Returns the first resolved path accepted by the optional existence check.</summary>
+    public static FilePathReference? FindFirst(string? text, string? workingDirectory, Func<string, bool>? exists = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         var index = 0;
@@ -25,7 +29,8 @@ public static class FilePathDetector
             if (index > start)
             {
                 var token = text[start..index].TrimEnd(TrailingPunctuation);
-                if (LooksLikePath(token) && TryResolve(token, workingDirectory, out var path, out var line))
+                if (LooksLikePath(token) && TryResolve(token, workingDirectory, out var path, out var line) &&
+                    (exists is null || exists(path)))
                 {
                     return new FilePathReference(token, path, line);
                 }

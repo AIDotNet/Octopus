@@ -5,7 +5,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -1239,20 +1238,7 @@ public partial class AgentTimelineView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-        }
-    }
-
-    private async Task CopyPathSafeAsync(string path)
-    {
-        try
-        {
-            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
-            {
-                await clipboard.SetTextAsync(path);
-            }
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
+            Trace.WriteLine($"Timeline clipboard write failed: {ex.GetType().Name}");
         }
     }
 
@@ -1327,9 +1313,9 @@ public partial class AgentTimelineView
         // A bare file path in the message is not an Arc markdown link. Offer the same quick actions the file explorer
         // has: copy the exact path, reveal it in the file manager, and open it (at :line when present).
         var path = string.IsNullOrWhiteSpace(RemoteHostId)
-            ? FilePathDetector.FindFirst(copyPayload?.PlainText, WorkingDirectory)
+            ? FilePathDetector.FindFirst(copyPayload?.PlainText, WorkingDirectory, Path.Exists)
             : null;
-        if (path is not null && (File.Exists(path.Path) || Directory.Exists(path.Path)))
+        if (path is not null)
         {
             var isDirectory = Directory.Exists(path.Path);
             surface.Items.Add(new MenuEntry
@@ -1337,7 +1323,13 @@ public partial class AgentTimelineView
                 Header = AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
                 Icon = ArcIcons.Copy,
                 HasSeparatorBefore = surface.Items.Count > 0,
-                Command = new RelayCommand(() => _ = CopyPathSafeAsync(path.Path)),
+                Command = new RelayCommand(() =>
+                {
+                    if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                    {
+                        _ = WriteClipboardSafeAsync(clipboard, new RichTextPayload(path.Path, string.Empty), plainTextOnly: true);
+                    }
+                }),
             });
             surface.Items.Add(new MenuEntry
             {
@@ -1347,7 +1339,7 @@ public partial class AgentTimelineView
             });
             surface.Items.Add(new MenuEntry
             {
-                Header = AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal),
+                Header = AppLangResources.Get(AppLangResourceKind.ExplorerOpen),
                 Icon = ArcIcons.FileText,
                 Command = new RelayCommand(() =>
                 {

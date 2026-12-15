@@ -38,6 +38,38 @@ public sealed class FilePathDetectorTests
     }
 
     [Fact]
+    public void Missing_candidates_do_not_hide_the_first_existing_path_or_its_line()
+    {
+        var working = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "repo"));
+        var expected = Path.Combine(working, "src", "App.cs");
+        var found = FilePathDetector.FindFirst("Agent/Bot read/write CI/CD true/false 1/2 missing/file.cs:3 src/App.cs:42 src/Other.cs",
+            working, path => path == expected || path == Path.Combine(working, "src", "Other.cs"));
+
+        Assert.NotNull(found);
+        Assert.Equal(expected, found.Path);
+        Assert.Equal(42, found.Line);
+    }
+
+    [Fact]
+    public void No_accepted_candidate_returns_null()
+    {
+        Assert.Null(FilePathDetector.FindFirst("CI/CD missing/file.cs", Path.GetTempPath(), _ => false));
+    }
+
+    [Theory]
+    [InlineData("请查看 src/App.cs，第 42 行")]
+    [InlineData("路径：src/App.cs")]
+    [InlineData("（src/App.cs）")]
+    [InlineData("请查看“src/App.cs”。")]
+    public void Chinese_punctuation_separates_paths_from_prose(string message)
+    {
+        var found = FilePathDetector.FindFirst(message, Path.GetTempPath());
+
+        Assert.NotNull(found);
+        Assert.Equal("src/App.cs", found.Token);
+    }
+
+    [Fact]
     public void Urls_and_plain_text_are_not_paths()
     {
         Assert.Null(FilePathDetector.FindFirst("visit https://example.com/docs/readme", "/tmp"));
