@@ -21,6 +21,7 @@ public enum PluginGutterShape : byte
     Ring,
     Icon,
     Text,
+    Arrow,
 }
 
 public enum PluginGutterPlacement : byte
@@ -49,7 +50,8 @@ public sealed record CompiledGutterStyle(
     double Width,
     double Radius,
     string? Icon,
-    bool Clickable);
+    bool Clickable,
+    bool ReserveColumn = false);
 
 public sealed record CompiledInlineTextStyle(
     bool IsBefore,
@@ -100,7 +102,11 @@ public sealed class PluginEditorRenderSnapshot
         CompiledDecorationEntry[] lineBackgrounds,
         CompiledDecorationEntry[] rangeVisuals,
         CompiledDecorationEntry[] inlineTexts,
-        CompiledDecorationEntry[] overviewMarks)
+        CompiledDecorationEntry[] overviewMarks,
+        bool hasReservedBefore = false,
+        bool hasReservedAfter = false,
+        bool hasReservedClickableBefore = false,
+        bool hasReservedClickableAfter = false)
     {
         BeforeGutter = beforeGutter;
         AfterGutter = afterGutter;
@@ -119,6 +125,10 @@ public sealed class PluginEditorRenderSnapshot
         HasAfterGutter = afterGutter.Length > 0;
         HasClickableBefore = beforeGutter.Any(e => e.Type.Gutter?.Clickable == true);
         HasClickableAfter = afterGutter.Any(e => e.Type.Gutter?.Clickable == true);
+        HasReservedBefore = hasReservedBefore;
+        HasReservedAfter = hasReservedAfter;
+        HasReservedClickableBefore = hasReservedClickableBefore;
+        HasReservedClickableAfter = hasReservedClickableAfter;
         IsEmpty = beforeGutter.Length == 0
             && afterGutter.Length == 0
             && lineBackgrounds.Length == 0
@@ -144,6 +154,10 @@ public sealed class PluginEditorRenderSnapshot
     public bool HasAfterGutter { get; }
     public bool HasClickableBefore { get; }
     public bool HasClickableAfter { get; }
+    public bool HasReservedBefore { get; }
+    public bool HasReservedAfter { get; }
+    public bool HasReservedClickableBefore { get; }
+    public bool HasReservedClickableAfter { get; }
     public bool IsEmpty { get; }
 
     private static int[] BuildPrefixMax(CompiledDecorationEntry[] entries)
@@ -173,11 +187,11 @@ public sealed class PluginEditorGutterOverlay : Control
 
     private static StreamGeometry? s_unitTriangle;
     private static StreamGeometry? s_unitDiamond;
+    private static StreamGeometry? s_unitArrow;
     private static StreamGeometry? s_squiggleTile;
 
     private CodeEditor? _editor;
     private PluginEditorRenderSnapshot _snapshot = PluginEditorRenderSnapshot.Empty;
-    private bool _hasDebugBreakpointColumn;
     private double _scrollTop;
 
     public PluginEditorGutterOverlay()
@@ -194,18 +208,10 @@ public sealed class PluginEditorGutterOverlay : Control
         InvalidateVisual();
     }
 
-    public void UpdateSnapshot(PluginEditorRenderSnapshot snapshot, bool hasDebugBreakpointColumn)
+    public void UpdateSnapshot(PluginEditorRenderSnapshot snapshot)
     {
         _snapshot = snapshot;
-        _hasDebugBreakpointColumn = hasDebugBreakpointColumn;
         InvalidateVisual();
-    }
-
-    public void UpdateDebugColumnState(bool hasDebugBreakpointColumn)
-    {
-        if (_hasDebugBreakpointColumn == hasDebugBreakpointColumn) return;
-        _hasDebugBreakpointColumn = hasDebugBreakpointColumn;
-        if (!_snapshot.IsEmpty) InvalidateVisual();
     }
 
     public void UpdateScrollTop(double scrollTop)
@@ -215,7 +221,7 @@ public sealed class PluginEditorGutterOverlay : Control
     }
 
     /// <summary>Finds the topmost plugin gutter entry matching the clicked/hovered gutter column and 1-based model line.</summary>
-    public bool TryFindGutterEntry(bool isBeforeColumn, int modelLine, out CompiledDecorationEntry entry)
+    public bool TryFindGutterEntry(bool isBeforeColumn, int modelLine, out CompiledDecorationEntry entry, bool clickableOnly = false)
     {
         var list = isBeforeColumn ? _snapshot.BeforeGutter : _snapshot.AfterGutter;
         var prefixMax = isBeforeColumn ? _snapshot.BeforeMaxEnd : _snapshot.AfterMaxEnd;
@@ -229,6 +235,7 @@ public sealed class PluginEditorGutterOverlay : Control
         {
             var candidate = list[i];
             if (candidate.StartLine > modelLine + 1) break;
+            if (clickableOnly && candidate.Type.Gutter?.Clickable != true) continue;
             var placement = candidate.Type.Gutter?.Placement ?? PluginGutterPlacement.Line;
             var hit = placement switch
             {
@@ -286,8 +293,7 @@ public sealed class PluginEditorGutterOverlay : Control
         // 4. Before-line-numbers gutter column.
         if (snapshot.BeforeGutter.Length > 0)
         {
-            var debugOffset = _hasDebugBreakpointColumn ? CodeEditorInterop.BreakpointGutterColumnWidth : 0;
-            var colX = origin.X + leadingPadding + debugOffset;
+            var colX = origin.X + leadingPadding;
             RenderGutterEntries(context, snapshot.BeforeGutter, snapshot.BeforeMaxEnd, firstVisible, lastVisible, origin, viewHeight, lineCount, colX, CodeEditorInterop.PluginBeforeGutterColumnWidth, flushRightEdge: false);
         }
 
@@ -593,6 +599,15 @@ public sealed class PluginEditorGutterOverlay : Control
                     }
                     break;
                 }
+                case PluginGutterShape.Arrow:
+                {
+                    var scale = Math.Clamp(g.Width / 10.0, 0.7, 1.3);
+                    using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(centerX, anchorY)))
+                    {
+                        context.DrawGeometry(g.Brush, g.StrokePen, GetUnitArrow());
+                    }
+                    break;
+                }
             }
         }
     }
@@ -742,6 +757,23 @@ public sealed class PluginEditorGutterOverlay : Control
                 }
             }
         }
+    }
+
+    private static StreamGeometry GetUnitArrow()
+    {
+        if (s_unitArrow is not null) return s_unitArrow;
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            ctx.BeginFigure(new Point(-4.5, -3.5), isFilled: true);
+            ctx.LineTo(new Point(0.5, -3.5));
+            ctx.LineTo(new Point(5.0, 0));
+            ctx.LineTo(new Point(0.5, 3.5));
+            ctx.LineTo(new Point(-4.5, 3.5));
+            ctx.EndFigure(isClosed: true);
+        }
+        s_unitArrow = geom;
+        return geom;
     }
 
     private static int LowerBoundByMaxEnd(int[] prefixMaxEnd, int targetLine)

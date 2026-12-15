@@ -265,8 +265,8 @@
                 BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                 <lucide:LucideIcon Grid.Column="0" Kind="CircleAlert" Size="14" Foreground="{arc:ArcDesignTokenResource Danger}" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="1" Text="{Binding ErrorBanner}" FontSize="{arc:ArcDesignTokenResource TypeXS}"
-                           Foreground="{arc:ArcDesignTokenResource Foreground}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                <SelectableTextBlock Grid.Column="1" Text="{Binding ErrorBanner}" FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                     Foreground="{arc:ArcDesignTokenResource Foreground}" TextWrapping="Wrap" VerticalAlignment="Center" />
                 <arc:Button Grid.Column="2" Size="Small" Variant="Secondary" Command="{Binding ReloadCommand}">
                     <TextBlock Text="{l:AppLangResource AgentGuiReconnect}" />
                 </arc:Button>
