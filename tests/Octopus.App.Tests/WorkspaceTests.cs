@@ -204,6 +204,28 @@ public class WorkspaceTests
     }
 
     [AvaloniaFact]
+    public void Repeated_splits_stop_at_four_groups_on_one_screen()
+    {
+        Open();
+        AddProject();
+        var opener = AppHost.Get<IItemOpener>();
+        for (var i = 0; i < 6; i++)
+        {
+            opener.OpenTerminal();
+        }
+        Dispatcher.UIThread.RunJobs();
+        for (var i = 0; i < 6; i++)
+        {
+            AppHost.Get<IWorkspaceCommands>().SplitRight();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        var layout = (DockLayout)AppHost.Get<WorkspaceViewModel>().CurrentLayout!;
+        var groups = layout.Workspace.AllPanes().Select(p => p.Group).OfType<DockGroup>().Distinct().Count();
+        Assert.Equal(Octopus.Core.Common.SplitPanePolicy.MaxPanesPerScreen, groups);
+    }
+
+    [AvaloniaFact]
     public void Move_to_a_new_group_takes_the_tab_out_of_a_group_of_several()
     {
         Open();

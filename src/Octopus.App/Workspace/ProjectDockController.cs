@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.Files;
 using Octopus.App.Services;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using TKCode.Arc;
 
@@ -245,11 +246,19 @@ public sealed class ProjectDockController : IDisposable
 
     public void MoveToNewGroupIfShared(string itemId)
     {
-        if (_panes.TryGetValue(itemId, out var pane) && pane.Group is { Panes.Count: > 1 } group)
+        if (_panes.TryGetValue(itemId, out var pane)
+            && pane.Group is { Panes.Count: > 1 } group
+            && SplitPanePolicy.CanAddPane(GroupCount(), ScreenCount))
         {
             Layout.Move(pane, DockTarget.Split(group, DockPosition.Right));
         }
     }
+
+    /// <summary>The dock is window-local, so it is capped to one screen's worth of groups.</summary>
+    private int ScreenCount => 1;
+
+    private int GroupCount() =>
+        Layout.Workspace.AllPanes().Select(p => p.Group).OfType<DockGroup>().Distinct().Count();
 
     /// <summary>
     /// Puts the tab in a new group on the right of its own. A tab that is alone in its group has nowhere to go: a new
@@ -257,6 +266,10 @@ public sealed class ProjectDockController : IDisposable
     /// </summary>
     private void SplitRight(DockPane pane)
     {
+        if (!SplitPanePolicy.CanAddPane(GroupCount(), ScreenCount))
+        {
+            return;
+        }
         var group = pane.Group;
         if (group is null)
         {

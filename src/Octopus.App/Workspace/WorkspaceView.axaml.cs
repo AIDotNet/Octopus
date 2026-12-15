@@ -264,7 +264,9 @@ public partial class WorkspaceView : UserControl
 
         if (group is not null)
         {
-            var canMove = !locked && pane.CanMove;
+            var groupCount = layout.Workspace.AllPanes().Select(p => p.Group).OfType<DockGroup>().Distinct().Count();
+            var canMove = !locked && pane.CanMove
+                && Octopus.Core.Common.SplitPanePolicy.CanAddPane(groupCount, screenCount: 1);
             MenuEntry[] moveRows =
             [
                 TabMenuRow(AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupLeft), canMove, () => layout.Move(pane, DockTarget.Split(group, DockPosition.Left))),
