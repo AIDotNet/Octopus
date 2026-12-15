@@ -352,6 +352,14 @@ public sealed class HeadlessRuntimeHostTests
                 Surface = ItemSurfaces.Gui,
                 Title = "Group Peer",
             });
+            var globalPeers = await workspace.ListMentionTargetsAsync(new AcpMentionTargetsRequestMessage
+            {
+                ItemId = item.Id,
+                Query = "Group Peer",
+            });
+            var distant = Assert.Single(globalPeers.Targets, t => t.TargetId == groupPeer.Id);
+            Assert.Contains(otherProject.Name, distant.Subtitle, StringComparison.Ordinal);
+
             await workspace.CreateProjectGroupAsync(new CreateProjectGroupMessage
             {
                 Name = "Merged",

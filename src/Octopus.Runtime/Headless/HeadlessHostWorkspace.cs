@@ -1199,6 +1199,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 {
                     case CollabMentionKinds.Session:
                         if (!TryFindItemLocked(mention.TargetId, out var project, out var item)
+                            || !IsMentionProject(project) || item.TabClosed || item.Id == prompt.ItemId
                             || item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal))
                         {
                             continue;

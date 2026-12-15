@@ -600,7 +600,7 @@ public sealed partial class HeadlessHostWorkspace
         lock (_projectsGate)
         {
             (project, currentItem) = FindItemLocked(request.ItemId);
-            // Same scope as the desktop host: the current project, or every local project of the merged group.
+            // Same scope as the desktop host: current project first, then merged peers and other local projects.
             foreach (var visibleProject in ResolveMentionProjectsLocked(project))
             {
                 foreach (var item in visibleProject.Items)
@@ -613,6 +613,7 @@ public sealed partial class HeadlessHostWorkspace
                     var aliases = CollabAgentAliases.For(item.AgentId);
                     if (query.Length > 0
                         && !name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                        && !visibleProject.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                         && !title.Contains(query, StringComparison.OrdinalIgnoreCase)
                         && !(item.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
                         && !aliases.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)))
@@ -626,7 +627,7 @@ public sealed partial class HeadlessHostWorkspace
                         Name = name,
                         Detail = title,
                         AgentId = item.AgentId,
-                        Subtitle = DescribeMentionSubtitleLocked(visibleProject, item),
+                        Subtitle = (visibleProject == project ? "" : visibleProject.Name + " · ") + DescribeMentionSubtitleLocked(visibleProject, item),
                         Aliases = aliases.Count > 0 ? [.. aliases] : null,
                     });
                 }
@@ -665,11 +666,16 @@ public sealed partial class HeadlessHostWorkspace
     /// <summary>The projects whose sessions an <c>@</c> mention may reach: this project, or its merged group's local projects.</summary>
     private IReadOnlyList<Project> ResolveMentionProjectsLocked(Project project)
     {
-        if (project.GroupId is null || _projectService is null) return [project];
-        var group = _projectService.Groups.FirstOrDefault(g => g.Id == project.GroupId && g.RemoteHost is null);
-        if (group is null || !group.MergeWorkspaces) return [project];
-        return [.. ActiveProjectsLocked().Where(p => p.GroupId == group.Id && ProjectLocation.IsOnThisComputer(p))];
+        if (!IsMentionProject(project)) return [];
+        var merged = project.GroupId is not null && _projectService?.Groups.Any(g =>
+            g.Id == project.GroupId && g.RemoteHost is null && g.MergeWorkspaces) == true;
+        return ActiveProjectsLocked().Where(IsMentionProject)
+            .OrderBy(p => p.Id == project.Id ? 0 : merged && p.GroupId == project.GroupId ? 1 : 2).ToList();
     }
+
+    private static bool IsMentionProject(Project project) =>
+        ProjectLocation.IsOnThisComputer(project) && !project.Id.StartsWith(Octopus.App.Bots.BotService.BackingProjectPrefix, StringComparison.Ordinal);
+
 
     /// <summary>A session's second line in the mention picker: its branch (when in a workspace) and activity.</summary>
     private string DescribeMentionSubtitleLocked(Project project, ProjectItem item)
