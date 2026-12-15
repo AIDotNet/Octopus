@@ -68,6 +68,20 @@ public sealed class ProjectsModule : IPluginApiModule
                 });
             }
         }
+        var runConfigs = new JsonArray();
+        if (project.RunConfigurations is { Count: > 0 } configs)
+        {
+            foreach (var cfg in configs)
+            {
+                runConfigs.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = cfg.Id,
+                    ["name"] = cfg.Name,
+                    ["command"] = cfg.Command,
+                    ["workingDirectory"] = cfg.WorkingDirectory,
+                });
+            }
+        }
         return new JsonObject
         {
             ["id"] = project.Id,
@@ -85,6 +99,7 @@ public sealed class ProjectsModule : IPluginApiModule
             ["itemCount"] = items.Count,
             ["items"] = items,
             ["workspaces"] = new JsonArray((project.WorkspacePaths ?? []).Select(p => (JsonNode)JsonValue.Create(p)).ToArray()),
+            ["runConfigurations"] = runConfigs,
         };
     }
 

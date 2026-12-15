@@ -161,7 +161,7 @@
                     <arc:Markdown x:Name="StreamRevealPreviewMarkdown"
                                   AutomationProperties.Name="{l:AppLangResource SettingsStreamRevealPreview}"
                                   Stream="{Binding StreamRevealPreviewStream}"
-                                  MinHeight="56" />
+                                  MinHeight="72" />
                 </StackPanel>
             </Border>
         </arc:SettingsGroup>

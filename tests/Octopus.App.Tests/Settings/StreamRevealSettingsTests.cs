@@ -1,5 +1,9 @@
+using System.Runtime.InteropServices;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
 using Octopus.App.Appearance;
@@ -9,6 +13,7 @@ using Octopus.Core.Settings;
 using Octopus.Storage;
 using StreamMark.Avalonia;
 using StreamMark.Core.Pacing;
+using TKCode.Arc;
 using TKCode.Arc.Motion;
 using Xunit;
 
@@ -139,5 +144,105 @@ public sealed class StreamRevealSettingsTests
             themeService.SetStreamRevealEffect(StreamRevealEffectValues.Fade);
             themeService.SetStreamRevealUnit(StreamRevealUnitValues.Character);
         }
+    }
+
+    [AvaloniaFact]
+    public void Appearance_preview_renders_distinct_visual_styles_across_effects()
+    {
+        var snapshotDir = Environment.GetEnvironmentVariable("OCTOPUS_REVEAL_SNAPSHOT_DIR");
+        if (!string.IsNullOrEmpty(snapshotDir))
+        {
+            Directory.CreateDirectory(snapshotDir);
+        }
+
+        var themeService = AppHost.Get<ThemeService>();
+        using var vm = new AppearanceSettingsViewModel(themeService);
+        var page = new AppearancePageView { DataContext = vm };
+        var window = new Window { Width = 760, Height = 700, Content = page };
+        window.Show();
+        Frames.Pump();
+
+        try
+        {
+            var select = page.FindControl<Select>("StreamRevealEffectSelect");
+            Assert.NotNull(select);
+
+            var effects = new[]
+            {
+                StreamRevealEffectValues.Fade,
+                StreamRevealEffectValues.SoftEdge,
+                StreamRevealEffectValues.Decode,
+                StreamRevealEffectValues.PixelTrail,
+                StreamRevealEffectValues.BlurIn,
+                StreamRevealEffectValues.Rise,
+            };
+
+            var captured = new Dictionary<string, byte[]>();
+            foreach (var effect in effects)
+            {
+                select.SelectedValue = effect;
+                Frames.Pump();
+                // Let the live paced preview stream mid-way into wrapped text before capturing.
+                for (var i = 0; i < 6; i++)
+                {
+                    Thread.Sleep(60);
+                    Frames.Pump();
+                }
+
+                using var frame = window.CaptureRenderedFrame();
+                Assert.NotNull(frame);
+                captured[effect] = CopyPixels(frame);
+
+                if (!string.IsNullOrEmpty(snapshotDir))
+                {
+                    frame.Save(Path.Combine(snapshotDir, $"octopus-v2-{effect}.png"), PngBitmapEncoderOptions.Default);
+                }
+            }
+
+            var fadePixels = captured[StreamRevealEffectValues.Fade];
+            foreach (var effect in effects.Skip(1))
+            {
+                var diff = CountDifferentPixels(fadePixels, captured[effect], threshold: 20);
+                Assert.True(diff > 100, $"Expected Appearance preview for '{effect}' to differ visually from 'fade', got {diff} differing pixels.");
+            }
+        }
+        finally
+        {
+            window.Close();
+            themeService.SetStreamRevealEffect(StreamRevealEffectValues.Fade);
+            themeService.SetStreamRevealUnit(StreamRevealUnitValues.Character);
+        }
+    }
+
+    private static byte[] CopyPixels(Bitmap bitmap)
+    {
+        var size = bitmap.PixelSize;
+        var stride = size.Width * 4;
+        var buffer = new byte[stride * size.Height];
+        var handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
+        try
+        {
+            bitmap.CopyPixels(new PixelRect(size), handle.AddrOfPinnedObject(), buffer.Length, stride);
+        }
+        finally
+        {
+            handle.Free();
+        }
+        return buffer;
+    }
+
+    private static int CountDifferentPixels(byte[] a, byte[] b, int threshold)
+    {
+        var len = Math.Min(a.Length, b.Length);
+        var count = 0;
+        for (var i = 0; i + 3 < len; i += 4)
+        {
+            var diff = Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]);
+            if (diff >= threshold)
+            {
+                count++;
+            }
+        }
+        return count;
     }
 }

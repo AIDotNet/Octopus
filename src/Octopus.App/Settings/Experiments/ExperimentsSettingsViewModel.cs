@@ -164,17 +164,6 @@ public sealed partial class ExperimentsSettingsViewModel : ObservableObject, IDi
         }
     }
 
-    public bool Debugger
-    {
-        get => _settings.Current.Experiments.Debugger;
-        set
-        {
-            if (value == Debugger) return;
-            _settings.Update(s => s.Experiments.Debugger = value);
-            OnPropertyChanged();
-        }
-    }
-
     public bool InlineCompletion
     {
         get => _settings.Current.InlineAi.AutoCompleteEnabled;
