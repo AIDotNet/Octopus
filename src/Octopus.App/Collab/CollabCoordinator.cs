@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -234,6 +235,12 @@ public interface ICollabCoordinator
     /// <summary>Formats structured mention metadata appended to a user prompt when sessions/agents are @-mentioned.</summary>
     string FormatMentionContextBlock(string callerItemId, IReadOnlyList<CollabMentionReference> mentions);
 
+    /// <summary>
+    /// Remembers the sessions the user explicitly @-mentioned so a mentioned peer in another project becomes reachable
+    /// in both directions. Discovery stays project/group-scoped; only an explicit mention widens it.
+    /// </summary>
+    void LinkMentionedSessions(string callerItemId, IReadOnlyList<CollabMentionReference> mentions) { }
+
     /// <summary>Resolves well-known aliases (e.g. <c>反重力</c> -> <c>agy</c>, <c>cc</c> -> <c>claude</c>).</summary>
     string? ResolveAgentAlias(string input);
 
@@ -429,6 +436,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private readonly CancellationToken _lifecycleToken;
     private readonly object _restartRecoveryGate = new();
     private readonly HashSet<string> _restartRecoveryDeferred = new(StringComparer.Ordinal);
+    // Sessions the user explicitly @-mentioned, in both directions. A cross-project mention would otherwise be
+    // invisible to both sides' octopus-collab tools, which stay project/group-scoped for agent-driven discovery.
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _mentionedPeers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resumingRemoteTasks = new(StringComparer.Ordinal);
     private ICollabRemoteHosts? _subscribedRemoteHosts;
     private const int MaxStructuredReferences = 64;
@@ -2330,6 +2340,31 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
         return CollabMentionContext.Build(entries);
     }
+
+    /// <summary>
+    /// Opens only the sessions the user mentioned in the prompt, in both directions: the caller can reach the peer with
+    /// its collaboration tools, and the peer can answer the caller even when they live in different projects. Unknown
+    /// or stale ids are ignored so a mention cannot make a nonexistent session visible.
+    /// </summary>
+    public void LinkMentionedSessions(string callerItemId, IReadOnlyList<CollabMentionReference> mentions)
+    {
+        if (string.IsNullOrWhiteSpace(callerItemId)) return;
+        foreach (var mention in mentions)
+        {
+            if (mention.Kind != CollabMentionKinds.Session || string.IsNullOrWhiteSpace(mention.TargetId)) continue;
+            var target = mention.TargetId.Trim();
+            if (string.Equals(target, callerItemId, StringComparison.Ordinal)) continue;
+            if (_index.FindItem(target) is null || _index.FindProjectOf(target) is null) continue;
+            LinkMentionedPeer(callerItemId, target);
+            LinkMentionedPeer(target, callerItemId);
+        }
+    }
+
+    private void LinkMentionedPeer(string from, string to) =>
+        _mentionedPeers.GetOrAdd(from, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))[to] = 0;
+
+    private bool IsMentionedPeer(string callerItemId, string targetItemId) =>
+        _mentionedPeers.TryGetValue(callerItemId, out var peers) && peers.ContainsKey(targetItemId);
 
     public async Task<CollabThreadRecord?> SendUserDirectMessageAsync(string fromItemId, string targetItemId, string text, CancellationToken ct = default)
     {
@@ -11341,9 +11376,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             return IsDirectBotTask(callerItemId, targetItemId);
         }
         var visibleProjects = ResolveVisibleProjects(callerItemId, "group");
-        // One lookup instead of scanning every visible project's items.
+        // One lookup instead of scanning every visible project's items. An explicit user @mention opens that one peer
+        // even when it belongs to another project; agent-driven discovery stays project/group-scoped.
         return _index.FindProjectOf(targetItemId) is { } owner
-            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner));
+            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner) || IsMentionedPeer(callerItemId, targetItemId));
     }
 
     private int ComputeDelegationDepth(string itemId)

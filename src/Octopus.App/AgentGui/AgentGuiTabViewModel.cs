@@ -3545,6 +3545,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public async Task SendPromptAsync()
     {
         var editTarget = _editingUserTurn;
+        // Capture clears the composer, which transiently drops the mention spans and resets the route toggle. Keep the
+        // user's choice made before sending so a direct relay still reaches every mentioned session.
+        var directRelay = IsDirectRelayMode;
         if (CaptureComposerPrompt() is not { } captured) return;
         if (ShowInterruptedTurnBar)
         {
@@ -3564,7 +3567,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // Direct relay mode: send straight to every @-mentioned existing session (one shared thread) without burning a
         // turn here.
         var directTargets = captured.Attachments.Where(a => a.Kind == "session").Select(a => a.Path).Distinct(StringComparer.Ordinal).ToList();
-        if (IsDirectRelayMode && _collab is not null && directTargets.Count > 0)
+        if (directRelay && _collab is not null && directTargets.Count > 0)
         {
             if (captured.CollabTurn is { HasIdentity: true } relayedDraft)
             {
@@ -3578,6 +3581,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _collab.ReleaseCollabDelivery(_item.Id, relayedDraft.DeliveryId);
                 }
             }
+            // A direct relay is an explicit user mention too: open the target in both directions so the peer can
+            // answer this caller with its own collaboration tools even across projects.
+            var mentions = captured.Attachments
+                .Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind))
+                .Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType))
+                .ToList();
+            _collab.LinkMentionedSessions(_item.Id, mentions);
             var body = string.IsNullOrWhiteSpace(captured.Text) ? "(ping)" : captured.Text;
             var thread = await _collab.SendUserBroadcastAsync(_item.Id, directTargets, body);
             SetUi(() =>
@@ -4367,6 +4377,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (collabMentions.Count > 0 && _collab is not null)
                 {
                     var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
+                    _collab.LinkMentionedSessions(_item.Id, refs);
                     promptToSend = promptToSend + _collab.FormatMentionContextBlock(_item.Id, refs);
                     acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
                 }

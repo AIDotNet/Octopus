@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.Agents.Signals;
@@ -2892,6 +2893,75 @@ public sealed class CollabTests
             var thread = await coordinator.SendUserDirectMessageAsync(me.Id, peer.Id, "Please review this.", ct);
             Assert.NotNull(thread);
             Assert.Contains("Please review this.", Assert.Single(peerBridge.DeliveredPrompts), StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch { }
+            try { Directory.Delete(dirB, recursive: true); } catch { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Composer_mention_in_direct_relay_opens_cross_project_peer_in_both_directions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-mention-relay-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-mention-relay-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, peer, activate: false);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dirB);
+            coordinator.RegisterGuiSession(peerBridge);
+
+            async Task<bool> CanReadAsync(string callerId, string targetId)
+            {
+                var result = await coordinator.CallToolAsync(
+                    callerId,
+                    "read_session",
+                    new JsonObject { ["target_session_id"] = targetId },
+                    ct);
+                return result["isError"]?.GetValue<bool>() is not true;
+            }
+
+            // Before the mention neither side's collaboration tools can reach the other project.
+            Assert.False(await CanReadAsync(me.Id, peer.Id));
+
+            var view = AppHost.Get<Octopus.App.Workspace.ITabContentRegistry>().GetOrCreate(projectA, me);
+            var vm = Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(view.DataContext);
+            var window = new Window { Width = 900, Height = 640, Content = view };
+            window.Show();
+            try
+            {
+                Frames.Pump();
+                vm.InputText = "@Other";
+                vm.ComposerCaretIndex = vm.InputText.Length;
+                Frames.Pump();
+                vm.InsertFileMention(Assert.Single(vm.FilteredFiles, m => m.IsSession && m.TargetId == peer.Id));
+                vm.InputText += " please review";
+                vm.ComposerCaretIndex = vm.InputText.Length;
+                Frames.Pump();
+                vm.IsDirectRelayMode = true;
+
+                await vm.ComposerActionAsync();
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            Assert.Contains(peerBridge.DeliveredPrompts, p => p.Contains("please review", StringComparison.Ordinal));
+            Assert.True(await CanReadAsync(me.Id, peer.Id));
+            Assert.True(await CanReadAsync(peer.Id, me.Id));
         }
         finally
         {
