@@ -627,6 +627,84 @@ declare module 'octopus' {
     timestamp: string;
   }
 
+  export type AgentLifecycleEventKind =
+    | 'session_started'
+    | 'session_ended'
+    | 'turn_started'
+    | 'turn_waiting'
+    | 'turn_resumed'
+    | 'turn_completed'
+    | 'turn_failed'
+    | 'turn_cancelled';
+
+  export type AgentWaitReason =
+    | 'tool_approval'
+    | 'plan_approval'
+    | 'user_input'
+    | 'url_elicitation'
+    | 'auth_required'
+    | 'unspecified';
+
+  export type AgentLifecycleFailureKind =
+    | 'auth_required'
+    | 'transport_lost'
+    | 'agent_error'
+    | 'unknown';
+
+  export type AgentLifecycleSurface = 'gui' | 'terminal' | 'remote';
+
+  export type AgentLifecycleSessionState = 'idle' | 'working' | 'waiting' | 'error' | 'ended';
+
+  export interface AgentLifecycleEvent {
+    schemaVersion: number;
+    sequence: number;
+    cursor: string;
+    eventId: string;
+    occurredAt: string;
+    projectId: string;
+    sessionId: string;
+    agentId: string;
+    surface: AgentLifecycleSurface;
+    kind: AgentLifecycleEventKind;
+    turnId?: string;
+    waitReason?: AgentWaitReason;
+    failureKind?: AgentLifecycleFailureKind;
+  }
+
+  export interface LifecycleSessionSnapshot {
+    projectId: string;
+    sessionId: string;
+    agentId: string;
+    surface: AgentLifecycleSurface;
+    state: AgentLifecycleSessionState;
+    turnId?: string;
+    waitReason?: AgentWaitReason;
+    updatedAt: string;
+  }
+
+  export interface ReadLifecycleEventsOptions {
+    cursor?: string;
+    projectId?: string;
+    limit?: number;
+    fromStart?: boolean;
+  }
+
+  export interface LifecycleEventsPage {
+    events: AgentLifecycleEvent[];
+    nextCursor: string;
+    hasMore: boolean;
+    cursorExpired: boolean;
+    oldestCursor?: string;
+    latestSequence: number;
+    retentionDays: number;
+    reconciliation?: LifecycleSessionSnapshot[];
+  }
+
+  export interface LifecycleSnapshotResult {
+    cursor: string;
+    sessions: LifecycleSessionSnapshot[];
+  }
+
   export const sessions: Readonly<{
     list(): Promise<Array<Record<string, unknown>>>;
     readonly active: Record<string, unknown> | undefined;
@@ -639,6 +717,9 @@ declare module 'octopus' {
     onDidStartTurn: EventListener<TurnStartedEvent>;
     onDidFinishTurn: EventListener<TurnFinishedEvent>;
     onDidToolCall: EventListener<ToolCalledEvent>;
+    readLifecycleEvents(options?: ReadLifecycleEventsOptions): Promise<LifecycleEventsPage>;
+    lifecycleSnapshot(options?: { projectId?: string }): Promise<LifecycleSnapshotResult>;
+    onDidEmitLifecycleEvent: EventListener<AgentLifecycleEvent>;
     readonly activeTelemetry: Record<string, unknown> | undefined;
     onDidChangeTelemetry: EventListener<Record<string, unknown> | null>;
   }>;

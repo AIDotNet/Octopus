@@ -2379,6 +2379,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Layout, project);
     }
 
+    public void SetLifecycleEventsEnabled(string projectId, bool enabled)
+    {
+        var project = Find(projectId);
+        if (project is null || project.LifecycleEventsEnabled == enabled)
+        {
+            return;
+        }
+        project.LifecycleEventsEnabled = enabled;
+        Raise(ProjectChangeKind.Projects, project);
+    }
+
     // ---- internals ----
 
     private Project? Find(string id) => _document.Projects.FirstOrDefault(p => p.Id == id);
@@ -2603,6 +2614,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             ActiveItemId = activeItemId,
             DockLayout = hasTransient ? null : project.DockLayout,
             ItemSortMode = project.ItemSortMode,
+            LifecycleEventsEnabled = project.LifecycleEventsEnabled,
             Sandbox = project.Sandbox,
             CreatedAt = project.CreatedAt,
         };

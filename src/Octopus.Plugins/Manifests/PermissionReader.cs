@@ -379,16 +379,18 @@ internal static class PermissionReader
             {
                 foreach (var cap in agents.Strings("sessions").Distinct(StringComparer.Ordinal))
                 {
-                    if (cap == "read") requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, false, []));
+                    if (cap == "lifecycle") requests.Add(new PermissionRequest("agents.sessions.lifecycle", PermissionRisk.Low, false, []));
+                    else if (cap == "read") requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, false, []));
                     else if (cap == "draft") requests.Add(new PermissionRequest("agents.sessions.draft", PermissionRisk.Medium, false, []));
                     else if (cap == "control") requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, false, []));
-                    else agents.Log.Error(agents.At("sessions"), $"\"{cap}\" must be \"read\", \"draft\", or \"control\"");
+                    else agents.Log.Error(agents.At("sessions"), $"\"{cap}\" must be \"lifecycle\", \"read\", \"draft\", or \"control\"");
                 }
             }
             else if (agents.Object("sessions") is { } sessObj)
             {
-                sessObj.WarnUnknown("read", "draft", "control", "optional");
+                sessObj.WarnUnknown("lifecycle", "read", "draft", "control", "optional");
                 var opt = sessObj.Bool("optional");
+                if (sessObj.Bool("lifecycle")) requests.Add(new PermissionRequest("agents.sessions.lifecycle", PermissionRisk.Low, opt, []));
                 if (sessObj.Bool("read")) requests.Add(new PermissionRequest("agents.sessions.read", PermissionRisk.Medium, opt, []));
                 if (sessObj.Bool("draft")) requests.Add(new PermissionRequest("agents.sessions.draft", PermissionRisk.Medium, opt, []));
                 if (sessObj.Bool("control")) requests.Add(new PermissionRequest("agents.sessions.control", PermissionRisk.High, opt, []));

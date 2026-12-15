@@ -239,4 +239,6 @@ public interface IProjectService
     void ActivateItem(string itemId);
     /// <summary>Stores the dock layout JSON of a project (saved after a pause).</summary>
     void SetDockLayout(Project project, string? layout);
+    /// <summary>Enables or revokes persistent, cursor-resumable agent lifecycle events for a project (Issue #367).</summary>
+    void SetLifecycleEventsEnabled(string projectId, bool enabled) { }
 }

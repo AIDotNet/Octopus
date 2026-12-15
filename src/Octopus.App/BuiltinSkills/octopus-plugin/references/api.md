@@ -198,6 +198,10 @@ ctx.subscriptions.push(
 - **Live Telemetry (no extra permission required)**:
   - `sessions.activeTelemetry` — snapshot `{ itemId, agentId, agentName, modelId, isStreaming, currentTps, averageTps, isTpsEstimated, cacheHitRate, sessionCacheHitRate, lastInputTokens, lastOutputTokens, lastThoughtTokens, lastCachedReadTokens, lastCachedWriteTokens, totalTokens, turnCount, contextUsed, contextSize, costAmount, costCurrency }`
   - `sessions.onDidChangeTelemetry(snapshot => ...)`
+- **Resumable Privacy-Minimal Lifecycle Events** (requires `agents.sessions.lifecycle`, **Low** risk; opt-in per project — non-opted-in projects emit nothing and revoking opt-in immediately purges stored history):
+  - `await sessions.readLifecycleEvents({ cursor?, projectId?, limit?, fromStart? })` -> `LifecycleEventsPage` (`{ events, nextCursor, hasMore, cursorExpired, oldestCursor?, latestSequence, retentionDays, reconciliation? }`). Each `AgentLifecycleEvent` contains only `{ schemaVersion, sequence, cursor, eventId, occurredAt, projectId, sessionId, agentId, surface, kind, turnId?, waitReason?, failureKind? }` — never prompts, transcripts, paths, tool inputs, or raw error text. Omitting `cursor` with `fromStart: false` returns an empty page positioned at the tail cursor; when `cursorExpired` is `true`, `reconciliation` contains active `LifecycleSessionSnapshot[]` (`{ projectId, sessionId, agentId, surface, state, turnId?, waitReason?, updatedAt }`).
+  - `await sessions.lifecycleSnapshot({ projectId? })` -> `{ cursor, sessions: LifecycleSessionSnapshot[] }`
+  - `sessions.onDidEmitLifecycleEvent(cb)` — live push of committed `AgentLifecycleEvent` records for opted-in projects.
 - **Session Inspection & Lifecycle Events** (requires `agents.sessions.read`):
   - `await sessions.list()` / `sessions.active` (each session includes `supportsImageAttachments`, `supportsDraft`, and `lastActiveAt`)
   - `sessions.onDidStartSession(cb)`, `sessions.onDidEndSession(cb)` — fired for both local sessions and mirrored remote/cloud sessions (even when no local tab view is open for the remote item).

@@ -22,6 +22,7 @@ using Octopus.Core.Projects;
 using Octopus.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
+using Octopus.Runtime.Activity;
 using Octopus.Sandbox;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -47,12 +48,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private readonly Dictionary<string, List<(string ToastId, bool Persistent)>> _pluginToasts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<PluginHost, byte> _layoutListeners = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _telemetryListeners = new();
+    private readonly ConcurrentDictionary<PluginHost, byte> _lifecycleEventListeners = new();
     private readonly ConcurrentDictionary<(string Event, PluginHost Plugin), byte> _sessionEventListeners = new();
     private readonly SemaphoreSlim _agentLaunchGate = new(1, 1);
     private int _layoutWired;
     private int _telemetryWired;
+    private int _lifecycleEventsWired;
     private int _sessionEventsWired;
     private volatile JsonObject _appState = new();
+
+    public IAgentLifecycleEventService? LifecycleEvents { get; set; }
 
     private PluginWorkbench Workbench => services.GetRequiredService<PluginWorkbench>();
     private IProjectService Projects => services.GetRequiredService<IProjectService>();
@@ -354,6 +359,35 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 return PluginReply.Of(ok);
             });
         });
+        router.Request("sessions.readLifecycleEvents", (call, _) =>
+        {
+            call.Plugin.Grants.Require("agents.sessions.lifecycle");
+            var cursor = call.String("cursor");
+            var projectId = call.String("projectId");
+            var limit = call.Long("limit") is { } rawLimit
+                ? (int)Math.Clamp(rawLimit, 1, LifecycleEventStore.MaxReadLimit)
+                : LifecycleEventStore.DefaultReadLimit;
+            var fromStart = call.Bool("fromStart");
+            var page = LifecycleEvents?.Read(cursor, projectId, limit, fromStart)
+                ?? new LifecycleEventReadResult([], "", false, false, null, 0, LifecycleEventStore.DefaultRetentionDays);
+            return Task.FromResult(PluginReply.Of(SerializeLifecyclePage(page)));
+        });
+        router.Request("sessions.lifecycleSnapshot", (call, _) =>
+        {
+            call.Plugin.Grants.Require("agents.sessions.lifecycle");
+            var projectId = call.String("projectId");
+            var (cursor, sessions) = LifecycleEvents?.GetSnapshot(projectId) ?? ("", []);
+            var sessionsArr = new JsonArray();
+            foreach (var snapshot in sessions)
+            {
+                sessionsArr.Add((JsonNode)SerializeLifecycleSnapshot(snapshot));
+            }
+            return Task.FromResult(PluginReply.Of(new JsonObject
+            {
+                ["cursor"] = cursor,
+                ["sessions"] = sessionsArr,
+            }));
+        });
 
         // plugin MCP tools & servers
         router.Notify("mcp.tool.meta", call =>
@@ -631,6 +665,19 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 };
             }
         }
+        else if (subscription.Event == "sessions.lifecycle")
+        {
+            if (!plugin.Grants.Has("agents.sessions.lifecycle"))
+            {
+                plugin.Write(PluginLogLevel.Warn, "sessions.lifecycle: requires \"agents.sessions.lifecycle\" permission.");
+                return;
+            }
+            _lifecycleEventListeners[plugin] = 0;
+            if (LifecycleEvents is { } lifecycle && Interlocked.CompareExchange(ref _lifecycleEventsWired, 1, 0) == 0)
+            {
+                lifecycle.EventRecorded += OnLifecycleEventRecorded;
+            }
+        }
         else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.stateChanged" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
         {
             if (!plugin.Grants.Has("agents.sessions.read"))
@@ -675,7 +722,15 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
 
     public void Unsubscribed(PluginHost plugin, PluginSubscription subscription)
     {
-        if (subscription.Event.StartsWith("textEditor.", StringComparison.Ordinal))
+        if (subscription.Event == "sessions.lifecycle")
+        {
+            _lifecycleEventListeners.TryRemove(plugin, out _);
+        }
+        else if (subscription.Event is "sessions.started" or "sessions.ended" or "sessions.stateChanged" or "sessions.turnStarted" or "sessions.turnFinished" or "sessions.toolCalled")
+        {
+            _sessionEventListeners.TryRemove((subscription.Event, plugin), out _);
+        }
+        else if (subscription.Event.StartsWith("textEditor.", StringComparison.Ordinal))
         {
             TextEditorService?.Unsubscribed(plugin, subscription);
         }
@@ -693,6 +748,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     {
         _layoutListeners.TryRemove(plugin, out _);
         _telemetryListeners.TryRemove(plugin, out _);
+        _lifecycleEventListeners.TryRemove(plugin, out _);
         foreach (var key in _sessionEventListeners.Keys.Where(k => ReferenceEquals(k.Plugin, plugin)).ToList())
         {
             _sessionEventListeners.TryRemove(key, out _);
@@ -1696,6 +1752,91 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
 
     private static string? JsonString(JsonObject obj, string key) =>
         obj.TryGetPropertyValue(key, out var node) && node is JsonValue value && value.TryGetValue<string>(out var s) ? s : null;
+
+    // ---------------------------------------------------------------- lifecycle events
+
+    private void OnLifecycleEventRecorded(AgentLifecycleEvent ev)
+    {
+        if (_lifecycleEventListeners.IsEmpty) return;
+        var payload = SerializeLifecycleEvent(ev);
+        foreach (var target in _lifecycleEventListeners.Keys)
+        {
+            if (target.Grants.Has("agents.sessions.lifecycle"))
+            {
+                target.Emit("sessions.lifecycle", payload.DeepClone());
+            }
+        }
+    }
+
+    private static JsonObject SerializeLifecycleEvent(AgentLifecycleEvent ev)
+    {
+        var obj = new JsonObject
+        {
+            ["schemaVersion"] = ev.SchemaVersion,
+            ["sequence"] = ev.Sequence,
+            ["cursor"] = ev.Cursor,
+            ["eventId"] = ev.EventId,
+            ["occurredAt"] = ev.OccurredAt.ToUniversalTime().ToString("O"),
+            ["projectId"] = ev.ProjectId,
+            ["sessionId"] = ev.SessionId,
+            ["agentId"] = ev.AgentId,
+            ["surface"] = ev.Surface,
+            ["kind"] = ev.Kind,
+        };
+        if (ev.TurnId is not null) obj["turnId"] = ev.TurnId;
+        if (ev.WaitReason is not null) obj["waitReason"] = ev.WaitReason;
+        if (ev.FailureKind is not null) obj["failureKind"] = ev.FailureKind;
+        return obj;
+    }
+
+    private static JsonObject SerializeLifecycleSnapshot(LifecycleSessionSnapshot snapshot)
+    {
+        var obj = new JsonObject
+        {
+            ["projectId"] = snapshot.ProjectId,
+            ["sessionId"] = snapshot.SessionId,
+            ["agentId"] = snapshot.AgentId,
+            ["surface"] = snapshot.Surface,
+            ["state"] = snapshot.State,
+            ["updatedAt"] = snapshot.UpdatedAt.ToUniversalTime().ToString("O"),
+        };
+        if (snapshot.TurnId is not null) obj["turnId"] = snapshot.TurnId;
+        if (snapshot.WaitReason is not null) obj["waitReason"] = snapshot.WaitReason;
+        return obj;
+    }
+
+    private static JsonObject SerializeLifecyclePage(LifecycleEventReadResult page)
+    {
+        var events = new JsonArray();
+        foreach (var ev in page.Events)
+        {
+            events.Add((JsonNode)SerializeLifecycleEvent(ev));
+        }
+
+        var obj = new JsonObject
+        {
+            ["events"] = events,
+            ["nextCursor"] = page.NextCursor,
+            ["hasMore"] = page.HasMore,
+            ["cursorExpired"] = page.CursorExpired,
+            ["latestSequence"] = page.LatestSequence,
+            ["retentionDays"] = page.RetentionDays,
+        };
+        if (page.OldestCursor is not null)
+        {
+            obj["oldestCursor"] = page.OldestCursor;
+        }
+        if (page.Reconciliation is not null)
+        {
+            var reconciliation = new JsonArray();
+            foreach (var snapshot in page.Reconciliation)
+            {
+                reconciliation.Add((JsonNode)SerializeLifecycleSnapshot(snapshot));
+            }
+            obj["reconciliation"] = reconciliation;
+        }
+        return obj;
+    }
 
     // ---------------------------------------------------------------- links
 

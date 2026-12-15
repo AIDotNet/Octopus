@@ -889,6 +889,9 @@ export const sessions = Object.freeze({
   onDidStartTurn: onHost('sessions.turnStarted'),
   onDidFinishTurn: onHost('sessions.turnFinished'),
   onDidToolCall: onHost('sessions.toolCalled'),
+  readLifecycleEvents: (options = {}) => request('sessions.readLifecycleEvents', options && typeof options === 'object' ? options : {}),
+  lifecycleSnapshot: (options = {}) => request('sessions.lifecycleSnapshot', options && typeof options === 'object' ? options : {}),
+  onDidEmitLifecycleEvent: onHost('sessions.lifecycle'),
   get activeTelemetry() { return sync('sessions.activeTelemetry') ?? undefined; },
   onDidChangeTelemetry: onHost('sessions.telemetry'),
 });

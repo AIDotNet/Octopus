@@ -13,6 +13,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"notifications": true` | `notifications` | **Low** | Show, replace, and dismiss desktop toast notifications. |
 | `"theme": true` | `theme` | **Low** | Register runtime themes or theme overrides. |
 | `"clipboard": ["write"]` | `clipboard.write` | **Low** | Write text to system clipboard. |
+| `"agents": { "sessions": ["lifecycle"] }` | `agents.sessions.lifecycle` | **Low** | Read privacy-minimal, cursor-resumable agent lifecycle events and active session snapshots for explicitly opted-in projects (status transitions only; no prompts, transcripts, paths, or raw errors). |
 | `"mcp": { "tools": true }` | `mcp.tools` | **Medium** | Host JS MCP tools in Octopus's `octopus-plugins` gateway (tools remain bound by the plugin's own permissions). |
 | `"agents": { "sessions": ["read"] }` | `agents.sessions.read` | **Medium** | List open agent sessions and subscribe to session/turn/tool lifecycle events. |
 | `"agents": { "sessions": ["draft"] }` | `agents.sessions.draft` | **Medium** | Append text, images, or context cards to an open local GUI agent session draft without auto-sending. |

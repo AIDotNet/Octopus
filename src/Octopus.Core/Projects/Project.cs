@@ -74,6 +74,12 @@ public sealed class Project
     public List<string> PinnedItemIds { get; set; } = [];
     /// <summary>Saved manual order of top-level session item ids when <see cref="ItemSortMode"/> is <see cref="ProjectItemSortMode.Manual"/>.</summary>
     public List<string> ManualItemOrder { get; set; } = [];
+    /// <summary>
+    /// Opt-in flag enabling persistent, cursor-resumable privacy-minimal agent lifecycle events for this project (Issue #367).
+    /// Defaults to false so external consumers cannot observe projects without explicit user consent.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LifecycleEventsEnabled { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 }
 

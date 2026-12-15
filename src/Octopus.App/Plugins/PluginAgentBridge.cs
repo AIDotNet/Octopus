@@ -8,10 +8,12 @@ using Octopus.App.Collab;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Skills;
+using Octopus.Runtime.Activity;
 
 namespace Octopus.App.Plugins;
 
@@ -52,10 +54,12 @@ public sealed class PluginAgentBridge
 
     private sealed class RemoteSessionTracker
     {
+        public string? ProjectId;
         public string AgentId = "";
         public bool StartedNotified;
         public bool EndedNotified;
         public bool IsTurnActive;
+        public string? ActiveTurnId;
         public DateTimeOffset? TurnStartedAt;
         public DateTimeOffset? LastCompletedAt;
         public bool ExpectingItemCompletedSync;
@@ -95,6 +99,9 @@ public sealed class PluginAgentBridge
             remoteProjects.RemoteItemEnded += ReportRemoteSessionEnded;
         }
     }
+
+    /// <summary>Optional lifecycle event coordinator wired at startup for privacy-minimal remote transitions.</summary>
+    public IAgentLifecycleEventService? LifecycleEvents { get; set; }
 
     /// <summary>Raised when an ACP agent session connects/starts.</summary>
     public event EventHandler<JsonObject>? SessionStarted;
@@ -214,9 +221,11 @@ public sealed class PluginAgentBridge
                     var isTurnActive = currentActivity is ItemActivity.Working or ItemActivity.Waiting;
                     _remoteSessions[item.Id] = new RemoteSessionTracker
                     {
+                        ProjectId = project.Id,
                         AgentId = item.AgentId,
                         StartedNotified = true,
                         IsTurnActive = isTurnActive,
+                        ActiveTurnId = isTurnActive ? Guid.NewGuid().ToString("N") : null,
                         TurnStartedAt = isTurnActive ? now : null,
                         LastCompletedAt = item.LastCompletedAt,
                         LastState = MapRemoteActivityToState(currentActivity),
@@ -236,6 +245,8 @@ public sealed class PluginAgentBridge
     {
         if (string.IsNullOrWhiteSpace(e.ItemId) || string.IsNullOrWhiteSpace(e.AgentId)) return;
 
+        var lifecycle = LifecycleEvents;
+        var resolvedProjectId = lifecycle is not null ? ResolveProjectId(e.ItemId) : null;
         List<Action>? notifications = null;
         var now = _time.GetUtcNow();
         var nextState = MapRemoteActivityToState(e.Activity);
@@ -255,11 +266,19 @@ public sealed class PluginAgentBridge
             {
                 tracker.EndedNotified = false;
             }
+            if (!string.IsNullOrEmpty(resolvedProjectId))
+            {
+                tracker.ProjectId = resolvedProjectId;
+            }
             tracker.AgentId = e.AgentId;
             if (!string.IsNullOrWhiteSpace(e.ModelId))
             {
                 tracker.LastModelId = e.ModelId;
             }
+            var projectId = tracker.ProjectId;
+            var agentId = tracker.AgentId;
+            var wasTurnActive = tracker.IsTurnActive;
+            var wasWaiting = tracker.LastIsWaitingApproval;
 
             // Initial non-live sync of an idle item establishes its baseline without replaying historical turns.
             if (isFirstObservation && !e.IsLiveUpdate && !nextIsTurnActive)
@@ -270,7 +289,6 @@ public sealed class PluginAgentBridge
                 if (e.IsNewMirror && !tracker.StartedNotified)
                 {
                     tracker.StartedNotified = true;
-                    var agentId = tracker.AgentId;
                     var agentName = string.IsNullOrWhiteSpace(e.Title) ? agentId : e.Title!;
                     (notifications ??= []).Add(() => NotifySessionStarted(e.ItemId, agentId, agentName, e.Title, e.WorkingDirectory));
                 }
@@ -280,7 +298,6 @@ public sealed class PluginAgentBridge
                 if (!tracker.StartedNotified)
                 {
                     tracker.StartedNotified = true;
-                    var agentId = tracker.AgentId;
                     var agentName = string.IsNullOrWhiteSpace(e.Title) ? agentId : e.Title!;
                     (notifications ??= []).Add(() => NotifySessionStarted(e.ItemId, agentId, agentName, e.Title, e.WorkingDirectory));
                 }
@@ -289,7 +306,6 @@ public sealed class PluginAgentBridge
                 {
                     tracker.LastState = nextState;
                     tracker.LastIsWaitingApproval = nextIsWaiting;
-                    var agentId = tracker.AgentId;
                     var statusDetail = tracker.LastStatusDetail;
                     (notifications ??= []).Add(() => NotifySessionStateChanged(
                         e.ItemId,
@@ -301,19 +317,73 @@ public sealed class PluginAgentBridge
                         isWaitingApproval: nextIsWaiting));
                 }
 
-                if (!tracker.IsTurnActive && nextIsTurnActive)
+                if (!wasTurnActive && nextIsTurnActive)
                 {
                     tracker.IsTurnActive = true;
+                    var turnId = Guid.NewGuid().ToString("N");
+                    tracker.ActiveTurnId = turnId;
                     tracker.TurnStartedAt = now;
                     tracker.ExpectingItemCompletedSync = false;
-                    var agentId = tracker.AgentId;
                     var modelId = tracker.LastModelId;
                     (notifications ??= []).Add(() => NotifyTurnStarted(e.ItemId, agentId, modelId));
+                    if (lifecycle is not null)
+                    {
+                        (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                            lifecycle,
+                            projectId,
+                            e.ItemId,
+                            agentId,
+                            AgentLifecycleEventKind.TurnStarted,
+                            turnId: turnId,
+                            occurredAt: now));
+                        if (nextIsWaiting)
+                        {
+                            (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                                lifecycle,
+                                projectId,
+                                e.ItemId,
+                                agentId,
+                                AgentLifecycleEventKind.TurnWaiting,
+                                turnId: turnId,
+                                waitReason: AgentWaitReason.Unspecified,
+                                occurredAt: now));
+                        }
+                    }
                 }
-                else if (tracker.IsTurnActive && !nextIsTurnActive)
+                else if (wasTurnActive && nextIsTurnActive)
+                {
+                    tracker.ActiveTurnId ??= Guid.NewGuid().ToString("N");
+                    var turnId = tracker.ActiveTurnId;
+                    if (lifecycle is not null && !wasWaiting && nextIsWaiting)
+                    {
+                        (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                            lifecycle,
+                            projectId,
+                            e.ItemId,
+                            agentId,
+                            AgentLifecycleEventKind.TurnWaiting,
+                            turnId: turnId,
+                            waitReason: AgentWaitReason.Unspecified,
+                            occurredAt: now));
+                    }
+                    else if (lifecycle is not null && wasWaiting && !nextIsWaiting)
+                    {
+                        (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                            lifecycle,
+                            projectId,
+                            e.ItemId,
+                            agentId,
+                            AgentLifecycleEventKind.TurnResumed,
+                            turnId: turnId,
+                            occurredAt: now));
+                    }
+                }
+                else if (wasTurnActive && !nextIsTurnActive)
                 {
                     tracker.IsTurnActive = false;
                     tracker.ExpectingItemCompletedSync = false;
+                    var finishedTurnId = tracker.ActiveTurnId;
+                    tracker.ActiveTurnId = null;
                     var duration = tracker.TurnStartedAt is { } started ? Math.Max(0, (now - started).TotalSeconds) : 0;
                     tracker.TurnStartedAt = null;
                     if (e.LastCompletedAt is { } completedAt)
@@ -321,10 +391,21 @@ public sealed class PluginAgentBridge
                         tracker.LastCompletedAt = completedAt;
                     }
                     var (stopReason, cancelled) = ResolveRemoteStopReason(e.LastOutcome, e.Activity);
-                    var agentId = tracker.AgentId;
                     (notifications ??= []).Add(() => NotifyTurnFinished(e.ItemId, agentId, stopReason, cancelled, duration, totalTokens: 0, error: null));
+                    if (lifecycle is not null)
+                    {
+                        (notifications ??= []).Add(() => RecordRemoteTurnFinishedLifecycleEvent(
+                            lifecycle,
+                            projectId,
+                            e.ItemId,
+                            agentId,
+                            finishedTurnId,
+                            stopReason,
+                            cancelled,
+                            now));
+                    }
                 }
-                else if (!tracker.IsTurnActive
+                else if (!wasTurnActive
                     && !nextIsTurnActive
                     && e.LastCompletedAt is { } completedAt
                     && (tracker.LastCompletedAt is null || completedAt > tracker.LastCompletedAt.Value))
@@ -337,8 +418,19 @@ public sealed class PluginAgentBridge
                     else
                     {
                         var (stopReason, cancelled) = ResolveRemoteStopReason(e.LastOutcome, e.Activity);
-                        var agentId = tracker.AgentId;
                         (notifications ??= []).Add(() => NotifyTurnFinished(e.ItemId, agentId, stopReason, cancelled, durationSeconds: 0, totalTokens: 0, error: null));
+                        if (lifecycle is not null)
+                        {
+                            (notifications ??= []).Add(() => RecordRemoteTurnFinishedLifecycleEvent(
+                                lifecycle,
+                                projectId,
+                                e.ItemId,
+                                agentId,
+                                turnId: null,
+                                stopReason,
+                                cancelled,
+                                now));
+                        }
                     }
                 }
             }
@@ -365,6 +457,8 @@ public sealed class PluginAgentBridge
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
 
+        var lifecycle = LifecycleEvents;
+        var resolvedProjectId = lifecycle is not null ? ResolveProjectId(itemId) : null;
         List<Action>? notifications = null;
         var now = _time.GetUtcNow();
         var nextState = state.ToString().ToLowerInvariant();
@@ -383,6 +477,10 @@ public sealed class PluginAgentBridge
             {
                 tracker.EndedNotified = false;
             }
+            if (!string.IsNullOrEmpty(resolvedProjectId))
+            {
+                tracker.ProjectId = resolvedProjectId;
+            }
             if (!string.IsNullOrWhiteSpace(agentId))
             {
                 tracker.AgentId = agentId;
@@ -391,7 +489,10 @@ public sealed class PluginAgentBridge
             {
                 tracker.LastModelId = modelId;
             }
+            var projectId = tracker.ProjectId;
             var effectiveAgentId = tracker.AgentId;
+            var wasTurnActive = tracker.IsTurnActive;
+            var wasWaiting = tracker.LastIsWaitingApproval;
 
             if (!tracker.StartedNotified && state != AgentGuiState.Connecting)
             {
@@ -417,18 +518,73 @@ public sealed class PluginAgentBridge
                     isWaitingApproval: nextIsWaiting));
             }
 
-            if (!tracker.IsTurnActive && nextIsTurnActive)
+            if (!wasTurnActive && nextIsTurnActive)
             {
                 tracker.IsTurnActive = true;
+                var turnId = Guid.NewGuid().ToString("N");
+                tracker.ActiveTurnId = turnId;
                 tracker.TurnStartedAt = now;
                 tracker.ExpectingItemCompletedSync = false;
                 var activeModelId = tracker.LastModelId;
                 (notifications ??= []).Add(() => NotifyTurnStarted(itemId, effectiveAgentId, activeModelId));
+                if (lifecycle is not null)
+                {
+                    (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                        lifecycle,
+                        projectId,
+                        itemId,
+                        effectiveAgentId,
+                        AgentLifecycleEventKind.TurnStarted,
+                        turnId: turnId,
+                        occurredAt: now));
+                    if (nextIsWaiting)
+                    {
+                        (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                            lifecycle,
+                            projectId,
+                            itemId,
+                            effectiveAgentId,
+                            AgentLifecycleEventKind.TurnWaiting,
+                            turnId: turnId,
+                            waitReason: AgentWaitReason.Unspecified,
+                            occurredAt: now));
+                    }
+                }
             }
-            else if (tracker.IsTurnActive && state is AgentGuiState.Ready or AgentGuiState.Error)
+            else if (wasTurnActive && nextIsTurnActive)
+            {
+                tracker.ActiveTurnId ??= Guid.NewGuid().ToString("N");
+                var turnId = tracker.ActiveTurnId;
+                if (lifecycle is not null && !wasWaiting && nextIsWaiting)
+                {
+                    (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                        lifecycle,
+                        projectId,
+                        itemId,
+                        effectiveAgentId,
+                        AgentLifecycleEventKind.TurnWaiting,
+                        turnId: turnId,
+                        waitReason: AgentWaitReason.Unspecified,
+                        occurredAt: now));
+                }
+                else if (lifecycle is not null && wasWaiting && !nextIsWaiting)
+                {
+                    (notifications ??= []).Add(() => RecordRemoteLifecycleEvent(
+                        lifecycle,
+                        projectId,
+                        itemId,
+                        effectiveAgentId,
+                        AgentLifecycleEventKind.TurnResumed,
+                        turnId: turnId,
+                        occurredAt: now));
+                }
+            }
+            else if (wasTurnActive && state is AgentGuiState.Ready or AgentGuiState.Error)
             {
                 tracker.IsTurnActive = false;
                 tracker.ExpectingItemCompletedSync = true;
+                var finishedTurnId = tracker.ActiveTurnId;
+                tracker.ActiveTurnId = null;
                 var duration = tracker.TurnStartedAt is { } started ? Math.Max(0, (now - started).TotalSeconds) : 0;
                 tracker.TurnStartedAt = null;
                 var (stopReason, cancelled, error) = state == AgentGuiState.Error
@@ -437,6 +593,18 @@ public sealed class PluginAgentBridge
                         ? ("cancelled", true, null)
                         : ("end_turn", false, null);
                 (notifications ??= []).Add(() => NotifyTurnFinished(itemId, effectiveAgentId, stopReason, cancelled, duration, totalTokens: 0, error: error));
+                if (lifecycle is not null)
+                {
+                    (notifications ??= []).Add(() => RecordRemoteTurnFinishedLifecycleEvent(
+                        lifecycle,
+                        projectId,
+                        itemId,
+                        effectiveAgentId,
+                        finishedTurnId,
+                        stopReason,
+                        cancelled,
+                        now));
+                }
             }
         }
 
@@ -448,7 +616,11 @@ public sealed class PluginAgentBridge
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
 
+        var lifecycle = LifecycleEvents;
+        var resolvedProjectId = lifecycle is not null ? ResolveProjectId(itemId) : null;
+        var now = _time.GetUtcNow();
         string? effectiveAgentId = null;
+        string? projectId = null;
         lock (_remoteGate)
         {
             if (!_remoteSessions.TryGetValue(itemId, out var tracker))
@@ -460,16 +632,117 @@ public sealed class PluginAgentBridge
             if (tracker.EndedNotified) return;
             tracker.EndedNotified = true;
             tracker.IsTurnActive = false;
+            tracker.ActiveTurnId = null;
             tracker.TurnStartedAt = null;
             tracker.ExpectingItemCompletedSync = false;
             if (!string.IsNullOrWhiteSpace(agentId))
             {
                 tracker.AgentId = agentId;
             }
+            if (!string.IsNullOrEmpty(resolvedProjectId))
+            {
+                tracker.ProjectId = resolvedProjectId;
+            }
             effectiveAgentId = tracker.AgentId;
+            projectId = tracker.ProjectId;
         }
 
-        NotifySessionEnded(itemId, effectiveAgentId ?? agentId, reason);
+        var finalAgentId = effectiveAgentId ?? agentId;
+        NotifySessionEnded(itemId, finalAgentId, reason);
+        RecordRemoteLifecycleEvent(
+            lifecycle,
+            projectId,
+            itemId,
+            finalAgentId,
+            AgentLifecycleEventKind.SessionEnded,
+            occurredAt: now);
+    }
+
+    private string? ResolveProjectId(string itemId)
+    {
+        var projects = _projects;
+        if (projects is null)
+        {
+            try
+            {
+                projects = Composition.AppHost.Services.GetService(typeof(IProjectService)) as IProjectService;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+        return projects?.FindProjectOf(itemId)?.Id;
+    }
+
+    private static void RecordRemoteLifecycleEvent(
+        IAgentLifecycleEventService? lifecycle,
+        string? projectId,
+        string sessionId,
+        string agentId,
+        string kind,
+        string? turnId = null,
+        string? waitReason = null,
+        string? failureKind = null,
+        DateTimeOffset? occurredAt = null)
+    {
+        if (lifecycle is null || string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(sessionId)) return;
+        lifecycle.Record(new AgentLifecycleEventInput(
+            ProjectId: projectId,
+            SessionId: sessionId,
+            AgentId: string.IsNullOrWhiteSpace(agentId) ? "unknown" : agentId,
+            Surface: AgentLifecycleSurface.Remote,
+            Kind: kind,
+            TurnId: turnId,
+            WaitReason: waitReason,
+            FailureKind: failureKind,
+            OccurredAt: occurredAt));
+    }
+
+    private static void RecordRemoteTurnFinishedLifecycleEvent(
+        IAgentLifecycleEventService? lifecycle,
+        string? projectId,
+        string sessionId,
+        string agentId,
+        string? turnId,
+        string stopReason,
+        bool cancelled,
+        DateTimeOffset occurredAt)
+    {
+        if (string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase))
+        {
+            RecordRemoteLifecycleEvent(
+                lifecycle,
+                projectId,
+                sessionId,
+                agentId,
+                AgentLifecycleEventKind.TurnFailed,
+                turnId: turnId,
+                failureKind: AgentLifecycleFailureKind.AgentError,
+                occurredAt: occurredAt);
+        }
+        else if (cancelled)
+        {
+            RecordRemoteLifecycleEvent(
+                lifecycle,
+                projectId,
+                sessionId,
+                agentId,
+                AgentLifecycleEventKind.TurnCancelled,
+                turnId: turnId,
+                occurredAt: occurredAt);
+        }
+        else
+        {
+            RecordRemoteLifecycleEvent(
+                lifecycle,
+                projectId,
+                sessionId,
+                agentId,
+                AgentLifecycleEventKind.TurnCompleted,
+                turnId: turnId,
+                occurredAt: occurredAt);
+        }
     }
 
     private void PruneEndedRemoteSessionsLocked()

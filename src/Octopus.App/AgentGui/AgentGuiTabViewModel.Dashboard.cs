@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
 using Octopus.Acp.Protocol;
+using Octopus.Core.Agents;
+using Octopus.Runtime.Activity;
 
 namespace Octopus.App.AgentGui;
 
@@ -8,6 +10,8 @@ public sealed partial class AgentGuiTabViewModel
     private DateTimeOffset? _dashboardTurnStartedAt;
     private string? _dashboardActiveToolCallId;
     private string? _dashboardActiveTool;
+    private int _lifecycleSessionActive;
+    private string? _activeLifecycleTurnId;
 
     internal string DashboardProjectId => _project.Id;
     internal string DashboardProjectName => _project.Name;
@@ -107,5 +111,64 @@ public sealed partial class AgentGuiTabViewModel
             StatusDetail,
             _dashboardActiveTool,
             PendingApprovals.Count > 0 || State == AgentGuiState.Waiting);
+    }
+
+    private IAgentLifecycleEventService? ResolveLifecycleEvents()
+    {
+        if (_pluginAgents?.LifecycleEvents is { } fromBridge) return fromBridge;
+        try
+        {
+            return Composition.AppHost.Services.GetService(typeof(IAgentLifecycleEventService)) as IAgentLifecycleEventService;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private void RecordLifecycleEvent(
+        string kind,
+        string? turnId = null,
+        string? waitReason = null,
+        string? failureKind = null)
+    {
+        var service = ResolveLifecycleEvents();
+        if (service is null || string.IsNullOrWhiteSpace(_project.Id) || string.IsNullOrWhiteSpace(_item.Id)) return;
+        service.Record(new AgentLifecycleEventInput(
+            ProjectId: _project.Id,
+            SessionId: _item.Id,
+            AgentId: string.IsNullOrWhiteSpace(AgentId) ? "unknown" : AgentId,
+            Surface: AgentLifecycleSurface.Gui,
+            Kind: kind,
+            TurnId: turnId,
+            WaitReason: waitReason,
+            FailureKind: failureKind));
+    }
+
+    private void RecordLifecycleSessionStarted()
+    {
+        Volatile.Write(ref _lifecycleSessionActive, 1);
+        RecordLifecycleEvent(AgentLifecycleEventKind.SessionStarted);
+    }
+
+    private void RecordLifecycleSessionEnded()
+    {
+        if (Interlocked.Exchange(ref _lifecycleSessionActive, 0) != 1) return;
+        Volatile.Write(ref _activeLifecycleTurnId, null);
+        RecordLifecycleEvent(AgentLifecycleEventKind.SessionEnded);
+    }
+
+    private string BeginLifecycleTurn(string? operationId)
+    {
+        var turnId = !string.IsNullOrWhiteSpace(operationId) ? operationId : Guid.NewGuid().ToString("N");
+        Volatile.Write(ref _activeLifecycleTurnId, turnId);
+        RecordLifecycleEvent(AgentLifecycleEventKind.TurnStarted, turnId: turnId);
+        return turnId;
+    }
+
+    private void CompleteLifecycleTurn(string turnId, string kind, string? failureKind = null)
+    {
+        Interlocked.CompareExchange(ref _activeLifecycleTurnId, null, turnId);
+        RecordLifecycleEvent(kind, turnId: turnId, failureKind: failureKind);
     }
 }
