@@ -19,6 +19,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
+        services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory>(sp => new WindowsWebViewFactory(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());

@@ -20,6 +20,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<ISystemNotificationService, MacSystemNotificationService>();
         services.AddSingleton<IAppIcon, MacAppIcon>();
         services.AddSingleton<IWindowGlass, MacWindowGlass>();
+        services.AddSingleton<INativeViewRedraw, MacNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();
         services.AddSingleton<IMemoryTrimmer, MacMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new MacAutoStartService());
