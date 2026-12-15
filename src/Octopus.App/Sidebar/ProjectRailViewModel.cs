@@ -1158,5 +1158,8 @@ public sealed partial class ProjectRailViewModel : ObservableObject, IDisposable
     private Task NewProjectAsync() => _opener.PickAndAddProjectAsync();
 
     [RelayCommand]
+    private Task ImportExternalAsync() => _dialogs.ShowExternalImportAsync();
+
+    [RelayCommand]
     private void OpenSettings() => _navigator.OpenSettings();
 }

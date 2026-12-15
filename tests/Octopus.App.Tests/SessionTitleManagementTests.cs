@@ -246,13 +246,14 @@ public sealed class SessionTitleManagementTests
                 .First(c => c.GetType().Name == "DockTab"
                     && ReferenceEquals(c.GetType().GetProperty("Pane")?.GetValue(c), pane));
 
-            // A file tab cannot be renamed, so the menu starts with the folder actions and then Close.
+            // A file tab cannot be renamed, so the menu starts with the file/folder actions and then Close.
             var menu = workspaceView.BuildTabContextMenu(layout, dockTab, pane);
             var headers = menu.Items.OfType<MenuEntry>().Select(e => e.Header as string).ToList();
             Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.Rename), headers);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), headers[0]);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), headers[1]);
-            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), headers[2]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal), headers[0]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), headers[1]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), headers[2]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), headers[3]);
         }
         finally
         {
@@ -516,6 +517,51 @@ public sealed class SessionTitleManagementTests
         Assert.Equal("Backend API", item.CustomTitle);
         Assert.Equal("Backend API", item.DisplayTitle);
         Assert.Equal("Backend API", codex.VisibleProjects.Single(p => p.Id == project.Id).Sessions.Single(s => s.ItemId == item.Id).Title);
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task CodexSidebar_SessionCloseButton_And_Command_ClosesSession()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-codex-close-").FullName;
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir);
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "pi", Title = "Pi" };
+        projects.AddItem(project, item);
+
+        var codex = AppHost.Get<CodexSidebarViewModel>();
+        codex.IsActive = true;
+        Dispatcher.UIThread.RunJobs();
+
+        var session = codex.VisibleProjects.Single(p => p.Id == project.Id).Sessions.Single(s => s.ItemId == item.Id);
+        Assert.True(session.CanClose);
+        Assert.True(session.ShowCloseButton);
+
+        session.BeginRenameCommand.Execute(null);
+        Assert.False(session.ShowCloseButton);
+        session.CancelRename();
+        Assert.True(session.ShowCloseButton);
+
+        var view = new CodexSidebarView { DataContext = codex };
+        var window = new Window { Width = 300, Height = 500, Content = view };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var closeButton = view.GetVisualDescendants()
+                .OfType<TKCode.Arc.Button>()
+                .FirstOrDefault(b => b.Classes.Contains("codex-session-close") && ReferenceEquals(b.Command, session.CloseCommand));
+            Assert.NotNull(closeButton);
+
+            await session.CloseCommand.ExecuteAsync(null);
+            Frames.Pump();
+
+            Assert.Empty(project.Items);
+            Assert.Empty(codex.VisibleProjects.Single(p => p.Id == project.Id).Sessions);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [AvaloniaFact, FreshApp]

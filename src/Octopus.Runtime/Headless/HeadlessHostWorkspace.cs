@@ -190,8 +190,22 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations.RefreshSwitchableAgents();
     }
 
-    private void OnBotsChanged(object? sender, BotChangedEventArgs e) => Changed?.Invoke();
-    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e) => Changed?.Invoke();
+    private void OnBotsChanged(object? sender, BotChangedEventArgs e)
+    {
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors)
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
+    {
+        // Ignore streaming message/selection churn so bot replies do not broadcast WorkspaceChanged to every peer.
+        if (e.Kind is BotGroupChangeKind.Groups or BotGroupChangeKind.Approvals)
+        {
+            Changed?.Invoke();
+        }
+    }
 
     internal Func<Task>? CaptureTerminalForRelease(string itemId) =>
         _sessions.Find(itemId) is not null ? () => _sessions.CloseAsync(itemId) : null;
@@ -699,6 +713,39 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         return (buffer, info.Length);
     }
 
+    public Task<(Stream Stream, long Size)?> OpenReadStreamAsync(string path, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var resolved = EnsureAllowedPath(path, allowReadOnly: true);
+        if (!File.Exists(resolved))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"File not found: {path}");
+        }
+        try
+        {
+            var stream = new FileStream(
+                resolved,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite,
+                bufferSize: 128 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            return Task.FromResult<(Stream Stream, long Size)?>((stream, stream.Length));
+        }
+        catch (FileNotFoundException)
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"File not found: {path}");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            throw new RemoteException(RemoteMethods.NotFound, $"File not found: {path}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, e.Message);
+        }
+    }
+
     public Task WriteAsync(string path, string upload, byte[] data, bool last) =>
         WriteAsync(path, upload, (ReadOnlyMemory<byte>)data, last);
 
@@ -1162,6 +1209,129 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     {
         var conversation = GetOrCreateConversation(action.ItemId);
         return conversation.ManageQueueAsync(action);
+    }
+
+    public async Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var conversation = GetOrCreateConversation(itemId);
+        var forked = await conversation.ForkSessionAsync(cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(forked.SessionId))
+        {
+            throw new RemoteException(RemoteMethods.StartFailed, "The agent did not return a forked session identifier.");
+        }
+
+        if (_bots?.FindBotByChatId(itemId) is { } ownerBot)
+        {
+            var sourceChat = ownerBot.Chats.FirstOrDefault(c => string.Equals(c.Id, itemId, StringComparison.Ordinal));
+            var agentId = string.IsNullOrWhiteSpace(sourceChat?.AgentId) ? ownerBot.AgentId : sourceChat.AgentId;
+            var launch = new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Model = sourceChat?.Model ?? ownerBot.Model,
+                Effort = sourceChat?.Effort,
+                Permission = sourceChat?.Permission,
+                Fast = sourceChat?.Fast,
+                BackendRef = sourceChat?.BackendRef ?? ownerBot.BackendRef,
+                AccountId = sourceChat?.AccountId,
+                SessionId = forked.SessionId,
+            };
+            var created = _bots.CreateChat(ownerBot.Id, agentId, title: null, activate: false, launch: launch)
+                ?? throw new RemoteException(RemoteMethods.StartFailed, "Could not create a forked bot chat.");
+            var refreshedBot = FindBot(_bots, ownerBot.Id);
+            return new AcpForkResponseMessage
+            {
+                ItemId = created.Id,
+                Title = created.DisplayTitle,
+                BotId = ownerBot.Id,
+                BotChat = ToBotChatMessage(refreshedBot, created),
+            };
+        }
+
+        Project project;
+        ProjectItem sourceItem;
+        lock (_projectsGate)
+        {
+            (project, sourceItem) = FindItemLocked(itemId);
+            var forkedItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = sourceItem.AgentId,
+                Title = sourceItem.DisplayTitle,
+                WorkspaceId = sourceItem.WorkspaceId,
+                WorkingDirectory = sourceItem.WorkingDirectory,
+                Surface = AgentSurface.Gui,
+                AcpSessionId = forked.SessionId,
+                Launch = new AgentLaunchOptions
+                {
+                    Surface = AgentSurface.Gui,
+                    Model = sourceItem.Launch?.Model,
+                    Effort = sourceItem.Launch?.Effort,
+                    Permission = sourceItem.Launch?.Permission,
+                    Fast = sourceItem.Launch?.Fast,
+                    BackendRef = sourceItem.Launch?.BackendRef,
+                    AccountId = sourceItem.Launch?.AccountId,
+                    SessionId = forked.SessionId,
+                },
+            };
+            if (_projectService is not null) _projectService.AddItem(project, forkedItem, activate: false);
+            else project.Items.Add(forkedItem);
+            Changed?.Invoke();
+            return new AcpForkResponseMessage
+            {
+                ItemId = forkedItem.Id,
+                Title = forkedItem.DisplayTitle,
+            };
+        }
+    }
+
+    public Task<AcpSessionListMessage> ListConversationSessionsAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var conversation = GetOrCreateConversation(itemId);
+        return conversation.ListSessionsAsync(cancellationToken);
+    }
+
+    public Task LoadConversationSessionAsync(AcpSessionLoadRequestMessage request, CancellationToken cancellationToken = default)
+    {
+        var conversation = GetOrCreateConversation(request.ItemId);
+        return conversation.LoadSessionAsync(request.SessionId, cancellationToken);
+    }
+
+    public bool SupportsLsp => _locator is not null && _login is not null;
+
+    public Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Action<ReadOnlyMemory<byte>> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        StartLspAsync(
+            request,
+            (data, _) =>
+            {
+                onStdout(data);
+                return ValueTask.CompletedTask;
+            },
+            onClosed,
+            cancellationToken);
+
+    public async Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default)
+    {
+        if (_locator is null || _login is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote language servers are not available on this host.");
+        }
+        var workingDir = EnsureAllowedPath(request.WorkingDirectory, allowReadOnly: true);
+        return await Octopus.Runtime.Remote.HostLspProcess.StartAsync(
+            request,
+            workingDir,
+            _locator,
+            _login,
+            onStdout,
+            onClosed,
+            cancellationToken).ConfigureAwait(false);
     }
 
     public Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync() =>

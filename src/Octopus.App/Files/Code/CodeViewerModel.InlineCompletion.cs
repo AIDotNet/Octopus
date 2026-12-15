@@ -75,7 +75,6 @@ public sealed partial class CodeViewerModel
             return;
         }
 
-        var fullText = ReadEditor?.Invoke() ?? Text;
         if (ReadSelection?.Invoke() is not { } selection || !IsCollapsedSelection(selection))
         {
             ClearInlineCompletion();
@@ -84,7 +83,20 @@ public sealed partial class CodeViewerModel
 
         var line = selection.PositionLineNumber;
         var column = selection.PositionColumn;
-        var snapshot = InlineAiContextBuilder.Capture(fullText, selection, _documentRevision, InlineCompletionContextLines);
+        InlineAiSnapshot snapshot;
+        if (CanUseFastEditorReader && ReadEditorLines is { } readLines)
+        {
+            var fromLine = Math.Max(1, line - InlineCompletionContextLines);
+            var toLine = line + InlineCompletionContextLines;
+            var (lineCount, startLine, lines) = readLines(fromLine, toLine);
+            snapshot = InlineAiContextBuilder.CaptureFromWindow(
+                lineCount, startLine, lines, selection, _documentRevision, InlineCompletionContextLines);
+        }
+        else
+        {
+            var fullText = ReadEditor?.Invoke() ?? Text;
+            snapshot = InlineAiContextBuilder.Capture(fullText, selection, _documentRevision, InlineCompletionContextLines);
+        }
 
         // Skip completion when the document is completely empty or only whitespace before the cursor.
         if (string.IsNullOrWhiteSpace(snapshot.Prefix))

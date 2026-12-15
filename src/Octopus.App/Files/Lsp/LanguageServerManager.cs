@@ -1,7 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Text;
 using Avalonia.Threading;
+using Octopus.App.Composition;
+using Octopus.App.Remote;
 using Octopus.Platform;
+using Octopus.Remote.Client;
+using Octopus.Ssh;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Editor.Lsp;
@@ -18,8 +23,15 @@ public sealed record DetectedLanguageServer(LanguageServerSpec Spec, string? Exe
         Spec.Install.Where(r => r.AppliesToCurrentPlatform).ToList();
 }
 
+/// <summary>Describes a remote target for attaching a Language Server over a paired host or SSH connection.</summary>
+public sealed record RemoteLspTarget(
+    string Kind,
+    string HostId,
+    string RemoteFilePath,
+    string? RemoteWorkspaceRoot);
+
 /// <summary>
-/// Manages optional local Language Server Protocol (LSP) processes and attaches them to <see cref="CodeEditor"/> tabs.
+/// Manages optional local and remote Language Server Protocol (LSP) processes and attaches them to <see cref="CodeEditor"/> tabs.
 /// Controlled by <c>Experiments.LanguageServer</c>; spawns nothing while disabled.
 /// </summary>
 public interface ILanguageServerManager : IDisposable
@@ -28,8 +40,8 @@ public interface ILanguageServerManager : IDisposable
     Task<IReadOnlyList<DetectedLanguageServer>> DetectInstalledAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Attaches <paramref name="editor"/> to a matching local language server for <paramref name="languageId"/> in
-    /// <paramref name="workspaceRoot"/>, lazily starting one shared server per (server, workspace). Returns null when
+    /// Attaches <paramref name="editor"/> to a matching local or remote language server for <paramref name="languageId"/> in
+    /// <paramref name="workspaceRoot"/>, lazily starting one shared server per (host, server, workspace). Returns null when
     /// LSP is disabled, unsupported, or not installed. Dispose the returned handle to detach.
     /// </summary>
     Task<IDisposable?> AttachAsync(
@@ -38,6 +50,18 @@ public interface ILanguageServerManager : IDisposable
         string languageId,
         string? workspaceRoot,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Attaches <paramref name="editor"/> to a remote host or SSH language server when <paramref name="remote"/> is provided.</summary>
+    Task<IDisposable?> AttachAsync(
+        CodeEditor editor,
+        string filePath,
+        string languageId,
+        string? workspaceRoot,
+        RemoteLspTarget? remote,
+        CancellationToken cancellationToken = default) =>
+        remote is null
+            ? AttachAsync(editor, filePath, languageId, workspaceRoot, cancellationToken)
+            : Task.FromResult<IDisposable?>(null);
 
     /// <summary>Stops every running language server process.</summary>
     void StopAll();
@@ -49,11 +73,19 @@ public sealed class LanguageServerManager : ILanguageServerManager
     /// <summary>How long a language server stays warm after its last attached editor closes before being stopped.</summary>
     public static readonly TimeSpan DefaultIdleShutdownDelay = TimeSpan.FromSeconds(45);
 
+    /// <summary>How long resolved local executable lookups (including negative misses) are cached before re-probing PATH.</summary>
+    public static readonly TimeSpan DefaultExecutableCacheTtl = TimeSpan.FromMinutes(5);
+
+    /// <summary>Cooldown after a failed server startup before retrying the same (host, server, root) key.</summary>
+    public static readonly TimeSpan DefaultFailedStartCooldown = TimeSpan.FromMinutes(2);
+
     private readonly ISettingsStore _settings;
     private readonly IExecutableLocator _locator;
     private readonly ILoginEnvironment _loginEnvironment;
     private readonly TimeSpan _idleShutdownDelay;
-    private readonly ConcurrentDictionary<(string ServerId, string Root), Lazy<Task<RunningServer?>>> _servers = new();
+    private readonly ConcurrentDictionary<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>> _servers = new();
+    private readonly ConcurrentDictionary<(string Executable, string SearchPath), CachedExecutable> _executableCache = new();
+    private readonly ConcurrentDictionary<(string HostKey, string ServerId, string Root), long> _failedStarts = new();
     private bool _disposed;
 
     public LanguageServerManager(ISettingsStore settings, IExecutableLocator locator, ILoginEnvironment loginEnvironment)
@@ -78,24 +110,38 @@ public sealed class LanguageServerManager : ILanguageServerManager
 
     public async Task<IReadOnlyList<DetectedLanguageServer>> DetectInstalledAsync(CancellationToken cancellationToken = default)
     {
+        // Explicit refresh clears negative executable & startup caches so newly installed servers are picked up immediately.
+        _executableCache.Clear();
+        _failedStarts.Clear();
         var path = await GetSearchPathAsync(cancellationToken).ConfigureAwait(false);
+        var normalizedPath = path ?? "";
         return await Task.Run(() =>
         {
             List<DetectedLanguageServer> results = [with(capacity: LanguageServerCatalog.All.Count)];
             foreach (var spec in LanguageServerCatalog.All)
             {
                 var found = _locator.FindAll(spec.Executable, path).FirstOrDefault();
+                _executableCache[(spec.Executable, normalizedPath)] = new CachedExecutable(found, Environment.TickCount64);
                 results.Add(new DetectedLanguageServer(spec, found));
             }
             return (IReadOnlyList<DetectedLanguageServer>)results;
         }, cancellationToken).ConfigureAwait(false);
     }
 
+    public Task<IDisposable?> AttachAsync(
+        CodeEditor editor,
+        string filePath,
+        string languageId,
+        string? workspaceRoot,
+        CancellationToken cancellationToken = default) =>
+        AttachAsync(editor, filePath, languageId, workspaceRoot, remote: null, cancellationToken);
+
     public async Task<IDisposable?> AttachAsync(
         CodeEditor editor,
         string filePath,
         string languageId,
         string? workspaceRoot,
+        RemoteLspTarget? remote,
         CancellationToken cancellationToken = default)
     {
         if (_disposed || string.IsNullOrWhiteSpace(filePath) || string.IsNullOrWhiteSpace(languageId)) return null;
@@ -105,29 +151,25 @@ public sealed class LanguageServerManager : ILanguageServerManager
         var candidates = LanguageServerCatalog.ForLanguage(languageId).ToList();
         if (candidates.Count == 0) return null;
 
-        var searchPath = await GetSearchPathAsync(cancellationToken).ConfigureAwait(false);
-        (LanguageServerSpec Spec, string ExecutablePath)? chosen = null;
-        foreach (var spec in candidates)
+        if (remote is not null)
         {
-            var found = _locator.FindAll(spec.Executable, searchPath).FirstOrDefault();
-            if (found is not null)
-            {
-                chosen = (spec, found);
-                break;
-            }
+            return await AttachRemoteAsync(editor, languageId, candidates, remote, cancellationToken).ConfigureAwait(false);
         }
+
+        var searchPath = await GetSearchPathAsync(cancellationToken).ConfigureAwait(false);
+        var chosen = await ChooseLocalCandidateAsync(candidates, searchPath, cancellationToken).ConfigureAwait(false);
         if (chosen is null || cancellationToken.IsCancellationRequested || _disposed) return null;
 
         var fullFile = Path.GetFullPath(filePath);
         var root = string.IsNullOrWhiteSpace(workspaceRoot)
             ? Path.GetDirectoryName(fullFile) ?? fullFile
             : Path.GetFullPath(workspaceRoot);
-        var key = (chosen.Value.Spec.Id, root);
+        var key = ("local", chosen.Value.Spec.Id, root);
 
         RunningServer? running = null;
         for (var attempt = 0; attempt < 2; attempt++)
         {
-            var (entry, candidate) = await GetOrStartAsync(key, chosen.Value.Spec, chosen.Value.ExecutablePath, root, cancellationToken).ConfigureAwait(false);
+            var (entry, candidate) = await GetOrStartAsync(key, () => StartServerAsync(key, chosen.Value.Spec, chosen.Value.ExecutablePath, root), cancellationToken).ConfigureAwait(false);
             if (candidate is null || entry is null) return null;
             if (candidate.TryAcquire())
             {
@@ -135,10 +177,67 @@ public sealed class LanguageServerManager : ILanguageServerManager
                 break;
             }
             // Raced with idle eviction; remove stale entry and retry once.
-            _servers.TryRemove(new KeyValuePair<(string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, entry));
+            _servers.TryRemove(new KeyValuePair<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, entry));
         }
         if (running is null) return null;
 
+        return await AttachDocumentAsync(editor, running, new Uri(fullFile), languageId, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<IDisposable?> AttachRemoteAsync(
+        CodeEditor editor,
+        string languageId,
+        List<LanguageServerSpec> candidates,
+        RemoteLspTarget remote,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(remote.HostId) || string.IsNullOrWhiteSpace(remote.RemoteFilePath)) return null;
+        var remoteRoot = string.IsNullOrWhiteSpace(remote.RemoteWorkspaceRoot)
+            ? ParentDirectoryOfRemote(remote.RemoteFilePath)
+            : remote.RemoteWorkspaceRoot;
+        if (string.IsNullOrWhiteSpace(remoteRoot)) return null;
+
+        var hostKey = $"{remote.Kind}:{remote.HostId}";
+        var docUri = BuildRemoteFileUri(remote.RemoteFilePath);
+        var rootUri = BuildRemoteDirectoryUri(remoteRoot);
+        if (docUri is null || rootUri is null) return null;
+
+        foreach (var spec in candidates)
+        {
+            if (cancellationToken.IsCancellationRequested || _disposed) return null;
+            var key = (hostKey, spec.Id, remoteRoot);
+            RunningServer? running = null;
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                var (entry, candidate) = await GetOrStartAsync(
+                    key,
+                    () => string.Equals(remote.Kind, "ssh", StringComparison.OrdinalIgnoreCase)
+                        ? StartSshServerAsync(key, remote.HostId, spec, remoteRoot, rootUri)
+                        : StartRemoteHostServerAsync(key, remote.HostId, spec, remoteRoot, rootUri),
+                    cancellationToken).ConfigureAwait(false);
+                if (candidate is null || entry is null) break;
+                if (candidate.TryAcquire())
+                {
+                    running = candidate;
+                    break;
+                }
+                _servers.TryRemove(new KeyValuePair<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, entry));
+            }
+            if (running is not null)
+            {
+                return await AttachDocumentAsync(editor, running, docUri, languageId, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        return null;
+    }
+
+    private async Task<IDisposable?> AttachDocumentAsync(
+        CodeEditor editor,
+        RunningServer running,
+        Uri uri,
+        string languageId,
+        CancellationToken cancellationToken)
+    {
         // Re-check cancellation, disposal, and settings after acquiring an attachment refcount.
         var current = _settings.Current.Experiments;
         if (cancellationToken.IsCancellationRequested || _disposed || !current.CodeEditor || !current.LanguageServer)
@@ -150,7 +249,6 @@ public sealed class LanguageServerManager : ILanguageServerManager
         IDisposable? inner;
         try
         {
-            var uri = new Uri(fullFile);
             inner = await Dispatcher.UIThread.InvokeAsync(() =>
             {
                 if (cancellationToken.IsCancellationRequested || _disposed || !running.Client.IsRunning) return null;
@@ -170,22 +268,97 @@ public sealed class LanguageServerManager : ILanguageServerManager
         return new AttachmentHandle(inner, running.Release);
     }
 
-    private async Task<(Lazy<Task<RunningServer?>>? Entry, RunningServer? Server)> GetOrStartAsync(
-        (string ServerId, string Root) key,
-        LanguageServerSpec spec,
-        string executablePath,
-        string root,
+    private async Task<(LanguageServerSpec Spec, string ExecutablePath)?> ChooseLocalCandidateAsync(
+        List<LanguageServerSpec> candidates,
+        string? searchPath,
         CancellationToken cancellationToken)
     {
-        var lazy = _servers.GetOrAdd(key, _ => new Lazy<Task<RunningServer?>>(() => StartServerAsync(key, spec, executablePath, root)));
+        var normalizedPath = searchPath ?? "";
+        var ttlMs = (long)DefaultExecutableCacheTtl.TotalMilliseconds;
+        var now = Environment.TickCount64;
+
+        // Fast path: check cached resolutions (positive and negative) without touching the thread pool or filesystem.
+        var allCached = true;
+        foreach (var spec in candidates)
+        {
+            if (_executableCache.TryGetValue((spec.Executable, normalizedPath), out var cached)
+                && (now - cached.CachedAtTickMs) < ttlMs)
+            {
+                if (cached.Path is not null)
+                {
+                    return (spec, cached.Path);
+                }
+            }
+            else
+            {
+                allCached = false;
+                break;
+            }
+        }
+        if (allCached) return null;
+
+        return await Task.Run<(LanguageServerSpec Spec, string ExecutablePath)?>(() =>
+        {
+            var probeNow = Environment.TickCount64;
+            foreach (var spec in candidates)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var cacheKey = (spec.Executable, normalizedPath);
+                string? found;
+                if (_executableCache.TryGetValue(cacheKey, out var cached)
+                    && (probeNow - cached.CachedAtTickMs) < ttlMs)
+                {
+                    found = cached.Path;
+                }
+                else
+                {
+                    found = _locator.FindAll(spec.Executable, searchPath).FirstOrDefault();
+                    _executableCache[cacheKey] = new CachedExecutable(found, Environment.TickCount64);
+                }
+                if (found is not null)
+                {
+                    return (spec, found);
+                }
+            }
+            return null;
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    private bool IsInFailedStartCooldown((string HostKey, string ServerId, string Root) key)
+    {
+        if (!_failedStarts.TryGetValue(key, out var failedAtMs)) return false;
+        if ((Environment.TickCount64 - failedAtMs) < (long)DefaultFailedStartCooldown.TotalMilliseconds)
+        {
+            return true;
+        }
+        _failedStarts.TryRemove(key, out _);
+        return false;
+    }
+
+    private async Task<(Lazy<Task<RunningServer?>>? Entry, RunningServer? Server)> GetOrStartAsync(
+        (string HostKey, string ServerId, string Root) key,
+        Func<Task<RunningServer?>> startFactory,
+        CancellationToken cancellationToken)
+    {
+        if (IsInFailedStartCooldown(key))
+        {
+            return (null, null);
+        }
+
+        var lazy = _servers.GetOrAdd(key, _ => new Lazy<Task<RunningServer?>>(startFactory));
         try
         {
             var server = await lazy.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
             if (server is null || !server.Client.IsRunning)
             {
-                _servers.TryRemove(new KeyValuePair<(string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, lazy));
+                _servers.TryRemove(new KeyValuePair<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, lazy));
+                if (server is null && !_disposed && _settings.Current.Experiments.LanguageServer)
+                {
+                    _failedStarts[key] = Environment.TickCount64;
+                }
                 return (null, null);
             }
+            _failedStarts.TryRemove(key, out _);
             return (lazy, server);
         }
         catch (OperationCanceledException)
@@ -194,13 +367,162 @@ public sealed class LanguageServerManager : ILanguageServerManager
         }
         catch (Exception)
         {
-            _servers.TryRemove(new KeyValuePair<(string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, lazy));
+            _servers.TryRemove(new KeyValuePair<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, lazy));
+            if (!_disposed && _settings.Current.Experiments.LanguageServer)
+            {
+                _failedStarts[key] = Environment.TickCount64;
+            }
             return (null, null);
         }
     }
 
+    private async Task<RunningServer?> StartRemoteHostServerAsync(
+        (string HostKey, string ServerId, string Root) key,
+        string hostId,
+        LanguageServerSpec spec,
+        string remoteRoot,
+        Uri rootUri)
+    {
+        RemoteLspStream? stream = null;
+        LanguageClient? client = null;
+        try
+        {
+            if (AppHost.Services.GetService(typeof(RemoteClientRuntime)) is not RemoteClientRuntime runtime) return null;
+            var hostClient = runtime.ClientOf(hostId)
+                ?? (runtime.Hosts.Find(hostId) is not null
+                    ? await runtime.ConnectAsync(hostId).ConfigureAwait(false)
+                    : await runtime.ConnectCloudAsync(hostId).ConfigureAwait(false));
+            if (hostClient is not { SupportsLsp: true }) return null;
+
+            using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            stream = await hostClient.StartLspAsync(spec.Id, spec.Executable, spec.Arguments, remoteRoot, startTimeout.Token).ConfigureAwait(false);
+            client = new LanguageClient(new LanguageClientOptions
+            {
+                Name = spec.Id,
+                ClientName = "Octopus",
+                RootUri = rootUri,
+                ShutdownTimeout = TimeSpan.FromSeconds(2),
+            });
+            await client.StartAsync(stream.Input, stream.Output, startTimeout.Token).ConfigureAwait(false);
+            if (_disposed || !_settings.Current.Experiments.LanguageServer)
+            {
+                DisposeRemoteServer(client, stream);
+                return null;
+            }
+            var capturedClient = client;
+            var capturedStream = stream;
+            var running = new RunningServer(
+                capturedClient,
+                () => capturedClient.IsRunning,
+                () => DisposeRemoteServer(capturedClient, capturedStream),
+                _idleShutdownDelay,
+                server => EvictAndDispose(key, server));
+            capturedClient.Disconnected += (_, _) => EvictAndDispose(key, running);
+            return running;
+        }
+        catch (Exception)
+        {
+            DisposeRemoteServer(client, stream);
+            return null;
+        }
+    }
+
+    private async Task<RunningServer?> StartSshServerAsync(
+        (string HostKey, string ServerId, string Root) key,
+        string sshHost,
+        LanguageServerSpec spec,
+        string remoteRoot,
+        Uri rootUri)
+    {
+        Process? process = null;
+        LanguageClient? client = null;
+        try
+        {
+            var sb = new StringBuilder();
+            sb.Append("cd -- ").Append(SshCommands.RemotePath(remoteRoot)).Append(" && exec ").Append(SshCommands.Quote(spec.Executable));
+            foreach (var arg in spec.Arguments)
+            {
+                sb.Append(' ').Append(SshCommands.Quote(arg));
+            }
+            var sshArgs = SshCommands.Arguments(sshHost, sb.ToString(), SshCommands.Unattended);
+            var start = new ProcessStartInfo("ssh")
+            {
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            };
+            foreach (var arg in sshArgs) start.ArgumentList.Add(arg);
+
+            process = Process.Start(start);
+            if (process is null) return null;
+            process.BeginErrorReadLine();
+
+            client = new LanguageClient(new LanguageClientOptions
+            {
+                Name = spec.Id,
+                ClientName = "Octopus",
+                RootUri = rootUri,
+                ShutdownTimeout = TimeSpan.FromSeconds(2),
+            });
+            using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            await client.StartAsync(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, startTimeout.Token).ConfigureAwait(false);
+            if (_disposed || !_settings.Current.Experiments.LanguageServer)
+            {
+                DisposeServer(client, process);
+                return null;
+            }
+            var running = new RunningServer(client, process, _idleShutdownDelay, server => EvictAndDispose(key, server));
+            client.Disconnected += (_, _) => EvictAndDispose(key, running);
+            return running;
+        }
+        catch (Exception)
+        {
+            DisposeServer(client, process);
+            return null;
+        }
+    }
+
+    private static void DisposeRemoteServer(LanguageClient? client, RemoteLspStream? stream)
+    {
+        try { client?.Dispose(); } catch (Exception) { }
+        if (stream is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await stream.DisposeAsync().ConfigureAwait(false); } catch (Exception) { }
+            });
+        }
+    }
+
+    private static string? ParentDirectoryOfRemote(string path)
+    {
+        var norm = path.Replace('\\', '/').TrimEnd('/');
+        var slash = norm.LastIndexOf('/');
+        return slash > 0 ? norm[..slash] : slash == 0 ? "/" : null;
+    }
+
+    internal static Uri? BuildRemoteFileUri(string remotePath)
+    {
+        var norm = remotePath.Replace('\\', '/');
+        if (norm.Length >= 2 && char.IsLetter(norm[0]) && norm[1] == ':')
+        {
+            return Uri.TryCreate("file:///" + norm, UriKind.Absolute, out var winUri) ? winUri : null;
+        }
+        if (!norm.StartsWith('/')) norm = "/" + norm;
+        return Uri.TryCreate("file://" + norm, UriKind.Absolute, out var uri) ? uri : null;
+    }
+
+    internal static Uri? BuildRemoteDirectoryUri(string remoteDir)
+    {
+        var norm = remoteDir.Replace('\\', '/');
+        if (!norm.EndsWith('/')) norm += "/";
+        return BuildRemoteFileUri(norm);
+    }
+
     private async Task<RunningServer?> StartServerAsync(
-        (string ServerId, string Root) key,
+        (string HostKey, string ServerId, string Root) key,
         LanguageServerSpec spec,
         string executablePath,
         string root)
@@ -255,14 +577,14 @@ public sealed class LanguageServerManager : ILanguageServerManager
         }
     }
 
-    private void EvictAndDispose((string ServerId, string Root) key, RunningServer server)
+    private void EvictAndDispose((string HostKey, string ServerId, string Root) key, RunningServer server)
     {
         if (_servers.TryGetValue(key, out var existing)
             && existing.IsValueCreated
             && existing.Value.IsCompletedSuccessfully
             && ReferenceEquals(existing.Value.Result, server))
         {
-            _servers.TryRemove(new KeyValuePair<(string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, existing));
+            _servers.TryRemove(new KeyValuePair<(string HostKey, string ServerId, string Root), Lazy<Task<RunningServer?>>>(key, existing));
         }
         server.Dispose();
     }
@@ -313,6 +635,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
 
     public void StopAll()
     {
+        _failedStarts.Clear();
         foreach (var entry in _servers.ToArray())
         {
             if (!_servers.TryRemove(entry.Key, out var lazy)) continue;
@@ -339,6 +662,8 @@ public sealed class LanguageServerManager : ILanguageServerManager
         try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (Exception) { }
         try { process.Dispose(); } catch (Exception) { }
     }
+
+    private readonly record struct CachedExecutable(string? Path, long CachedAtTickMs);
 
     internal sealed class AttachmentHandle(IDisposable inner, Action onDispose) : IDisposable
     {
@@ -368,6 +693,11 @@ public sealed class LanguageServerManager : ILanguageServerManager
 
         public RunningServer(LanguageClient client, Process process, TimeSpan idleDelay, Action<RunningServer> onIdle)
             : this(client, () => client.IsRunning, () => DisposeServer(client, process), idleDelay, onIdle, TimeProvider.System)
+        {
+        }
+
+        public RunningServer(LanguageClient client, Func<bool> isAlive, Action disposeCore, TimeSpan idleDelay, Action<RunningServer> onIdle)
+            : this(client, isAlive, disposeCore, idleDelay, onIdle, TimeProvider.System)
         {
         }
 

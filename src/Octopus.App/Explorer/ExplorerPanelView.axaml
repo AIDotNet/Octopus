@@ -11,7 +11,6 @@
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
              xmlns:collab="using:Octopus.App.Explorer.Collab"
              xmlns:schedules="using:Octopus.App.Explorer.Schedules"
-             xmlns:dbg="using:Octopus.App.Debug"
              xmlns:plugins="using:Octopus.App.Plugins"
              xmlns:sub="using:Octopus.App.Explorer.Subagent"
              x:Class="Octopus.App.Explorer.ExplorerPanelView"
@@ -213,13 +212,6 @@
                 <common:DeferredContent IsRealized="{Binding IsSchedulesTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <schedules:SchedulesTabView DataContext="{Binding Schedules}" />
-                    </DataTemplate>
-                </common:DeferredContent>
-            </Panel>
-            <Panel IsVisible="{Binding IsDebugTab}">
-                <common:DeferredContent IsRealized="{Binding IsDebugTabRealized}">
-                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <dbg:DebugPanelView DataContext="{Binding Debug}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

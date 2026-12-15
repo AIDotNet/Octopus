@@ -335,6 +335,84 @@ public class ExplorerViewModelTests
         Assert.Empty(panel.Git.CommitMessage);
     }
 
+    [Fact]
+    public void Discovery_matches_a_linked_folder_to_the_real_git_root()
+    {
+        using var project = new ExplorerFixture();
+        var root = Directory.CreateDirectory(Path.Combine(project.Root, "real")).FullName;
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        var alias = Path.Combine(project.Root, "alias");
+        try
+        {
+            Directory.CreateSymbolicLink(alias, root);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Creating links can require elevated privileges on Windows.
+            return;
+        }
+        var repository = Assert.Single(LocalGitRepositoryDiscovery.Find(alias, RealPath.Resolve(root)));
+        Assert.Equal(".", repository.Name);
+        Assert.Equal(RealPath.Resolve(root), repository.Path);
+    }
+
+    [AvaloniaFact]
+    public async Task Switching_back_reuses_discovery_and_restores_each_repository_draft_and_expansion()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.Write("one/a.txt");
+        project.Write("two/b.txt");
+        project.Git("-C", "one", "init", "-q");
+        project.Git("-C", "two", "init", "-q");
+        using var panel = AppHost.Get<ExplorerPanelViewModel>();
+        await panel.SetProjectAsync(project.Root, "Workspace");
+        panel.Git.CommitMessage = "first draft";
+        var second = panel.GitRepositories[1];
+        second.CommitMessage = "second draft";
+        second.IsRepositoryExpanded = false;
+        second.IsChangesExpanded = false;
+        second.IsCommitsExpanded = true;
+        await panel.SetProjectAsync(null, null);
+        // A fresh discovery would include this third repository.
+        project.Write("three/c.txt");
+        project.Git("-C", "three", "init", "-q");
+        project.Write("two/new.txt");
+        await panel.SetProjectAsync(project.Root, "Workspace");
+        Assert.Equal(["first draft", "second draft"], panel.GitRepositories.Select(p => p.CommitMessage));
+        var restored = panel.GitRepositories[1];
+        Assert.False(restored.IsRepositoryExpanded);
+        Assert.False(restored.IsChangesExpanded);
+        Assert.True(restored.IsCommitsExpanded);
+        Assert.Equal(3, panel.ChangeCount);
+        Assert.Contains(restored.Groups.SelectMany(g => g.Rows), row => row.Change.Path == "new.txt");
+    }
+
+    [AvaloniaFact]
+    public async Task Failed_status_read_keeps_the_last_changes_until_a_successful_refresh()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.InitRepository();
+        project.Write("a.txt");
+        var git = new GitPanelViewModel(AppHost.Get<IGitService>());
+        git.SetRepository(project.Root);
+        await git.RefreshAsync(includeLog: false);
+        var status = Assert.IsType<GitStatus>(git.LastStatus);
+        var metadata = Path.Combine(project.Root, ".git");
+        Directory.Move(metadata, metadata + ".offline");
+        var notifications = 0;
+        git.StatusChanged += (_, _) => notifications++;
+        await git.RefreshAsync(includeLog: false);
+        Assert.Same(status, git.LastStatus);
+        Assert.Equal(0, notifications);
+        Directory.Move(metadata + ".offline", metadata);
+        project.Write("b.txt");
+        await git.RefreshAsync(includeLog: false);
+        Assert.Equal(1, notifications);
+        Assert.Equal(2, Assert.IsType<GitStatus>(git.LastStatus).Changes.Count);
+    }
+
     [AvaloniaFact]
     public async Task A_repository_workspace_also_lists_its_nested_repository()
     {

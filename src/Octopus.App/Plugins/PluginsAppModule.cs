@@ -18,6 +18,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Skills;
 using Octopus.Plugins.Usage;
+using Octopus.Runtime.Activity;
 using Octopus.Ssh;
 using Octopus.Storage;
 using TKCode.Arc;
@@ -104,6 +105,9 @@ internal static class PluginsAppModule
             new Lazy<PluginWorkbench>(() => p.GetRequiredService<PluginWorkbench>()),
             p.GetRequiredService<PluginContextService>()));
         services.AddSingleton<IPluginTextEditorBufferProvider>(p => p.GetRequiredService<PluginTextEditorService>());
+        services.AddSingleton<IRemoteGitServiceResolver>(p => new RemoteGitServiceResolver(
+            p.GetService<Octopus.App.Remote.RemoteProjectAccess>(),
+            p.GetService<Octopus.App.Remote.RemoteClientRuntime>()));
         services.AddSingleton<GitModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<GitModule>());
         services.AddSingleton(p => new PluginAppCommandExecutor(
@@ -134,7 +138,10 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<FsModule>());
         services.AddSingleton<IPluginApiModule, AgentSignalsModule>();
         services.AddSingleton<IPickedPathGrants, PickedPathGrants>();
-        services.AddSingleton<WorkbenchModule>();
+        services.AddSingleton(sp => new WorkbenchModule(sp)
+        {
+            LifecycleEvents = sp.GetService<IAgentLifecycleEventService>(),
+        });
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<WorkbenchModule>());
 
         services.AddSingleton(p => new PluginManager(
@@ -156,7 +163,16 @@ internal static class PluginsAppModule
         services.AddSingleton<PluginSidebarService>();
         services.AddSingleton<PluginMcpServer>();
         services.AddSingleton<IPluginMcpAttachmentPlanner>(sp => sp.GetRequiredService<PluginMcpServer>());
-        services.AddSingleton<PluginAgentBridge>();
+        services.AddSingleton(sp => new PluginAgentBridge(
+            sp.GetRequiredService<PluginManager>(),
+            sp.GetService<IProjectService>(),
+            sp.GetService<Octopus.App.Workspace.ITabContentRegistry>(),
+            sp.GetService<Octopus.App.Remote.RemoteProjects>(),
+            sp.GetService<IItemActivityService>(),
+            sp.GetService<TimeProvider>())
+        {
+            LifecycleEvents = sp.GetService<IAgentLifecycleEventService>(),
+        });
         services.AddSingleton<PluginPanels>();
         services.AddSingleton<PluginThemes>();
         services.AddSingleton<PluginOverlays>();
@@ -347,6 +363,9 @@ public sealed class AppProjectContext : IPluginProjectContext
             GroupColor: group?.Color)
         {
             Icon = IconReference(project.Icon),
+            RunConfigurations = project.RunConfigurations.Count == 0
+                ? null
+                : [.. project.RunConfigurations.Select(rc => new PluginRunConfigurationInfo(rc.Id, rc.Name, rc.Command, rc.WorkingDirectory))],
         };
     }
 }
@@ -525,6 +544,7 @@ internal static class PermissionText
             "process.run.devices" => PluginText.Get($"在以下设备上运行已允许的程序：{List(details)}", $"Run allowed programs on devices: {List(details)}"),
             "agents.launch" => PluginText.Get("启动智能体", "Launch agents"),
             "agents.launchHooks" => PluginText.Get("在智能体启动前注入 MCP、环境变量或附加指令", "Augment agent launches with MCP servers, env vars, or instructions"),
+            "agents.sessions.lifecycle" => PluginText.Get("读取已启用项目的智能体生命周期事件（仅状态变更，不含对话、提示词或代码内容）", "Read agent lifecycle events for opted-in projects (status transitions only; no prompts, transcripts, or code)"),
             "agents.sessions.read" => PluginText.Get("读取智能体会话状态、轮次事件与工具调用摘要", "Read agent session status, turn lifecycle events, and tool summaries"),
             "agents.sessions.draft" => PluginText.Get("向打开的智能体会话草稿追加文本、图片或上下文卡片（不会自动发送）", "Append text, images, or context cards to an open agent session draft without sending"),
             "agents.sessions.control" => PluginText.Get("向运行中的智能体会话发送提示词或取消执行", "Send prompts to or cancel running agent sessions"),
@@ -593,5 +613,20 @@ public sealed class PickedPathGrants(IPluginStateStore state) : IPickedPathGrant
             var picked = record.PathGrants.Where(g => g.Scope == "picked").ToList();
             foreach (var old in picked.Take(Math.Max(0, picked.Count - MaxPicked))) record.PathGrants.Remove(old);
         });
+    }
+}
+
+internal sealed class RemoteGitServiceResolver(
+    Octopus.App.Remote.RemoteProjectAccess? access,
+    Octopus.App.Remote.RemoteClientRuntime? runtime) : IRemoteGitServiceResolver
+{
+    public Octopus.Git.IGitService? Resolve(string remoteHostId)
+    {
+        if (access is null || string.IsNullOrWhiteSpace(remoteHostId)) return null;
+        if (runtime is not null && runtime.Hosts.Find(remoteHostId) is null && runtime.ClientOf(remoteHostId) is null)
+        {
+            return null;
+        }
+        return access.GitOfHost(remoteHostId);
     }
 }

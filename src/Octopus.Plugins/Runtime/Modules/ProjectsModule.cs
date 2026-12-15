@@ -68,6 +68,20 @@ public sealed class ProjectsModule : IPluginApiModule
                 });
             }
         }
+        var runConfigs = new JsonArray();
+        if (project.RunConfigurations is { Count: > 0 } configs)
+        {
+            foreach (var cfg in configs)
+            {
+                runConfigs.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = cfg.Id,
+                    ["name"] = cfg.Name,
+                    ["command"] = cfg.Command,
+                    ["workingDirectory"] = cfg.WorkingDirectory,
+                });
+            }
+        }
         return new JsonObject
         {
             ["id"] = project.Id,
@@ -85,6 +99,7 @@ public sealed class ProjectsModule : IPluginApiModule
             ["itemCount"] = items.Count,
             ["items"] = items,
             ["workspaces"] = new JsonArray((project.WorkspacePaths ?? []).Select(p => (JsonNode)JsonValue.Create(p)).ToArray()),
+            ["runConfigurations"] = runConfigs,
         };
     }
 
@@ -156,7 +171,20 @@ public sealed class ProjectsModule : IPluginApiModule
 }
 
 /// <summary>Live buffer snapshot of an open code editor, supplied by the desktop host for zero-round-trip diffing.</summary>
-public sealed record PluginTextEditorBufferSnapshot(string Path, int Version, string Text, bool IsDirty, bool IsRemote);
+public sealed record PluginTextEditorBufferSnapshot(
+    string Path,
+    int Version,
+    string Text,
+    bool IsDirty,
+    bool IsRemote,
+    string? RemoteHostId = null,
+    string? RemotePath = null);
+
+/// <summary>Optional resolver providing remote host <see cref="IGitService"/> instances for remote editor diffing/staging.</summary>
+public interface IRemoteGitServiceResolver
+{
+    IGitService? Resolve(string remoteHostId);
+}
 
 /// <summary>Read-only bridge allowing host modules (e.g. <see cref="GitModule"/>) to inspect an open editor buffer in C#.</summary>
 public interface IPluginTextEditorBufferProvider
@@ -165,14 +193,25 @@ public interface IPluginTextEditorBufferProvider
 }
 
 /// <summary><c>octopus.git</c>: read-only state, object access, structured hunks, and change events of the repository (the <c>git</c> permission).</summary>
-public sealed class GitModule(IGitService git, IPluginProjectContext projects, IPluginTextEditorBufferProvider? editorBuffers = null) : IPluginApiModule
+public sealed class GitModule(
+    IGitService git,
+    IPluginProjectContext projects,
+    IPluginTextEditorBufferProvider? editorBuffers = null,
+    IRemoteGitServiceResolver? remoteGitResolver = null) : IPluginApiModule
 {
     private const int MaxCachedBaseEntries = 64;
     private const long MaxCachedBaseChars = 8 * 1024 * 1024;
     private const int MaxDiskBytes = 2 * 1024 * 1024;
+    private const int MaxCachedRepoRoots = 256;
+    private const long LocalNegativeRepoRootTtlMs = 10_000;
+    private const long RemotePositiveRepoRootTtlMs = 300_000;
+    private const long RemoteNegativeRepoRootTtlMs = 60_000;
+    private const long RemoteBaseCacheBucketSeconds = 60;
 
     private readonly ConcurrentDictionary<string, JsonObject> _last = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<PluginHost, byte> _changeListeners = new();
+    private readonly ConcurrentDictionary<string, CachedRepoRoot> _localRepoRootCache = new(PathComparer);
+    private readonly ConcurrentDictionary<(string HostId, string RemoteDir), CachedRepoRoot> _remoteRepoRootCache = new();
     private readonly Lock _cacheLock = new();
     private readonly Dictionary<BaseCacheKey, BaseCacheEntry> _baseCache = [];
     private long _cacheTotalChars;
@@ -271,16 +310,42 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
     /// <summary>Clears cached base blobs for <paramref name="repositoryRoot"/> (or all repositories when null).</summary>
     public void InvalidateBaseCache(string? repositoryRoot = null)
     {
-        lock (_cacheLock)
+        if (repositoryRoot is null)
         {
-            if (repositoryRoot is null)
+            _localRepoRootCache.Clear();
+            _remoteRepoRootCache.Clear();
+            lock (_cacheLock)
             {
                 _baseCache.Clear();
                 _cacheTotalChars = 0;
-                return;
             }
-            var normalized = PackagePath.RealPath(repositoryRoot);
-            var toRemove = _baseCache.Keys.Where(k => string.Equals(k.RepoRoot, normalized, PathComparison)).ToList();
+            return;
+        }
+
+        var normalized = PackagePath.RealPath(repositoryRoot);
+        foreach (var pair in _localRepoRootCache)
+        {
+            if (pair.Value.RepoRoot is null || string.Equals(pair.Value.RepoRoot, normalized, PathComparison))
+            {
+                _localRepoRootCache.TryRemove(pair.Key, out _);
+            }
+        }
+        foreach (var pair in _remoteRepoRootCache)
+        {
+            if (pair.Value.RepoRoot is null
+                || string.Equals(pair.Value.RepoRoot, repositoryRoot, StringComparison.Ordinal)
+                || string.Equals(pair.Value.RepoRoot, normalized, PathComparison))
+            {
+                _remoteRepoRootCache.TryRemove(pair.Key, out _);
+            }
+        }
+
+        lock (_cacheLock)
+        {
+            var toRemove = _baseCache.Keys
+                .Where(k => string.Equals(k.RepoRoot, normalized, PathComparison)
+                    || string.Equals(k.RepoRoot, repositoryRoot, StringComparison.Ordinal))
+                .ToList();
             foreach (var key in toRemove)
             {
                 if (_baseCache.Remove(key, out var removed))
@@ -295,8 +360,8 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
     public void NotifyChanged(string repositoryRoot, string? projectId, string? branch, string reason, IReadOnlyList<string>? paths = null)
     {
         if (string.IsNullOrWhiteSpace(repositoryRoot)) return;
+        InvalidateBaseCache(repositoryRoot);
         var root = PackagePath.RealPath(repositoryRoot);
-        InvalidateBaseCache(root);
         if (branch is not null)
         {
             _last[root] = new JsonObject { ["root"] = root, ["branch"] = branch };
@@ -353,6 +418,40 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
         var baseRef = string.Equals(rawBase, "INDEX", StringComparison.OrdinalIgnoreCase) ? "INDEX" : "HEAD";
         var editorId = call.String("editorId")?.Trim();
         var includeRemoved = call.Bool("includeRemovedLines");
+
+        if (!string.IsNullOrEmpty(editorId)
+            && editorBuffers?.TryReadBuffer(editorId) is { IsRemote: true, RemoteHostId: { Length: > 0 } hostId, RemotePath: { Length: > 0 } remotePath } remoteBuffer
+            && remoteGitResolver?.Resolve(hostId) is { } remoteGit)
+        {
+            var remoteDir = ParentDirectoryOfRemotePath(remotePath);
+            if (string.IsNullOrWhiteSpace(remoteDir))
+            {
+                return PluginReply.Of(BuildHunksJson(tracked: false, isBinary: false, version: remoteBuffer.Version, hunks: []));
+            }
+            var remoteRepoRoot = await ResolveRemoteRepositoryRootAsync(hostId, remoteGit, remoteDir, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(remoteRepoRoot))
+            {
+                return PluginReply.Of(BuildHunksJson(tracked: false, isBinary: false, version: remoteBuffer.Version, hunks: []));
+            }
+            var remoteRel = ComputeRelativeRemotePath(remoteRepoRoot, remotePath);
+            if (remoteRel is null)
+            {
+                return PluginReply.Of(BuildHunksJson(tracked: false, isBinary: false, version: remoteBuffer.Version, hunks: []));
+            }
+            var remoteBaseObj = await ReadRemoteBaseObjectCachedAsync(hostId, remoteGit, remoteRepoRoot, baseRef, remoteRel, MaxDiskBytes, ct).ConfigureAwait(false);
+            if (remoteBaseObj.Status == GitObjectReadStatus.Binary)
+            {
+                return PluginReply.Of(BuildHunksJson(tracked: true, isBinary: true, version: remoteBuffer.Version, hunks: []));
+            }
+            if (remoteBaseObj.Status == GitObjectReadStatus.TooLarge)
+            {
+                return PluginReply.Of(BuildHunksJson(tracked: true, isBinary: false, version: remoteBuffer.Version, hunks: [], truncated: true));
+            }
+            var remoteTracked = remoteBaseObj.Status == GitObjectReadStatus.Found;
+            var remoteBaseText = remoteTracked ? remoteBaseObj.Text ?? "" : null;
+            var remoteHunks = GitLineDiff.ComputeHunks(remoteBaseText, remoteBuffer.Text, includeRemovedLines: includeRemoved);
+            return PluginReply.Of(BuildHunksJson(remoteTracked, isBinary: false, remoteBuffer.Version, remoteHunks));
+        }
 
         var (repoRoot, relativePath, fullPath) = await ResolveRepoPathAsync(rawPath, ct).ConfigureAwait(false);
         var baseObj = await ReadBaseObjectCachedAsync(repoRoot, baseRef, relativePath, MaxDiskBytes, ct).ConfigureAwait(false);
@@ -459,7 +558,7 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
         var normalizedRoot = PackagePath.RealPath(repoRoot);
         var isCacheableRef = string.Equals(gitRef, "HEAD", StringComparison.OrdinalIgnoreCase)
             || string.Equals(gitRef, "INDEX", StringComparison.OrdinalIgnoreCase);
-        var cacheKey = new BaseCacheKey(normalizedRoot, relativePath, gitRef.ToUpperInvariant());
+        var cacheKey = new BaseCacheKey("local", normalizedRoot, relativePath, gitRef.ToUpperInvariant());
         var stamp = isCacheableRef ? ReadGitBaseStamp(normalizedRoot, cacheKey.GitRef) : null;
 
         if (stamp is not null)
@@ -547,9 +646,8 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
 
             foreach (var projectPath in candidateRoots)
             {
-                var repoRoot = await git.FindRepositoryRootAsync(projectPath, ct).ConfigureAwait(false);
-                if (repoRoot is null) continue;
-                var fullRoot = PackagePath.RealPath(repoRoot);
+                var fullRoot = ResolveLocalRepositoryRoot(projectPath);
+                if (fullRoot is null) continue;
                 if (PackagePath.IsInside(fullRoot, fullPath))
                 {
                     var rel = Path.GetRelativePath(fullRoot, fullPath).Replace('\\', '/');
@@ -635,6 +733,73 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
         }
     }
 
+    /// <summary>Finds the enclosing git worktree root by walking up for <c>.git</c> without spawning git.</summary>
+    internal static string? FindLocalRepositoryRoot(string startPath)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(startPath)) return null;
+            var probePath = File.Exists(startPath) ? Path.GetDirectoryName(startPath) : startPath;
+            if (string.IsNullOrWhiteSpace(probePath)) return null;
+            for (var directory = new DirectoryInfo(probePath); directory is not null; directory = directory.Parent)
+            {
+                var dotGit = Path.Combine(directory.FullName, ".git");
+                if (Directory.Exists(dotGit) || File.Exists(dotGit))
+                {
+                    return PackagePath.RealPath(directory.FullName);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+        }
+        return null;
+    }
+
+    private string? ResolveLocalRepositoryRoot(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        var key = NormalizeComparePath(path);
+        var now = Environment.TickCount64;
+        if (_localRepoRootCache.TryGetValue(key, out var cached))
+        {
+            if (cached.RepoRoot is not null || (now - cached.CachedAtTickMs) < LocalNegativeRepoRootTtlMs)
+            {
+                return cached.RepoRoot;
+            }
+        }
+
+        var found = FindLocalRepositoryRoot(path);
+        if (_localRepoRootCache.Count >= MaxCachedRepoRoots)
+        {
+            _localRepoRootCache.Clear();
+        }
+        _localRepoRootCache[key] = new CachedRepoRoot(found, now);
+        return found;
+    }
+
+    private async Task<string?> ResolveRemoteRepositoryRootAsync(string hostId, IGitService remoteGit, string remoteDir, CancellationToken ct)
+    {
+        var key = (hostId, remoteDir);
+        var now = Environment.TickCount64;
+        if (_remoteRepoRootCache.TryGetValue(key, out var cached))
+        {
+            var ttl = cached.RepoRoot is not null ? RemotePositiveRepoRootTtlMs : RemoteNegativeRepoRootTtlMs;
+            if ((now - cached.CachedAtTickMs) < ttl)
+            {
+                return cached.RepoRoot;
+            }
+        }
+
+        var found = await remoteGit.FindRepositoryRootAsync(remoteDir, ct).ConfigureAwait(false);
+        if (_remoteRepoRootCache.Count >= MaxCachedRepoRoots)
+        {
+            _remoteRepoRootCache.Clear();
+        }
+        _remoteRepoRootCache[key] = new CachedRepoRoot(found, Environment.TickCount64);
+        return found;
+    }
+
     internal static string? ResolveGitDirectory(string startPath)
     {
         for (var directory = new DirectoryInfo(startPath); directory is not null; directory = directory.Parent)
@@ -700,11 +865,69 @@ public sealed class GitModule(IGitService git, IPluginProjectContext projects, I
     private async Task<string> RootAsync(CancellationToken ct)
     {
         var project = projects.Current ?? throw new PluginApiException("NotFound", "There is no current project.");
+        if (string.Equals(project.LocationKind, "local", StringComparison.OrdinalIgnoreCase)
+            && ResolveLocalRepositoryRoot(project.Path) is { } localRoot)
+        {
+            return localRoot;
+        }
         return await git.FindRepositoryRootAsync(project.Path, ct).ConfigureAwait(false)
             ?? throw new PluginApiException("NotFound", "The current project is not in a git repository.");
     }
 
-    private sealed record BaseCacheKey(string RepoRoot, string RelativePath, string GitRef);
+    private async Task<GitObjectReadResult> ReadRemoteBaseObjectCachedAsync(
+        string hostId,
+        IGitService remoteGit,
+        string repoRoot,
+        string gitRef,
+        string relativePath,
+        int maxBytes,
+        CancellationToken ct)
+    {
+        var cacheKey = new BaseCacheKey(hostId, repoRoot, relativePath, gitRef.ToUpperInvariant());
+        var bucketStamp = (DateTimeOffset.UtcNow.ToUnixTimeSeconds() / RemoteBaseCacheBucketSeconds)
+            .ToString(System.Globalization.CultureInfo.InvariantCulture);
+        lock (_cacheLock)
+        {
+            if (_baseCache.TryGetValue(cacheKey, out var cached)
+                && string.Equals(cached.Stamp, bucketStamp, StringComparison.Ordinal)
+                && cached.MaxBytes >= maxBytes)
+            {
+                cached.LastTouch = Interlocked.Increment(ref _cacheTouchSeq);
+                return cached.Result;
+            }
+        }
+        var fresh = await remoteGit.ReadObjectTextAsync(repoRoot, gitRef, relativePath, maxBytes, ct).ConfigureAwait(false);
+        if (fresh.Status is GitObjectReadStatus.Found or GitObjectReadStatus.NotFound or GitObjectReadStatus.Binary)
+        {
+            StoreBaseCache(cacheKey, new BaseCacheEntry(bucketStamp, maxBytes, fresh, Interlocked.Increment(ref _cacheTouchSeq)));
+        }
+        return fresh;
+    }
+
+    private static string? ParentDirectoryOfRemotePath(string path)
+    {
+        var norm = path.Replace('\\', '/').TrimEnd('/');
+        var slash = norm.LastIndexOf('/');
+        return slash > 0 ? norm[..slash] : slash == 0 ? "/" : null;
+    }
+
+    private static string? ComputeRelativeRemotePath(string repoRoot, string filePath)
+    {
+        var normRoot = repoRoot.Replace('\\', '/').TrimEnd('/');
+        var normPath = filePath.Replace('\\', '/');
+        var comparison = normRoot.Length > 1 && normRoot[1] == ':'
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!normPath.StartsWith(normRoot + "/", comparison) || normPath.Length <= normRoot.Length + 1)
+        {
+            return null;
+        }
+        return normPath[(normRoot.Length + 1)..];
+    }
+
+    private readonly record struct CachedRepoRoot(string? RepoRoot, long CachedAtTickMs);
+
+    private sealed record BaseCacheKey(string HostKey, string RepoRoot, string RelativePath, string GitRef);
 
     private sealed class BaseCacheEntry(string stamp, int maxBytes, GitObjectReadResult result, long lastTouch)
     {

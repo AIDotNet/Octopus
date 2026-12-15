@@ -79,8 +79,14 @@
         <StackPanel Grid.Row="2" IsVisible="{Binding HasNoProject}" Margin="16,24" Spacing="10" VerticalAlignment="Top">
             <TextBlock Classes="body" FontWeight="Medium" Text="{Binding EmptyTitle}" TextWrapping="Wrap" />
             <TextBlock Classes="hint" Text="{Binding EmptyHint}" TextWrapping="Wrap" />
-            <arc:Button Size="Small" HorizontalAlignment="Left" Content="{l:AppLangResource NewProject}"
-                        Command="{Binding NewProjectCommand}" />
+            <WrapPanel Orientation="Horizontal">
+                <arc:Button Size="Small" Margin="0,0,8,6" HorizontalAlignment="Left" Content="{l:AppLangResource NewProject}"
+                            Command="{Binding NewProjectCommand}" />
+                <arc:Button Size="Small" Variant="Secondary" Margin="0,0,0,6" HorizontalAlignment="Left"
+                            IsVisible="{Binding CanImportExternal}"
+                            Content="{l:AppLangResource ExternalImportAction}"
+                            Command="{Binding ImportExternalCommand}" />
+            </WrapPanel>
         </StackPanel>
 
         <Panel Grid.Row="2" ClipToBounds="True">

@@ -435,6 +435,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
         return new GitRepositorySnapshot
         {
             Root = root,
+            CommitMessage = CommitMessage,
+            RepositoryGroupName = RepositoryGroupName,
+            IsRepositoryExpanded = IsRepositoryExpanded,
+            IsChangesExpanded = IsChangesExpanded,
+            IsCommitsExpanded = IsCommitsExpanded,
             Service = ReferenceEquals(_git, _local) ? null : _git,
             BranchName = BranchName,
             AheadBehind = AheadBehind,
@@ -461,7 +466,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _branchGraphVersion++;
         _branchGraphDirty = true;
         var git = service ?? _local;
-        if (_root != root || !ReferenceEquals(_git, git)) CommitMessage = "";
+        CommitMessage = snapshot.CommitMessage;
+        RepositoryGroupName = snapshot.RepositoryGroupName;
+        IsRepositoryExpanded = snapshot.IsRepositoryExpanded;
+        IsChangesExpanded = snapshot.IsChangesExpanded;
+        IsCommitsExpanded = snapshot.IsCommitsExpanded;
         _git = git;
         _root = root;
         _running = null;
@@ -552,21 +561,43 @@ public sealed partial class GitPanelViewModel : ObservableObject
         {
             var commitLimit = Commits.Count > CommitPageSize ? Math.Min(Commits.Count, MaxAutoRefreshCommits) : CommitPageSize;
             var statusTask = _git.GetStatusAsync(root);
+            var opStateTask = _git.GetOperationStateAsync(root, []);
             var logTask = includeLog ? _git.GetLogPageAsync(root, commitLimit + 1, skip: 0) : null;
             var branchesTask = includeLog ? _git.GetBranchesAsync(root) : null;
             var stashTask = includeLog ? _git.GetStashCountAsync(root) : null;
             var status = await statusTask;
-            IReadOnlyList<string>? knownConflicted = status is null
-                ? null
-                : [.. status.Changes.Where(c => c.Kind == GitChangeKind.Conflicted).Select(c => c.Path).Distinct(StringComparer.Ordinal)];
-            var opState = await _git.GetOperationStateAsync(root, knownConflicted);
+            var opState = await opStateTask;
+            if (status is not null)
+            {
+                List<string>? conflictedPaths = null;
+                HashSet<string>? conflictedSeen = null;
+                for (var i = 0; i < status.Changes.Count; i++)
+                {
+                    var change = status.Changes[i];
+                    if (change.Kind != GitChangeKind.Conflicted) continue;
+                    conflictedSeen ??= new HashSet<string>(StringComparer.Ordinal);
+                    if (conflictedSeen.Add(change.Path))
+                    {
+                        (conflictedPaths ??= []).Add(change.Path);
+                    }
+                }
+                if (conflictedPaths is not null)
+                {
+                    opState = opState with { ConflictedPaths = conflictedPaths };
+                }
+            }
             var logRaw = logTask is null ? null : await logTask;
             var branches = branchesTask is null ? null : await branchesTask;
             var stashes = stashTask is null ? (int?)null : await stashTask;
             if (version != _version) return;
-            LastStatus = status;
+            var previousStatus = LastStatus;
             OperationState = opState;
-            if (branches is not null && !branches.SequenceEqual(Branches)) Branches = branches;
+            var branchesChanged = false;
+            if (branches is not null && !branches.SequenceEqual(Branches))
+            {
+                Branches = branches;
+                branchesChanged = true;
+            }
             if (stashes is { } count) StashCount = count;
             IReadOnlyList<GitCommit>? log = null;
             bool? hasMore = null;
@@ -574,8 +605,6 @@ public sealed partial class GitPanelViewModel : ObservableObject
             {
                 hasMore = logRaw.Count > commitLimit;
                 log = hasMore.Value ? logRaw.Take(commitLimit).ToList() : logRaw;
-                _branchGraphDirty = true;
-                refreshGraph = IsBranchGraphExpanded;
             }
             if (status is not null)
             {
@@ -587,16 +616,25 @@ public sealed partial class GitPanelViewModel : ObservableObject
                     _dirty = false;
                 }
             }
-            Apply(status, log, hasMore);
-            StatusChanged?.Invoke(this, status);
-        }
-        catch (Exception)
-        {
-            if (version == _version)
+            var commitsChanged = Apply(status, previousStatus, log, hasMore);
+            if (commitsChanged || branchesChanged)
             {
-                LastStatus = null;
-                StatusChanged?.Invoke(this, null);
+                _branchGraphDirty = true;
             }
+            if (IsBranchGraphExpanded && _branchGraphDirty && (logRaw is not null || branchesChanged))
+            {
+                refreshGraph = true;
+            }
+            if (status is not null)
+            {
+                LastStatus = status;
+                StatusChanged?.Invoke(this, status);
+            }
+        }
+        catch (Exception e)
+        {
+            // A transient read failure should not clear the last successful tree decorations.
+            System.Diagnostics.Trace.TraceWarning("Git refresh failed: {0}", e.GetType().Name);
         }
         finally
         {
@@ -1033,8 +1071,10 @@ public sealed partial class GitPanelViewModel : ObservableObject
         return paths;
     }
 
-    private void Apply(GitStatus? status, IReadOnlyList<GitCommit>? log, bool? hasMoreCommits)
+    private bool Apply(GitStatus? status, GitStatus? previousStatus, IReadOnlyList<GitCommit>? log, bool? hasMoreCommits)
     {
+        var changed = false;
+        var commitsChanged = false;
         if (status is not null)
         {
             BranchName = status.Branch ?? status.Head ?? AppLangResources.Get(AppLangResourceKind.ExplorerDetached);
@@ -1042,38 +1082,111 @@ public sealed partial class GitPanelViewModel : ObservableObject
                 ? ""
                 : string.Join(' ', new[] { status.Ahead > 0 ? $"↑{status.Ahead}" : null, status.Behind > 0 ? $"↓{status.Behind}" : null }.OfType<string>());
 
-            List<GitChangeGroupViewModel> groups = [with(capacity: 4)];
-            var conflictedRows = status.Changes.Where(c => c.Kind == GitChangeKind.Conflicted).Select(c => new GitChangeRowViewModel(c)).ToList();
-            if (conflictedRows.Count > 0)
+            var changesUnchanged = previousStatus is not null
+                && status.Changes.SequenceEqual(previousStatus.Changes);
+            if (!changesUnchanged)
             {
-                groups.Add(new GitChangeGroupViewModel(
-                    Octopus.App.Plugins.PluginText.Get("合并冲突", "Merge Conflicts"),
-                    conflictedRows,
-                    GitChangeGroupKind.Conflicted));
+                List<GitChangeRowViewModel>? conflicted = null;
+                List<GitChangeRowViewModel>? staged = null;
+                List<GitChangeRowViewModel>? unstaged = null;
+                List<GitChangeRowViewModel>? untracked = null;
+                for (var i = 0; i < status.Changes.Count; i++)
+                {
+                    var change = status.Changes[i];
+                    var row = new GitChangeRowViewModel(change);
+                    if (change.Kind == GitChangeKind.Conflicted)
+                    {
+                        (conflicted ??= []).Add(row);
+                    }
+                    else if (change.IsStaged)
+                    {
+                        (staged ??= []).Add(row);
+                    }
+                    else if (change.Kind == GitChangeKind.Untracked)
+                    {
+                        (untracked ??= []).Add(row);
+                    }
+                    else
+                    {
+                        (unstaged ??= []).Add(row);
+                    }
+                }
+
+                List<GitChangeGroupViewModel> groups = [with(capacity: 4)];
+                if (conflicted is { Count: > 0 })
+                {
+                    groups.Add(new GitChangeGroupViewModel(
+                        Octopus.App.Plugins.PluginText.Get("合并冲突", "Merge Conflicts"),
+                        conflicted,
+                        GitChangeGroupKind.Conflicted));
+                }
+                if (staged is { Count: > 0 })
+                {
+                    groups.Add(new GitChangeGroupViewModel(
+                        AppLangResources.Get(AppLangResourceKind.ExplorerStagedChanges),
+                        staged,
+                        GitChangeGroupKind.Staged));
+                }
+                if (unstaged is { Count: > 0 })
+                {
+                    groups.Add(new GitChangeGroupViewModel(
+                        AppLangResources.Get(AppLangResourceKind.ExplorerChanges),
+                        unstaged,
+                        GitChangeGroupKind.Changed));
+                }
+                if (untracked is { Count: > 0 })
+                {
+                    groups.Add(new GitChangeGroupViewModel(
+                        AppLangResources.Get(AppLangResourceKind.ExplorerUntracked),
+                        untracked,
+                        GitChangeGroupKind.Untracked));
+                }
+
+                if (!SameChanges(Groups, groups))
+                {
+                    Groups = groups;
+                    changed = true;
+                }
             }
-            AddGroup(groups, AppLangResourceKind.ExplorerStagedChanges, GitChangeGroupKind.Staged, status.Changes.Where(c => c.IsStaged && c.Kind != GitChangeKind.Conflicted));
-            AddGroup(groups, AppLangResourceKind.ExplorerChanges, GitChangeGroupKind.Changed, status.Changes.Where(c => !c.IsStaged && c.Kind is not (GitChangeKind.Untracked or GitChangeKind.Conflicted)));
-            AddGroup(groups, AppLangResourceKind.ExplorerUntracked, GitChangeGroupKind.Untracked, status.Changes.Where(c => c.Kind == GitChangeKind.Untracked));
-            if (!SameChanges(Groups, groups)) Groups = groups;
-            IsClean = Groups.Count == 0;
+
+            var nextClean = Groups.Count == 0;
+            if (IsClean != nextClean)
+            {
+                IsClean = nextClean;
+                changed = true;
+            }
         }
         if (log is not null)
         {
-            if (!Commits.Select(c => c.Commit.Hash).SequenceEqual(log.Select(c => c.Hash)))
+            if (!SameCommits(Commits, log))
             {
                 // Commits that stay keep their row, so an opened one stays open.
                 var old = Commits.ToDictionary(c => c.Commit.Hash);
                 Commits = log.Select(c => old.TryGetValue(c.Hash, out var row) ? row : new GitCommitRowViewModel(c)).ToList();
+                commitsChanged = true;
+                changed = true;
             }
-            if (hasMoreCommits is { } more) HasMoreCommits = more;
+            if (hasMoreCommits is { } more && HasMoreCommits != more)
+            {
+                HasMoreCommits = more;
+                changed = true;
+            }
         }
-        Rebuild();
+        if (changed || Items.Count == 0)
+        {
+            Rebuild();
+        }
+        return commitsChanged;
     }
 
-    private static void AddGroup(List<GitChangeGroupViewModel> groups, AppLangResourceKind title, GitChangeGroupKind kind, IEnumerable<GitChange> changes)
+    private static bool SameCommits(IReadOnlyList<GitCommitRowViewModel> before, IReadOnlyList<GitCommit> after)
     {
-        var rows = changes.Select(c => new GitChangeRowViewModel(c)).ToList();
-        if (rows.Count > 0) groups.Add(new GitChangeGroupViewModel(AppLangResources.Get(title), rows, kind));
+        if (before.Count != after.Count) return false;
+        for (var i = 0; i < before.Count; i++)
+        {
+            if (!string.Equals(before[i].Commit.Hash, after[i].Hash, StringComparison.Ordinal)) return false;
+        }
+        return true;
     }
 
     private static bool SameChanges(IReadOnlyList<GitChangeGroupViewModel> before, List<GitChangeGroupViewModel> after) =>
@@ -1208,6 +1321,11 @@ public sealed partial class GitCommitsFooterViewModel : ObservableObject
 /// <summary>Cached state of a repository so returning to it renders immediately while refreshing in the background.</summary>
 public sealed class GitRepositorySnapshot
 {
+    public string CommitMessage { get; init; } = "";
+    public string? RepositoryGroupName { get; init; }
+    public bool IsRepositoryExpanded { get; init; } = true;
+    public bool IsChangesExpanded { get; init; } = true;
+    public bool IsCommitsExpanded { get; init; } = true;
     public required string Root { get; init; }
     public IGitService? Service { get; init; }
     public required string BranchName { get; init; }

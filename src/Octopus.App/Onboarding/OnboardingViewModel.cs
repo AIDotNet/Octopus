@@ -16,6 +16,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Platform;
+using Octopus.Runtime.Import;
 using Octopus.Storage;
 using Octopus.Terminal;
 using TKCode.Arc;
@@ -47,6 +48,7 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
     private readonly WorkbenchLayoutService? _layout;
     private readonly ICoWorkIntegrationState? _cowork;
     private readonly AccountViewModel? _account;
+    private readonly IExternalImportService? _externalImport;
     private readonly double _baseLeftInset;
     private readonly Dictionary<string, (string? Error, bool NeedsAdmin)> _installState = new(StringComparer.Ordinal);
     private readonly HashSet<string> _installing = new(StringComparer.Ordinal);
@@ -71,7 +73,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         WorkbenchLayoutService? layout = null,
         ICoWorkIntegrationState? cowork = null,
         AccountViewModel? account = null,
-        IWindowChrome? chrome = null)
+        IWindowChrome? chrome = null,
+        IExternalImportService? externalImport = null)
     {
         _settings = settings;
         _projects = projects;
@@ -87,6 +90,8 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         _layout = layout;
         _cowork = cowork;
         _account = account;
+        _externalImport = externalImport;
+        RefreshExternalToolDetections();
         _baseLeftInset = chrome?.LeftInset ?? 0;
         LeftInset = _baseLeftInset;
         ShowsCaptionButtons = chrome?.ShowsCaptionButtons ?? false;
@@ -252,6 +257,29 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
 
     public string ProjectName => SelectedProject?.Name ?? "";
 
+    [ObservableProperty]
+    public partial bool HasDetectedExternalTools { get; private set; }
+
+    [ObservableProperty]
+    public partial string DetectedExternalToolsActionText { get; private set; } = "";
+
+    private void RefreshExternalToolDetections()
+    {
+        if (_externalImport is null || _dialogs is null)
+        {
+            HasDetectedExternalTools = false;
+            DetectedExternalToolsActionText = "";
+            return;
+        }
+        var detected = _externalImport.DetectAll().Where(d => d.IsDetected).ToList();
+        HasDetectedExternalTools = detected.Count > 0;
+        DetectedExternalToolsActionText = detected.Count > 0
+            ? AppLangResources.Format(
+                AppLangResourceKind.OnboardingProjectImportFromTools,
+                string.Join(" / ", detected.Select(d => d.DisplayName)))
+            : "";
+    }
+
     [RelayCommand]
     private async Task AddProjectAsync()
     {
@@ -260,6 +288,19 @@ public sealed partial class OnboardingViewModel : ObservableObject, IOnboardingL
         ShowRemoteProjectNote = !IsLocal(project);
         RebuildProjects();
         if (IsLocal(project)) SelectProject(project.Id);
+    }
+
+    [RelayCommand]
+    private async Task ImportExternalProjectsAsync()
+    {
+        if (_dialogs is null) return;
+        var result = await _dialogs.ShowExternalImportAsync();
+        if (_disposed || result is null) return;
+        RebuildProjects();
+        if (SelectedProject is null && Projects.Count > 0)
+        {
+            SelectProject(Projects[0].Id);
+        }
     }
 
     private void SelectProject(string id)

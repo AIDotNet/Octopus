@@ -2,6 +2,7 @@ using Octopus.Core.Common;
 using StreamMark.Avalonia.Extensions;
 using StreamMark.Avalonia.Plugins;
 using StreamMark.Mermaid;
+using StreamMark.RaTeX;
 
 namespace Octopus.App.AgentGui;
 
@@ -19,9 +20,12 @@ public static class AgentMarkdownLinks
     /// <summary>Shared Mermaid plugin instance so every desktop Markdown surface hits the same diagram cache.</summary>
     internal static MermaidPlugin SharedMermaidPlugin { get; } = new();
 
-    /// <summary>Arc's default Markdown plugins plus <see cref="SharedMermaidPlugin"/> for <c>```mermaid</c> diagrams.</summary>
+    /// <summary>Shared RaTeX plugin instance so every desktop Markdown surface shares the bounded math layout cache.</summary>
+    internal static RaTeXPlugin SharedRaTeXPlugin { get; } = new();
+
+    /// <summary>Arc's default Markdown plugins plus <see cref="SharedMermaidPlugin"/> and <see cref="SharedRaTeXPlugin"/>.</summary>
     internal static IReadOnlyList<IMarkdownPlugin> DefaultPlugins { get; } =
-        [.. TKCode.Arc.Markdown.DefaultServices.Plugins, SharedMermaidPlugin];
+        [.. TKCode.Arc.Markdown.DefaultServices.Plugins, SharedMermaidPlugin, SharedRaTeXPlugin];
 
     /// <summary>Arc's Markdown defaults plus Mermaid diagrams, keeping the safe default link policy (no local <c>file:</c> links).</summary>
     public static MarkdownServices DefaultServices { get; } = new()

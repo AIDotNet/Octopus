@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -20,25 +22,26 @@ internal static class CodeEditorInterop
     internal const string ActionSelectAllOccurrences = "editor.action.selectHighlights";
     internal const string ActionInsertCursorAbove = "editor.action.insertCursorAbove";
     internal const string ActionInsertCursorBelow = "editor.action.insertCursorBelow";
-
-    /// <summary>Stable decoration owner id reserved for Octopus debug paused-line decorations.</summary>
-    internal const int DebugDecorationOwnerId = 9072;
+    internal const string ActionRevealDefinition = "editor.action.revealDefinition";
+    internal const string ActionRevealDeclaration = "editor.action.revealDeclaration";
+    internal const string ActionGoToImplementation = "editor.action.goToImplementation";
+    internal const string ActionGoToTypeDefinition = "editor.action.goToTypeDefinition";
+    internal const string ActionGoToReferences = "editor.action.goToReferences";
+    internal const string ActionPeekDefinition = "editor.action.peekDefinition";
+    internal const string ActionPeekImplementation = "editor.action.peekImplementation";
+    internal const string ActionRename = "editor.action.rename";
+    internal const string ActionQuickFix = "editor.action.quickFix";
+    internal const string ActionFormatDocument = "editor.action.formatDocument";
+    internal const string ActionFormatSelection = "editor.action.formatSelection";
+    internal const string ActionOrganizeImports = "editor.action.organizeImports";
 
     /// <summary>Stable decoration owner id reserved for Octopus inline AI ghost-text decorations.</summary>
     internal const int InlineCompletionDecorationOwnerId = 9073;
 
-    /// <summary>Gutter column id for Octopus debug breakpoints.</summary>
-    internal const string BreakpointGutterColumnId = "octopus.debug.breakpoints";
-
-    /// <summary>Order below 0 places the column before line numbers (<c>IsBeforeLineNumbers == true</c>).</summary>
-    internal const double BreakpointGutterColumnOrder = -150;
-
-    internal const double BreakpointGutterColumnWidth = 18;
-
     /// <summary>Gutter column id for plugin decorations placed before line numbers.</summary>
     internal const string PluginBeforeGutterColumnId = "octopus.plugins.gutter.before";
     internal const double PluginBeforeGutterColumnOrder = -100;
-    internal const double PluginBeforeGutterColumnWidth = 14;
+    internal const double PluginBeforeGutterColumnWidth = 18;
 
     /// <summary>Gutter column id for plugin decorations placed after line numbers (flush at gutter right edge).</summary>
     internal const string PluginAfterGutterColumnId = "octopus.plugins.gutter.after";
@@ -220,16 +223,6 @@ internal static class CodeEditorInterop
     [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")]
     private static extern object CreateDecorationOptionsCore(string description);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_IsWholeLine")]
-    private static extern void SetDecorationIsWholeLineCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
-        bool value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ClassName")]
-    private static extern void SetDecorationClassNameCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.ModelDecorationOptions, TKCode.Arc.Editor")] object options,
-        string? value);
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddDecoration")]
     private static extern string AddDecorationCore(
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel+ModelDecorationsChangeAccessor, TKCode.Arc.Editor")] object accessor,
@@ -241,11 +234,6 @@ internal static class CodeEditorInterop
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
         int ownerId);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetDecorationRange")]
-    private static extern TextRange? GetDecorationRangeCore(
-        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
-        string decorationId);
-
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineContent")]
     private static extern string GetLineContentCore(
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
@@ -253,6 +241,15 @@ internal static class CodeEditorInterop
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineCount")]
     private static extern int GetLineCountCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetLineLength")]
+    private static extern int GetLineLengthCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model,
+        int lineNumber);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "GetAlternativeVersionId")]
+    private static extern int GetAlternativeVersionIdCore(
         [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model);
 
     // ---- Ghost-text & context-key accessors (Issue #73 P1) -----------------------------------------------------
@@ -330,8 +327,12 @@ internal static class CodeEditorInterop
         [UnsafeAccessorType("TKCode.Arc.CodeEditor+ZoneAccessor, TKCode.Arc.Editor.Controls")] object accessor,
         string id);
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_RemovedWhitespaceIds")]
+    private static extern List<string>? GetRemovedWhitespaceIdsCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditor+ZoneAccessor, TKCode.Arc.Editor.Controls")] object accessor);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ApplyViewZones")]
-    private static extern void ApplyViewZonesCore(CodeEditor editor);
+    private static extern void ApplyViewZonesCore(CodeEditor editor, List<string>? removedWhitespaceIds);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "LayoutWidgets")]
     private static extern void LayoutWidgetsCore(CodeEditor editor);
@@ -373,9 +374,6 @@ internal static class CodeEditorInterop
         var widget = GetFindWidgetCore(controller);
         return widget is not null && IsWidgetReplaceVisibleCore(widget);
     }
-
-    internal static GutterColumnHandle RegisterBreakpointGutterColumn(CodeEditor editor, bool isVisible) =>
-        RegisterGutterColumn(editor, BreakpointGutterColumnId, BreakpointGutterColumnOrder, BreakpointGutterColumnWidth, isVisible, new Cursor(StandardCursorType.Hand));
 
     internal static GutterColumnHandle RegisterGutterColumn(
         CodeEditor editor,
@@ -424,12 +422,51 @@ internal static class CodeEditorInterop
         return model is null ? 0 : GetLineCountCore(model);
     }
 
+    internal static int GetModelDisplayLineCount(CodeEditor editor)
+    {
+        var model = GetModelCore(editor);
+        if (model is null) return 0;
+        var count = GetLineCountCore(model);
+        if (count <= 0) return 0;
+        return GetLineLengthCore(model, count) == 0 ? count - 1 : count;
+    }
+
+    internal static int? GetModelAlternativeVersionId(CodeEditor editor)
+    {
+        var model = GetModelCore(editor);
+        return model is null ? null : GetAlternativeVersionIdCore(model);
+    }
+
+    internal static int GetModelLineLength(CodeEditor editor, int lineNumber)
+    {
+        var model = GetModelCore(editor);
+        if (model is null || lineNumber < 1) return 0;
+        var count = GetLineCountCore(model);
+        return lineNumber > count ? 0 : GetLineLengthCore(model, lineNumber);
+    }
+
     internal static string GetModelLineContent(CodeEditor editor, int lineNumber)
     {
         var model = GetModelCore(editor);
         if (model is null || lineNumber < 1) return "";
         var count = GetLineCountCore(model);
         return lineNumber > count ? "" : GetLineContentCore(model, lineNumber);
+    }
+
+    internal static (int LineCount, int StartLine, string[] Lines) GetModelLinesInRange(CodeEditor editor, int startLine, int endLine)
+    {
+        var model = GetModelCore(editor);
+        if (model is null) return (0, 1, []);
+        var count = GetLineCountCore(model);
+        if (count <= 0) return (0, 1, []);
+        var from = Math.Clamp(startLine, 1, count);
+        var to = Math.Clamp(endLine, from, count);
+        var lines = new string[to - from + 1];
+        for (var i = 0; i < lines.Length; i++)
+        {
+            lines[i] = GetLineContentCore(model, from + i);
+        }
+        return (count, from, lines);
     }
 
     internal static bool ExecuteEdits(CodeEditor editor, string source, IReadOnlyList<(TextRange Range, string Text)> edits, bool pushUndoStop)
@@ -459,9 +496,6 @@ internal static class CodeEditorInterop
         if (pushUndoStop) _ = PushUndoStopCore(editor);
         return true;
     }
-
-    internal static bool TryHitTestBreakpointGutter(CodeEditor editor, PointerEventArgs e, out int modelLineNumber) =>
-        TryHitTestGutterColumn(editor, e, BreakpointGutterColumnId, out modelLineNumber);
 
     internal static bool TryHitTestGutterColumn(CodeEditor editor, PointerEventArgs e, string columnId, out int modelLineNumber)
     {
@@ -512,27 +546,6 @@ internal static class CodeEditorInterop
 
     internal static void UnsubscribeDidLayoutChange(CodeEditor editor, Action<Size> handler) =>
         RemoveDidLayoutChangeCore(editor, handler);
-
-    internal static string? SetPausedLineDecoration(CodeEditor editor, int? lineNumber)
-    {
-        var model = GetModelCore(editor);
-        if (model is null) return null;
-        RemoveAllDecorationsWithOwnerIdCore(model, DebugDecorationOwnerId);
-        if (lineNumber is not { } line || line < 1) return null;
-
-        var options = CreateDecorationOptionsCore("octopus-debug-paused-line");
-        SetDecorationIsWholeLineCore(options, true);
-        SetDecorationClassNameCore(options, "octopus-debug-paused-line");
-        var accessor = CreateDecorationsAccessorCore(model, DebugDecorationOwnerId);
-        return AddDecorationCore(accessor, new TextRange(line, 1, line, 1), options);
-    }
-
-    internal static TextRange? GetDecorationRange(CodeEditor editor, string? decorationId)
-    {
-        if (string.IsNullOrEmpty(decorationId)) return null;
-        var model = GetModelCore(editor);
-        return model is null ? null : GetDecorationRangeCore(model, decorationId);
-    }
 
     internal static bool HasInlineCompletionWidgetConflict(CodeEditor editor)
     {
@@ -615,7 +628,7 @@ internal static class CodeEditorInterop
 
                 var zoneAccessor = CreateZoneAccessorCore(_editor);
                 _zoneId = AddZoneCore(zoneAccessor, zone);
-                ApplyViewZonesCore(_editor);
+                ApplyViewZonesCore(_editor, GetRemovedWhitespaceIdsCore(zoneAccessor));
                 LayoutWidgetsCore(_editor);
             }
         }
@@ -632,7 +645,7 @@ internal static class CodeEditorInterop
                 _zoneId = null;
                 var zoneAccessor = CreateZoneAccessorCore(_editor);
                 RemoveZoneCore(zoneAccessor, zoneId);
-                ApplyViewZonesCore(_editor);
+                ApplyViewZonesCore(_editor, GetRemovedWhitespaceIdsCore(zoneAccessor));
                 LayoutWidgetsCore(_editor);
             }
         }
@@ -667,7 +680,7 @@ internal static class CodeEditorInterop
 
             var newId = AddZoneCore(accessor, zone);
             _zoneIds[key] = newId;
-            ApplyViewZonesCore(editor);
+            ApplyViewZonesCore(editor, GetRemovedWhitespaceIdsCore(accessor));
             LayoutWidgetsCore(editor);
         }
 
@@ -676,7 +689,7 @@ internal static class CodeEditorInterop
             if (!_zoneIds.Remove(key, out var existingId)) return;
             var accessor = CreateZoneAccessorCore(editor);
             RemoveZoneCore(accessor, existingId);
-            ApplyViewZonesCore(editor);
+            ApplyViewZonesCore(editor, GetRemovedWhitespaceIdsCore(accessor));
             LayoutWidgetsCore(editor);
         }
 
@@ -689,7 +702,7 @@ internal static class CodeEditorInterop
                 RemoveZoneCore(accessor, id);
             }
             _zoneIds.Clear();
-            ApplyViewZonesCore(editor);
+            ApplyViewZonesCore(editor, GetRemovedWhitespaceIdsCore(accessor));
             LayoutWidgetsCore(editor);
         }
 
@@ -726,6 +739,135 @@ internal static class CodeEditorInterop
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             registration.Dispose();
+        }
+    }
+
+    // ---- ActionHost bridge (cross-file Go to Definition / Peek / WorkspaceEdit / CodeLens commands) ----
+
+    internal readonly record struct WorkspaceTextEditEntry(Uri Resource, TextRange Range, string Text);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ActionHost")]
+    [return: UnsafeAccessorType("TKCode.Arc.CodeEditorActionHost, TKCode.Arc.Editor.Controls")]
+    private static extern object GetActionHostCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Resource")]
+    private static extern Uri GetOpenRequestResourceCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorOpenRequest, TKCode.Arc.Editor.Controls")] object request);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Selection")]
+    private static extern TextRange? GetOpenRequestSelectionCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorOpenRequest, TKCode.Arc.Editor.Controls")] object request);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_SideBySide")]
+    private static extern bool GetOpenRequestSideBySideCore(
+        [UnsafeAccessorType("TKCode.Arc.CodeEditorOpenRequest, TKCode.Arc.Editor.Controls")] object request);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Id")]
+    private static extern string GetLanguageCommandIdCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.LanguageCommand, TKCode.Arc.Editor")] object command);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Arguments")]
+    private static extern IReadOnlyList<object>? GetLanguageCommandArgumentsCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.LanguageCommand, TKCode.Arc.Editor")] object command);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Edits")]
+    private static extern System.Collections.IEnumerable GetWorkspaceEditEntriesCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.WorkspaceEdit, TKCode.Arc.Editor")] object edit);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Resource")]
+    private static extern Uri GetWorkspaceTextEditResourceCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.WorkspaceTextEdit, TKCode.Arc.Editor")] object edit);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_TextEdit")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Languages.TextEdit, TKCode.Arc.Editor")]
+    private static extern object GetWorkspaceTextEditBodyCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.WorkspaceTextEdit, TKCode.Arc.Editor")] object edit);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Range")]
+    private static extern TextRange GetTextEditRangeCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.TextEdit, TKCode.Arc.Editor")] object textEdit);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Text")]
+    private static extern string GetTextEditTextCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Languages.TextEdit, TKCode.Arc.Editor")] object textEdit);
+
+    private static readonly Type? WorkspaceTextEditType =
+        typeof(TextRange).Assembly.GetType("TKCode.Arc.Editor.Languages.WorkspaceTextEdit");
+
+    [UnconditionalSuppressMessage("Trimming", "IL2075", Justification = "TKCode.Arc.CodeEditorActionHost public properties are preserved by direct CodeEditor reference.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2060", Justification = "Delegate.CreateDelegate binds contravariant handlers to closed delegate types already rooted in TKCode.Arc.Editor.Controls.")]
+    internal static void AttachActionHost(
+        CodeEditor editor,
+        Func<Uri, TextRange?, bool, Task<bool>> openCodeEditor,
+        Func<IReadOnlyList<WorkspaceTextEditEntry>, Task<bool>> applyWorkspaceEdit,
+        Func<string, IReadOnlyList<object>?, Task> executeCommand)
+    {
+        try
+        {
+            var host = GetActionHostCore(editor);
+            var hostType = host.GetType();
+            var adapter = new ActionHostDelegateAdapter(openCodeEditor, applyWorkspaceEdit, executeCommand);
+
+            if (hostType.GetProperty("OpenCodeEditor") is { SetMethod: { } setOpen } openProp)
+            {
+                var del = Delegate.CreateDelegate(openProp.PropertyType, adapter, ActionHostDelegateAdapter.OpenMethod);
+                setOpen.Invoke(host, [del]);
+            }
+            if (hostType.GetProperty("ApplyWorkspaceEdit") is { SetMethod: { } setApply } applyProp)
+            {
+                var del = Delegate.CreateDelegate(applyProp.PropertyType, adapter, ActionHostDelegateAdapter.ApplyMethod);
+                setApply.Invoke(host, [del]);
+            }
+            if (hostType.GetProperty("ExecuteCommand") is { SetMethod: { } setExec } execProp)
+            {
+                var del = Delegate.CreateDelegate(execProp.PropertyType, adapter, ActionHostDelegateAdapter.ExecuteMethod);
+                setExec.Invoke(host, [del]);
+            }
+        }
+        catch (Exception)
+        {
+            // Keep the editor usable if a future TKCode.Arc version changes internal ActionHost shape.
+        }
+    }
+
+    private sealed class ActionHostDelegateAdapter(
+        Func<Uri, TextRange?, bool, Task<bool>> openCodeEditor,
+        Func<IReadOnlyList<WorkspaceTextEditEntry>, Task<bool>> applyWorkspaceEdit,
+        Func<string, IReadOnlyList<object>?, Task> executeCommand)
+    {
+        public static readonly MethodInfo OpenMethod = typeof(ActionHostDelegateAdapter).GetMethod(nameof(HandleOpenAsync))!;
+        public static readonly MethodInfo ApplyMethod = typeof(ActionHostDelegateAdapter).GetMethod(nameof(HandleApplyAsync))!;
+        public static readonly MethodInfo ExecuteMethod = typeof(ActionHostDelegateAdapter).GetMethod(nameof(HandleExecuteAsync))!;
+
+        public Task<bool> HandleOpenAsync(object request)
+        {
+            var uri = GetOpenRequestResourceCore(request);
+            var selection = GetOpenRequestSelectionCore(request);
+            var sideBySide = GetOpenRequestSideBySideCore(request);
+            return openCodeEditor(uri, selection, sideBySide);
+        }
+
+        public Task<bool> HandleApplyAsync(object workspaceEdit)
+        {
+            var entries = new List<WorkspaceTextEditEntry>();
+            foreach (var item in GetWorkspaceEditEntriesCore(workspaceEdit))
+            {
+                if (item is null) continue;
+                if (WorkspaceTextEditType is not null && !WorkspaceTextEditType.IsInstanceOfType(item)) continue;
+                var resource = GetWorkspaceTextEditResourceCore(item);
+                var body = GetWorkspaceTextEditBodyCore(item);
+                var range = GetTextEditRangeCore(body);
+                var text = GetTextEditTextCore(body) ?? "";
+                entries.Add(new WorkspaceTextEditEntry(resource, range, text));
+            }
+            return applyWorkspaceEdit(entries);
+        }
+
+        public Task HandleExecuteAsync(object command)
+        {
+            var id = GetLanguageCommandIdCore(command);
+            var args = GetLanguageCommandArgumentsCore(command);
+            return executeCommand(id, args);
         }
     }
 }

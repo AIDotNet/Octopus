@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Octopus.App.Common;
-using Octopus.App.Debug;
 using Octopus.App.Explorer.Collab;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
@@ -32,8 +32,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private const int GitCacheCapacity = 12;
 
     private sealed record CachedLocalGitState(
-        string? RepoRoot,
-        GitRepositorySnapshot? Snapshot);
+        IReadOnlyList<GitDirectories> GitDirs,
+        IReadOnlyList<GitRepositorySnapshot> Repositories);
 
     private sealed class GitDirectoryWatches(IReadOnlyList<IDisposable> watches) : IDisposable
     {
@@ -67,7 +67,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private (string? Path, string? Name, string? SshHost, string? RemoteHost, string? RootPath, string? WorkspaceBranch)? _pendingProject;
     /// <summary>The local folder's watches were stopped while the panel was closed: on opening, they restart and the panel catches up.</summary>
     private bool _paused;
-    private string? _localRepoRoot;
     private IReadOnlyList<GitDirectories> _gitDirectories = [];
     /// <summary>Cached resolved path of <see cref="ProjectPath"/> so git status ticks avoid repeating symlink walks.</summary>
     private string? _projectRealPath;
@@ -81,6 +80,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private readonly LinkedList<(string Key, FileTreeViewModel.FileTreeSnapshot Value)> _fileTreeCacheOrder = new();
     private readonly ConcurrentDictionary<string, string> _realPathCache =
         new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+    private long _lastActivatedTimestamp;
     private int _suppressTabNotify;
     private bool _pendingProjectPathNotify;
     private bool _pendingPluginPanelsRefresh;
@@ -110,7 +110,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         SubagentPanelViewModel? subagent = null,
         Services.Workspaces.IWorkspaceManager? workspaces = null,
         CollabDiagnosticsViewModel? collab = null,
-        DebugPanelViewModel? debug = null,
         SchedulesPanelViewModel? schedules = null)
     {
         _remote = remote;
@@ -125,12 +124,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         Sessions = sessions;
         Collab = collab ?? new CollabDiagnosticsViewModel();
         Schedules = schedules;
-        Debug = debug;
         Subagent = subagent ?? new SubagentPanelViewModel();
         _tree = tree;
         _git = git;
         _settings = settings;
-        _settings.Changed += OnSettingsChanged;
         var savedTab = settings.Current.RightPanel.Tab;
         if (PluginPanels.TryParseKey(savedTab, out var savedPanelId))
         {
@@ -146,7 +143,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 "sessions" => ExplorerTab.Sessions,
                 "collab" => ExplorerTab.Collab,
                 "schedules" => ExplorerTab.Schedules,
-                "debug" => ExplorerTab.Debug,
                 _ => ExplorerTab.Files,
             };
         }
@@ -162,6 +158,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
         files.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         files.DiffRequested += (_, request) => DiffRequested?.Invoke(this, request);
+        files.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(FileTreeViewModel.Root)) RefreshActiveFilePath();
+        };
         search.OpenRequested += (_, path) => FileOpenRequested?.Invoke(this, path);
         search.OpenMatchRequested += (_, request) =>
         {
@@ -187,6 +187,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     /// <summary>How long a loaded Git tab stays fresh so switching away and back avoids redundant git processes.</summary>
     public TimeSpan GitTabRefreshGrace { get; set; } = TimeSpan.FromSeconds(2);
 
+    /// <summary>Minimum interval between window-activation git refreshes so rapid Alt+Tab / Cmd+Tab does not spawn redundant git processes.</summary>
+    public TimeSpan ActivationRefreshCooldown { get; set; } = TimeSpan.FromMilliseconds(2500);
+
     /// <summary>
     /// Brief settle window before spawning background watchers and silent refreshes on a cached project switch,
     /// so entrance animation frames run uncontested and rapid A→B→C→D switches cancel intermediate background work.
@@ -207,7 +210,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public SessionsPanelViewModel Sessions { get; }
     public CollabDiagnosticsViewModel Collab { get; }
     public SchedulesPanelViewModel? Schedules { get; }
-    public DebugPanelViewModel? Debug { get; }
     public SubagentPanelViewModel Subagent { get; }
 
     [ObservableProperty] public partial string? ProjectPath { get; private set; }
@@ -253,6 +255,38 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     /// <summary>The number of changed files, for the badge on the Git tab.</summary>
     [ObservableProperty] public partial int ChangeCount { get; private set; }
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanLocateCurrentFile))]
+    public partial string? ActiveFilePath { get; private set; }
+
+    public bool CanLocateCurrentFile => !string.IsNullOrWhiteSpace(ActiveFilePath) && Files.IsUnderRoot(ActiveFilePath);
+
+    partial void OnActiveFilePathChanged(string? value) => LocateCurrentFileCommand.NotifyCanExecuteChanged();
+
+    [RelayCommand(CanExecute = nameof(CanLocateCurrentFile))]
+    public async Task LocateCurrentFileAsync()
+    {
+        if (string.IsNullOrWhiteSpace(ActiveFilePath)) return;
+        if (Tab != ExplorerTab.Files || ActivePluginPanelId is not null)
+        {
+            SelectTab(ExplorerTab.Files);
+        }
+        await Files.LocateAsync(ActiveFilePath);
+    }
+
+    internal void RefreshActiveFilePath()
+    {
+        var project = _projectService?.Current;
+        var item = project?.ActiveItemId is { } activeId
+            ? project.Items.FirstOrDefault(i => i.Id == activeId)
+            : null;
+        ActiveFilePath = item is { Kind: ProjectItemKind.File }
+            ? (string.IsNullOrWhiteSpace(item.RemotePath) ? item.FilePath : item.RemotePath)
+            : null;
+        OnPropertyChanged(nameof(CanLocateCurrentFile));
+        LocateCurrentFileCommand.NotifyCanExecuteChanged();
+    }
+
     /// <summary>The tab the person chose; it falls back to files when the folder is not in a repository.</summary>
     [ObservableProperty] public partial ExplorerTab Tab { get; private set; }
 
@@ -273,7 +307,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     public bool HasProject => ProjectPath is not null;
     public bool HasSchedulesTab => HasProject && !IsSshProject && !IsHostProject && Schedules is not null;
-    public bool HasDebugTab => HasProject && !IsSshProject && !IsHostProject && Debug is not null && _settings.Current.Experiments.Debugger;
     public bool HasSubagentTab => Subagent.HasTarget;
     public bool HasAnyTab => HasProject || HasSubagentTab || VisiblePluginPanels.Count > 0;
     public bool IsPluginPanelTab => ActivePluginPanelId is { Length: > 0 } id && VisiblePluginPanels.Any(p => p.Id == id);
@@ -281,7 +314,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     /// <summary>Lazy-mounted singleton subagent view model: null while hidden or on another tab so zero visual nodes remain resident.</summary>
     public SubagentPanelViewModel? MountedSubagent => _isActive && IsSubagentTab ? Subagent : null;
     public bool HasNoProject => ProjectPath is null && !IsPluginPanelTab && !IsSubagentTab;
-    public bool IsFilesTab => HasProject && !IsGitTab && !IsTunnelsTab && !IsSessionsTab && !IsCollabTab && !IsSchedulesTab && !IsDebugTab && !IsSubagentTab && !IsPluginPanelTab;
+    public bool IsFilesTab => HasProject && !IsGitTab && !IsTunnelsTab && !IsSessionsTab && !IsCollabTab && !IsSchedulesTab && !IsSubagentTab && !IsPluginPanelTab;
     public bool IsGitTab => HasProject && IsGitRepository && !IsPluginPanelTab && Tab == ExplorerTab.Git;
     public bool IsTunnelsTab => HasProject && IsSshProject && !IsPluginPanelTab && Tab == ExplorerTab.Tunnels;
     /// <summary>Sessions are read from this computer: a project on an SSH host has none here.</summary>
@@ -290,15 +323,12 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public bool IsCollabTab => HasProject && !IsSshProject && !IsPluginPanelTab && Tab == ExplorerTab.Collab;
     /// <summary>Project-level scheduled agent tasks for local projects.</summary>
     public bool IsSchedulesTab => HasSchedulesTab && !IsPluginPanelTab && Tab == ExplorerTab.Schedules;
-    /// <summary>P0 local DAP debugging (excludes remote/SSH projects).</summary>
-    public bool IsDebugTab => HasDebugTab && !IsPluginPanelTab && Tab == ExplorerTab.Debug;
     public bool IsFilesTabRealized => _isActive && IsFilesTab;
     public bool IsGitTabRealized => _isActive && IsGitTab;
     public bool IsTunnelsTabRealized => _isActive && IsTunnelsTab;
     public bool IsSessionsTabRealized => _isActive && IsSessionsTab;
     public bool IsCollabTabRealized => _isActive && IsCollabTab;
     public bool IsSchedulesTabRealized => _isActive && IsSchedulesTab;
-    public bool IsDebugTabRealized => _isActive && IsDebugTab;
     public bool HasChanges => ChangeCount > 0;
     /// <summary>Shown above Files and Git tabs when following a branch worktree or a remote/Cloud host (design/29 §5.4).</summary>
     public bool HasWorkspaceBanner => (!string.IsNullOrEmpty(WorkspaceBranch) || IsRemoteWorkspaceBanner) && (IsFilesTab || IsGitTab);
@@ -365,7 +395,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             : IsSessionsTab ? "sessions"
             : IsCollabTab ? "collab"
             : IsSchedulesTab ? "schedules"
-            : IsDebugTab ? "debug"
             : !HasProject && VisiblePluginPanels.Count > 0 ? VisiblePluginPanels[0].TabKey
             : "files";
         set
@@ -377,7 +406,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             else if (value == "sessions") ShowSessions();
             else if (value == "collab") ShowCollab();
             else if (value == "schedules") ShowSchedules();
-            else if (value == "debug") ShowDebug();
             else if (value == "files") ShowFiles();
         }
     }
@@ -552,7 +580,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void NotifyTabs()
     {
         OnPropertyChanged(nameof(HasSchedulesTab));
-        OnPropertyChanged(nameof(HasDebugTab));
         OnPropertyChanged(nameof(HasSubagentTab));
         OnPropertyChanged(nameof(HasAnyTab));
         OnPropertyChanged(nameof(HasNoProject));
@@ -564,35 +591,18 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(IsSessionsTab));
         OnPropertyChanged(nameof(IsCollabTab));
         OnPropertyChanged(nameof(IsSchedulesTab));
-        OnPropertyChanged(nameof(IsDebugTab));
         OnPropertyChanged(nameof(IsFilesTabRealized));
         OnPropertyChanged(nameof(IsGitTabRealized));
         OnPropertyChanged(nameof(IsTunnelsTabRealized));
         OnPropertyChanged(nameof(IsSessionsTabRealized));
         OnPropertyChanged(nameof(IsCollabTabRealized));
         OnPropertyChanged(nameof(IsSchedulesTabRealized));
-        OnPropertyChanged(nameof(IsDebugTabRealized));
         OnPropertyChanged(nameof(HasWorkspaceBanner));
         OnPropertyChanged(nameof(TabKey));
         Sessions.IsActive = _isActive && IsSessionsTab;
         Collab.IsActive = _isActive && IsCollabTab;
-        Debug?.IsPanelActive = _isActive && IsDebugTab;
         Subagent.IsActive = _isActive && IsSubagentTab;
         OnPropertyChanged(nameof(MountedSubagent));
-    }
-
-    private void OnSettingsChanged(object? sender, EventArgs e)
-    {
-        if (_disposed) return;
-        _ui.Post(() =>
-        {
-            if (_disposed) return;
-            if (!HasDebugTab && Tab == ExplorerTab.Debug)
-            {
-                Tab = ExplorerTab.Files;
-            }
-            NotifyTabs();
-        });
     }
 
     private void OnSubagentPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -732,6 +742,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 _ui.Post(() => RefreshPluginPanels(forceNotify: false));
             }
         }
+        if (e.Kind is ProjectChangeKind.CurrentProject or ProjectChangeKind.Items or ProjectChangeKind.Active)
+        {
+            _ui.Post(RefreshActiveFilePath);
+        }
     }
 
     /// <summary>Evicts cached file-tree, git and real-path entries for a directory (e.g. after relocating a project).</summary>
@@ -759,7 +773,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         if (_pluginPanels is null) return false;
         var next = _pluginPanels.Items
-            .Where(item => PluginPanels.MatchesContext(item.Contribution, HasProject, IsGitRepository, _activeDeviceKey))
+            .Where(item => PluginPanels.MatchesContext(item.Contribution, HasProject, IsGitRepository, _activeDeviceKey, _pluginPanels.ContextService))
             .ToList();
         var listChanged = next.Count != VisiblePluginPanels.Count
             || !next.SequenceEqual(VisiblePluginPanels);
@@ -858,13 +872,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         SelectTab(ExplorerTab.Schedules);
     }
 
-    [RelayCommand]
-    public void ShowDebug()
-    {
-        if (!HasDebugTab) return;
-        SelectTab(ExplorerTab.Debug);
-    }
-
     private void SelectTab(ExplorerTab tab)
     {
         if (Tab == tab && ActivePluginPanelId is null) return;
@@ -886,7 +893,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 ExplorerTab.Sessions => "sessions",
                 ExplorerTab.Collab => "collab",
                 ExplorerTab.Schedules => "schedules",
-                ExplorerTab.Debug => "debug",
                 _ => "files",
             });
         }
@@ -927,7 +933,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             _isActive = value;
             Sessions.IsActive = value && IsSessionsTab;
             Collab.IsActive = value && IsCollabTab;
-            Debug?.IsPanelActive = value && IsDebugTab;
             Subagent.IsActive = value && IsSubagentTab;
             OnPropertyChanged(nameof(IsFilesTabRealized));
             OnPropertyChanged(nameof(IsGitTabRealized));
@@ -935,7 +940,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             OnPropertyChanged(nameof(IsSessionsTabRealized));
             OnPropertyChanged(nameof(IsCollabTabRealized));
             OnPropertyChanged(nameof(IsSchedulesTabRealized));
-            OnPropertyChanged(nameof(IsDebugTabRealized));
             OnPropertyChanged(nameof(MountedSubagent));
             if (value) _ = ResumeAsync();
             else Pause();
@@ -997,9 +1001,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         SaveCurrentLocalGitState();
         SaveCurrentLocalFileTree();
         ClearGitRepositories();
+        _lastActivatedTimestamp = 0;
         _pendingProject = null;
         _gitDirectories = [];
-        _localRepoRoot = null;
         _gitLookedUp = false;
         // Without the service that reaches hosts there is nothing to read the folder through: no project is shown.
         if (remoteHost is not null && _access is null) path = null;
@@ -1016,7 +1020,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         var collabProjectId = sshHost is null ? ResolveProjectIdForContext(path, remoteHost, rootPath) : null;
         Collab.SetProject(collabProjectId);
         Schedules?.SetProject(localProjectId);
-        Debug?.SetProject(sshHost is null && remoteHost is null && path is not null ? ResolveExistingDirectoryFast(path) : null);
 
         if (path is not null && remoteHost is not null && _access is not null)
         {
@@ -1059,53 +1062,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
         var realPath = ResolveRealPathCached(folder);
         var restoredTree = TryGetCachedFileTree(folder, out var cachedTree) && Files.RestoreSnapshot(cachedTree);
-        if (TryGetCachedGit(folder, out var cachedGit) && cachedGit.RepoRoot is { } cachedRoot && cachedGit.Snapshot is { } cachedSnapshot)
-        {
-            var filesTask = Task.CompletedTask;
-            using (BeginTabBatch())
-            {
-                FollowProjectWithSubagent(subagentKey, checkItemExists: true);
-                RemoteStatus = null;
-                WorkspaceBranch = workspaceBranch;
-                IsSshProject = false;
-                IsHostProject = false;
-                ProjectName = name ?? PathText.NameOf(folder);
-                _projectRealPath = realPath;
-                _localRepoRoot = cachedRoot;
-
-                var restored = Git.RestoreSnapshot(cachedRoot, null, cachedSnapshot);
-                if (!restored)
-                {
-                    Git.SetRepository(cachedRoot);
-                }
-                IsGitRepository = true;
-                ChangeCount = restored ? CountChanges(cachedSnapshot.Status) : 0;
-                Search.SetRoot(folder);
-                if (!restoredTree)
-                {
-                    filesTask = Files.LoadAsync(folder);
-                }
-                if (restored && cachedSnapshot.Status is not null)
-                {
-                    Files.ApplyGitStatus(cachedSnapshot.Status, realPath, cachedRoot);
-                }
-                ProjectPath = folder;
-            }
-
-            // Stage 2 (Settled): both tree and git state are already on screen from LRU cache; wait briefly so
-            // entrance animation frames stay uncontested and rapid A→B→C switches skip intermediate watchers/git runs.
-            if (restoredTree && SwitchSettleDelay > TimeSpan.Zero)
-            {
-                await Task.Delay(SwitchSettleDelay);
-                if (version != Volatile.Read(ref _version) || _disposed || !_isActive) return;
-                filesTask = Files.ReloadAsync();
-            }
-
-            var treeWatchTask = StartTreeWatchAsync(folder, version);
-            await Task.WhenAll(filesTask, treeWatchTask, LoadLocalRepositoriesAsync(folder, version));
-            return;
-        }
-
+        var cached = TryGetCachedGit(folder, out var cachedGit) ? cachedGit : null;
         var initialFilesTask = Task.CompletedTask;
         using (BeginTabBatch())
         {
@@ -1116,14 +1073,33 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             IsHostProject = false;
             ProjectName = name ?? PathText.NameOf(folder);
             _projectRealPath = realPath;
-            IsGitRepository = false;
-            ChangeCount = 0;
-            Git.SetRepository(null);
+            if (cached is null)
+            {
+                IsGitRepository = false;
+                ChangeCount = 0;
+                Git.SetRepository(null);
+            }
+            else
+            {
+                _gitDirectories = cached.GitDirs;
+                _gitLookedUp = true;
+                var panels = new List<GitPanelViewModel>(cached.Repositories.Count);
+                foreach (var snapshot in cached.Repositories)
+                {
+                    var panel = panels.Count == 0 ? Git : Git.CreateSibling();
+                    panel.RestoreSnapshot(snapshot.Root, null, snapshot);
+                    if (panel != Git) AttachGitPanel(panel);
+                    panels.Add(panel);
+                }
+                GitRepositories = panels.Count > 1 ? panels : [];
+                IsGitRepository = true;
+            }
             Search.SetRoot(folder);
             if (!restoredTree)
             {
                 initialFilesTask = Files.LoadAsync(folder);
             }
+            if (cached is not null) UpdateGitChanges();
             ProjectPath = folder;
         }
 
@@ -1135,7 +1111,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
 
         var initialTreeWatchTask = StartTreeWatchAsync(folder, version);
-        await Task.WhenAll(initialFilesTask, initialTreeWatchTask, LoadLocalRepositoriesAsync(folder, version));
+        var gitTask = cached is null
+            ? LoadLocalRepositoriesAsync(folder, version)
+            : Task.WhenAll(StartGitWatchesAsync(folder, _gitDirectories, version), RefreshGitPanelsAsync(includeLog: IsGitTab));
+        await Task.WhenAll(initialFilesTask, initialTreeWatchTask, gitTask);
     }
 
     private async Task LoadLocalRepositoriesAsync(string folder, int version)
@@ -1154,12 +1133,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
 
         var root = repositories.FirstOrDefault()?.Path;
-        if (_localRepoRoot != root)
-        {
-            Git.SetRepository(root);
-        }
+        Git.SetRepository(root);
         _gitLookedUp = true;
-        _localRepoRoot = root;
         _gitDirectories = [.. directories.Distinct()];
         var groups = new List<GitPanelViewModel>(repositories.Count);
         foreach (var repository in repositories)
@@ -1182,11 +1157,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         GitRepositories = groups.Count > 1 ? groups : [];
         IsGitRepository = root is not null;
         UpdateGitChanges();
-        if (root is null)
-        {
-            PutCachedGit(folder, new CachedLocalGitState(null, null));
-            return;
-        }
+        if (root is null) return;
 
         await Task.WhenAll(StartGitWatchesAsync(folder, _gitDirectories, version), RefreshGitPanelsAsync(includeLog: IsGitTab));
     }
@@ -1293,10 +1264,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void SaveCurrentLocalGitState()
     {
         if (ProjectPath is not { } current || IsSshProject || IsHostProject || !_gitLookedUp) return;
-        var snapshot = IsGitRepository ? Git.CaptureSnapshot() : null;
-        PutCachedGit(current, new CachedLocalGitState(
-            IsGitRepository ? _localRepoRoot : null,
-            snapshot));
+        if (!IsGitRepository) return;
+        var snapshots = GitPanels().Select(panel => panel.CaptureSnapshot()).OfType<GitRepositorySnapshot>().ToArray();
+        if (snapshots.Length > 0) PutCachedGit(current, new CachedLocalGitState(_gitDirectories, snapshots));
     }
 
     private bool TryGetCachedGit(string folder, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out CachedLocalGitState? state)
@@ -1456,6 +1426,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public void NotifyActivated()
     {
         if (!_isActive || !IsGitRepository) return;
+        var now = Stopwatch.GetTimestamp();
+        var last = _lastActivatedTimestamp;
+        if (last != 0 && Stopwatch.GetElapsedTime(last, now) < ActivationRefreshCooldown) return;
+        _lastActivatedTimestamp = now;
         _ = RefreshGitPanelsAsync(includeLog: IsGitTab, markDirty: true);
     }
 
@@ -1689,6 +1663,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (Git.IsRepositoryGrouped)
         {
             Git.RepositoryGroupName = null;
+            Git.IsRepositoryExpanded = true;
+            Git.IsChangesExpanded = true;
             Git.IsCommitsExpanded = true;
         }
         GitRepositories = [];
@@ -1701,11 +1677,23 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void OnGitStatusChanged(object? sender, GitStatus? status)
     {
         UpdateGitChanges();
-        if (sender is GitPanelViewModel { RepositoryRoot: { Length: > 0 } repoRoot }
-            && Composition.AppHost.Services.GetService(typeof(Octopus.Plugins.Runtime.Modules.GitModule))
-                is Octopus.Plugins.Runtime.Modules.GitModule gitModule)
+        var repoRoot = (sender as GitPanelViewModel)?.RepositoryRoot;
+        var gitModule = repoRoot is { Length: > 0 }
+            ? Composition.AppHost.Services.GetService(typeof(Octopus.Plugins.Runtime.Modules.GitModule)) as Octopus.Plugins.Runtime.Modules.GitModule
+            : null;
+        List<string>? changedPaths = null;
+        if (gitModule is not null && status is { Changes.Count: > 0 })
         {
-            var changedPaths = status?.Changes.Select(c => c.Path).Distinct(StringComparer.Ordinal).Take(64).ToList();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            changedPaths = [with(capacity: Math.Min(64, status.Changes.Count))];
+            for (var i = 0; i < status.Changes.Count && changedPaths.Count < 64; i++)
+            {
+                var path = status.Changes[i].Path;
+                if (seen.Add(path)) changedPaths.Add(path);
+            }
+        }
+        if (gitModule is not null && repoRoot is { Length: > 0 })
+        {
             gitModule.NotifyChanged(repoRoot, _projectService?.Current?.Id, status?.Branch, "worktree", changedPaths);
         }
     }
@@ -1734,7 +1722,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         _disposed = true;
         Interlocked.Increment(ref _version); // prevent an in-flight SetProjectAsync from starting new watches after Dispose
-        _settings.Changed -= OnSettingsChanged;
         _projectService?.Changed -= OnProjectServiceChanged;
         _pluginPanels?.Changed -= OnPluginPanelsChanged;
         StopWatching(synchronous: true);
@@ -1746,7 +1733,6 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         Collab.Dispose();
         Schedules?.PropertyChanged -= OnSchedulesPropertyChanged;
         Schedules?.Dispose();
-        Debug?.Dispose();
         Sessions.Dispose();
         // It listens to the projects and the tunnels, which live longer than the panel.
         Tunnels.Dispose();

@@ -168,6 +168,7 @@ public partial class AgentTimelineView : UserControl
         InitializeComponent();
         TimelineList.TemplateApplied += OnTimelineTemplateApplied;
         TimelineList.ContainerPrepared += OnTimelineContainerPrepared;
+        _visibleItems.CollectionChanged += (_, _) => InvalidateSelectableTargetsCache();
         MarkdownServices.SetServices(this, MarkdownImageCacheService.TryCurrent?.AgentServices ?? AgentMarkdownLinks.Services);
         // Markdown images in replies show as thumbnails in the same box as tool images, decoded at that size; clicking one
         // opens StreamMark's viewer with the full picture.
@@ -449,6 +450,13 @@ public partial class AgentTimelineView : UserControl
             else
             {
                 expandedCount++;
+                for (var j = 0; j < turn.Items.Count; j++)
+                {
+                    if (turn.Items[j] is AssistantTurnItem a)
+                    {
+                        a.EnsureImagesDecoded();
+                    }
+                }
             }
 
             if (i < startTurn) continue;
@@ -1147,6 +1155,7 @@ public partial class AgentTimelineView : UserControl
 
     private void OnTimelineContainerPrepared(object? sender, ContainerPreparedEventArgs e)
     {
+        InvalidateSelectableTargetsCache();
         if (!HasActiveModelSelection || _selectionResyncQueued) return;
         _selectionResyncQueued = true;
 
@@ -1186,11 +1195,16 @@ public partial class AgentTimelineView : UserControl
         _pointerPressedInTimeline = false;
         _topLevel = TopLevel.GetTopLevel(this);
         _topLevel?.AddHandler(PointerReleasedEvent, OnTopLevelPointerReleased, RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+        LayoutUpdated += OnTimelineLayoutUpdated;
         if (_subscribedSource is null && ItemsSource is INotifyCollectionChanged incc)
         {
             RebuildVisibleWindow(ItemsSource);
             _subscribedSource = incc;
             _subscribedSource.CollectionChanged += OnSourceCollectionChanged;
+        }
+        if (IsPinnedToBottom)
+        {
+            QueueScrollToBottom(force: true);
         }
     }
 
@@ -1201,6 +1215,9 @@ public partial class AgentTimelineView : UserControl
         _trackedPointerBlockView = null;
         _lastPointerPositionInTimeline = null;
         _selectionResyncQueued = false;
+        _blockCopyRepositionPending = false;
+        LayoutUpdated -= OnTimelineLayoutUpdated;
+        InvalidateSelectableTargetsCache();
         HideBlockCopyOverlay();
         ClearFocusedStandaloneBlock();
         DisposeEdgeAutoScrollTimer();
@@ -1219,11 +1236,18 @@ public partial class AgentTimelineView : UserControl
 
     private void OnTimelineScrollChanged(object? sender, ScrollChangedEventArgs e)
     {
+        if (e.OffsetDelta.Y != 0 || e.OffsetDelta.X != 0 || Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)
+        {
+            InvalidateSelectableTargetsCache();
+        }
         // The selection moves with the text; the bar does not, so it would be left hanging in the air.
         if (e.OffsetDelta.Y != 0 || e.OffsetDelta.X != 0)
         {
             HideSelectionBar();
-            RefreshBlockCopyOverlayPosition();
+            if (_hoveredBlockView is not null || _trackedPointerBlockView is not null)
+            {
+                ScheduleBlockCopyOverlayReposition();
+            }
             if (!_adjustingScroll && _crossDragging && _selectionPointerDown)
             {
                 UpdateCrossDragSelectionAt(_lastDragTimelinePoint);
@@ -1251,10 +1275,11 @@ public partial class AgentTimelineView : UserControl
             return;
         }
 
-        if (!IsPinnedToBottom && e.OffsetDelta.Y > 0.5 && distanceFromBottom <= BottomPinThreshold)
+        // Realizing the tail can grow the extent in the same pass that scrolls to the previous end.
+        var reachedPreviousEnd = e.ExtentDelta.Y > 0.5 && distanceFromBottom - e.ExtentDelta.Y + e.ViewportDelta.Y <= 0.5;
+        if (!IsPinnedToBottom && e.OffsetDelta.Y > 0.5 && (distanceFromBottom <= BottomPinThreshold || reachedPreviousEnd))
         {
             IsPinnedToBottom = true;
-            return;
         }
 
         if (Math.Abs(e.ExtentDelta.Y) > 0.5 || Math.Abs(e.ViewportDelta.Y) > 0.5)

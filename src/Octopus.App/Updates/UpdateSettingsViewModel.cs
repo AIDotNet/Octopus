@@ -63,9 +63,42 @@ public sealed partial class UpdateSettingsViewModel : ObservableObject, IDisposa
 
     public bool HasInstallNote => InstallNote.Length > 0;
     public bool IsDeferEnabled => IsEnabled && Mode != UpdateSettingValues.Off;
+    public bool IsRemoteRestartEnabled => IsEnabled && AllowRemoteUpdate;
 
     partial void OnInstallNoteChanged(string value) => OnPropertyChanged(nameof(HasInstallNote));
-    partial void OnIsEnabledChanged(bool value) => OnPropertyChanged(nameof(IsDeferEnabled));
+    partial void OnIsEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(IsDeferEnabled));
+        OnPropertyChanged(nameof(IsRemoteRestartEnabled));
+    }
+
+    public bool AllowRemoteUpdate
+    {
+        get => _settings.Current.Updates.AllowRemoteUpdate;
+        set
+        {
+            if (value == AllowRemoteUpdate) return;
+            _settings.Update(s =>
+            {
+                s.Updates.AllowRemoteUpdate = value;
+                if (!value) s.Updates.AllowRemoteRestart = false;
+            });
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(AllowRemoteRestart));
+            OnPropertyChanged(nameof(IsRemoteRestartEnabled));
+        }
+    }
+
+    public bool AllowRemoteRestart
+    {
+        get => _settings.Current.Updates.AllowRemoteRestart;
+        set
+        {
+            if (value == AllowRemoteRestart) return;
+            _settings.Update(s => s.Updates.AllowRemoteRestart = value);
+            OnPropertyChanged();
+        }
+    }
 
     public string Mode
     {

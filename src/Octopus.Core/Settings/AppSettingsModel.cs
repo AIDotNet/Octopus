@@ -178,12 +178,6 @@ public sealed class ExperimentalSettings
     /// diagnostics and go-to-definition. Requires <see cref="CodeEditor"/>.
     /// </summary>
     public bool LanguageServer { get; set; }
-
-    /// <summary>
-    /// Enable integrated local DAP debugging (netcoredbg) with editor gutter breakpoints, paused-line highlighting,
-    /// and the Debug explorer panel.
-    /// </summary>
-    public bool Debugger { get; set; }
 }
 
 /// <summary>Preferred provider, model, and opt-in completion preferences for in-editor AI (Issue #73).</summary>
@@ -375,6 +369,10 @@ public sealed class UpdateSettings
     public int DeferDays { get; set; } = Octopus.Core.Updates.UpdateSettingValues.DeferImmediate;
     /// <summary>The version the person chose to skip; only a newer one is offered.</summary>
     public string? SkippedVersion { get; set; }
+    /// <summary>Allow the web console to send a remote update trigger to this device over the relay. Disabled by default.</summary>
+    public bool AllowRemoteUpdate { get; set; }
+    /// <summary>Allow a remote update command with action=install to automatically restart Octopus once downloaded. Disabled by default.</summary>
+    public bool AllowRemoteRestart { get; set; }
 }
 
 /// <summary>The layout style (density) of the desktop interface.</summary>
@@ -386,6 +384,49 @@ public static class UiDensityValues
     public const string Comfortable = "comfortable";
 
     public static bool IsKnown(string? value) => value is Compact or Comfortable;
+}
+
+/// <summary>Supported visual entrance effects for streamed AI Markdown replies.</summary>
+public static class StreamRevealEffectValues
+{
+    public const string None = "none";
+    public const string Fade = "fade";
+    public const string SoftEdge = "softEdge";
+    public const string Decode = "decode";
+    public const string PixelTrail = "pixelTrail";
+    public const string BlurIn = "blurIn";
+    public const string Rise = "rise";
+
+    public static bool IsKnown(string? value) =>
+        value is None or Fade or SoftEdge or Decode or PixelTrail or BlurIn or Rise;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "none" => None,
+        "softedge" or "soft-edge" or "soft_edge" => SoftEdge,
+        "decode" => Decode,
+        "pixeltrail" or "pixel-trail" or "pixel_trail" => PixelTrail,
+        "blurin" or "blur-in" or "blur_in" => BlurIn,
+        "rise" => Rise,
+        _ => Fade,
+    };
+}
+
+/// <summary>Supported pacing granularities for streamed AI Markdown replies.</summary>
+public static class StreamRevealUnitValues
+{
+    public const string Character = "character";
+    public const string Word = "word";
+    public const string Phrase = "phrase";
+
+    public static bool IsKnown(string? value) => value is Character or Word or Phrase;
+
+    public static string Normalize(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "word" => Word,
+        "phrase" => Phrase,
+        _ => Character,
+    };
 }
 
 public sealed class AppearanceSettings
@@ -407,6 +448,10 @@ public sealed class AppearanceSettings
     public string? FontFamily { get; set; }
     /// <summary>Custom interface base font size (8–24); null follows the active theme/density default.</summary>
     public double? FontSize { get; set; }
+    /// <summary>Visual entrance effect for streamed AI replies (<see cref="StreamRevealEffectValues"/>).</summary>
+    public string StreamRevealEffect { get; set; } = StreamRevealEffectValues.Fade;
+    /// <summary>Pacing release granularity for streamed AI replies (<see cref="StreamRevealUnitValues"/>).</summary>
+    public string StreamRevealUnit { get; set; } = StreamRevealUnitValues.Character;
 
     public static string? NormalizeFontFamily(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();

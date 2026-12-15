@@ -2,6 +2,65 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3060 — 2026-12-15
+
+### 新功能与改进
+
+- **内置插件升级至 `1.1.0` 并完善 SDK 类型定义**：
+  - `octopus.git-gutter`（`1.1.0`）：新增编辑器文件头操作插槽、上/下一个变更块键盘导航、预览/撤销/暂存变更块与 `HEAD` / `INDEX` 基准切换命令，支持将变更块上下文发送到 AI 讨论；
+  - `octopus.agent-usage`（`1.1.0`）：导出账单弹窗支持按智能体折叠分组与关键词搜索筛选，补齐预算上下文同步与跨插件导出能力；
+  - `octopus.session-telemetry`（`1.1.0`）：状态栏新增上下文窗口占用百分比开关、Token 组成条与「复制会话性能遥测诊断信息」命令，同步补齐 `octopus.d.ts` 树节点等类型声明。
+
+### 修复
+
+- **新建本地 Bot 支持自定义聚合平台模型与自定义模型 ID**（#371）：当 Bot 供应商选择「跟随智能体」时自动解析该智能体默认绑定的自定义托管供应商并展示其模型列表（含 ACP 发现类智能体），同时为本地 Bot 开放「自定义模型…」手动输入入口。
+- **移除 Agoragentic 已下线的全局 npm 安装提示与 ACP 适配器**（#375）：按 Agoragentic 维护者撤包公告清理 `agoragentic.json` 中的 `agoragentic-mcp` 安装提示与 ACP adapter，并将 README 与测试中的 ACP 计数同步调整为 49 款。
+
+## 1.0.3059 — 2026-12-15
+
+### 新功能与改进
+
+- **流式文本入场动效升级（`TKCode.Arc` `1.3.5-preview.2`）与实时预览优化**：升级 `TKCode.Arc.*` 至 `1.3.5-preview.2`，补全外观设置页完整三句灯塔预览文案并区分中英文推送节奏（约 2 秒完整播放），新增实时预览视觉区分度回归测试。
+- **插件引擎升级至 `2.8.0` 并下沉调试/解决方案能力**：升级插件引擎至 `2.8.0`（支持 `contributes.panels[].when` 响应 `context.*`、可点击预留编辑器槽列与 `arrow` 标记、`workspace.openFile` 行列跳转、项目 `runConfigurations` 及增强 `ui.tree`），同步移除内置 DAP 调试面板与 Solution Explorer，将相关能力交由插件生态按需承载。
+
+### 修复
+
+- **折行流式入场动效漏刷与样式雷同修复**：修复 `TKCode.Arc.StreamMark` 折行到第 2 行及以后 `DesiredSize` 未变化时跳过 `TailFade` 刷新的问题，并重调 `SoftEdge`、`Decode`、`PixelTrail`、`BlurIn`、`Rise` 五种入场动效的染色、双环高斯核、粒子轨迹与浮升曲线，确保浅/深色主题与中英文下差异清晰可辨。
+- **图片附件按文件头嗅探真实 MIME 类型**：新增 `ImageMimeSniffer`，在桌面端粘贴/拖入图片、无头会话与 ACP 协议编码及远端 Markdown 图片加载时优先按字节头/Base64 魔数识别 PNG/JPEG/GIF/WebP/BMP，避免扩展名与真实格式不一致被严格智能体拒绝。
+- **代码编辑器 Inline AI Diff 与插件槽列线程安全修复**：修复 `CodeViewerView` 延迟加载 `InlineAiDiff` 无法从模板子树查找到 `DiffEditor` 导致审阅浮层失效的问题；`PluginTextEditorService` 改为使用线程安全的 `ImmutablePen`，消除插件在后台线程编译槽列箭头/圆环/下划线装饰后在 UI 渲染线程触发跨线程访问异常的风险。
+
+## 1.0.3058 — 2026-12-15
+
+### 新功能与改进
+
+- **可续读的智能体生命周期事件与最小只读插件权限**（#367）：新增独立 SQLite WAL 持久化事件日志（`<DataDirectory>/events/lifecycle.db`，私有文件权限、7 天 / 10,000 条保留淘汰与 `v1:<epoch>:<seq>` 游标续读），按项目默认关闭（Opt-in）并在关闭开关或删除项目时立即清库；覆盖 GUI（含 `PlanApproval` / `ToolApproval` / `UserInput` / `UrlElicitation` 四类结构化等待原因）、终端与远端会话的隐私最小化事件，开放低风险只读权限 `agents.sessions.lifecycle` 及 `sessions.readLifecycleEvents` / `sessions.lifecycleSnapshot` / `sessions.onDidEmitLifecycleEvent` SDK 接口。
+- **流式文本入场动效、`.NET` 解决方案浏览器与 `TKCode.Arc` 升级**：升级 `TKCode.Arc.*` 至 `1.3.5-preview.1` 并引入 `TKCode.Arc.StreamMark.RaTeX` 数学公式渲染；外观设置新增可自定义的流式输出动效与推进粒度（按字/按词/按短语），支持实时预览与 Agent GUI 同步生效；新增 `.NET` Solution Explorer 面板（支持 `.sln` / `.slnx` 与 MSBuild/NuGet 项目解析）、代码编辑器 LSP Action Host 及远程主机 LSP 支持。
+- **Android 局域网优先漫游与远程对等能力**（#368）：Android 移动端优先探测并切换已验证的局域网直连路由，不可达时平滑回退到已配置线路；移动端对话输入框权限切换改为紧凑图标并收起至模型选择器右侧；补齐远程 Bot 对等体验、远程更新协调器、云数据迁移与智能体升级规划器。
+- **长对话重开、流式输入与侧边栏全链路性能优化**（#352、#348、#369）：引入 `AssistantSegmentVirtualizingPanel` 虚拟化长回合片段与 `WarmAgentDocking` 暖标签切换，大幅缩短重开长对话耗时；优化流式输出期间的打字延迟（跳过无状态变化的发送/建议绑定通知，并在 macOS 上接入原生图层合并重绘）；本地插入新会话时原地复用已有侧边栏行视图；同步优化远端协议 v2 帧池化、终端渲染、存储与文件系统性能。
+
+### 修复
+
+- **侧边栏复用行插件装饰同步**：本地插入会话复用既有侧边栏行时，同步刷新 `PluginBadge`、`PluginBadgeBrush`、`PluginDot` 与悬停提示，避免插件角标状态滞后。
+- **移动端局域网地址校验与缓存写入守卫**：在 Android `WifiNetworkObserver` 中过滤链路本地（`169.254.x.x`）及非私网 IPv4 并校验前缀长度；在 `RemoteHostConnections` 拒绝接管连接时校验连接仍符合漫游资格后再更新 `verifiedLanAddress` 缓存，避免写入失效局域网地址。
+
+## 1.0.3057 — 2026-12-14
+
+### 修复
+
+- **远程 Bot 删除会话残留标签与全量空白**（#354）：程序化移除远程 Bot 会话标签前先释放内容并恢复 `DockPane.CanClose`，同时在挂载/重置对话视图前清理残留父级引用，修复删除或关闭会话后标签滞留并导致同 Bot 及其他 Bot 会话全部空白的问题。
+- **远程 Bot 输入框周期性失焦**（#358）：`SharedBotWorkspaceView` 仅在活动标签实际切换时调用 `DockLayout.Activate`，并过滤无头宿主 `HeadlessHostWorkspace` 的低噪 Bot/群组状态变更广播，避免周期性刷新夺走输入框焦点。
+- **插件列表不可见与宽表格列宽挤压**（#359）：在 `AppStyles.axaml` 补齐 `ListBox.plugin-list` 与 `ListBoxItem` 模板并应用于插件 `ui.list` 及选择器，修复 `octopus.db-viewer` 等插件列表内容空白问题；`TableComponent` 对未指定列宽的宽多列表格自动估算带上限列宽并启用横向滚动，避免长 JSON 列挤占其它列。
+- **移动端新建会话未携带模型供应商**（#353）：移动端 `AgentOption`、`NewSessionViewModel` 与 `HostPage` 完整保留并展示主机 `DefaultBackend` 与结构化 `Providers`（按「供应商 · 模型」区分同名模型），发起会话时透传显式 `BackendRef` 与 `ModelId`，供应商或模型失效时直接提示错误而非静默回退默认供应商。
+- **Codex 单栏树模式缺少会话关闭入口**（#363）：为 Codex 单栏树模式的项目会话行与「最近」会话行补齐右侧悬停关闭按钮及右键「关闭」菜单。
+- **代码编辑器切换标签页后 LSP 断开**（#356）：`CodeViewerView.OnAttachedToVisualTree` 补齐 `SyncLanguageServer()`，修复切走再切回标签页后语言服务与语义高亮不再重连的问题。
+
+## 1.0.3056 — 2026-12-14
+
+### 新功能与改进
+
+- **Orca 与 T3 Code 一键导入**：新增只读、幂等的一键迁移引擎与桌面端预览导入弹窗，支持跨平台自动探测本机 Orca（含多 Profile 及 `profile_state_document_parts` 增量分片优先合并）与 T3 Code（兼容 V1 `state.sqlite` 与 V2 `statev2.sqlite`），一键迁入本地项目、项目分组、已有 Git Worktree（原位接管并自动反查分支）、运行脚本（`hookSettings` / `orca.yaml` / `scripts_json` / `t3.json`）、近 14 天带原生会话 ID 的活跃智能体会话（侧边栏懒加载续聊）、Orca Bot（含 `SOUL.md` / `MEMORY.md` / `memory/`）及可选偏好设置；同步接入 **设置 → 通用**、**设置搜索**、**首次启动引导**、**Classic/Codex 侧边栏** 及 CLI 命令 `octopus import detect|orca|t3code`。
+- **云主机基础镜像与发布流程维护**：更新云主机基础镜像至 `2026.12.14` 并固定最新 Claude Code / Codex 版本；云主机发布工作流跳过已发布 Release 包的重复上传。
+
 ## 1.0.3055 — 2026-12-14
 
 ### 新功能与改进

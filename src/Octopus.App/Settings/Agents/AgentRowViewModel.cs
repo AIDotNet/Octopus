@@ -65,6 +65,59 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(DefaultButtonText))]
     private bool _isDefault;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanUpdate), nameof(ShowUpdateButton), nameof(UpdateButtonText), nameof(UpdateTooltip))]
+    public partial AgentInstallPlan? UpgradePlan { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowUpdateButton), nameof(UpdateButtonText))]
+    public partial bool IsUpgrading { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpgradeError))]
+    public partial string? UpgradeError { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpgradeNotice))]
+    public partial string? UpgradeNotice { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UpdateButtonText))]
+    public partial bool UpgradeNeedsAdmin { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAvailableVersion), nameof(AvailableVersionText))]
+    public partial string? AvailableVersion { get; set; }
+
+    /// <summary>Runs the upgrade command; set by <see cref="AgentsSettingsViewModel"/>.</summary>
+    public Func<AgentRowViewModel, Task>? Updater { get; init; }
+
+    public bool CanUpdate => UpgradePlan is not null && Updater is not null;
+
+    public bool ShowUpdateButton => CanUpdate;
+
+    public bool HasUpgradeError => !string.IsNullOrEmpty(UpgradeError);
+
+    public bool HasUpgradeNotice => !string.IsNullOrEmpty(UpgradeNotice);
+
+    public bool HasAvailableVersion => !string.IsNullOrWhiteSpace(AvailableVersion);
+
+    public string AvailableVersionText => HasAvailableVersion
+        ? AppLangResources.Format(AppLangResourceKind.SettingsUpdateAvailableBadge, AvailableVersion!)
+        : "";
+
+    public string UpdateButtonText => AppLangResources.Get(
+        IsUpgrading ? AppLangResourceKind.SettingsUpdateAgentUpdating
+        : UpgradeNeedsAdmin || UpgradePlan?.Elevation == InstallElevation.Required ? AppLangResourceKind.SettingsUpdateAsAdmin
+        : AppLangResourceKind.SettingsUpdateAgent);
+
+    public string UpdateTooltip => UpgradePlan is { } plan
+        ? AppLangResources.Format(AppLangResourceKind.SettingsUpdateCommandTip, plan.CommandLine)
+        : AppLangResources.Get(AppLangResourceKind.SettingsUpdateAgent);
+
+    [RelayCommand]
+    private Task RunUpdateAsync() => CanUpdate && !IsUpgrading ? Updater!(this) : Task.CompletedTask;
+
     public AgentRowViewModel(AgentDefinition definition, AgentInstallation? installation, AgentServices services)
     {
         Definition = definition;

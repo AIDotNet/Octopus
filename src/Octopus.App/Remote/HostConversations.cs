@@ -380,6 +380,38 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         }
     }
 
+    public async Task<string> ForkSessionIdAsync(Project project, ProjectItem item, CancellationToken cancellationToken = default)
+    {
+        var model = ModelOf(project, item);
+        if (!model.CanForkSession)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "This agent does not support forking the current session.");
+        }
+        var sessionId = await model.ForkSessionIdForRemoteAsync(cancellationToken);
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new RemoteException(RemoteMethods.StartFailed, "The agent did not return a forked session identifier.");
+        }
+        return sessionId;
+    }
+
+    public Task<AcpSessionListMessage> ListSessionsAsync(Project project, ProjectItem item, CancellationToken cancellationToken = default) =>
+        ModelOf(project, item).ListSessionsForRemoteAsync(cancellationToken);
+
+    public async Task LoadSessionAsync(Project project, ProjectItem item, string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "SessionId is required.");
+        }
+        var model = ModelOf(project, item);
+        if (!model.CanListSessions)
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "This agent does not support loading historical sessions.");
+        }
+        await model.LoadSessionByIdAsync(sessionId.Trim());
+    }
+
     /// <summary>
     /// Enumerates all unresolved permission and plan-approval cards across already-open GUI conversations without
     /// starting any new tabs, using the exact same timeline entry ids accepted by <see cref="Respond"/>.
@@ -714,6 +746,9 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 Composer = ComposerNow(),
                 Tasks = tasks.Count > 0 ? tasks : null,
                 Subagents = subagents.Count > 0 ? subagents : null,
+                Telemetry = TelemetryNow(),
+                CanFork = Model.CanForkSession,
+                CanListSessions = Model.CanListSessions,
             };
             // The latest entries, as many as the limit and one message allow; older ones are only counted.
             var budget = MessageBudget;
@@ -1205,6 +1240,19 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
                 }
             }
 
+            var telemetry = TelemetryNow();
+            if (telemetry is not null)
+            {
+                var (telLen, telHash) = Write(telemetry, RemoteJsonContext.Default.AcpTelemetryMessage, hash: true);
+                if (telLen != _sentTelemetryLength || telHash != _sentTelemetryHash)
+                {
+                    update.Telemetry = telemetry;
+                    changed = true;
+                    _sentTelemetryLength = telLen;
+                    _sentTelemetryHash = telHash;
+                }
+            }
+
             if (!changed) return;
             foreach (var part in Split(update, upsertBytes))
             {
@@ -1303,7 +1351,43 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             part.Composer = whole.Composer;
             part.Tasks = whole.Tasks;
             part.Subagents = whole.Subagents;
+            part.Telemetry = whole.Telemetry;
             return part;
+        }
+
+        private int _sentTelemetryLength;
+        private ulong _sentTelemetryHash;
+
+        private AcpTelemetryMessage? TelemetryNow()
+        {
+            var live = Composition.AppHost.TryGetExisting<Activity.ISessionTelemetryService>()?.Get(ItemId);
+            var hasStats = Model.HasSessionStats || live is not null;
+            if (!hasStats) return null;
+            return new AcpTelemetryMessage
+            {
+                CurrentTps = live is { CurrentTps: > 0 } ? Math.Round(live.CurrentTps, 2) : null,
+                IsTpsEstimated = live?.IsTpsEstimated ?? false,
+                AverageTps = live is { AverageTps: > 0 } ? Math.Round(live.AverageTps, 2) : null,
+                CacheHitRate = live?.CacheHitRate,
+                SessionCacheHitRate = live?.SessionCacheHitRate,
+                IsStreaming = live?.IsStreaming ?? Model.State == AgentGuiState.Working,
+                TurnCount = Math.Max(Model.SessionTurnCount, live?.TurnCount ?? 0),
+                InputTokens = Math.Max(Model.SessionInputTokens, live?.TotalInputTokens ?? 0),
+                OutputTokens = Math.Max(Model.SessionOutputTokens, live?.TotalOutputTokens ?? 0),
+                CachedTokens = Math.Max(Model.SessionCachedTokens, live?.TotalCachedReadTokens ?? 0),
+                ThoughtTokens = Math.Max(Model.SessionThoughtTokens, live?.TotalThoughtTokens ?? 0),
+                TotalTokens = Math.Max(Model.SessionTotalTokens, live?.TotalTokens ?? 0),
+                LastTurnDurationSeconds = live is { LastTurnDurationSeconds: > 0 } ? Math.Round(live.LastTurnDurationSeconds, 2) : null,
+                SessionDurationMs = Model.SessionDurationMs,
+                ContextUsed = Model.ContextUsed > 0 ? Model.ContextUsed : live is { ContextUsed: > 0 } ? live.ContextUsed : null,
+                ContextSize = Model.ContextSize > 0 ? Model.ContextSize : live is { ContextSize: > 0 } ? live.ContextSize : null,
+                CostAmount = Model.SessionCostUsd is { } cost ? (decimal)cost : live?.CostAmount is { } liveCost ? (decimal)liveCost : null,
+                CostCurrency = Model.SessionCostCurrency ?? live?.CostCurrency,
+                ToolCalls = Model.SessionToolCalls,
+                FailedToolCalls = Model.SessionFailedToolCalls,
+                ModelId = live?.ModelId ?? Model.Composer.SelectedModelId,
+                AgentName = live?.AgentName ?? Model.AgentName,
+            };
         }
 
         private (string State, string? StatusDetail, string? ErrorText, int QueuedCount) HeaderNow()

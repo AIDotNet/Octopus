@@ -189,7 +189,7 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
     public partial IReadOnlyList<SelectOption> ModelOptions { get; private set; } = [];
 
     public bool HasModelOptions => ModelOptions.Count > 0;
-    public bool IsCustomModelSelected => IsPairedHost && SelectedModelId == CustomModelOption;
+    public bool IsCustomModelSelected => SelectedModelId == CustomModelOption;
     public string CustomModelLabel => IsChinese() ? "自定义模型 ID" : "Custom model ID";
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanCreate))]
@@ -354,10 +354,11 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             else if (IsLocalHostKey(SelectedHostKey))
             {
                 var definition = string.IsNullOrWhiteSpace(SelectedAgentId) ? null : _catalog.Find(SelectedAgentId);
+                var profile = definition is null ? null : _settings.Current.Agents.ProfileOf(definition.Id);
                 var compatibleProviders = definition is not null && _providers is not null && definition.SupportsManagedProviders
                     ? _providers.ListCompatibleProviders(definition)
                     : null;
-                ProviderOptions = BuildLocalProviderSelectOptions(compatibleProviders, currentBackend);
+                ProviderOptions = BuildLocalProviderSelectOptions(compatibleProviders, currentBackend, profile?.DefaultBackend);
             }
             else
             {
@@ -404,11 +405,19 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             : null;
         var currentModel = resetSelection ? null : SelectedModelId;
 
-        var options = BuildModelSelectOptions(definition, profile, discovered, currentModel, compatibleProviders, SelectedBackendRef);
+        var options = BuildModelSelectOptions(
+            definition,
+            profile,
+            discovered,
+            currentModel,
+            compatibleProviders,
+            SelectedBackendRef,
+            includeCustom: IsLocalHostKey(SelectedHostKey));
         ModelOptions = options;
         if (options.Count == 0 || resetSelection)
         {
             SelectedModelId = "";
+            if (resetSelection) CustomModelId = "";
         }
         else if (!string.IsNullOrWhiteSpace(currentModel)
             && options.FirstOrDefault(o => string.Equals(o.Value?.ToString(), currentModel, StringComparison.OrdinalIgnoreCase)) is { Value: not null } existing)
@@ -550,15 +559,24 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
 
     internal static IReadOnlyList<SelectOption> BuildLocalProviderSelectOptions(
         IReadOnlyList<ModelProviderRecord>? compatibleProviders,
-        string? currentBackendRef = null)
+        string? currentBackendRef = null,
+        string? defaultBackendRef = null)
     {
         var enabled = compatibleProviders?.Where(static p => p.Enabled && !string.IsNullOrWhiteSpace(p.Id)).ToList() ?? [];
         var normalizedCurrent = Octopus.Runtime.Remote.HostProviderSettingsHelper.NormalizeHostBackendRef(currentBackendRef);
         if (enabled.Count == 0 && normalizedCurrent is null) return [];
 
+        var followLabel = AppLangResources.Get(AppLangResourceKind.BotSettingsProviderFollowAgent);
+        if (!string.IsNullOrWhiteSpace(defaultBackendRef)
+            && AgentBackendRefs.TryParseProvider(defaultBackendRef, out var defaultProviderId)
+            && enabled.FirstOrDefault(p => string.Equals(p.Id, defaultProviderId, StringComparison.Ordinal)) is { } defaultProvider)
+        {
+            followLabel += $" ({defaultProvider.Name})";
+        }
+
         var result = new List<SelectOption>
         {
-            new("", AppLangResources.Get(AppLangResourceKind.BotSettingsProviderFollowAgent)),
+            new("", followLabel),
         };
         HashSet<string> seen = [with(StringComparer.Ordinal)];
         foreach (var provider in enabled)
@@ -657,7 +675,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         IReadOnlyList<AgentOption>? discovered,
         string? currentModel,
         IReadOnlyList<ModelProviderRecord>? compatibleProviders = null,
-        string? backendRef = null)
+        string? backendRef = null,
+        bool includeCustom = false)
     {
         if (definition?.Capabilities.Model is not { } modelCap)
         {
@@ -695,9 +714,12 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             }));
         }
 
+        var effectiveBackendRef = !string.IsNullOrWhiteSpace(backendRef)
+            ? backendRef
+            : profile?.DefaultBackend;
         ModelProviderRecord? selectedProvider = null;
-        if (!string.IsNullOrWhiteSpace(backendRef)
-            && AgentBackendRefs.TryParseProvider(backendRef, out var selectedProviderId)
+        if (!string.IsNullOrWhiteSpace(effectiveBackendRef)
+            && AgentBackendRefs.TryParseProvider(effectiveBackendRef, out var selectedProviderId)
             && compatibleProviders is not null)
         {
             selectedProvider = compatibleProviders.FirstOrDefault(p => p.Enabled && string.Equals(p.Id, selectedProviderId, StringComparison.Ordinal));
@@ -755,7 +777,8 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(currentModel))
+        if (!string.IsNullOrWhiteSpace(currentModel)
+            && !string.Equals(currentModel, CustomModelOption, StringComparison.Ordinal))
         {
             var savedModel = currentModel.Trim();
             AddModel(savedModel, savedModel, null);
@@ -778,6 +801,11 @@ public sealed partial class NewBotDialogViewModel : ObservableObject, IDisposabl
         foreach (var entry in collected)
         {
             options.Add(entry.Option);
+        }
+
+        if (includeCustom && modelCap.AllowCustom)
+        {
+            options.Add(new SelectOption(CustomModelOption, IsChinese() ? "自定义模型…" : "Custom model…"));
         }
 
         return options;

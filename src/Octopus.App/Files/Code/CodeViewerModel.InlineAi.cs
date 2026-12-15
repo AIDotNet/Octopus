@@ -11,6 +11,8 @@ namespace Octopus.App.Files.Code;
 
 public sealed partial class CodeViewerModel
 {
+    private const long AiStreamFlushIntervalMs = 50;
+
     private int _documentRevision;
     private InlineAiSnapshot? _inlineAiSnapshot;
     private bool _inlineAiHasCompletedEdit;
@@ -301,6 +303,25 @@ public sealed partial class CodeViewerModel
             PreferredModelId: inlineSettings?.ModelId);
 
         var rawBuffer = new StringBuilder(512);
+        var lastUiFlushTick = 0L;
+        var hasUnflushedDelta = false;
+
+        void FlushStreamingUi()
+        {
+            if (!hasUnflushedDelta || Disposed) return;
+            hasUnflushedDelta = false;
+            lastUiFlushTick = Environment.TickCount64;
+            if (mode == InlineAiMode.Edit)
+            {
+                InlineAiProposedText = InlineAiResponseParser.StripCodeFences(rawBuffer.ToString());
+                InlineAiDiffUpdated?.Invoke();
+            }
+            else
+            {
+                InlineAiAnswerText = rawBuffer.ToString();
+            }
+        }
+
         try
         {
             await foreach (var chunk in client.StreamAsync(request, cts.Token))
@@ -309,24 +330,29 @@ public sealed partial class CodeViewerModel
                 if (string.IsNullOrEmpty(chunk.TextDelta)) continue;
 
                 rawBuffer.Append(chunk.TextDelta);
-                if (mode == InlineAiMode.Edit)
+                hasUnflushedDelta = true;
+                var now = Environment.TickCount64;
+                if (lastUiFlushTick == 0 || now - lastUiFlushTick >= AiStreamFlushIntervalMs)
                 {
-                    InlineAiProposedText = InlineAiResponseParser.StripCodeFences(rawBuffer.ToString());
-                    InlineAiDiffUpdated?.Invoke();
-                }
-                else
-                {
-                    InlineAiAnswerText = rawBuffer.ToString();
+                    FlushStreamingUi();
                 }
             }
 
-            if (!Disposed && !cts.IsCancellationRequested && mode == InlineAiMode.Edit)
+            if (!Disposed && !cts.IsCancellationRequested)
             {
-                InlineAiProposedText = InlineAiResponseParser.StripCodeFences(rawBuffer.ToString());
-                _inlineAiHasCompletedEdit = true;
-                VerifySnapshotStillCurrent();
-                InlineAiDiffUpdated?.Invoke();
-                OnPropertyChanged(nameof(CanAcceptInlineAi));
+                if (mode == InlineAiMode.Edit)
+                {
+                    hasUnflushedDelta = false;
+                    InlineAiProposedText = InlineAiResponseParser.StripCodeFences(rawBuffer.ToString());
+                    _inlineAiHasCompletedEdit = true;
+                    VerifySnapshotStillCurrent();
+                    InlineAiDiffUpdated?.Invoke();
+                    OnPropertyChanged(nameof(CanAcceptInlineAi));
+                }
+                else if (hasUnflushedDelta)
+                {
+                    FlushStreamingUi();
+                }
             }
         }
         catch (OperationCanceledException)
@@ -341,6 +367,10 @@ public sealed partial class CodeViewerModel
         }
         catch (Exception ex) when (ex is InlineAiException or HttpRequestException or IOException or InvalidOperationException)
         {
+            if (hasUnflushedDelta && !cts.IsCancellationRequested)
+            {
+                FlushStreamingUi();
+            }
             InlineAiError = ex.Message;
             if (mode == InlineAiMode.Edit && rawBuffer.Length == 0)
             {

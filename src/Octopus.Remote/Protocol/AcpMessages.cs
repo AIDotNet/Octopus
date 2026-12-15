@@ -185,6 +185,12 @@ public sealed class AcpSnapshotMessage
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
     /// <summary>Spawned subagents tracked by this conversation on the host; null when empty or from an older host.</summary>
     public List<AcpSubagentMessage>? Subagents { get; set; }
+    /// <summary>Live token/context/cost/speed telemetry snapshot; null on older hosts.</summary>
+    public AcpTelemetryMessage? Telemetry { get; set; }
+    /// <summary>True when the active ACP session supports forking into a new conversation.</summary>
+    public bool CanFork { get; set; }
+    /// <summary>True when the active ACP session supports listing/loading historical sessions.</summary>
+    public bool CanListSessions { get; set; }
 }
 
 /// <summary>What changed since the last update. Entries are sent whole whenever anything in them changed.</summary>
@@ -229,6 +235,8 @@ public sealed class AcpUpdateMessage
     public List<AcpWorkflowTaskMessage>? Tasks { get; set; }
     /// <summary>Set when the conversation's subagent list or status changed (empty list means cleared; null means unchanged).</summary>
     public List<AcpSubagentMessage>? Subagents { get; set; }
+    /// <summary>Set when live session telemetry (tokens, TPS, context window, cost) changed; null when unchanged.</summary>
+    public AcpTelemetryMessage? Telemetry { get; set; }
 }
 
 /// <summary>One entry of the timeline. Only the fields of its <see cref="Kind"/> are set.</summary>
@@ -794,6 +802,66 @@ public sealed class AcpQueueActionMessage
     public string Action { get; set; } = "";
     /// <summary>Target queued prompt id; omitted for <see cref="AcpQueueActions.Clear"/>.</summary>
     public string? PromptId { get; set; }
+}
+
+/// <summary>Live session usage &amp; performance telemetry streamed from the host for the composer status bar and details card.</summary>
+public sealed class AcpTelemetryMessage
+{
+    public double? CurrentTps { get; set; }
+    public bool IsTpsEstimated { get; set; }
+    public double? AverageTps { get; set; }
+    public double? CacheHitRate { get; set; }
+    public double? SessionCacheHitRate { get; set; }
+    public bool IsStreaming { get; set; }
+    public int TurnCount { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CachedTokens { get; set; }
+    public long ThoughtTokens { get; set; }
+    public long TotalTokens { get; set; }
+    public double? LastTurnDurationSeconds { get; set; }
+    public long SessionDurationMs { get; set; }
+    public long? ContextUsed { get; set; }
+    public long? ContextSize { get; set; }
+    public decimal? CostAmount { get; set; }
+    public string? CostCurrency { get; set; }
+    public int ToolCalls { get; set; }
+    public int FailedToolCalls { get; set; }
+    public string? ModelId { get; set; }
+    public string? AgentName { get; set; }
+}
+
+/// <summary>Result of forking an active ACP conversation on the host.</summary>
+public sealed class AcpForkResponseMessage
+{
+    public string ItemId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string? BotId { get; set; }
+    public BotChatMessage? BotChat { get; set; }
+}
+
+/// <summary>One resumable historical ACP session reported by <c>acp/sessionList</c>.</summary>
+public sealed class AcpSessionSummaryMessage
+{
+    public string SessionId { get; set; } = "";
+    public string? Title { get; set; }
+    public string? Cwd { get; set; }
+    public string? UpdatedAt { get; set; }
+    public bool IsCurrent { get; set; }
+}
+
+/// <summary>Response to <c>acp/sessionList</c>.</summary>
+public sealed class AcpSessionListMessage
+{
+    public List<AcpSessionSummaryMessage> Sessions { get; set; } = [];
+    public bool Supported { get; set; }
+}
+
+/// <summary>Loads an existing historical ACP session into the attached item.</summary>
+public sealed class AcpSessionLoadRequestMessage
+{
+    public string ItemId { get; set; } = "";
+    public string SessionId { get; set; } = "";
 }
 
 /// <summary>How much of a conversation goes over the wire.</summary>

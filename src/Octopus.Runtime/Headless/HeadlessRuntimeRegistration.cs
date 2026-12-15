@@ -16,6 +16,7 @@ using Octopus.App.Plugins;
 using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
+using Octopus.Core.Agents;
 using Octopus.Core.Usage;
 using Octopus.FileSystem;
 using Octopus.Git;
@@ -27,6 +28,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Usage;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Activity;
 using Octopus.Runtime.Plugins;
 using Octopus.Runtime.Services;
 using Octopus.Sandbox;
@@ -94,6 +96,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityProtocolV2,
             RemoteMethods.CapabilityCompression,
             RemoteMethods.CapabilityFileStream,
+            RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume,
             RemoteMethods.CapabilityTransportQuic,
             RemoteMethods.CapabilityTransportP2p,
@@ -177,6 +180,12 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IAgentCatalog>(),
             sp.GetService<ISignalHub>(),
             () => sp.GetService<IBotService>()));
+        services.AddSingleton<IAgentLifecycleEventService>(sp => new AgentLifecycleEventService(
+            sp.GetRequiredService<ILifecycleEventStore>(),
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetService<IItemActivityService>(),
+            sp.GetService<ISignalHub>(),
+            sp.GetService<TimeProvider>()));
         services.AddSingleton<ISessionTelemetryService, SessionTelemetryService>();
         services.AddSingleton<ISubagentService, SubagentService>();
         services.AddSingleton(sp => new SleepPreventionService(

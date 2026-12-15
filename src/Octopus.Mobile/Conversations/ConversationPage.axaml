@@ -513,12 +513,15 @@
         <Style Selector="Button.inlineModelPill:pressed">
             <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
         </Style>
-        <Style Selector="Button.activeModeBadge">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Style Selector="Button.inlinePermissionIcon">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusPill}" />
-            <Setter Property="Padding" Value="9,5" />
-            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Template">
                 <ControlTemplate>
                     <Border Background="{TemplateBinding Background}"
@@ -531,7 +534,21 @@
                 </ControlTemplate>
             </Setter>
         </Style>
-        <Style Selector="Button.activeModeBadge:pressed">
+        <Style Selector="Button.inlinePermissionIcon:pressed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Button.inlinePermissionIcon.active">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Accent}" />
+        </Style>
+        <Style Selector="Button.inlinePermissionIcon.active:pressed">
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="Button.inlinePermissionIcon.danger">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource DangerSubtle}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="Button.inlinePermissionIcon.danger:pressed">
             <Setter Property="Opacity" Value="0.72" />
         </Style>
         <Style Selector="Button.scrollDownCircle">
@@ -2570,10 +2587,10 @@
                         </Button>
                     </Grid>
 
-                    <!-- Toolbar row: '+' menu (keyboard toggle in voice mode), active-mode badge, model/effort trigger, then Stop / Send. -->
+                    <!-- Toolbar row: '+' menu (keyboard toggle in voice mode), model/effort + permission icon cluster, then Stop / Send. -->
                     <Grid Name="ComposerToolbarRow"
                           Grid.Row="1"
-                          ColumnDefinitions="Auto,Auto,*,Auto"
+                          ColumnDefinitions="Auto,*,Auto"
                           ColumnSpacing="4">
                         <Panel Grid.Column="0" VerticalAlignment="Center">
                             <Panel IsVisible="{Binding !Voice.IsVoiceMode}">
@@ -2592,59 +2609,58 @@
                                              IsVisible="{Binding Voice.IsVoiceMode}"
                                              AutomationProperties.Name="{l:MobileLangResource VoiceSwitchToKeyboard}" />
                         </Panel>
-                        <Button Grid.Column="1"
-                                Classes="activeModeBadge"
-                                IsVisible="{Binding HasActiveModeBadge}"
-                                Command="{Binding ResetModeCommand}"
-                                AutomationProperties.Name="{l:MobileLangResource ConversationResetMode}">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Center">
-                                <TextBlock Grid.Column="0"
-                                           Text="{Binding Composer.ModeLabel}"
-                                           FontSize="11.5"
-                                           FontWeight="SemiBold"
-                                           MaxWidth="96"
-                                           TextTrimming="CharacterEllipsis"
-                                           Foreground="{arc:ArcDesignTokenResource Accent}" />
-                                <arc:ArcGlyph Grid.Column="1"
-                                              Data="{x:Static arc:ArcIcons.X}"
-                                              Size="10"
-                                              Foreground="{arc:ArcDesignTokenResource Accent}"
-                                              Opacity="0.7"
-                                              VerticalAlignment="Center" />
-                            </Grid>
-                        </Button>
-                        <!-- Compact Model + Effort composite trigger. -->
-                        <Button Name="ModelEffortTrigger"
-                                Grid.Column="2"
-                                Classes="inlineModelPill"
-                                HorizontalAlignment="Left"
-                                IsVisible="{Binding ShowInlineModelTrigger}"
-                                Command="{Binding OpenComposerSettingsCommand}"
-                                AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" VerticalAlignment="Center">
-                                <appCommon:ModelIconView Grid.Column="0"
-                                                         IconKey="{Binding SelectedModelIconKey}"
-                                                         Size="14"
-                                                         VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="1"
-                                           Text="{Binding CompactModelLabel}"
-                                           FontSize="12.5"
-                                           FontWeight="Medium"
-                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                           TextTrimming="CharacterEllipsis"
-                                           VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="2"
-                                           Text="{Binding CompactEffortLabel}"
-                                           FontSize="11.5"
-                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                           IsVisible="{Binding HasCompactEffortLabel}"
-                                           VerticalAlignment="Center" />
-                            </Grid>
-                        </Button>
+                        <!-- Compact Model + Effort trigger with the permission icon tucked directly to its right. -->
+                        <Grid Name="ModelPermissionCluster"
+                              Grid.Column="1"
+                              ColumnDefinitions="*,Auto"
+                              ColumnSpacing="2"
+                              HorizontalAlignment="Left"
+                              VerticalAlignment="Center"
+                              IsVisible="{Binding !Voice.IsVoiceMode}">
+                            <Button Name="ModelEffortTrigger"
+                                    Grid.Column="0"
+                                    Classes="inlineModelPill"
+                                    HorizontalAlignment="Left"
+                                    IsVisible="{Binding ShowInlineModelTrigger}"
+                                    Command="{Binding OpenComposerSettingsCommand}"
+                                    AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" VerticalAlignment="Center">
+                                    <appCommon:ModelIconView Grid.Column="0"
+                                                             IconKey="{Binding SelectedModelIconKey}"
+                                                             Size="14"
+                                                             VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding CompactModelLabel}"
+                                               FontSize="12.5"
+                                               FontWeight="Medium"
+                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="2"
+                                               Text="{Binding CompactEffortLabel}"
+                                               FontSize="11.5"
+                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                               IsVisible="{Binding HasCompactEffortLabel}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                            <Button Name="PermissionModeTrigger"
+                                    Grid.Column="1"
+                                    Classes="inlinePermissionIcon"
+                                    Classes.active="{Binding HasActiveModeBadge}"
+                                    Classes.danger="{Binding IsPermissionDanger}"
+                                    IsVisible="{Binding ShowInlinePermissionTrigger}"
+                                    Command="{Binding OpenModePickerCommand}"
+                                    AutomationProperties.Name="{Binding PermissionModeAccessibilityName}">
+                                <lucide:LucideIcon Kind="{Binding PermissionModeIcon}"
+                                                   Size="14"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center" />
+                            </Button>
+                        </Grid>
                         <!-- Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. -->
                         <Border Name="HoldToTalkBar"
                                 Grid.Column="1"
-                                Grid.ColumnSpan="2"
                                 Classes="holdToTalk"
                                 Classes.pressed="{Binding Voice.IsRecording}"
                                 IsVisible="{Binding Voice.IsVoiceMode}"
@@ -2652,7 +2668,7 @@
                             <TextBlock Text="{Binding Voice.HoldText}" />
                         </Border>
                         <!-- Primary circular action: Stop when active & empty; Send (queue when active) otherwise. -->
-                        <Panel Grid.Column="3" VerticalAlignment="Center">
+                        <Panel Grid.Column="2" VerticalAlignment="Center">
                             <!-- One-tap reconnect at the composer: the conversation-level banner sits above the timeline,
                                  which a long thread scrolls out of sight (#316). -->
                             <arcm:IconButton Name="ComposerReconnectButton"
@@ -3124,7 +3140,7 @@
                                 </StackPanel>
                             </Button>
                         </StackPanel>
-                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6">
                             <Button Name="CollapseComposerButton"
                                     Grid.Column="0"
                                     Classes="composerExpandBtn"
@@ -3153,31 +3169,54 @@
                                            FontWeight="SemiBold"
                                            Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                             </Button>
-                            <Button Grid.Column="3"
-                                    Classes="inlineModelPill"
-                                    IsVisible="{Binding ShowInlineModelTrigger}"
-                                    Command="{Binding OpenComposerSettingsCommand}"
-                                    AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
-                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                                    <appCommon:ModelIconView IconKey="{Binding SelectedModelIconKey}"
-                                                             Size="14"
-                                                             VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding CompactModelLabel}"
-                                               FontSize="12.5"
-                                               FontWeight="Medium"
-                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
-                                               MaxWidth="140"
-                                               TextTrimming="CharacterEllipsis"
-                                               VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding CompactEffortLabel}"
-                                               FontSize="11.5"
-                                               Foreground="{arc:ArcDesignTokenResource TextMuted}"
-                                               IsVisible="{Binding HasCompactEffortLabel}"
-                                               VerticalAlignment="Center" />
-                                </StackPanel>
-                            </Button>
+                            <Grid Grid.Column="2"
+                                  ColumnDefinitions="*,Auto"
+                                  ColumnSpacing="2"
+                                  HorizontalAlignment="Right"
+                                  VerticalAlignment="Center">
+                                <Button Grid.Column="0"
+                                        Classes="inlineModelPill"
+                                        HorizontalAlignment="Right"
+                                        IsVisible="{Binding ShowInlineModelTrigger}"
+                                        Command="{Binding OpenComposerSettingsCommand}"
+                                        AutomationProperties.Name="{l:MobileLangResource ConversationModel}">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="5" VerticalAlignment="Center">
+                                        <appCommon:ModelIconView Grid.Column="0"
+                                                                 IconKey="{Binding SelectedModelIconKey}"
+                                                                 Size="14"
+                                                                 VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding CompactModelLabel}"
+                                                   FontSize="12.5"
+                                                   FontWeight="Medium"
+                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                   MaxWidth="140"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="2"
+                                                   Text="{Binding CompactEffortLabel}"
+                                                   FontSize="11.5"
+                                                   Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                   IsVisible="{Binding HasCompactEffortLabel}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Button>
+                                <Button Name="ExpandedPermissionModeTrigger"
+                                        Grid.Column="1"
+                                        Classes="inlinePermissionIcon"
+                                        Classes.active="{Binding HasActiveModeBadge}"
+                                        Classes.danger="{Binding IsPermissionDanger}"
+                                        IsVisible="{Binding ShowExpandedPermissionTrigger}"
+                                        Command="{Binding OpenModePickerCommand}"
+                                        AutomationProperties.Name="{Binding PermissionModeAccessibilityName}">
+                                    <lucide:LucideIcon Kind="{Binding PermissionModeIcon}"
+                                                       Size="14"
+                                                       HorizontalAlignment="Center"
+                                                       VerticalAlignment="Center" />
+                                </Button>
+                            </Grid>
                             <arcm:IconButton Name="ExpandedSendButton"
-                                             Grid.Column="4"
+                                             Grid.Column="3"
                                              Variant="Filled"
                                              Icon="{x:Static arc:ArcIcons.ArrowUp}"
                                              Command="{Binding SendCommand}"

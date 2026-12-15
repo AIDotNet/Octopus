@@ -148,6 +148,13 @@
         <Setter Property="FontSize" Value="13" />
     </Style>
 
+    <!-- Avalonia's SelectableTextBlock defaults SelectionBrush to null without FluentTheme, which leaves selection
+         highlights completely invisible. Provide the Arc accent highlight and IBeam cursor globally (#385). -->
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="SelectionBrush" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Setter Property="Cursor" Value="IBeam" />
+    </Style>
+
     <!-- A whole-row button: quiet until hovered, tinted when selected. Used by the sidebar, the launcher and the tabs. -->
     <Style Selector="Button.row">
         <Setter Property="Background" Value="Transparent" />
@@ -1206,5 +1213,53 @@
     </Style>
     <Style Selector="GridSplitter:focus-visible /template/ Border#PART_FocusVisual">
         <Setter Property="IsVisible" Value="True" />
+    </Style>
+
+    <!-- ArcTheme has no default template for Avalonia ListBox / ListBoxItem; template plugin lists explicitly. -->
+    <Style Selector="ListBox.plugin-list">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="ItemsPanel">
+            <ItemsPanelTemplate>
+                <VirtualizingStackPanel />
+            </ItemsPanelTemplate>
+        </Setter>
+        <Setter Property="Template">
+            <ControlTemplate>
+                <arc:ScrollArea Name="PART_ScrollViewer"
+                                FadeLength="0"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <ItemsPresenter Name="PART_ItemsPresenter"
+                                    Margin="2"
+                                    ItemsPanel="{TemplateBinding ItemsPanel}" />
+                </arc:ScrollArea>
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem">
+        <Setter Property="Padding" Value="8,5" />
+        <Setter Property="Margin" Value="0,1" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <ContentPresenter Name="PART_ContentPresenter"
+                                  Background="{TemplateBinding Background}"
+                                  Content="{TemplateBinding Content}"
+                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"
+                                  Padding="{TemplateBinding Padding}" />
+            </ControlTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+    </Style>
+    <Style Selector="ListBox.plugin-list ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
     </Style>
 </Styles>

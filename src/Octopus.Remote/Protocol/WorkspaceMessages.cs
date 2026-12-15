@@ -102,6 +102,10 @@ public static class RemoteMethods
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
 
+    // Remote Language Server Protocol (stdio bridged over a binary stream channel).
+    public const string LspStart = "lsp/start";
+    public const string LspStop = "lsp/stop";
+
     // Team authentication & short-lived ticket renewal inside the encrypted E2E channel (design/team/02 §5).
     public const string TeamAuthenticate = "team/authenticate";
     public const string TeamRefreshTicket = "team/refreshTicket";
@@ -127,12 +131,15 @@ public static class RemoteMethods
     public const string BotChatClose = "bot/chat/close";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
+    public const string BotChatContinueInTerminal = "bot/chat/continueInTerminal";
     public const string BotItemCreate = "bot/item/create";
     public const string BotItemUpdate = "bot/item/update";
     public const string BotItemDelete = "bot/item/delete";
     public const string BotItemResolve = "bot/item/resolve";
     public const string BotConnectorToggle = "bot/connector/toggle";
     public const string BotConnectorConfigure = "bot/connector/configure";
+    public const string BotConnectorRemove = "bot/connector/remove";
+    public const string BotConnectorProbe = "bot/connector/probe";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
@@ -158,6 +165,9 @@ public static class RemoteMethods
     public const string AcpRespond = "acp/respond";
     public const string AcpSetOption = "acp/setOption";
     public const string AcpSwitchAgent = "acp/switchAgent";
+    public const string AcpFork = "acp/fork";
+    public const string AcpSessionList = "acp/sessionList";
+    public const string AcpSessionLoad = "acp/sessionLoad";
     public const string AcpQueueAction = "acp/queueAction";
     public const string AcpMentionTargets = "acp/mentionTargets";
     /// <summary>Enumerates all unresolved permission/plan approval cards across open GUI conversations on this host.</summary>
@@ -249,6 +259,8 @@ public static class RemoteMethods
     public const string CapabilitySystemSignal = "system.signal";
     /// <summary>The host answers <see cref="ProcessRun"/>.</summary>
     public const string CapabilityProcessRun = "process.run";
+    /// <summary>The host bridges stdio Language Server Protocol sessions over binary stream channels (<c>lsp/*</c>).</summary>
+    public const string CapabilityLsp = "lsp";
     /// <summary>The peer speaks protocol v2 extensions (negotiation, ping/pong, priority frames).</summary>
     public const string CapabilityProtocolV2 = "protocol.v2";
     /// <summary>The peer supports adaptive frame payload compression (<see cref="FrameFlags.Compressed"/>).</summary>

@@ -13,6 +13,8 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
 {
     private static UiDensityMetrics s_appliedMetrics = UiDensityMetrics.Compact;
     private static UiTypographySpec s_appliedTypography = UiTypographySpec.Default;
+    private static string s_appliedStreamRevealEffect = StreamRevealEffectValues.Fade;
+    private static string s_appliedStreamRevealUnit = StreamRevealUnitValues.Character;
 
     private EventHandler<ArcThemeChangedEventArgs>? _tracker;
 
@@ -22,8 +24,23 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
     /// <summary>The custom interface typography currently applied to the application.</summary>
     public static UiTypographySpec CurrentTypography => s_appliedTypography;
 
+    /// <summary>The streaming text reveal effect currently applied to AI replies.</summary>
+    public static string CurrentStreamRevealEffect => Volatile.Read(ref s_appliedStreamRevealEffect);
+
+    /// <summary>The streaming text reveal granularity currently applied to AI replies.</summary>
+    public static string CurrentStreamRevealUnit => Volatile.Read(ref s_appliedStreamRevealUnit);
+
+    /// <summary>Raised when the active streaming text reveal effect or granularity changes.</summary>
+    public static event Action? StreamRevealPreferencesChanged;
+
     /// <summary>The current layout style key (<c>compact</c> or <c>comfortable</c>).</summary>
     public string Density => UiDensityMetrics.Normalize(settings.Current.Appearance.Density);
+
+    /// <summary>The current streaming text reveal effect key (<see cref="StreamRevealEffectValues"/>).</summary>
+    public string StreamRevealEffect => StreamRevealEffectValues.Normalize(settings.Current.Appearance.StreamRevealEffect);
+
+    /// <summary>The current streaming text reveal granularity key (<see cref="StreamRevealUnitValues"/>).</summary>
+    public string StreamRevealUnit => StreamRevealUnitValues.Normalize(settings.Current.Appearance.StreamRevealUnit);
 
     /// <summary>Metrics for the current layout style.</summary>
     public UiDensityMetrics Metrics => UiDensityMetrics.For(settings.Current.Appearance.Density);
@@ -46,6 +63,9 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
     /// <summary>Raised on the UI thread after the custom interface font or font size changes.</summary>
     public event EventHandler<UiTypographySpec>? TypographyChanged;
 
+    /// <summary>Raised after the streaming text reveal effect or granularity changes.</summary>
+    public event EventHandler? StreamRevealChanged;
+
     /// <summary>The theme of the first frame (passed to <c>WithTheme</c>).</summary>
     public void ApplyStartupTheme(ArcThemeBuilder theme)
     {
@@ -54,6 +74,7 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         var typography = UiTypographySpec.From(appearance);
         s_appliedMetrics = metrics;
         s_appliedTypography = typography;
+        SyncAppliedStreamReveal(appearance);
         ConfigureWorkspace(theme, metrics, typography);
         theme.Appearance(Parse(appearance.Theme));
         if (appearance.Accent is not null && Color.TryParse(appearance.Accent, out var seed))
@@ -105,6 +126,7 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         var typography = Typography;
         s_appliedMetrics = metrics;
         s_appliedTypography = typography;
+        SyncAppliedStreamReveal(settings.Current.Appearance);
         WriteAppResources(metrics, typography);
     }
 
@@ -170,6 +192,48 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         ApplyTypographyLive(savedChanged);
     }
 
+    /// <summary>Switches the streaming text reveal effect, applies it live and persists it.</summary>
+    public void SetStreamRevealEffect(string? effect)
+    {
+        var normalized = StreamRevealEffectValues.Normalize(effect);
+        var savedChanged = !string.Equals(settings.Current.Appearance.StreamRevealEffect, normalized, StringComparison.Ordinal);
+        if (savedChanged)
+        {
+            settings.Update(s => s.Appearance.StreamRevealEffect = normalized);
+        }
+        var appliedChanged = !string.Equals(Volatile.Read(ref s_appliedStreamRevealEffect), normalized, StringComparison.Ordinal);
+        Volatile.Write(ref s_appliedStreamRevealEffect, normalized);
+        if (appliedChanged || savedChanged)
+        {
+            StreamRevealChanged?.Invoke(this, EventArgs.Empty);
+            StreamRevealPreferencesChanged?.Invoke();
+        }
+    }
+
+    /// <summary>Switches the streaming text reveal granularity, applies it live and persists it.</summary>
+    public void SetStreamRevealUnit(string? unit)
+    {
+        var normalized = StreamRevealUnitValues.Normalize(unit);
+        var savedChanged = !string.Equals(settings.Current.Appearance.StreamRevealUnit, normalized, StringComparison.Ordinal);
+        if (savedChanged)
+        {
+            settings.Update(s => s.Appearance.StreamRevealUnit = normalized);
+        }
+        var appliedChanged = !string.Equals(Volatile.Read(ref s_appliedStreamRevealUnit), normalized, StringComparison.Ordinal);
+        Volatile.Write(ref s_appliedStreamRevealUnit, normalized);
+        if (appliedChanged || savedChanged)
+        {
+            StreamRevealChanged?.Invoke(this, EventArgs.Empty);
+            StreamRevealPreferencesChanged?.Invoke();
+        }
+    }
+
+    private static void SyncAppliedStreamReveal(AppearanceSettings appearance)
+    {
+        Volatile.Write(ref s_appliedStreamRevealEffect, StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect));
+        Volatile.Write(ref s_appliedStreamRevealUnit, StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit));
+    }
+
     private void ApplyTypographyLive(bool savedChanged)
     {
         var metrics = Metrics;
@@ -203,6 +267,7 @@ public sealed class ThemeService(ISettingsStore settings) : IDisposable
         var needsArcSync = !ReferenceEquals(s_appliedMetrics, metrics) || s_appliedTypography != typography;
         s_appliedMetrics = metrics;
         s_appliedTypography = typography;
+        SyncAppliedStreamReveal(settings.Current.Appearance);
         WriteAppResources(metrics, typography);
         if (needsArcSync)
         {

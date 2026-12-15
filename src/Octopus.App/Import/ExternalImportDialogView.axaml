@@ -1,0 +1,235 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+             xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
+             xmlns:l="using:Octopus.App.Localization"
+             xmlns:vm="using:Octopus.App.Import"
+             x:Class="Octopus.App.Import.ExternalImportDialogView"
+             x:DataType="vm:ExternalImportDialogViewModel">
+    <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto">
+        <StackPanel Spacing="12" Margin="0,0,2,0">
+            <!-- Source Selector & Data Path -->
+            <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,10">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <arc:SegmentedControl x:Name="SourceSegmentedControl"
+                                              AutoScrollToSelectedItem="False"
+                                              SelectedValue="{Binding SelectedSourceKey, Mode=TwoWay}">
+                            <arc:SegmentedOption Value="orca" Label="Orca" />
+                            <arc:SegmentedOption Value="t3code" Label="T3 Code" />
+                        </arc:SegmentedControl>
+
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <arc:Badge Size="Small" Tone="Success"
+                                       IsVisible="{Binding IsOrcaDetected}"
+                                       Content="{l:AppLangResource ExternalImportDetectedOrca}" />
+                            <arc:Badge Size="Small" Tone="Success"
+                                       IsVisible="{Binding IsT3CodeDetected}"
+                                       Content="{l:AppLangResource ExternalImportDetectedT3Code}" />
+                        </StackPanel>
+
+                        <arc:Button Grid.Column="2"
+                                    Size="Small"
+                                    Variant="Ghost"
+                                    IsEnabled="{Binding !IsScanning}"
+                                    Command="{Binding RescanCommand}">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <lucide:LucideIcon Kind="RefreshCw" Size="13" />
+                                <TextBlock Text="{l:AppLangResource ExternalImportRescan}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </arc:Button>
+                    </Grid>
+
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{l:AppLangResource ExternalImportDataDirectory}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                            <TextBlock Text="{Binding ResolvedPathText}"
+                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <arc:Button Grid.Column="1"
+                                    Size="Small"
+                                    Variant="Secondary"
+                                    IsEnabled="{Binding !IsScanning}"
+                                    Command="{Binding BrowseFolderCommand}"
+                                    Content="{l:AppLangResource ExternalImportChooseFolder}" />
+                    </Grid>
+
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" IsVisible="{Binding ShowProfilePicker}">
+                        <TextBlock Text="{l:AppLangResource ExternalImportProfile}"
+                                   FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                   VerticalAlignment="Center" />
+                        <arc:Select Grid.Column="1"
+                                    Size="Small"
+                                    AutoScrollToSelectedItem="False"
+                                    ItemsSource="{Binding ProfileOptions}"
+                                    SelectedValue="{Binding SelectedProfileId, Mode=TwoWay}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Read-only Safety Notice -->
+            <arc:Alert Tone="Info" Content="{l:AppLangResource ExternalImportReadOnlyNotice}" />
+
+            <!-- Error & Warnings -->
+            <arc:Alert Tone="Danger" IsVisible="{Binding HasError}" Content="{Binding ErrorMessage}" />
+            <arc:Alert Tone="Warning" IsVisible="{Binding HasWarnings}" Content="{Binding WarningsText}" />
+
+            <!-- Not Found Empty State -->
+            <Border IsVisible="{Binding ShowNotFound}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="16">
+                <StackPanel Spacing="6" HorizontalAlignment="Center">
+                    <lucide:LucideIcon Kind="FolderSearch" Size="22" HorizontalAlignment="Center"
+                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    <TextBlock Text="{l:AppLangResource ExternalImportEmptyTitle}"
+                               FontWeight="SemiBold" HorizontalAlignment="Center" />
+                    <TextBlock Text="{l:AppLangResource ExternalImportEmptyHint}"
+                               Classes="hint" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="480" />
+                </StackPanel>
+            </Border>
+
+            <!-- Category Toggles -->
+            <Border IsVisible="{Binding HasScanData}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{l:AppLangResource ExternalImportCategoriesHeader}"
+                               FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                    <WrapPanel Orientation="Horizontal">
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasGroups}"
+                                  IsChecked="{Binding IncludeGroups, Mode=TwoWay}"
+                                  Content="{Binding GroupsToggleLabel}" />
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasWorkspaces}"
+                                  IsChecked="{Binding IncludeWorkspaces, Mode=TwoWay}"
+                                  Content="{Binding WorkspacesToggleLabel}" />
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasRunConfigurations}"
+                                  IsChecked="{Binding IncludeRunConfigurations, Mode=TwoWay}"
+                                  Content="{Binding ScriptsToggleLabel}" />
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasSessions}"
+                                  IsChecked="{Binding IncludeSessions, Mode=TwoWay}"
+                                  Content="{Binding SessionsToggleLabel}" />
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasBots}"
+                                  IsChecked="{Binding IncludeBots, Mode=TwoWay}"
+                                  Content="{Binding BotsToggleLabel}" />
+                        <CheckBox Margin="0,2,16,2" IsVisible="{Binding HasSettings}"
+                                  IsChecked="{Binding IncludeSettings, Mode=TwoWay}"
+                                  Content="{l:AppLangResource ExternalImportOptionSettings}" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Projects List -->
+            <Border IsVisible="{Binding HasProjects}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12">
+                <StackPanel Spacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <TextBlock Text="{Binding ProjectsHeaderText}"
+                                   FontWeight="SemiBold"
+                                   FontSize="{arc:ArcDesignTokenResource TypeSM}"
+                                   VerticalAlignment="Center" />
+                        <arc:Button Grid.Column="1" Size="Small" Variant="Ghost"
+                                    Command="{Binding SelectAllProjectsCommand}"
+                                    Content="{l:AppLangResource ExternalImportSelectAll}" />
+                        <arc:Button Grid.Column="2" Size="Small" Variant="Ghost"
+                                    Command="{Binding DeselectAllProjectsCommand}"
+                                    Content="{l:AppLangResource ExternalImportDeselectAll}" />
+                    </Grid>
+
+                    <ItemsControl ItemsSource="{Binding Projects}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ExternalImportProjectRow">
+                                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,7">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  IsEnabled="{Binding IsEnabled}"
+                                                  VerticalAlignment="Top" />
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding Path}"
+                                                       FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock IsVisible="{Binding HasMetaSummary}"
+                                                       Text="{Binding MetaSummary}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                                        </StackPanel>
+                                        <arc:Badge Grid.Column="2"
+                                                   Size="Small"
+                                                   Tone="{Binding StatusTone}"
+                                                   Content="{Binding StatusLabel}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
+            <!-- Orca Bots List -->
+            <Border IsVisible="{Binding HasBots}"
+                    IsEnabled="{Binding IncludeBots}"
+                    Background="{arc:ArcDesignTokenResource Surface}"
+                    BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{l:AppLangResource ExternalImportBotsHeader}"
+                               FontWeight="SemiBold"
+                               FontSize="{arc:ArcDesignTokenResource TypeSM}" />
+                    <ItemsControl ItemsSource="{Binding Bots}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ExternalImportBotRow">
+                                <Border BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                        BorderThickness="0,1,0,0"
+                                        Padding="0,7">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                  IsEnabled="{Binding IsEnabled}"
+                                                  VerticalAlignment="Top" />
+                                        <StackPanel Grid.Column="1" Spacing="2">
+                                            <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding MetaSummary}"
+                                                       FontSize="{arc:ArcDesignTokenResource TypeXS}"
+                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <arc:Badge Grid.Column="2"
+                                                   Size="Small"
+                                                   Tone="{Binding StatusTone}"
+                                                   Content="{Binding StatusLabel}"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

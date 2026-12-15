@@ -28,6 +28,13 @@
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerUploadFilesMenu}">
                     <lucide:LucideIcon Kind="Upload" Size="14" />
                 </arc:Button>
+                <arc:Button x:Name="LocateCurrentFileButton" Classes="ex-icon" Variant="Ghost"
+                            IsEnabled="{Binding CanLocateCurrentFile}"
+                            Command="{Binding LocateCurrentFileCommand}"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerLocateActiveFile}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerLocateActiveFile}">
+                    <lucide:LucideIcon Kind="LocateFixed" Size="14" />
+                </arc:Button>
                 <arc:Button Classes="ex-icon" Variant="Ghost" Command="{Binding Files.CollapseAllCommand}"
                             AutomationProperties.Name="{l:AppLangResource ExplorerCollapseAll}"
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerCollapseAll}">

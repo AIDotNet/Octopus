@@ -681,6 +681,8 @@
     <unit id="SettingsSuspendStreamHint"><segment><source>Pause live conversation frames while backgrounded to prevent resume freezes</source></segment></unit>
     <unit id="SettingsSnapshotResync"><segment><source>Single-snapshot resume sync</source></segment></unit>
     <unit id="SettingsSnapshotResyncHint"><segment><source>Reattach open conversations with one fresh snapshot instead of replaying queued deltas</source></segment></unit>
+    <unit id="SettingsPreferLan"><segment><source>Prefer local connections on Wi-Fi</source></segment></unit>
+    <unit id="SettingsPreferLanHint"><segment><source>Connect directly to paired computers when possible, otherwise use the original connection. Turn off to use only the original route on the next connection.</source></segment></unit>
     <unit id="SettingsProbeNow"><segment><source>Probe &amp; reconnect hosts now</source></segment></unit>
     <unit id="SettingsProbeNowHint"><segment><source>Evict stale sockets and refresh projects and sessions</source></segment></unit>
     <unit id="SettingsProbeDone"><segment><source>Connections probed and refreshed</source></segment></unit>

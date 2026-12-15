@@ -9,6 +9,7 @@ public static class MacOSPlatformServiceCollectionExtensions
     public static IServiceCollection AddMacOSPlatform(this IServiceCollection services)
     {
         services.AddSingleton<IAppPaths>(_ => new MacAppPaths());
+        services.AddSingleton<IExternalToolPaths>(_ => new MacExternalToolPaths());
         services.AddSingleton<IProcessRunner, ProcessRunner>();
         services.AddSingleton<IShellCommandBuilder, ShellCommandBuilder>();
         services.AddSingleton<IExecutableLocator, UnixExecutableLocator>();
@@ -19,6 +20,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<ISystemNotificationService, MacSystemNotificationService>();
         services.AddSingleton<IAppIcon, MacAppIcon>();
         services.AddSingleton<IWindowGlass, MacWindowGlass>();
+        services.AddSingleton<INativeViewRedraw, MacNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();
         services.AddSingleton<IMemoryTrimmer, MacMemoryTrimmer>();
         services.AddSingleton<IAutoStartService>(_ => new MacAutoStartService());

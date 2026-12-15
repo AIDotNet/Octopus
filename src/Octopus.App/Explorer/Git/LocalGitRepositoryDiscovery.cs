@@ -1,3 +1,5 @@
+using Octopus.App.Common;
+
 namespace Octopus.App.Explorer.Git;
 
 public static class LocalGitRepositoryDiscovery
@@ -10,7 +12,10 @@ public static class LocalGitRepositoryDiscovery
 
     public static IReadOnlyList<GitRepositoryChoice> Find(string folder, string? enclosingRoot, Func<bool>? isCancelled = null)
     {
-        var roots = new List<string>();
+        // Descendants of the resolved folder are already canonical: the walk skips links.
+        folder = RealPath.Resolve(folder);
+        enclosingRoot = enclosingRoot is null ? null : RealPath.Resolve(enclosingRoot);
+        var roots = new HashSet<string>(StringComparer.Ordinal);
         if (enclosingRoot is not null) roots.Add(enclosingRoot);
 
         var pending = new Stack<string>();
@@ -21,8 +26,7 @@ public static class LocalGitRepositoryDiscovery
             var current = pending.Pop();
             try
             {
-                if ((Directory.Exists(Path.Combine(current, ".git")) || File.Exists(Path.Combine(current, ".git")))
-                    && !roots.Contains(current, OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase))
+                if (Directory.Exists(Path.Combine(current, ".git")) || File.Exists(Path.Combine(current, ".git")))
                 {
                     roots.Add(current);
                 }

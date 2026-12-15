@@ -1076,6 +1076,24 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 _turnTerminalIds.Remove(staleEpoch);
             }
+            List<string>? exitedTerminalIds = null;
+            foreach (var kv in _agentOwnedTerminals)
+            {
+                if (kv.Value.Exited)
+                {
+                    exitedTerminalIds ??= [];
+                    exitedTerminalIds.Add(kv.Key);
+                }
+            }
+            if (exitedTerminalIds is not null)
+            {
+                for (var i = 0; i < exitedTerminalIds.Count; i++)
+                {
+                    var exitedId = exitedTerminalIds[i];
+                    _agentOwnedTerminals.Remove(exitedId);
+                    _terminalCancelRequests.Remove(exitedId);
+                }
+            }
             return (epoch, priorSettled, hadRecentCancel);
         }
     }
@@ -1229,34 +1247,57 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var exitStatus = AcpProtocolParser.TryObj(update, "exitStatus");
         if (data is null && exitStatus is null) return;
 
-        byte[]? bytes = null;
+        byte[]? rentedBytes = null;
+        var byteCount = 0;
         if (data is not null)
         {
-            try { bytes = Convert.FromBase64String(data); }
-            catch (FormatException) { return; }
+            var maxDecodedBytes = (data.Length / 4) * 3 + 4;
+            rentedBytes = ArrayPool<byte>.Shared.Rent(Math.Max(16, maxDecodedBytes));
+            if (!Convert.TryFromBase64String(data, rentedBytes, out byteCount))
+            {
+                ArrayPool<byte>.Shared.Return(rentedBytes);
+                return;
+            }
         }
 
         string? output = null;
-        lock (_terminalTrackingGate)
+        try
         {
-            if (!_agentOwnedTerminals.TryGetValue(terminalId, out var terminal))
+            lock (_terminalTrackingGate)
             {
-                terminal = new AgentOwnedTerminalState();
-                _agentOwnedTerminals[terminalId] = terminal;
-            }
-
-            if (bytes is not null)
-            {
-                if (!append)
+                if (!_agentOwnedTerminals.TryGetValue(terminalId, out var terminal))
                 {
-                    terminal.Utf8Decoder.Reset();
+                    terminal = new AgentOwnedTerminalState();
+                    _agentOwnedTerminals[terminalId] = terminal;
                 }
-                output = DecodeTerminalUtf8(terminal.Utf8Decoder, bytes, flush: exitStatus is not null);
+
+                if (rentedBytes is not null)
+                {
+                    if (!append)
+                    {
+                        terminal.Utf8Decoder.Reset();
+                    }
+                    output = DecodeTerminalUtf8(terminal.Utf8Decoder, rentedBytes.AsSpan(0, byteCount), flush: exitStatus is not null);
+                }
+                else if (exitStatus is not null)
+                {
+                    output = DecodeTerminalUtf8(terminal.Utf8Decoder, ReadOnlySpan<byte>.Empty, flush: true);
+                    if (output.Length == 0) output = null;
+                }
+
+                if (exitStatus is not null)
+                {
+                    terminal.Exited = true;
+                    _agentOwnedTerminals.Remove(terminalId);
+                    _terminalCancelRequests.Remove(terminalId);
+                }
             }
-            else if (exitStatus is not null)
+        }
+        finally
+        {
+            if (rentedBytes is not null)
             {
-                output = DecodeTerminalUtf8(terminal.Utf8Decoder, [], flush: true);
-                if (output.Length == 0) output = null;
+                ArrayPool<byte>.Shared.Return(rentedBytes);
             }
         }
 
@@ -1276,11 +1317,19 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         { IsReplay = isReplay, SessionId = sessionId, IsTerminalOutput = true });
     }
 
-    private static string DecodeTerminalUtf8(Decoder decoder, byte[] bytes, bool flush)
+    private static string DecodeTerminalUtf8(Decoder decoder, ReadOnlySpan<byte> bytes, bool flush)
     {
-        var chars = new char[Math.Max(8, bytes.Length + 4)];
-        var written = decoder.GetChars(bytes, 0, bytes.Length, chars, 0, flush);
-        return new string(chars, 0, written);
+        var maxChars = Math.Max(8, decoder.GetCharCount(bytes, flush));
+        var chars = ArrayPool<char>.Shared.Rent(maxChars);
+        try
+        {
+            var written = decoder.GetChars(bytes, chars, flush);
+            return written == 0 ? "" : new string(chars, 0, written);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(chars);
+        }
     }
 
     private void RequestAgentOwnedTerminalCancel(string? sessionId, string terminalId)

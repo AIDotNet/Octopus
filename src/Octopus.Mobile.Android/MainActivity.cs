@@ -181,6 +181,7 @@ public sealed class AndroidApp : AvaloniaAndroidApplication<MobileApp>
         remote.Load();
         MobileHost.Workspace = remote.Workspace;
         MobileHost.Account = remote.Account;
+        WifiNetworkObserver.Register(context, remote, MainActivity.EnsureLanAccessAsync);
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
@@ -232,6 +233,19 @@ public sealed class MainActivity : AvaloniaMainActivity
     private bool _prefsSubscribed;
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
+
+    internal static Task<bool> EnsureLanAccessAsync()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(37)) return Task.FromResult(true);
+        if (MobileHost.IsBackgrounded || Current is not { } current || !current.TryGetTarget(out var activity)
+            || activity.IsFinishing || activity.IsDestroyed)
+        {
+            return Task.FromResult(false);
+        }
+        const string permission = global::Android.Manifest.Permission.AccessLocalNetwork;
+        if (activity.ShouldShowRequestPermissionRationale(permission)) return Task.FromResult(false);
+        return AndroidPermissions.EnsureAsync(permission);
+    }
 
     private global::Android.Net.ConnectivityManager? _connectivityManager;
     private global::Android.Net.ConnectivityManager.NetworkCallback? _networkCallback;

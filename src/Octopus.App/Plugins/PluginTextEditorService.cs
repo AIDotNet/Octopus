@@ -31,7 +31,9 @@ public sealed record PluginTextEditorMetadata(
     bool IsDirty,
     bool IsReadOnly,
     bool IsRemote,
-    IReadOnlyList<TextSelection> Selections);
+    IReadOnlyList<TextSelection> Selections,
+    string? RemoteHostId = null,
+    string? RemotePath = null);
 
 /// <summary>A single range replacement applied through <see cref="PluginTextEditorService.ApplyEditsAsync"/>.</summary>
 public readonly record struct PluginTextEdit(TextRange Range, string Text);
@@ -87,11 +89,13 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
 
     private readonly Lock _decorationLock = new();
     private readonly Dictionary<(string PluginId, string TypeId), CompiledDecorationType> _types = [];
-    private readonly Dictionary<(string PluginId, string EditorId, string TypeId), CompiledDecorationEntry[]> _entries = [];
+    private readonly Dictionary<string, Dictionary<(string PluginId, string TypeId), CompiledDecorationEntry[]>> _entriesByEditor =
+        new(StringComparer.Ordinal);
     private readonly Dictionary<(string PluginId, string EditorId, string ZoneId), ActiveViewZone> _viewZones = [];
+    private readonly ConcurrentDictionary<string, byte> _pendingSnapshotPushes = new(StringComparer.Ordinal);
 
     private volatile string? _activeEditorId;
-    private volatile string _activeSnapshotJson = "null";
+    private volatile string? _activeSnapshotJson;
 
     public PluginTextEditorService(
         Lazy<PluginManager>? manager = null,
@@ -103,7 +107,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         _contextService = contextService;
     }
 
-    public string ActiveSnapshotJson => _activeSnapshotJson;
+    public string ActiveSnapshotJson => GetActiveSnapshotJson();
     public string? ActiveEditorId => _activeEditorId;
 
     // ---------------------------------------------------------------- IPluginTextEditorBufferProvider
@@ -141,19 +145,21 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             });
         }
 
-        EmitToEligible("textEditor.opened", BuildMetadataJson(meta), requireRead: false, coalesced: false);
-
-        // Apply any decorations already submitted for this editorId.
-        var snapshot = BuildRenderSnapshot(host.EditorId);
-        if (!snapshot.IsEmpty)
+        if (HasEligibleListener("textEditor.opened", requireRead: false))
         {
-            Dispatcher.UIThread.Post(() =>
-            {
-                if (_editors.TryGetValue(host.EditorId, out var current))
-                {
-                    current.ApplyPluginDecorations(snapshot);
-                }
-            });
+            EmitToEligible("textEditor.opened", BuildMetadataJson(meta), requireRead: false, coalesced: false);
+        }
+
+        // Apply any decorations already submitted for this editorId, or reserved gutter columns declared by active plugins.
+        var needsSnapshot = false;
+        lock (_decorationLock)
+        {
+            needsSnapshot = (_entriesByEditor.TryGetValue(host.EditorId, out var map) && map.Count > 0)
+                || _types.Values.Any(t => t.Gutter?.ReserveColumn == true);
+        }
+        if (needsSnapshot)
+        {
+            PushSnapshotToEditor(host.EditorId);
         }
     }
 
@@ -161,14 +167,12 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
     {
         _editors.TryRemove(editorId, out var removedHost);
         _metadata.TryRemove(editorId, out var meta);
+        _pendingSnapshotPushes.TryRemove(editorId, out _);
 
         List<ActiveViewZone> removedZones;
         lock (_decorationLock)
         {
-            foreach (var key in _entries.Keys.Where(k => string.Equals(k.EditorId, editorId, StringComparison.Ordinal)).ToList())
-            {
-                _entries.Remove(key);
-            }
+            _entriesByEditor.Remove(editorId);
             removedZones = [];
             foreach (var key in _viewZones.Keys.Where(k => string.Equals(k.EditorId, editorId, StringComparison.Ordinal)).ToList())
             {
@@ -191,7 +195,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             SetActiveInternal(next?.Id, next);
         }
 
-        if (meta is not null)
+        if (meta is not null && HasEligibleListener("textEditor.closed", requireRead: false))
         {
             EmitToEligible(
                 "textEditor.closed",
@@ -221,8 +225,9 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         _metadata[editorId] = updatedMeta;
         if (string.Equals(_activeEditorId, editorId, StringComparison.Ordinal))
         {
-            _activeSnapshotJson = BuildMetadataJson(updatedMeta).ToJsonString();
+            _activeSnapshotJson = null;
         }
+        if (!HasEligibleListener("textEditor.contentChanged", requireRead: false)) return;
 
         var payload = new JsonObject
         {
@@ -241,8 +246,9 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         _metadata[editorId] = updatedMeta;
         if (string.Equals(_activeEditorId, editorId, StringComparison.Ordinal))
         {
-            _activeSnapshotJson = BuildMetadataJson(updatedMeta).ToJsonString();
+            _activeSnapshotJson = null;
         }
+        if (!HasEligibleListener("textEditor.saved", requireRead: false)) return;
 
         var payload = new JsonObject
         {
@@ -259,8 +265,9 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         _metadata[editorId] = updatedMeta;
         if (string.Equals(_activeEditorId, editorId, StringComparison.Ordinal))
         {
-            _activeSnapshotJson = BuildMetadataJson(updatedMeta).ToJsonString();
+            _activeSnapshotJson = null;
         }
+        if (!HasEligibleListener("textEditor.selectionChanged", requireRead: true)) return;
 
         var payload = new JsonObject
         {
@@ -301,6 +308,46 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         }
     }
 
+    public void NotifyEmptyGutterClicked(string editorId, bool isBeforeColumn, int line, bool isRightButton)
+    {
+        if (!_metadata.TryGetValue(editorId, out var meta)) return;
+
+        var targetPos = isBeforeColumn ? PluginGutterPosition.BeforeLineNumbers : PluginGutterPosition.AfterLineNumbers;
+        List<(string PluginId, string TypeId)> targets = [];
+        lock (_decorationLock)
+        {
+            foreach (var type in _types.Values)
+            {
+                if (type.Gutter is { ReserveColumn: true, Clickable: true } g && g.Position == targetPos)
+                {
+                    targets.Add((type.PluginId, type.TypeId));
+                }
+            }
+        }
+        if (targets.Count == 0) return;
+
+        foreach (var (pluginId, typeId) in targets)
+        {
+            foreach (var (evt, plugin) in _listeners.Keys)
+            {
+                if (evt != "textEditor.gutterClicked") continue;
+                if (!string.Equals(plugin.Id, pluginId, StringComparison.Ordinal)) continue;
+                if (!HasMetadataPermission(plugin)) continue;
+                var payload = new JsonObject
+                {
+                    ["editorId"] = editorId,
+                    ["path"] = meta.Path,
+                    ["typeId"] = typeId,
+                    ["entryId"] = null,
+                    ["line"] = line,
+                    ["button"] = isRightButton ? "right" : "left",
+                    ["data"] = null,
+                };
+                plugin.Emit("textEditor.gutterClicked", payload);
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- Plugin API subscriptions & queries
 
     public void Subscribed(PluginHost plugin, PluginSubscription subscription)
@@ -331,7 +378,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
     }
 
     public string ReadActiveSync(PluginHost plugin) =>
-        HasMetadataPermission(plugin) ? _activeSnapshotJson : "null";
+        HasMetadataPermission(plugin) ? GetActiveSnapshotJson() : "null";
 
     public JsonArray ListEditors(PluginHost plugin)
     {
@@ -541,6 +588,30 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         return reply;
     }
 
+    internal async Task<bool> TryApplyDirectEditsForPathAsync(string fullPath, IReadOnlyList<PluginTextEdit> edits)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || edits.Count == 0) return false;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        foreach (var (id, meta) in _metadata)
+        {
+            if (meta.IsRemote || string.IsNullOrWhiteSpace(meta.Path)) continue;
+            string candidate;
+            try
+            {
+                candidate = Path.GetFullPath(meta.Path);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                continue;
+            }
+            if (!string.Equals(candidate, fullPath, comparison)) continue;
+            if (!_editors.TryGetValue(id, out var host)) return false;
+            var (applied, _, _) = await host.ApplyEditsAsync(edits, expectedVersion: null, pushUndoStop: true).ConfigureAwait(false);
+            return applied;
+        }
+        return false;
+    }
+
     // ---------------------------------------------------------------- Decorations
 
     public void CreateDecorationType(PluginHost plugin, string typeId, JsonObject? options)
@@ -553,6 +624,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         if (string.IsNullOrWhiteSpace(typeId)) return;
 
         var compiled = CompileDecorationType(plugin.Id, typeId, options);
+        var reservedChanged = false;
         lock (_decorationLock)
         {
             var key = (plugin.Id, typeId);
@@ -561,24 +633,54 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 plugin.Write(PluginLogLevel.Warn, $"Decoration type limit ({MaxDecorationTypesPerPlugin}) reached for plugin \"{plugin.Id}\".");
                 return;
             }
+            var hadReserved = _types.TryGetValue(key, out var prev) && prev.Gutter?.ReserveColumn == true;
             _types[key] = compiled;
+            reservedChanged = hadReserved || compiled.Gutter?.ReserveColumn == true;
+        }
+        if (reservedChanged)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
         }
     }
 
     public void DisposeDecorationType(PluginHost plugin, string typeId)
     {
         List<string> affectedEditors;
+        var hadReserved = false;
         lock (_decorationLock)
         {
-            _types.Remove((plugin.Id, typeId));
-            affectedEditors = [];
-            foreach (var key in _entries.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal) && string.Equals(k.TypeId, typeId, StringComparison.Ordinal)).ToList())
+            var typeKey = (plugin.Id, typeId);
+            if (_types.Remove(typeKey, out var removedType))
             {
-                _entries.Remove(key);
-                if (!affectedEditors.Contains(key.EditorId, StringComparer.Ordinal)) affectedEditors.Add(key.EditorId);
+                hadReserved = removedType.Gutter?.ReserveColumn == true;
+            }
+            affectedEditors = [];
+            List<string>? emptyEditors = null;
+            foreach (var (editorId, editorMap) in _entriesByEditor)
+            {
+                if (editorMap.Remove(typeKey))
+                {
+                    affectedEditors.Add(editorId);
+                    if (editorMap.Count == 0)
+                    {
+                        emptyEditors ??= [];
+                        emptyEditors.Add(editorId);
+                    }
+                }
+            }
+            if (emptyEditors is not null)
+            {
+                foreach (var emptyId in emptyEditors) _entriesByEditor.Remove(emptyId);
             }
         }
-        foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        if (hadReserved)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
+        }
+        else
+        {
+            foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        }
     }
 
     public void SetDecorations(PluginHost plugin, string editorId, string typeId, JsonArray? rawEntries)
@@ -600,14 +702,23 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         var compiled = CompileEntries(type, rawEntries);
         lock (_decorationLock)
         {
-            var key = (plugin.Id, editorId, typeId);
+            var typeKey = (plugin.Id, typeId);
             if (compiled.Length == 0)
             {
-                _entries.Remove(key);
+                if (_entriesByEditor.TryGetValue(editorId, out var editorMap))
+                {
+                    editorMap.Remove(typeKey);
+                    if (editorMap.Count == 0) _entriesByEditor.Remove(editorId);
+                }
             }
             else
             {
-                _entries[key] = compiled;
+                if (!_entriesByEditor.TryGetValue(editorId, out var editorMap))
+                {
+                    editorMap = [];
+                    _entriesByEditor[editorId] = editorMap;
+                }
+                editorMap[typeKey] = compiled;
             }
         }
         PushSnapshotToEditor(editorId);
@@ -619,12 +730,42 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         lock (_decorationLock)
         {
             affected = [];
-            foreach (var key in _entries.Keys.Where(k =>
-                string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)
-                && (editorId is null || string.Equals(k.EditorId, editorId, StringComparison.Ordinal))).ToList())
+            if (editorId is not null)
             {
-                _entries.Remove(key);
-                if (!affected.Contains(key.EditorId, StringComparer.Ordinal)) affected.Add(key.EditorId);
+                if (_entriesByEditor.TryGetValue(editorId, out var editorMap))
+                {
+                    var removedAny = false;
+                    foreach (var key in editorMap.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+                    {
+                        editorMap.Remove(key);
+                        removedAny = true;
+                    }
+                    if (editorMap.Count == 0) _entriesByEditor.Remove(editorId);
+                    if (removedAny) affected.Add(editorId);
+                }
+            }
+            else
+            {
+                List<string>? emptyEditors = null;
+                foreach (var (id, editorMap) in _entriesByEditor)
+                {
+                    var removedAny = false;
+                    foreach (var key in editorMap.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+                    {
+                        editorMap.Remove(key);
+                        removedAny = true;
+                    }
+                    if (removedAny) affected.Add(id);
+                    if (editorMap.Count == 0)
+                    {
+                        emptyEditors ??= [];
+                        emptyEditors.Add(id);
+                    }
+                }
+                if (emptyEditors is not null)
+                {
+                    foreach (var emptyId in emptyEditors) _entriesByEditor.Remove(emptyId);
+                }
             }
         }
         foreach (var id in affected) PushSnapshotToEditor(id);
@@ -716,17 +857,36 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
 
         List<string> affectedEditors;
         List<ActiveViewZone> removedZones;
+        var hadReserved = false;
         lock (_decorationLock)
         {
             foreach (var key in _types.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
             {
-                _types.Remove(key);
+                if (_types.Remove(key, out var removedType) && removedType.Gutter?.ReserveColumn == true)
+                {
+                    hadReserved = true;
+                }
             }
             affectedEditors = [];
-            foreach (var key in _entries.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+            List<string>? emptyEditors = null;
+            foreach (var (editorId, editorMap) in _entriesByEditor)
             {
-                _entries.Remove(key);
-                if (!affectedEditors.Contains(key.EditorId, StringComparer.Ordinal)) affectedEditors.Add(key.EditorId);
+                var removedAny = false;
+                foreach (var key in editorMap.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+                {
+                    editorMap.Remove(key);
+                    removedAny = true;
+                }
+                if (removedAny) affectedEditors.Add(editorId);
+                if (editorMap.Count == 0)
+                {
+                    emptyEditors ??= [];
+                    emptyEditors.Add(editorId);
+                }
+            }
+            if (emptyEditors is not null)
+            {
+                foreach (var emptyId in emptyEditors) _entriesByEditor.Remove(emptyId);
             }
             removedZones = [];
             foreach (var key in _viewZones.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
@@ -735,7 +895,14 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             }
         }
 
-        foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        if (hadReserved)
+        {
+            foreach (var editorId in _editors.Keys) PushSnapshotToEditor(editorId);
+        }
+        else
+        {
+            foreach (var editorId in affectedEditors) PushSnapshotToEditor(editorId);
+        }
 
         if (removedZones.Count > 0)
         {
@@ -764,36 +931,62 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         List<CompiledDecorationEntry> inlines = [];
         List<CompiledDecorationEntry> overview = [];
 
+        var hasReservedBefore = false;
+        var hasReservedAfter = false;
+        var hasReservedClickableBefore = false;
+        var hasReservedClickableAfter = false;
+
         lock (_decorationLock)
         {
-            foreach (var (key, list) in _entries)
+            foreach (var type in _types.Values)
             {
-                if (!string.Equals(key.EditorId, editorId, StringComparison.Ordinal) || list.Length == 0) continue;
-                var type = list[0].Type;
-                if (type.Gutter is { } g)
+                if (type.Gutter is { ReserveColumn: true } g)
                 {
-                    (g.Position == PluginGutterPosition.BeforeLineNumbers ? before : after).AddRange(list);
+                    if (g.Position == PluginGutterPosition.BeforeLineNumbers)
+                    {
+                        hasReservedBefore = true;
+                        if (g.Clickable) hasReservedClickableBefore = true;
+                    }
+                    else
+                    {
+                        hasReservedAfter = true;
+                        if (g.Clickable) hasReservedClickableAfter = true;
+                    }
                 }
-                if (type.LineBackgroundBrush is not null)
+            }
+
+            if (_entriesByEditor.TryGetValue(editorId, out var editorEntries) && editorEntries.Count > 0)
+            {
+                foreach (var list in editorEntries.Values)
                 {
-                    lineBg.AddRange(list);
-                }
-                if (type.RangeBackgroundBrush is not null || type.RangeBorderPen is not null || type.UnderlineKind != PluginUnderlineKind.None)
-                {
-                    ranges.AddRange(list);
-                }
-                if (type.InlineText is not null)
-                {
-                    inlines.AddRange(list);
-                }
-                if (type.OverviewRulerBrush is not null)
-                {
-                    overview.AddRange(list);
+                    if (list.Length == 0) continue;
+                    var type = list[0].Type;
+                    if (type.Gutter is { } g)
+                    {
+                        (g.Position == PluginGutterPosition.BeforeLineNumbers ? before : after).AddRange(list);
+                    }
+                    if (type.LineBackgroundBrush is not null)
+                    {
+                        lineBg.AddRange(list);
+                    }
+                    if (type.RangeBackgroundBrush is not null || type.RangeBorderPen is not null || type.UnderlineKind != PluginUnderlineKind.None)
+                    {
+                        ranges.AddRange(list);
+                    }
+                    if (type.InlineText is not null)
+                    {
+                        inlines.AddRange(list);
+                    }
+                    if (type.OverviewRulerBrush is not null)
+                    {
+                        overview.AddRange(list);
+                    }
                 }
             }
         }
 
-        if (before.Count == 0 && after.Count == 0 && lineBg.Count == 0 && ranges.Count == 0 && inlines.Count == 0 && overview.Count == 0)
+        if (before.Count == 0 && after.Count == 0 && lineBg.Count == 0 && ranges.Count == 0 && inlines.Count == 0 && overview.Count == 0
+            && !hasReservedBefore && !hasReservedAfter)
         {
             return PluginEditorRenderSnapshot.Empty;
         }
@@ -821,31 +1014,69 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             [.. lineBg],
             [.. ranges],
             [.. inlines],
-            [.. overview]);
+            [.. overview],
+            hasReservedBefore,
+            hasReservedAfter,
+            hasReservedClickableBefore,
+            hasReservedClickableAfter);
     }
 
     private void PushSnapshotToEditor(string editorId)
     {
         if (!_editors.ContainsKey(editorId)) return;
-        var snapshot = BuildRenderSnapshot(editorId);
+        // Coalesce burst decoration updates (e.g. git-gutter's 4 back-to-back setDecorations calls) into one frame build+paint.
+        if (!_pendingSnapshotPushes.TryAdd(editorId, 0)) return;
         Dispatcher.UIThread.Post(() =>
         {
+            _pendingSnapshotPushes.TryRemove(editorId, out _);
             if (_editors.TryGetValue(editorId, out var host))
             {
+                var snapshot = BuildRenderSnapshot(editorId);
                 host.ApplyPluginDecorations(snapshot);
             }
-        });
+        }, DispatcherPriority.Render);
+    }
+
+    private string GetActiveSnapshotJson()
+    {
+        if (_activeSnapshotJson is { } cached) return cached;
+        var activeId = _activeEditorId;
+        if (activeId is null || !_metadata.TryGetValue(activeId, out var meta))
+        {
+            _activeSnapshotJson = "null";
+            return "null";
+        }
+        var json = BuildMetadataJson(meta).ToJsonString();
+        if (string.Equals(_activeEditorId, activeId, StringComparison.Ordinal))
+        {
+            _activeSnapshotJson = json;
+        }
+        return json;
+    }
+
+    private bool HasEligibleListener(string evt, bool requireRead)
+    {
+        if (_listeners.IsEmpty) return false;
+        foreach (var (listenerEvent, plugin) in _listeners.Keys)
+        {
+            if (listenerEvent != evt) continue;
+            if (requireRead ? !plugin.Grants.Has("textEditor.read") : !HasMetadataPermission(plugin)) continue;
+            return true;
+        }
+        return false;
     }
 
     private void SetActiveInternal(string? editorId, PluginTextEditorMetadata? meta)
     {
         _activeEditorId = editorId;
-        var jsonObj = meta is null ? null : BuildMetadataJson(meta);
-        _activeSnapshotJson = jsonObj?.ToJsonString() ?? "null";
+        _activeSnapshotJson = null;
         _contextService?.SetHost("editor.active", JsonValue.Create(meta is not null));
         _contextService?.SetHost("editor.languageId", meta is not null ? JsonValue.Create(meta.LanguageId) : null);
         _contextService?.SetHost("editor.isDirty", JsonValue.Create(meta?.IsDirty ?? false));
-        EmitToEligible("textEditor.activeChanged", jsonObj, requireRead: false, coalesced: true);
+        if (HasEligibleListener("textEditor.activeChanged", requireRead: false))
+        {
+            EmitToEligible("textEditor.activeChanged", meta is null ? null : BuildMetadataJson(meta), requireRead: false, coalesced: true);
+        }
     }
 
     private void EmitToEligible(string evt, JsonNode? payload, bool requireRead, bool coalesced, string? coalesceScope = null)
@@ -898,6 +1129,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         ["isDirty"] = meta.IsDirty,
         ["isReadOnly"] = meta.IsReadOnly,
         ["isRemote"] = meta.IsRemote,
+        ["hasRemoteGit"] = meta.IsRemote && !string.IsNullOrWhiteSpace(meta.RemoteHostId),
         ["selections"] = BuildSelectionsJson(meta.Selections),
         ["visibleRange"] = null,
     };
@@ -981,6 +1213,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 "ring" => PluginGutterShape.Ring,
                 "icon" => PluginGutterShape.Icon,
                 "text" => PluginGutterShape.Text,
+                "arrow" => PluginGutterShape.Arrow,
                 _ => PluginGutterShape.Bar,
             };
             var placement = ReadString(g, "placement")?.ToLowerInvariant() switch
@@ -996,13 +1229,20 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 PluginGutterShape.Pill => 3.0,
                 PluginGutterShape.Triangle => 6.0,
                 PluginGutterShape.Dot or PluginGutterShape.Ring => 8.0,
+                PluginGutterShape.Arrow => 10.0,
                 _ => 12.0,
             };
             var width = Math.Clamp(ReadDouble(g, "width") ?? defaultWidth, 1.5, 16.0);
             var radius = Math.Clamp(ReadDouble(g, "radius") ?? (shape is PluginGutterShape.Bar or PluginGutterShape.Pill ? 1.5 : 0), 0, 8.0);
             var clickable = g["clickable"] is JsonValue cv && cv.TryGetValue<bool>(out var c) && c;
-            var strokePen = shape == PluginGutterShape.Ring ? new Pen(brush, 1.5) : null;
-            gutter = new CompiledGutterStyle(position, order, shape, placement, brush, strokePen, width, radius, ReadString(g, "icon"), clickable);
+            var reserveColumn = g["reserveColumn"] is JsonValue rv && rv.TryGetValue<bool>(out var r) && r;
+            IPen? strokePen = shape switch
+            {
+                PluginGutterShape.Ring => new ImmutablePen(brush.ToImmutable(), 1.5),
+                PluginGutterShape.Arrow => new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(0xA0, 0x00, 0x00, 0x00)), 0.7),
+                _ => null,
+            };
+            gutter = new CompiledGutterStyle(position, order, shape, placement, brush, strokePen, width, radius, ReadString(g, "icon"), clickable, reserveColumn);
         }
 
         var lineBg = TryResolveOptionalBrush(ReadString(options, "lineBackground"), defaultAlpha: 0x26);
@@ -1011,7 +1251,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         if (TryResolveOptionalBrush(ReadString(options, "border")) is { } borderBrush)
         {
             var thickness = Math.Clamp(ReadDouble(options, "borderThickness") ?? 1.0, 0.5, 4.0);
-            borderPen = new Pen(borderBrush, thickness);
+            borderPen = new ImmutablePen(borderBrush.ToImmutable(), thickness);
         }
 
         var underlineKind = PluginUnderlineKind.None;
@@ -1028,11 +1268,11 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             var uBrush = ResolveBrush(ReadString(u, "color"), Color.FromRgb(0xEF, 0x44, 0x44));
             var dashStyle = underlineKind switch
             {
-                PluginUnderlineKind.Dotted => DashStyle.Dot,
-                PluginUnderlineKind.Dashed => DashStyle.Dash,
+                PluginUnderlineKind.Dotted => DashStyle.Dot as ImmutableDashStyle ?? new ImmutableDashStyle([1, 2], 0),
+                PluginUnderlineKind.Dashed => DashStyle.Dash as ImmutableDashStyle ?? new ImmutableDashStyle([4, 2], 0),
                 _ => null,
             };
-            underlinePen = new Pen(uBrush, 1.25, dashStyle);
+            underlinePen = new ImmutablePen(uBrush.ToImmutable(), 1.25, dashStyle);
         }
 
         IBrush? overviewBrush = null;
@@ -1429,9 +1669,59 @@ public sealed class PluginAppCommandExecutor(
         }
 
         // Reject staging against stale disk text if the referenced editor has unsaved edits.
-        if (!string.IsNullOrWhiteSpace(editorId) && editors.TryReadBuffer(editorId) is { IsDirty: true })
+        var openBuffer = !string.IsNullOrWhiteSpace(editorId) ? editors.TryReadBuffer(editorId) : null;
+        if (openBuffer is { IsDirty: true })
         {
             return new JsonObject { ["staged"] = false, ["reason"] = "unsavedChanges" };
+        }
+
+        if (openBuffer is { IsRemote: true, RemoteHostId: { Length: > 0 } hostId, RemotePath: { Length: > 0 } remotePath }
+            && services is not null
+            && services.GetService<IRemoteGitServiceResolver>()?.Resolve(hostId) is { } remoteGit)
+        {
+            var normPath = remotePath.Replace('\\', '/');
+            var slash = normPath.LastIndexOf('/');
+            var remoteDir = slash > 0 ? normPath[..slash] : slash == 0 ? "/" : null;
+            if (string.IsNullOrWhiteSpace(remoteDir))
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = "notFound" };
+            }
+            var remoteRepoRoot = await remoteGit.FindRepositoryRootAsync(remoteDir, ct).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(remoteRepoRoot))
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = "notGitRepository" };
+            }
+            var normRoot = remoteRepoRoot.Replace('\\', '/').TrimEnd('/');
+            var comparison = normRoot.Length > 1 && normRoot[1] == ':' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!normPath.StartsWith(normRoot + "/", comparison) || normPath.Length <= normRoot.Length + 1)
+            {
+                throw PluginApiException.Invalid("Path is outside the git repository.");
+            }
+            var remoteRel = normPath[(normRoot.Length + 1)..];
+            var remoteIndexObj = await remoteGit.ReadObjectTextAsync(remoteRepoRoot, "INDEX", remoteRel, cancellationToken: ct).ConfigureAwait(false);
+            if (remoteIndexObj.Status == GitObjectReadStatus.NotFound)
+            {
+                var stageRemoteNew = await remoteGit.StageAsync(remoteRepoRoot, [remoteRel], ct).ConfigureAwait(false);
+                if (!stageRemoteNew.Succeeded) return new JsonObject { ["staged"] = false, ["reason"] = stageRemoteNew.Error ?? "stageFailed" };
+                gitModule.NotifyChanged(remoteRepoRoot, projects.Current?.Id, null, "index", [remoteRel]);
+                return new JsonObject { ["staged"] = true };
+            }
+            if (remoteIndexObj.Status != GitObjectReadStatus.Found)
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = remoteIndexObj.Status.ToString() };
+            }
+            var remotePatch = GitLineDiff.BuildSingleHunkPatch(remoteRel, remoteIndexObj.Text ?? "", openBuffer.Text, startLine, endLine);
+            if (remotePatch is null)
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = "hunkNotFound" };
+            }
+            var remoteApply = await remoteGit.StagePatchAsync(remoteRepoRoot, remotePatch, ct).ConfigureAwait(false);
+            if (!remoteApply.Succeeded)
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = remoteApply.Error ?? "applyFailed" };
+            }
+            gitModule.NotifyChanged(remoteRepoRoot, projects.Current?.Id, null, "index", [remoteRel]);
+            return new JsonObject { ["staged"] = true };
         }
 
         var fullPath = ResolveRealPath(Path.IsPathRooted(rawPath)

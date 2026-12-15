@@ -68,13 +68,24 @@ public sealed partial class SharedBotsViewModel
             var bytes = await File.ReadAllBytesAsync(localPath, _refreshLifetime.Token);
             if (!CurrentFile()) return;
             var fileName = EditableBotFileName(owner.Message.HomePath, path);
-            var canWrite = fileName is not null && bytes.Length <= BotFileLimits.MaxBytes && client.SupportsConditionalBotFileWrite;
+            var isSkillFile = IsBotSkillFile(owner.Message.HomePath, path);
+            var canWriteBotFile = fileName is not null && bytes.Length <= BotFileLimits.MaxBytes && client.SupportsConditionalBotFileWrite;
+            var canWriteSkillFile = isSkillFile && bytes.Length <= BotFileLimits.MaxBytes;
+            var canWrite = canWriteBotFile || canWriteSkillFile;
             // The callback captures this file's immutable owner. Selecting another Bot never changes its write target.
-            RemoteBotFileCopy? writer = canWrite ? new(path, bytes, async (expected, content, ct) =>
-            {
-                if (_disposed || _runtime.ClientOf(owner.HostId) is not { } current) throw new IOException("主机未连接，修改仍保留在此标签页。");
-                await current.WriteBotFileAsync(owner.Id, fileName!, expected, content, ct);
-            }) : null;
+            RemoteBotFileCopy? writer = canWriteBotFile
+                ? new(path, bytes, async (expected, content, ct) =>
+                {
+                    if (_disposed || _runtime.ClientOf(owner.HostId) is not { } current) throw new IOException("主机未连接，修改仍保留在此标签页。");
+                    await current.WriteBotFileAsync(owner.Id, fileName!, expected, content, ct);
+                })
+                : canWriteSkillFile
+                    ? new(path, bytes, async (_, content, ct) =>
+                    {
+                        if (_disposed || _runtime.ClientOf(owner.HostId) is not { } current) throw new IOException("主机未连接，修改仍保留在此标签页。");
+                        await current.WriteFileAsync(path, new UTF8Encoding(false, true).GetBytes(content), ct);
+                    })
+                    : null;
             var normalized = path.Replace('\\', '/');
             var cut = normalized.LastIndexOf('/');
             var location = new FileLocation(localPath, cut >= 0 ? normalized[..(cut + 1)] : "", cut >= 0 ? normalized[(cut + 1)..] : normalized);
@@ -119,6 +130,17 @@ public sealed partial class SharedBotsViewModel
             if (string.Equals(normalizedPath, normalizedRoot + "/" + name, comparison)) return name;
         }
         return null;
+    }
+
+    internal static bool IsBotSkillFile(string root, string path)
+    {
+        if (string.IsNullOrWhiteSpace(root) || string.IsNullOrWhiteSpace(path)) return false;
+        var normalizedRoot = root.Replace('\\', '/').TrimEnd('/');
+        var normalizedPath = path.Replace('\\', '/');
+        var comparison = normalizedRoot.Length > 1 && normalizedRoot[1] == ':' || normalizedRoot.StartsWith("//", StringComparison.Ordinal)
+            ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var skillsPrefix = normalizedRoot + "/skills/";
+        return normalizedPath.StartsWith(skillsPrefix, comparison) && normalizedPath.Length > skillsPrefix.Length;
     }
 
     private void HidePanelFile()

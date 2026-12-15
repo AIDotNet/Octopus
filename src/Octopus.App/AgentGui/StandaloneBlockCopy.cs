@@ -41,6 +41,156 @@ public sealed record StandaloneBlockCopyResult(
 /// </summary>
 public static class StandaloneBlockCopy
 {
+    /// <summary>
+    /// Zero-allocation eligibility and metadata check for hover overlays (#218).
+    /// Checks non-emptiness directly without running <see cref="FormatTableAsTsv"/> or
+    /// <see cref="MarkdownRichHtml.BlocksToHtml"/>; keep <see cref="ExtractMarkdownBlock"/> for click copy actions.
+    /// </summary>
+    public static bool TryDescribeMarkdownBlock(MarkdownBlock? block, out StandaloneBlockKind kind, out string? languageLabel)
+    {
+        switch (block)
+        {
+            case CodeBlock code:
+                if (string.IsNullOrEmpty(code.Code))
+                {
+                    kind = default;
+                    languageLabel = null;
+                    return false;
+                }
+                kind = StandaloneBlockKind.Code;
+                languageLabel = ExtractCodeLanguageLabel(code);
+                return true;
+
+            case QuoteBlock quote:
+                if (!HasNonEmptyChildren(quote.Children))
+                {
+                    kind = default;
+                    languageLabel = null;
+                    return false;
+                }
+                kind = StandaloneBlockKind.Quote;
+                languageLabel = null;
+                return true;
+
+            case AlertBlock alert:
+                if (string.IsNullOrWhiteSpace(alert.Kind) && !HasNonEmptyChildren(alert.Children))
+                {
+                    kind = default;
+                    languageLabel = null;
+                    return false;
+                }
+                kind = StandaloneBlockKind.Quote;
+                languageLabel = null;
+                return true;
+
+            case TableBlock table:
+                if (!HasNonEmptyTable(table))
+                {
+                    kind = default;
+                    languageLabel = null;
+                    return false;
+                }
+                kind = StandaloneBlockKind.Table;
+                languageLabel = null;
+                return true;
+
+            default:
+                kind = default;
+                languageLabel = null;
+                return false;
+        }
+    }
+
+    private static bool HasNonEmptyTable(TableBlock table)
+    {
+        if (table.Rows.IsDefaultOrEmpty) return false;
+        var colCount = table.Columns.IsDefault ? 0 : table.Columns.Length;
+        for (var r = 0; r < table.Rows.Length; r++)
+        {
+            var len = table.Rows[r].Cells.IsDefault ? 0 : table.Rows[r].Cells.Length;
+            if (len > colCount) colCount = len;
+        }
+        if (colCount == 0) return false;
+        // Multi-row or multi-column tables always produce non-empty TSV (separators between cells/rows).
+        if (table.Rows.Length > 1 || colCount > 1) return true;
+        var firstCells = table.Rows[0].Cells;
+        return !firstCells.IsDefaultOrEmpty && !string.IsNullOrEmpty(firstCells[0].Text);
+    }
+
+    private static bool HasNonEmptyChildren(ImmutableArray<MarkdownBlock> children)
+    {
+        if (children.IsDefaultOrEmpty) return false;
+        for (var i = 0; i < children.Length; i++)
+        {
+            if (HasNonEmptyBlock(children[i])) return true;
+        }
+        return false;
+    }
+
+    private static bool HasNonEmptyBlock(MarkdownBlock block)
+    {
+        switch (block)
+        {
+            case ParagraphBlock paragraph:
+                return !string.IsNullOrEmpty(paragraph.Content.Text);
+            case HeadingBlock heading:
+                return !string.IsNullOrEmpty(heading.Content.Text);
+            case CodeBlock code:
+                return !string.IsNullOrEmpty(code.Code);
+            case MathBlock math:
+                return !string.IsNullOrEmpty(math.Latex);
+            case QuoteBlock nestedQuote:
+                return HasNonEmptyChildren(nestedQuote.Children);
+            case AlertBlock nestedAlert:
+                return !string.IsNullOrWhiteSpace(nestedAlert.Kind) || HasNonEmptyChildren(nestedAlert.Children);
+            case TableBlock table:
+                return HasNonEmptyTable(table);
+            case ThematicBreakBlock:
+                return true;
+            case ListBlock list:
+                if (list.Items.IsDefaultOrEmpty) return false;
+                for (var i = 0; i < list.Items.Length; i++)
+                {
+                    if (HasNonEmptyChildren(list.Items[i].Children)) return true;
+                }
+                return false;
+            case DefinitionListBlock defList:
+                if (defList.Items.IsDefaultOrEmpty) return false;
+                for (var i = 0; i < defList.Items.Length; i++)
+                {
+                    var item = defList.Items[i];
+                    if (!item.Terms.IsDefaultOrEmpty)
+                    {
+                        for (var t = 0; t < item.Terms.Length; t++)
+                        {
+                            if (!string.IsNullOrEmpty(item.Terms[t].Text)) return true;
+                        }
+                    }
+                    if (HasNonEmptyChildren(item.Definitions)) return true;
+                }
+                return false;
+            case HtmlBlock htmlBlock:
+                return !string.IsNullOrEmpty(htmlBlock.Html);
+            case HtmlBoxBlock htmlBox:
+                return HasNonEmptyChildren(htmlBox.Children);
+            case CustomContainerBlock container:
+                return HasNonEmptyChildren(container.Children);
+            case ComponentBlock component:
+                return !component.Children.IsDefaultOrEmpty
+                    ? HasNonEmptyChildren(component.Children)
+                    : !string.IsNullOrEmpty(component.Raw);
+            case FootnotesBlock footnotes:
+                if (footnotes.Footnotes.IsDefaultOrEmpty) return false;
+                for (var i = 0; i < footnotes.Footnotes.Length; i++)
+                {
+                    if (HasNonEmptyChildren(footnotes.Footnotes[i].Children)) return true;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Extracts a standalone copy payload for a supported StreamMark <see cref="MarkdownBlock"/>.</summary>
     public static StandaloneBlockCopyResult? ExtractMarkdownBlock(MarkdownBlock? block) => block switch
     {
@@ -72,13 +222,14 @@ public static class StandaloneBlockCopy
     {
         if (!string.IsNullOrWhiteSpace(code.Language))
         {
-            return code.Language.Trim();
+            var lang = code.Language;
+            return char.IsWhiteSpace(lang[0]) || char.IsWhiteSpace(lang[^1]) ? lang.Trim() : lang;
         }
         if (string.IsNullOrWhiteSpace(code.Info)) return null;
         var span = code.Info.AsSpan().Trim();
         var sep = span.IndexOfAny(' ', '\t');
         var token = sep >= 0 ? span[..sep] : span;
-        return token.IsEmpty ? null : token.ToString();
+        return token.IsEmpty ? null : token.Length == code.Info.Length ? code.Info : token.ToString();
     }
 
     /// <summary>

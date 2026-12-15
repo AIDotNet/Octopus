@@ -59,9 +59,17 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
 
     public async ValueTask<byte[]?> ReceiveAsync(int maxLength, CancellationToken cancellationToken = default)
     {
+        using var pooled = await ReceivePooledAsync(maxLength, cancellationToken).ConfigureAwait(false);
+        if (!pooled.HasValue) return null;
+        return pooled.Length == 0 ? [] : pooled.Span.ToArray();
+    }
+
+    public async ValueTask<RentedBuffer> ReceivePooledAsync(int maxLength, CancellationToken cancellationToken = default)
+    {
         var buffer = ArrayPool<byte>.Shared.Rent(Math.Min(maxLength, 16 * 1024));
         var capacity = Math.Min(buffer.Length, maxLength);
         var length = 0;
+        var transferred = false;
         try
         {
             while (true)
@@ -73,16 +81,21 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
                 }
                 catch (Exception e) when (e is WebSocketException or SocketException or IOException or ObjectDisposedException or InvalidOperationException)
                 {
-                    return null; // the other side went away without a closing handshake
+                    return RentedBuffer.None; // the other side went away without a closing handshake
                 }
-                if (result.MessageType == WebSocketMessageType.Close) return null;
+                if (result.MessageType == WebSocketMessageType.Close) return RentedBuffer.None;
                 if (result.MessageType != WebSocketMessageType.Binary)
                 {
                     socket.Abort();
                     throw new IOException("Only binary messages are expected.");
                 }
                 length += result.Count;
-                if (result.EndOfMessage) return buffer.AsSpan(0, length).ToArray();
+                if (result.EndOfMessage)
+                {
+                    if (length == 0) return RentedBuffer.Empty;
+                    transferred = true;
+                    return RentedBuffer.FromPooled(buffer, 0, length);
+                }
                 if (length == capacity)
                 {
                     if (capacity >= maxLength)
@@ -101,7 +114,7 @@ public sealed class WebSocketTransport(WebSocket socket, IDisposable? owner = nu
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            if (!transferred) ArrayPool<byte>.Shared.Return(buffer);
         }
     }
 

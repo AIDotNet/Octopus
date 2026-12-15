@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Dialects;
@@ -10,9 +12,10 @@ using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
+using Octopus.App.Services;
+using Octopus.Core.Agents;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
-using Octopus.Core.Agents;
 using Octopus.Storage;
 using TKCode.Arc.Localization;
 
@@ -24,11 +27,17 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     private readonly RemoteClientRuntime _runtime;
     private readonly Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? _tunnelProviderFactory;
     private readonly ISettingsStore? _settings;
+    private readonly IPickerService? _pickers;
     private readonly RemoteBotTimeline _timeline = new();
     private readonly RemoteBotPromptHistory _promptHistory = new();
     private readonly Dictionary<(string Host, string Chat), string> _drafts = [];
+    private readonly Dictionary<string, RemoteBotEntryViewModel> _entriesById = new(StringComparer.Ordinal);
+    private readonly ConcurrentQueue<(int Generation, RemoteHostClient Client, string ItemId, AcpUpdateMessage Update)> _pendingUpdates = new();
+    private int _drainScheduled;
     private bool _applyingHistory;
     private AcpComposerMessage? _lastComposer;
+    private bool _lastIsBusy;
+    private bool _lastShowReconnect;
     private static readonly ICommand UnsupportedComposerAction = new RelayCommand(() => { }, () => false);
     private CancellationTokenSource _lifetime = new();
     private RemoteHostClient? _client;
@@ -46,20 +55,29 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     public RemoteBotConversationViewModel(
         RemoteClientRuntime runtime,
         Func<string, RemoteHostClient, LlmTunnelProviderMessage?>? tunnelProviderFactory = null,
-        ISettingsStore? settings = null)
+        ISettingsStore? settings = null,
+        IPickerService? pickers = null)
     {
         _runtime = runtime;
         _tunnelProviderFactory = tunnelProviderFactory;
         _settings = settings ?? AppHost.TryGetExisting<ISettingsStore>();
+        _pickers = pickers ?? AppHost.TryGetExisting<IPickerService>();
         runtime.StateChanged += OnHostStateChanged;
         _settings?.Changed += OnSettingsChanged;
         ArcLanguage.Changed += OnLanguageChanged;
         Composer = new AgentComposerCapabilities(new AgentDefinition { Id = "remote", Name = "Bot" }, GenericAcpDialect.Instance,
             PermissionModes.Default, null, null, null,
-            onModeChanged: value => SetOptionAsync("mode", value),
-            onModelChanged: value => SetOptionAsync("model", value),
-            onConfigSelectChanged: SetOptionAsync);
-        Composer.UpdateFromRemote(new AcpComposerMessage());
+            onModeChanged: value => SetOptionAsync(AcpOptionKinds.Mode, value),
+            onPermissionChanged: value => SetOptionAsync(AcpOptionKinds.Permission, value),
+            onModelChanged: value => SetOptionAsync(AcpOptionKinds.Model, value),
+            onConfigSelectChanged: (configId, value) => string.Equals(configId, AcpOptionKinds.Effort, StringComparison.Ordinal)
+                ? SetOptionAsync(AcpOptionKinds.Effort, value)
+                : SetOptionAsync(AcpOptionKinds.Custom, value, configId),
+            onConfigBoolChanged: (configId, value) => configId is AcpOptionKinds.Fast or AcpOptionKinds.Thinking
+                ? SetOptionAsync(configId, value ? "true" : "false")
+                : SetOptionAsync(AcpOptionKinds.Custom, value ? "true" : "false", configId));
+        Composer.AllCommands.CollectionChanged += OnComposerCommandsChanged;
+        Composer.UpdateFromRemote(new AcpComposerMessage(), supportsUpload: false, promoteLegacyPermissions: true, supportsMentions: false);
     }
 
     public ObservableCollection<RemoteBotEntryViewModel> Entries { get; } = [];
@@ -75,7 +93,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     [ObservableProperty, NotifyPropertyChangedFor(nameof(SendLabel))] public partial bool IsWorking { get; private set; }
     [ObservableProperty, NotifyPropertyChangedFor(nameof(QueueLabel))] public partial int QueuedCount { get; private set; }
     [ObservableProperty] public partial bool HasMessages { get; private set; }
-    public bool CanSend => IsConnected && !IsSending && !string.IsNullOrWhiteSpace(InputText);
+    public bool CanSend => IsConnected && !IsSending && !IsUploading && (!string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0);
     public ScriptPreviewViewModel ScriptPreview { get; } = new();
     public AgentComposerCapabilities Composer { get; }
     [ObservableProperty] public partial int ComposerCaretIndex { get; set; }
@@ -84,20 +102,20 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     public string ComposerHint => ComposerSendShortcut.FormatComposerHint(ComposerSendShortcutMode);
     public bool IsInputEnabled => IsConnected;
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
-    public bool HasAttachments => false;
-    public IReadOnlyList<MentionToken> MentionTokens => [];
-    public bool HasSessionMention => false;
+    public bool HasAttachments => Attachments.Count > 0;
+    [ObservableProperty] public partial IReadOnlyList<MentionToken> MentionTokens { get; private set; } = [];
+    public bool HasSessionMention => MentionTokens.Any(static m => Octopus.Core.Agents.CollabMentionKinds.IsCollab(m.Kind));
     public bool IsDirectRelayMode => false;
     public string RouteModeLabel => "";
     public bool IsTurnActive => IsWorking;
-    public bool ShowComposerLoading => IsWorking && string.IsNullOrWhiteSpace(InputText);
+    public bool ShowComposerLoading => IsWorking && string.IsNullOrWhiteSpace(InputText) && Attachments.Count == 0;
     public bool CanStopFromComposerButton => IsConnected && ShowComposerLoading;
     public string SendButtonTooltip => ShowComposerLoading ? StopLabel : SendLabel;
-    private bool CanExecuteComposerAction => IsConnected && !IsSending && (CanSend || IsWorking);
-    ICommand IAgentComposerContext.ToggleCommandPopupCommand => UnsupportedComposerAction;
-    ICommand IAgentComposerContext.ToggleFilePopupCommand => UnsupportedComposerAction;
+    private bool CanExecuteComposerAction => IsConnected && !IsSending && !IsUploading && (CanSend || IsWorking);
+    ICommand IAgentComposerContext.ToggleCommandPopupCommand => ToggleCommandPopupCommand;
+    ICommand IAgentComposerContext.ToggleFilePopupCommand => ToggleFilePopupCommand;
     ICommand IAgentComposerContext.ToggleRouteModeCommand => UnsupportedComposerAction;
-    ICommand IAgentComposerContext.PickImageCommand => UnsupportedComposerAction;
+    ICommand IAgentComposerContext.PickImageCommand => PickImageCommand;
     ICommand IAgentComposerContext.ComposerActionCommand => ComposerActionCommand;
     ICommand IAgentConversationContext.UseQuickPromptCommand => UseQuickPromptCommand;
     [ObservableProperty] public partial string AgentId { get; private set; } = "remote";
@@ -132,12 +150,22 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     {
         foreach (var entry in Entries) entry.IsConnected = value;
         NotifyComposerState();
+        NotifyParityCapabilities();
     }
 
     partial void OnInputTextChanged(string value)
     {
         if (!_applyingHistory) _promptHistory.ResetNavigation();
+        _caretForPickers = Math.Clamp(ComposerCaretIndex, 0, value.Length);
+        RefreshMentions(value);
+        UpdateInlinePickers();
         NotifyComposerState();
+    }
+
+    partial void OnComposerCaretIndexChanged(int value)
+    {
+        _caretForPickers = Math.Clamp(value, 0, InputText.Length);
+        UpdateInlinePickers();
     }
 
     partial void OnIsWorkingChanged(bool value) => NotifyComposerState();
@@ -156,6 +184,8 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
 
     private void NotifyComposerState()
     {
+        _lastIsBusy = IsBusy;
+        _lastShowReconnect = ShowReconnect;
         OnPropertyChanged(nameof(IsInputEnabled));
         OnPropertyChanged(nameof(IsTurnActive));
         OnPropertyChanged(nameof(ShowComposerLoading));
@@ -226,8 +256,10 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         _promptHistory.Clear();
         foreach (var entry in Entries) entry.Dispose();
         Entries.Clear();
+        _entriesById.Clear();
         _lastComposer = null;
-        Composer.UpdateFromRemote(new AcpComposerMessage());
+        ResetParityState();
+        Composer.UpdateFromRemote(new AcpComposerMessage(), supportsUpload: false, promoteLegacyPermissions: true, supportsMentions: false);
         Composer.IsModePickerOpen = Composer.IsModelPickerOpen = Composer.IsEffortPickerOpen = false;
         ScriptPreview.Close();
         Title = InputText = StatusText = "";
@@ -235,6 +267,8 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         IsConnected = HasConversation = HasEarlier = IsLoadingHistory = IsSending = false;
         IsWorking = HasMessages = false;
         QueuedCount = 0;
+        _lastIsBusy = IsBusy;
+        _lastShowReconnect = ShowReconnect;
     }
 
     public void Dispose()
@@ -244,6 +278,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         _runtime.StateChanged -= OnHostStateChanged;
         _settings?.Changed -= OnSettingsChanged;
         ArcLanguage.Changed -= OnLanguageChanged;
+        Composer.AllCommands.CollectionChanged -= OnComposerCommandsChanged;
         Clear();
         _drafts.Clear();
         _lifetime.Dispose();
@@ -299,17 +334,15 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
             Unlisten(detach: false);
             _client = client;
             _timeline.Reset();
-            _listener = update => UiContext.Run(() =>
+            _listener = update =>
             {
-                if (generation != _generation || !ReferenceEquals(_client, client) || update.ItemId != itemId) return;
-                if (!_timeline.Apply(update))
+                if (_disposed || update.ItemId != itemId) return;
+                _pendingUpdates.Enqueue((generation, client, itemId, update));
+                if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
                 {
-                    IsConnected = false;
-                    if (!_attaching) _ = AttachAsync(generation);
-                    return;
+                    Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
                 }
-                if (_timeline.HasSnapshot) RefreshEntries();
-            });
+            };
             client.AcpUpdated += _listener;
             var tunnelProvider = _tunnelProviderFactory?.Invoke(hostId, client);
             var snapshot = await client.AttachConversationAsync(itemId, tunnelProvider, reconnect, limit.Token);
@@ -371,6 +404,103 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         }
         _client = null;
         _listener = null;
+        while (_pendingUpdates.TryDequeue(out _)) { }
+        Volatile.Write(ref _drainScheduled, 0);
+    }
+
+    private void DrainPendingUpdates()
+    {
+        if (_disposed)
+        {
+            while (_pendingUpdates.TryDequeue(out _)) { }
+            Volatile.Write(ref _drainScheduled, 0);
+            return;
+        }
+
+        const int maxPerTick = 32;
+        var processed = 0;
+        var gapDetected = false;
+        var needsFullRefresh = false;
+        var needsMetadataRefresh = false;
+
+        while (processed < maxPerTick && _pendingUpdates.TryDequeue(out var pending))
+        {
+            if (pending.Generation != _generation || !ReferenceEquals(_client, pending.Client) || pending.ItemId != _itemId)
+            {
+                continue;
+            }
+
+            var hadSnapshotBefore = _timeline.HasSnapshot;
+            if (!_timeline.Apply(pending.Update))
+            {
+                gapDetected = true;
+                break;
+            }
+            processed++;
+
+            if (!_timeline.HasSnapshot) continue;
+
+            var update = pending.Update;
+            var hasMetadata = update.State is not null
+                || update.StatusDetail is not null
+                || update.ErrorText is not null
+                || update.Composer is not null
+                || update.QueuedCount is not null
+                || update.Telemetry is not null;
+
+            if (!hadSnapshotBefore || update.Upserts.Count > 0 || update.Removed.Count > 0)
+            {
+                needsFullRefresh = true;
+                continue;
+            }
+
+            if (update.BlockDeltas is { Count: > 0 } deltas)
+            {
+                if (!needsFullRefresh)
+                {
+                    for (var i = 0; i < deltas.Count; i++)
+                    {
+                        var delta = deltas[i];
+                        var updatedEntry = _timeline.FindEntry(delta.EntryId);
+                        if (updatedEntry is null) continue;
+                        if (!_entriesById.TryGetValue(delta.EntryId, out var entryVm)
+                            || !entryVm.TryApplyBlockDelta(delta, updatedEntry))
+                        {
+                            needsFullRefresh = true;
+                            break;
+                        }
+                    }
+                }
+                if (hasMetadata) needsMetadataRefresh = true;
+            }
+            else if (hasMetadata)
+            {
+                needsMetadataRefresh = true;
+            }
+        }
+
+        Volatile.Write(ref _drainScheduled, 0);
+
+        if (gapDetected)
+        {
+            IsConnected = false;
+            if (!_attaching) _ = AttachAsync(_generation);
+            return;
+        }
+
+        if (needsFullRefresh)
+        {
+            RefreshEntries();
+        }
+        else if (needsMetadataRefresh)
+        {
+            RefreshMetadata();
+        }
+
+        if (!_pendingUpdates.IsEmpty && Interlocked.Exchange(ref _drainScheduled, 1) == 0)
+        {
+            Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
+        }
     }
 
     private static async Task DetachQuietlyAsync(RemoteHostClient client, string itemId)
@@ -383,37 +513,89 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     private void RefreshEntries()
     {
         var generation = _generation;
-        var known = Entries.ToDictionary(e => e.Id, StringComparer.Ordinal);
-        var desired = _timeline.Entries.Select(message =>
+        var timelineEntries = _timeline.Entries;
+        List<RemoteBotEntryViewModel> desired = [with(capacity: timelineEntries.Count)];
+        HashSet<string> desiredIds = [with(StringComparer.Ordinal)];
+        var structureOrUserChanged = timelineEntries.Count != Entries.Count;
+
+        for (var i = 0; i < timelineEntries.Count; i++)
         {
-            var entry = known.GetValueOrDefault(message.Id) ?? new RemoteBotEntryViewModel(message,
-                response => generation == _generation ? RespondAsync(response) : Task.FromResult(false),
-                text =>
-                {
-                    if (generation != _generation) return;
-                    InputText = text;
-                    FocusComposerRequested?.Invoke();
-                },
-                tool =>
-                {
-                    if (generation == _generation && !string.IsNullOrWhiteSpace(tool.CommandText))
-                        ScriptPreview.Open(tool.DisplayTitle, tool.ScriptLanguage, tool.CommandText);
-                });
-            entry.Update(message);
-            entry.IsConnected = IsConnected;
-            return entry;
-        }).ToList();
+            var message = timelineEntries[i];
+            desiredIds.Add(message.Id);
+            if (!_entriesById.TryGetValue(message.Id, out var entry))
+            {
+                entry = new RemoteBotEntryViewModel(message,
+                    response => generation == _generation ? RespondAsync(response) : Task.FromResult(false),
+                    text =>
+                    {
+                        if (generation != _generation) return;
+                        InputText = text;
+                        FocusComposerRequested?.Invoke();
+                    },
+                    tool =>
+                    {
+                        if (generation == _generation && !string.IsNullOrWhiteSpace(tool.CommandText))
+                            ScriptPreview.Open(tool.DisplayTitle, tool.ScriptLanguage, tool.CommandText);
+                    });
+                _entriesById[message.Id] = entry;
+                structureOrUserChanged = true;
+            }
+            else if (!ReferenceEquals(entry.Message, message))
+            {
+                entry.Update(message);
+                if (message.Kind == AcpEntryKinds.User) structureOrUserChanged = true;
+            }
+            if (entry.IsConnected != IsConnected) entry.IsConnected = IsConnected;
+            desired.Add(entry);
+        }
+
         for (var i = 0; i < desired.Count; i++)
         {
             if (i < Entries.Count && ReferenceEquals(Entries[i], desired[i])) continue;
+            structureOrUserChanged = true;
             var old = Entries.IndexOf(desired[i]);
             if (old >= 0) Entries.Move(old, i);
             else Entries.Insert(i, desired[i]);
         }
-        while (Entries.Count > desired.Count) Entries.RemoveAt(Entries.Count - 1);
-        foreach (var entry in known.Values.Except(desired)) entry.Dispose();
-        _promptHistory.Sync(Entries.Where(e => e.DisplayItem is UserTurnItem { IsCollabMessage: false })
-            .Select(e => (e.Id, ((UserTurnItem)e.DisplayItem!).PromptText.Trim())));
+        while (Entries.Count > desired.Count)
+        {
+            structureOrUserChanged = true;
+            Entries.RemoveAt(Entries.Count - 1);
+        }
+
+        List<string>? removedIds = null;
+        foreach (var kv in _entriesById)
+        {
+            if (!desiredIds.Contains(kv.Key))
+            {
+                removedIds ??= [];
+                removedIds.Add(kv.Key);
+            }
+        }
+        if (removedIds is not null)
+        {
+            structureOrUserChanged = true;
+            for (var i = 0; i < removedIds.Count; i++)
+            {
+                var removedId = removedIds[i];
+                if (_entriesById.Remove(removedId, out var removedEntry))
+                {
+                    removedEntry.Dispose();
+                }
+            }
+        }
+
+        if (structureOrUserChanged)
+        {
+            _promptHistory.Sync(Entries.Where(e => e.DisplayItem is UserTurnItem { IsCollabMessage: false })
+                .Select(e => (e.Id, ((UserTurnItem)e.DisplayItem!).PromptText.Trim())));
+        }
+
+        RefreshMetadata();
+    }
+
+    private void RefreshMetadata()
+    {
         HasEarlier = _timeline.HasEarlier;
         HasMessages = Entries.Count > 0;
         IsWorking = _timeline.State is AcpStates.Working or AcpStates.Waiting;
@@ -421,8 +603,13 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         if (!ReferenceEquals(_lastComposer, _timeline.Composer))
         {
             _lastComposer = _timeline.Composer;
-            Composer.UpdateFromRemote(_timeline.Composer);
+            Composer.UpdateFromRemote(
+                _timeline.Composer,
+                supportsUpload: SupportsUpload,
+                promoteLegacyPermissions: true,
+                supportsMentions: SupportsMentions);
         }
+        NotifyParityCapabilities();
         ErrorText = _timeline.Error;
         StatusText = _timeline.Detail ?? (_timeline.State switch
         {
@@ -432,8 +619,18 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
             AcpStates.Error => Text("主机会话出错", "Host conversation error"),
             _ => Text("主机正在准备会话…", "Host is preparing the conversation…"),
         });
-        OnPropertyChanged(nameof(IsBusy));
-        OnPropertyChanged(nameof(ShowReconnect));
+        var nextBusy = IsBusy;
+        if (_lastIsBusy != nextBusy)
+        {
+            _lastIsBusy = nextBusy;
+            OnPropertyChanged(nameof(IsBusy));
+        }
+        var nextShowReconnect = ShowReconnect;
+        if (_lastShowReconnect != nextShowReconnect)
+        {
+            _lastShowReconnect = nextShowReconnect;
+            OnPropertyChanged(nameof(ShowReconnect));
+        }
     }
 
     [RelayCommand]
@@ -471,17 +668,39 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
     [RelayCommand]
     private async Task SendAsync()
     {
-        if (!IsConnected || IsSending || string.IsNullOrWhiteSpace(InputText)) return;
+        if (!IsConnected || IsSending || IsUploading) return;
+        if (string.IsNullOrWhiteSpace(InputText) && Attachments.Count == 0) return;
         var prompt = InputText;
+        var attachmentPaths = _pendingAttachments.Select(static a => a.Path).Where(static p => !string.IsNullOrWhiteSpace(p)).ToList();
+        var activeMentions = MentionText.DistinctInOrder(_mentionSpans)
+            .Where(static m => Octopus.Core.Agents.CollabMentionKinds.IsCollab(m.Kind))
+            .Select(static m => new AcpMentionMessage
+            {
+                Kind = m.Kind,
+                TargetId = m.TargetId,
+                Text = m.Text,
+                AgentId = m.AgentId,
+            })
+            .ToList();
         var knownPrompts = _timeline.Entries.Where(e => e.Kind == AcpEntryKinds.User).Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
         var generation = _generation;
+        CloseInlinePickers();
         IsSending = true;
         try
         {
-            if (await ExecuteAsync((client, itemId, ct) => client.SendPromptAsync(itemId, prompt, cancellationToken: ct))
+            if (await ExecuteAsync((client, itemId, ct) => client.SendPromptAsync(
+                    itemId,
+                    prompt,
+                    attachments: attachmentPaths.Count > 0 ? attachmentPaths : null,
+                    mentions: activeMentions.Count > 0 ? activeMentions : null,
+                    cancellationToken: ct))
                 && generation == _generation)
             {
-                _promptHistory.RememberAccepted(prompt, knownPrompts);
+                if (!string.IsNullOrWhiteSpace(prompt)) _promptHistory.RememberAccepted(prompt, knownPrompts);
+                ClearPendingAttachments();
+                _draftMentions.Clear();
+                _mentionSpans = [];
+                MentionTokens = [];
                 if (InputText == prompt) InputText = "";
             }
         }
@@ -502,12 +721,16 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
         if (IsConnected && _timeline.State == AcpStates.Ready) await SendAsync();
     }
 
-    private async Task SetOptionAsync(string kind, string value)
+    private async Task SetOptionAsync(string kind, string value, string? configId = null)
     {
         var generation = _generation;
-        if (!await ExecuteAsync((client, itemId, ct) => client.SetConversationOptionAsync(itemId, kind, value, ct)) && generation == _generation)
+        if (!await ExecuteAsync((client, itemId, ct) => client.SetConversationOptionAsync(itemId, kind, value, configId, ct)) && generation == _generation)
         {
-            Composer.UpdateFromRemote(_timeline.Composer);
+            Composer.UpdateFromRemote(
+                _timeline.Composer,
+                supportsUpload: SupportsUpload,
+                promoteLegacyPermissions: true,
+                supportsMentions: SupportsMentions);
         }
     }
 
@@ -632,6 +855,7 @@ public sealed partial class RemoteBotEntryViewModel : ObservableObject, IDisposa
     }
 
     public string Id => _message.Id;
+    internal AcpEntryMessage Message => _message;
     public AgentTimelineItem? DisplayItem => _card ?? _presentation.Item;
     public bool IsCard => _message.Kind is AcpEntryKinds.Permission or AcpEntryKinds.Question;
     public string Body => _message.Text ?? _message.Permission?.Detail ?? "";
@@ -661,8 +885,39 @@ public sealed partial class RemoteBotEntryViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(CanInteract));
     }
 
+    internal bool TryApplyBlockDelta(AcpBlockDeltaMessage delta, AcpEntryMessage updatedMessage)
+    {
+        if (IsCard || _presentation.Item is not AssistantTurnItem turn) return false;
+        if (!turn.CanApplyRemoteBlockDeltaFast(delta))
+        {
+            Update(updatedMessage);
+            return true;
+        }
+        var prevBody = Body;
+        var prevError = Error;
+        var prevHasError = HasError;
+        if (!turn.ApplyRemoteBlockDelta(delta))
+        {
+            Update(updatedMessage);
+            return true;
+        }
+        _message = updatedMessage;
+        _presentation.RecordAppliedMessage(updatedMessage);
+        if (!string.Equals(prevBody, Body, StringComparison.Ordinal)) OnPropertyChanged(nameof(Body));
+        if (!string.Equals(prevError, Error, StringComparison.Ordinal)) OnPropertyChanged(nameof(Error));
+        if (prevHasError != HasError) OnPropertyChanged(nameof(HasError));
+        return true;
+    }
+
     public void Update(AcpEntryMessage message)
     {
+        var prevDisplayItem = DisplayItem;
+        var prevIsCard = IsCard;
+        var prevBody = Body;
+        var prevCanInteract = CanInteract;
+        var prevError = Error;
+        var prevHasError = HasError;
+
         var rebuild = _card is null || !SameCard(_message, message);
         _message = message;
         if (!IsCard)
@@ -701,7 +956,13 @@ public sealed partial class RemoteBotEntryViewModel : ObservableObject, IDisposa
                 }, (AcpFormElicitationResponse response) => OnQuestionAnswered(response)) : null;
         }
         RestoreResolution();
-        OnPropertyChanged(string.Empty);
+
+        if (!ReferenceEquals(prevDisplayItem, DisplayItem)) OnPropertyChanged(nameof(DisplayItem));
+        if (prevIsCard != IsCard) OnPropertyChanged(nameof(IsCard));
+        if (!string.Equals(prevBody, Body, StringComparison.Ordinal)) OnPropertyChanged(nameof(Body));
+        if (prevCanInteract != CanInteract) OnPropertyChanged(nameof(CanInteract));
+        if (!string.Equals(prevError, Error, StringComparison.Ordinal)) OnPropertyChanged(nameof(Error));
+        if (prevHasError != HasError) OnPropertyChanged(nameof(HasError));
     }
 
     private static bool SameCard(AcpEntryMessage old, AcpEntryMessage current)

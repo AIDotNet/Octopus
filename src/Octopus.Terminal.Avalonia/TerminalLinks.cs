@@ -75,7 +75,11 @@ public static partial class TerminalLinks
         }
         if (hit < 0) return null;
 
-        var lineText = text.ToString();
+        return MatchLine(text.ToString(), hit, rows, columns, pathExists);
+    }
+
+    private static LinkHit? MatchLine(string lineText, int hit, List<int> rows, List<int> columns, Func<string, bool>? pathExists)
+    {
         foreach (Match match in UrlPattern().Matches(lineText))
         {
             if (hit < match.Index || hit >= match.Index + match.Length) continue;
@@ -197,8 +201,81 @@ public static partial class TerminalLinks
     /// </summary>
     public static IReadOnlyList<string> ExtractWebUrls(FrameSnapshot frame)
     {
-        var rows = new LinkRow?[frame.Rows.Length];
-        return ExtractWebUrls(frame.Rows.Length, i => rows[i] ??= RowOf(frame.Rows[i]), frame.Links);
+        var frameRows = frame.Rows;
+        var rowCount = frameRows.Length;
+        var urls = new List<string>();
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        var line = new StringBuilder();
+        var r = 0;
+        while (r < rowCount)
+        {
+            var first = r;
+            var last = r;
+            while (last + 1 < rowCount
+                && (frameRows[last].Flags.HasFlag(RowFlags.SoftWrapped) || frameRows[last + 1].Flags.HasFlag(RowFlags.WrapContinuation)))
+            {
+                last++;
+            }
+
+            line.Clear();
+            for (var i = first; i <= last; i++)
+            {
+                AppendSnapshotRowText(line, frameRows[i]);
+            }
+
+            foreach (Match match in UrlPattern().Matches(line.ToString()))
+            {
+                var url = TrimTrailing(match.Value);
+                if (IsWebUrl(url) && seen.Add(url))
+                {
+                    urls.Add(url);
+                }
+            }
+
+            r = last + 1;
+        }
+
+        foreach (var link in frame.Links)
+        {
+            if (IsWebUrl(link) && seen.Add(link))
+            {
+                urls.Add(link);
+            }
+        }
+
+        return urls;
+    }
+
+    private static void AppendSnapshotRowText(StringBuilder sb, RowSnapshot row)
+    {
+        var cells = row.Cells;
+        Span<char> utf16 = stackalloc char[2];
+        for (var c = 0; c < cells.Length; c++)
+        {
+            var cell = cells[c];
+            if (TCell.Width(cell) is CellWidth.SpacerTail or CellWidth.SpacerHead) continue;
+            if (TCell.HasGrapheme(cell))
+            {
+                var grapheme = row.TextAt(c);
+                if (grapheme is { Length: 0 }) continue;
+                sb.Append(grapheme ?? " ");
+                continue;
+            }
+            var cp = TCell.Codepoint(cell);
+            if (cp == 0)
+            {
+                sb.Append(' ');
+            }
+            else if (cp <= 0xFFFF)
+            {
+                sb.Append((char)cp);
+            }
+            else if (Rune.TryCreate(cp, out var rune))
+            {
+                var len = rune.EncodeToUtf16(utf16);
+                sb.Append(utf16[..len]);
+            }
+        }
     }
 
     /// <summary>
@@ -262,9 +339,80 @@ public static partial class TerminalLinks
     public static LinkHit? Find(FrameSnapshot frame, int row, int column, Func<string, bool>? pathExists = null)
     {
         if (FindHyperlink(frame, row, column, pathExists) is { } hyperlink) return hyperlink;
-        // Each row is asked for several times while the wrapped line is found: its text is built once.
-        var rows = new LinkRow?[frame.Rows.Length];
-        return Find(frame.Rows.Length, i => rows[i] ??= RowOf(frame.Rows[i]), row, column, pathExists);
+
+        var frameRows = frame.Rows;
+        var rowCount = frameRows.Length;
+        if (row < 0 || row >= rowCount) return null;
+
+        var first = row;
+        while (first > 0
+            && (frameRows[first].Flags.HasFlag(RowFlags.WrapContinuation) || frameRows[first - 1].Flags.HasFlag(RowFlags.SoftWrapped)))
+        {
+            first--;
+        }
+        var last = row;
+        while (last + 1 < rowCount
+            && (frameRows[last].Flags.HasFlag(RowFlags.SoftWrapped) || frameRows[last + 1].Flags.HasFlag(RowFlags.WrapContinuation)))
+        {
+            last++;
+        }
+
+        var estimatedChars = Math.Max(64, (last - first + 1) * Math.Max(1, frameRows[first].Cells.Length));
+        var text = new StringBuilder(estimatedChars);
+        List<int> rows = [with(capacity: estimatedChars)];
+        List<int> columns = [with(capacity: estimatedChars)];
+        var hit = -1;
+        Span<char> utf16 = stackalloc char[2];
+        for (var r = first; r <= last; r++)
+        {
+            var snapshotRow = frameRows[r];
+            var cells = snapshotRow.Cells;
+            for (var c = 0; c < cells.Length; c++)
+            {
+                var cell = cells[c];
+                if (TCell.Width(cell) is CellWidth.SpacerTail or CellWidth.SpacerHead) continue;
+                if (TCell.HasGrapheme(cell))
+                {
+                    var grapheme = snapshotRow.TextAt(c);
+                    if (grapheme is { Length: 0 }) continue;
+                    if (r == row && c == column && hit < 0) hit = text.Length;
+                    foreach (var ch in grapheme ?? " ")
+                    {
+                        text.Append(ch);
+                        rows.Add(r);
+                        columns.Add(c);
+                    }
+                    continue;
+                }
+                if (r == row && c == column && hit < 0) hit = text.Length;
+                var cp = TCell.Codepoint(cell);
+                if (cp == 0)
+                {
+                    text.Append(' ');
+                    rows.Add(r);
+                    columns.Add(c);
+                }
+                else if (cp <= 0xFFFF)
+                {
+                    text.Append((char)cp);
+                    rows.Add(r);
+                    columns.Add(c);
+                }
+                else if (Rune.TryCreate(cp, out var rune))
+                {
+                    var len = rune.EncodeToUtf16(utf16);
+                    for (var k = 0; k < len; k++)
+                    {
+                        text.Append(utf16[k]);
+                        rows.Add(r);
+                        columns.Add(c);
+                    }
+                }
+            }
+        }
+        if (hit < 0) return null;
+
+        return MatchLine(text.ToString(), hit, rows, columns, pathExists);
     }
 
     /// <summary>

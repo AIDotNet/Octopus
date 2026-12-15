@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using Octopus.Platform;
 
@@ -23,17 +24,104 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
 
     private readonly ConcurrentDictionary<string, bool> _slowRepositories = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, GitDirectories> _gitDirectoriesCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CachedRepoRoot> _repoRootCache = new(StringComparer.Ordinal);
+    private readonly Lock _gitLookupGate = new();
+    private Task<string?>? _findGitTask;
     private const int MaxCachedGitDirectories = 128;
-    private string? _git;
-    private bool _looked;
+    private const int MaxCachedRepoRoots = 128;
+    private static readonly TimeSpan RepoRootCacheTtl = TimeSpan.FromSeconds(30);
+
+    private readonly record struct CachedRepoRoot(string? Root, long CachedAtTimestamp);
 
     public async Task<string?> FindRepositoryRootAsync(string directory, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(directory)) return null;
+        var key = NormalizeDirectoryKey(directory);
+
+        if (_repoRootCache.TryGetValue(key, out var cached)
+            && Stopwatch.GetElapsedTime(cached.CachedAtTimestamp) < RepoRootCacheTtl)
+        {
+            if (cached.Root is not null)
+            {
+                if (Directory.Exists(cached.Root) && HasGitMarker(cached.Root))
+                {
+                    return cached.Root;
+                }
+            }
+            else if (!HasGitMarkerInDirectoryOrAncestors(key))
+            {
+                return null;
+            }
+        }
+
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GIT_DIR"))
+            && !HasGitMarkerInDirectoryOrAncestors(key))
+        {
+            CacheRepoRoot(key, null);
+            return null;
+        }
+
         var result = await RunAsync(["-C", directory, "rev-parse", "--show-toplevel"], null, cancellationToken).ConfigureAwait(false);
-        if (result is not { Succeeded: true }) return null;
-        var root = result.StandardOutput.Trim();
-        return root.Length == 0 ? null : Path.GetFullPath(root);
+        if (result is not { Succeeded: true })
+        {
+            CacheRepoRoot(key, null);
+            return null;
+        }
+        var rawRoot = result.StandardOutput.Trim();
+        if (rawRoot.Length == 0)
+        {
+            CacheRepoRoot(key, null);
+            return null;
+        }
+        var root = NormalizeDirectoryKey(rawRoot);
+        CacheRepoRoot(key, root);
+        if (!string.Equals(root, key, StringComparison.Ordinal))
+        {
+            CacheRepoRoot(root, root);
+        }
+        return root;
+    }
+
+    private void CacheRepoRoot(string key, string? root)
+    {
+        if (_repoRootCache.Count >= MaxCachedRepoRoots && !_repoRootCache.ContainsKey(key))
+        {
+            _repoRootCache.Clear();
+        }
+        _repoRootCache[key] = new CachedRepoRoot(root, Stopwatch.GetTimestamp());
+    }
+
+    private static string NormalizeDirectoryKey(string directory)
+    {
+        var full = Path.GetFullPath(directory);
+        var rootLength = Path.GetPathRoot(full)?.Length ?? 0;
+        while (full.Length > rootLength && Path.EndsInDirectorySeparator(full))
+        {
+            full = Path.TrimEndingDirectorySeparator(full);
+        }
+        return full;
+    }
+
+    private static bool HasGitMarker(string directory)
+    {
+        var dotGit = Path.Combine(directory, ".git");
+        return Directory.Exists(dotGit) || File.Exists(dotGit);
+    }
+
+    private static bool HasGitMarkerInDirectoryOrAncestors(string directory)
+    {
+        var current = directory;
+        while (!string.IsNullOrEmpty(current))
+        {
+            if (HasGitMarker(current)) return true;
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+            current = parent;
+        }
+        return false;
     }
 
     public async Task<GitStatus?> GetStatusAsync(string repositoryRoot, CancellationToken cancellationToken = default)
@@ -400,19 +488,47 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
     public async Task<GitDirectories?> GetGitDirectoriesAsync(string directory, CancellationToken cancellationToken = default)
     {
         if (!Directory.Exists(directory)) return null;
-        var key = Path.GetFullPath(directory);
+        var key = NormalizeDirectoryKey(directory);
         if (_gitDirectoriesCache.TryGetValue(key, out var cached) && Directory.Exists(cached.GitDirectory))
         {
             return cached;
         }
+        if (_repoRootCache.TryGetValue(key, out var rootEntry)
+            && rootEntry.Root is { Length: > 0 } knownRoot
+            && _gitDirectoriesCache.TryGetValue(knownRoot, out var cachedByRoot)
+            && Directory.Exists(cachedByRoot.GitDirectory))
+        {
+            StoreGitDirectoriesCache(key, cachedByRoot);
+            return cachedByRoot;
+        }
         var resolved = await QueryGitDirectoriesAsync(directory, key, cancellationToken).ConfigureAwait(false);
         if (resolved is null) return null;
-        if (_gitDirectoriesCache.Count >= MaxCachedGitDirectories)
+        StoreGitDirectoriesCache(key, resolved);
+        if (_repoRootCache.TryGetValue(key, out var resolvedRootEntry)
+            && resolvedRootEntry.Root is { Length: > 0 } cachedRoot
+            && !string.Equals(cachedRoot, key, StringComparison.Ordinal))
+        {
+            StoreGitDirectoriesCache(cachedRoot, resolved);
+        }
+        if (string.Equals(Path.GetFileName(resolved.GitDirectory), ".git", StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(resolved.GitDirectory) is { Length: > 0 } inferredRoot)
+        {
+            var normalizedInferred = NormalizeDirectoryKey(inferredRoot);
+            if (!string.Equals(normalizedInferred, key, StringComparison.Ordinal))
+            {
+                StoreGitDirectoriesCache(normalizedInferred, resolved);
+            }
+        }
+        return resolved;
+    }
+
+    private void StoreGitDirectoriesCache(string key, GitDirectories directories)
+    {
+        if (_gitDirectoriesCache.Count >= MaxCachedGitDirectories && !_gitDirectoriesCache.ContainsKey(key))
         {
             _gitDirectoriesCache.Clear();
         }
-        _gitDirectoriesCache[key] = resolved;
-        return resolved;
+        _gitDirectoriesCache[key] = directories;
     }
 
     public Task<GitDirectories?> GetGitDirectoriesUncachedAsync(string directory, CancellationToken cancellationToken = default)
@@ -644,13 +760,32 @@ public sealed partial class GitService(IProcessRunner runner, IExecutableLocator
         return await runner.RunAsync(git, full, environment ?? GitEnvironment, workingDirectory, timeout ?? Timeout, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<string?> FindGitAsync(CancellationToken cancellationToken)
+    private Task<string?> FindGitAsync(CancellationToken cancellationToken)
     {
-        if (_looked) return _git;
-        var environment = await loginEnvironment.GetAsync(cancellationToken).ConfigureAwait(false);
-        environment.TryGetValue("PATH", out var path);
-        _git = locator.FindAll("git", path).FirstOrDefault();
-        _looked = true;
-        return _git;
+        Task<string?> task;
+        lock (_gitLookupGate)
+        {
+            task = _findGitTask ??= ResolveGitCoreAsync();
+        }
+        if (task.IsCompletedSuccessfully) return task;
+        return cancellationToken.CanBeCanceled ? task.WaitAsync(cancellationToken) : task;
+    }
+
+    private async Task<string?> ResolveGitCoreAsync()
+    {
+        try
+        {
+            var environment = await loginEnvironment.GetAsync(CancellationToken.None).ConfigureAwait(false);
+            environment.TryGetValue("PATH", out var path);
+            return locator.FindAll("git", path).FirstOrDefault();
+        }
+        catch
+        {
+            lock (_gitLookupGate)
+            {
+                _findGitTask = null;
+            }
+            throw;
+        }
     }
 }

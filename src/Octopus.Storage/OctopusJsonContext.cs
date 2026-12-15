@@ -24,7 +24,6 @@ namespace Octopus.Storage;
 [JsonSerializable(typeof(ProjectSchedulesDocument))]
 [JsonSerializable(typeof(AppSettingsModel))]
 [JsonSerializable(typeof(InlineAiSettings))]
-[JsonSerializable(typeof(DebugBreakpointsDocument))]
 [JsonSerializable(typeof(PluginsDocument))]
 [JsonSerializable(typeof(AccountsDocument))]
 [JsonSerializable(typeof(ProvidersDocument))]

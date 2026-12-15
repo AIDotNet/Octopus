@@ -1493,13 +1493,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     internal void UpdateFromRemote(
         Octopus.Remote.Protocol.AcpComposerMessage composer,
         bool supportsUpload = false,
-        bool promoteLegacyPermissions = false)
+        bool promoteLegacyPermissions = false,
+        bool supportsMentions = false)
     {
         _syncing = true;
         try
         {
             _sessionInitialized = true;
-            SupportsFileMentions = false;
+            SupportsFileMentions = supportsMentions;
             SupportsImageAttachments = supportsUpload;
             var commands = (composer.Commands ?? [])
                 .Select(c => new SlashCommandSuggestion(c.Name, c.Description, c.InputHint, c.IsSkill, string.IsNullOrEmpty(c.Prefix) ? '/' : c.Prefix[0]))

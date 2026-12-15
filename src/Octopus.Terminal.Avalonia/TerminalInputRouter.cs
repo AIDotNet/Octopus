@@ -38,8 +38,8 @@ public sealed class TerminalInputRouter(
         {
             ViewportScroll? scroll = input.Key switch
             {
-                TerminalKey.PageUp => ViewportScroll.Lines(-Math.Max(1, session.Read(c => c.Size.Rows) - 1)),
-                TerminalKey.PageDown => ViewportScroll.Lines(Math.Max(1, session.Read(c => c.Size.Rows) - 1)),
+                TerminalKey.PageUp => ViewportScroll.Lines(-Math.Max(1, session.Size.Rows - 1)),
+                TerminalKey.PageDown => ViewportScroll.Lines(Math.Max(1, session.Size.Rows - 1)),
                 TerminalKey.Home => ViewportScroll.Top,
                 TerminalKey.End => ViewportScroll.Bottom,
                 _ => null,

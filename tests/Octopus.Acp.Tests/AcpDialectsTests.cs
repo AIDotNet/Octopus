@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
+using Octopus.Core.Common;
 
 namespace Octopus.Acp.Tests;
 
@@ -699,6 +700,49 @@ public class AcpDialectsTests
         Assert.Contains("Console Log", promptText);
         Assert.Contains("GET /api/orders 500", promptText);
         Assert.Equal("image", fallback[1]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void BuildPromptBlocks_sniffs_actual_image_mime_when_declared_mime_disagrees()
+    {
+        var antigravity = _registry.Resolve("antigravity");
+        var pngHeader = Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]);
+        var jpegHeader = Convert.ToBase64String([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10]);
+        var webpHeader = Convert.ToBase64String([(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x24, 0x00, 0x00, 0x00, (byte)'W', (byte)'E', (byte)'B', (byte)'P']);
+        var gifHeader = Convert.ToBase64String([(byte)'G', (byte)'I', (byte)'F', (byte)'8', (byte)'9', (byte)'a']);
+        var unknownBytes = Convert.ToBase64String([0x01, 0x02, 0x03, 0x04]);
+
+        var attachments = new List<AcpPromptAttachment>
+        {
+            new() { Kind = "image", DisplayName = "qrcode.jpg", MimeType = "image/jpeg", Base64Data = pngHeader },
+            new() { Kind = "image", DisplayName = "photo.png", MimeType = "image/png", Base64Data = jpegHeader },
+            new() { Kind = "image", DisplayName = "sticker.jpg", MimeType = "image/jpeg", Base64Data = webpHeader },
+            new() { Kind = "image", DisplayName = "anim.png", MimeType = "image/png", Base64Data = gifHeader },
+            new() { Kind = "image", DisplayName = "opaque.webp", MimeType = "image/webp", Base64Data = unknownBytes },
+        };
+
+        var blocks = AcpProtocolParser.BuildPromptBlocks("check", attachments, antigravity, agentSupportsImages: true);
+
+        Assert.Equal(6, blocks.Count);
+        Assert.Equal("image/png", blocks[1]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/jpeg", blocks[2]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/webp", blocks[3]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/gif", blocks[4]!["mimeType"]!.GetValue<string>());
+        Assert.Equal("image/webp", blocks[5]!["mimeType"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void ImageMimeSniffer_handles_magic_bytes_unpadded_base64_and_non_webp_riff()
+    {
+        byte[] wavHeader = [(byte)'R', (byte)'I', (byte)'F', (byte)'F', 0x24, 0x00, 0x00, 0x00, (byte)'W', (byte)'A', (byte)'V', (byte)'E'];
+        Assert.Null(ImageMimeSniffer.Sniff(wavHeader));
+        Assert.Null(ImageMimeSniffer.SniffFromBase64(Convert.ToBase64String(wavHeader)));
+
+        Assert.Equal("image/png", ImageMimeSniffer.SniffFromBase64("iVBORw0KGgo"));
+        Assert.Equal("image/png", ImageMimeSniffer.SniffFromBase64("  iVBORw0KGgo=\n"));
+        Assert.Equal("image/jpeg", ImageMimeSniffer.SniffFromBase64("/9j/"));
+        Assert.Equal("image/bmp", ImageMimeSniffer.Sniff([(byte)'B', (byte)'M', 0x00, 0x00]));
+        Assert.Null(ImageMimeSniffer.SniffFromBase64("not-base64!"));
     }
 
     [Fact]

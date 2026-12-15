@@ -8,6 +8,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
 using Octopus.App.Common.Mentions;
+using Octopus.Core.Agents;
 using Octopus.Core.Common;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
@@ -18,6 +19,7 @@ using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Terminal.Avalonia;
 using TKCode.Arc;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.Mobile.Conversations;
 
@@ -365,6 +367,13 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     public bool HasActiveModeBadge => Composer.HasModes && Composer.Modes.Count > 1
         && !string.IsNullOrEmpty(Composer.Mode)
         && !string.Equals(Composer.Mode, Composer.Modes[0].Id, StringComparison.Ordinal);
+    public bool ShowInlinePermissionTrigger => Composer.HasModes && !Voice.IsVoiceMode;
+    public bool ShowExpandedPermissionTrigger => Composer.HasModes;
+    public bool IsPermissionDanger => IsFullAccessModeId(Composer.Mode);
+    public LucideIconKind PermissionModeIcon => ResolvePermissionModeIcon(Composer.Mode);
+    public string PermissionModeAccessibilityName => string.IsNullOrWhiteSpace(Composer.ModeLabel)
+        ? Text(MobileLangResourceKind.ConversationMode)
+        : $"{Text(MobileLangResourceKind.ConversationMode)}: {Composer.ModeLabel}";
     public bool ShowInlineModelTrigger => Composer.HasChoices && !Voice.IsVoiceMode;
     /// <summary>True when the prompt spans more than one line (explicit newline or soft wrap), showing the WeChat-style expand button.</summary>
     public bool IsPromptMultiline => !Voice.IsVoiceMode && (PromptText.Contains('\n') || IsPromptWrappedMultiline);
@@ -1610,9 +1619,24 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
     private static bool IsFullAccessModeId(string? id) =>
         !string.IsNullOrWhiteSpace(id) && id.Trim().ToLowerInvariant() switch
         {
-            "full" or "bypasspermissions" or "bypass" or "full_access" or "full-access" or "yolo" or "dangerously-skip-permissions" => true,
+            PermissionModes.Full or "bypasspermissions" or "bypass" or "full_access" or "full-access" or "yolo" or "dangerously-skip-permissions" => true,
             _ => false,
         };
+
+    private static LucideIconKind ResolvePermissionModeIcon(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id)) return LucideIconKind.Lock;
+        return id.Trim().ToLowerInvariant() switch
+        {
+            PermissionModes.Default or "ask" or "confirm" or "safe" => LucideIconKind.Lock,
+            "acceptedits" or "accept-edits" or "accept_edits" or "auto-edit" or "auto_edit" or "autoedit" or "edit" => LucideIconKind.Pencil,
+            PermissionModes.Plan or "read-only" or "read_only" or "readonly" or "architect" => LucideIconKind.FileText,
+            PermissionModes.Auto or "auto-approve" or "auto_approve" => LucideIconKind.ShieldCheck,
+            "dontask" or "dont-ask" or "dont_ask" => LucideIconKind.Shield,
+            PermissionModes.Full or "bypasspermissions" or "bypass" or "full_access" or "full-access" or "yolo" or "dangerously-skip-permissions" => LucideIconKind.EyeOff,
+            _ => LucideIconKind.Shield,
+        };
+    }
 
     private void OnVoicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -1624,6 +1648,7 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
                 CloseCommandStrip();
             }
             OnPropertyChanged(nameof(ShowInlineModelTrigger));
+            OnPropertyChanged(nameof(ShowInlinePermissionTrigger));
             OnPropertyChanged(nameof(IsPromptMultiline));
             OnPropertyChanged(nameof(ShowComposerStop));
             OnPropertyChanged(nameof(ShowComposerSend));
@@ -1697,6 +1722,11 @@ public sealed partial class ConversationViewModel : ObservableObject, IDisposabl
         OnPropertyChanged(nameof(CompactEffortLabel));
         OnPropertyChanged(nameof(HasCompactEffortLabel));
         OnPropertyChanged(nameof(HasActiveModeBadge));
+        OnPropertyChanged(nameof(ShowInlinePermissionTrigger));
+        OnPropertyChanged(nameof(ShowExpandedPermissionTrigger));
+        OnPropertyChanged(nameof(IsPermissionDanger));
+        OnPropertyChanged(nameof(PermissionModeIcon));
+        OnPropertyChanged(nameof(PermissionModeAccessibilityName));
         OnPropertyChanged(nameof(ShowInlineModelTrigger));
         OnPropertyChanged(nameof(ShowModelSearch));
         OnPropertyChanged(nameof(ModeOptionLabels));

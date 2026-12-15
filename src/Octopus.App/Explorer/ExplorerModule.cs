@@ -40,7 +40,6 @@ internal static class ExplorerModule
         services.AddSingleton<ISessionMigrationDialog, SessionMigrationDialog>();
         services.AddTransient<SessionsPanelViewModel>();
         services.AddTransient<CollabDiagnosticsViewModel>();
-        services.AddTransient<Octopus.App.Debug.DebugPanelViewModel>();
         services.AddTransient<SubagentPanelViewModel>();
         services.AddSingleton<ProjectScheduler>(sp => new ProjectScheduler(
             sp.GetRequiredService<Octopus.Storage.IProjectScheduleStore>(),
