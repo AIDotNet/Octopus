@@ -2,6 +2,19 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.0.3059 — 2026-12-15
+
+### 新功能与改进
+
+- **流式文本入场动效升级（`TKCode.Arc` `1.3.5-preview.2`）与实时预览优化**：升级 `TKCode.Arc.*` 至 `1.3.5-preview.2`，补全外观设置页完整三句灯塔预览文案并区分中英文推送节奏（约 2 秒完整播放），新增实时预览视觉区分度回归测试。
+- **插件引擎升级至 `2.8.0` 并下沉调试/解决方案能力**：升级插件引擎至 `2.8.0`（支持 `contributes.panels[].when` 响应 `context.*`、可点击预留编辑器槽列与 `arrow` 标记、`workspace.openFile` 行列跳转、项目 `runConfigurations` 及增强 `ui.tree`），同步移除内置 DAP 调试面板与 Solution Explorer，将相关能力交由插件生态按需承载。
+
+### 修复
+
+- **折行流式入场动效漏刷与样式雷同修复**：修复 `TKCode.Arc.StreamMark` 折行到第 2 行及以后 `DesiredSize` 未变化时跳过 `TailFade` 刷新的问题，并重调 `SoftEdge`、`Decode`、`PixelTrail`、`BlurIn`、`Rise` 五种入场动效的染色、双环高斯核、粒子轨迹与浮升曲线，确保浅/深色主题与中英文下差异清晰可辨。
+- **图片附件按文件头嗅探真实 MIME 类型**：新增 `ImageMimeSniffer`，在桌面端粘贴/拖入图片、无头会话与 ACP 协议编码及远端 Markdown 图片加载时优先按字节头/Base64 魔数识别 PNG/JPEG/GIF/WebP/BMP，避免扩展名与真实格式不一致被严格智能体拒绝。
+- **代码编辑器 Inline AI Diff 与插件槽列线程安全修复**：修复 `CodeViewerView` 延迟加载 `InlineAiDiff` 无法从模板子树查找到 `DiffEditor` 导致审阅浮层失效的问题；`PluginTextEditorService` 改为使用线程安全的 `ImmutablePen`，消除插件在后台线程编译槽列箭头/圆环/下划线装饰后在 UI 渲染线程触发跨线程访问异常的风险。
+
 ## 1.0.3058 — 2026-12-15
 
 ### 新功能与改进
