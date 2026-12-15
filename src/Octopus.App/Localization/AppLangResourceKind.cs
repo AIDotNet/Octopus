@@ -1025,6 +1025,7 @@ public enum AppLangResourceKind
     AccountLoginOpenLink,
     AccountLoginCopyLink,
     AccountLoginCopiedLink,
+    AccountLoginPasteTerminal,
     AccountLoginRestart,
     AccountLoginRetry,
     AccountLoginTerminalHint,

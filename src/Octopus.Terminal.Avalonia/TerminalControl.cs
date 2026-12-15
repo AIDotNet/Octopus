@@ -594,6 +594,15 @@ public sealed class TerminalControl : Decorator
     /// <summary>Sends text to the process as if it had been typed (no paste wrapping).</summary>
     public void SendText(string text) => _session?.Send(text);
 
+    /// <summary>Pastes explicit text (such as clipboard content supplied by a host) honoring bracketed paste.</summary>
+    public void PasteText(string text)
+    {
+        if (!IsRunning || _router is null || string.IsNullOrEmpty(text)) return;
+        ReclaimSize();
+        _router.PasteText(text);
+        FocusTerminal();
+    }
+
     /// <summary>
     /// Optional handler invoked when local files or folders are dropped onto the terminal (for example, to upload to a
     /// remote host instead of pasting local machine paths). When null, paths are inserted directly via <see cref="DropPaths"/>.

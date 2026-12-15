@@ -986,6 +986,7 @@
     <unit id="AccountLoginOpenLink"><segment><source>Open sign-in link</source></segment></unit>
     <unit id="AccountLoginCopyLink"><segment><source>Copy sign-in link</source></segment></unit>
     <unit id="AccountLoginCopiedLink"><segment><source>Link copied</source></segment></unit>
+    <unit id="AccountLoginPasteTerminal"><segment><source>Paste into terminal</source></segment></unit>
     <unit id="AccountLoginRestart"><segment><source>Restart login command</source></segment></unit>
     <unit id="AccountLoginRetry"><segment><source>Retry</source></segment></unit>
     <unit id="AccountLoginTerminalHint"><segment><source>{0}-click links to open · Type or paste directly in the terminal</source></segment></unit>

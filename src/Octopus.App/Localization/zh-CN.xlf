@@ -986,6 +986,7 @@
     <unit id="AccountLoginOpenLink"><segment><source>Open sign-in link</source><target state="translated">打开授权链接</target></segment></unit>
     <unit id="AccountLoginCopyLink"><segment><source>Copy sign-in link</source><target state="translated">复制授权链接</target></segment></unit>
     <unit id="AccountLoginCopiedLink"><segment><source>Link copied</source><target state="translated">已复制链接</target></segment></unit>
+    <unit id="AccountLoginPasteTerminal"><segment><source>Paste into terminal</source><target state="translated">粘贴到终端</target></segment></unit>
     <unit id="AccountLoginRestart"><segment><source>Restart login command</source><target state="translated">重新运行登录命令</target></segment></unit>
     <unit id="AccountLoginRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="AccountLoginTerminalHint"><segment><source>{0}-click links to open · Type or paste directly in the terminal</source><target state="translated">按住 {0} 点击终端链接打开 · 可直接在终端中输入或粘贴</target></segment></unit>
