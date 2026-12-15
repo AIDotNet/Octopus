@@ -12,10 +12,6 @@ public enum ExplorerTab
     Collab,
     /// <summary>Project-level scheduled agent tasks (Issue #285).</summary>
     Schedules,
-    /// <summary>Integrated local DAP debugger panel (Issue #72 P0).</summary>
-    Debug,
     /// <summary>Dynamic singleton message panel for inspecting an active or finished subagent (Scheme A).</summary>
-    Subagent,
-    /// <summary>.NET Solution Explorer (.sln / .slnx) for projects containing a solution file (Issue #356).</summary>
-    Solution
+    Subagent
 }

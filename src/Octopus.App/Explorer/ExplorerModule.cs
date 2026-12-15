@@ -5,7 +5,6 @@ using Octopus.App.Explorer.Git;
 using Octopus.App.Explorer.Schedules;
 using Octopus.App.Explorer.Search;
 using Octopus.App.Explorer.Sessions;
-using Octopus.App.Explorer.Solution;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Explorer.Tunnels;
 using Octopus.App.Services;
@@ -24,7 +23,6 @@ internal static class ExplorerModule
         services.AddOctopusGit();
         services.AddSingleton<FileUploadService>();
         services.AddTransient<FileTreeViewModel>();
-        services.AddTransient<SolutionPanelViewModel>();
         services.AddTransient<FileSearchViewModel>();
         services.AddTransient<GitPanelViewModel>();
         // Tunnels of projects on SSH hosts (design/11-SSH隧道.md): one service for the app, so that what runs outlives the panel.
@@ -42,7 +40,6 @@ internal static class ExplorerModule
         services.AddSingleton<ISessionMigrationDialog, SessionMigrationDialog>();
         services.AddTransient<SessionsPanelViewModel>();
         services.AddTransient<CollabDiagnosticsViewModel>();
-        services.AddTransient<Octopus.App.Debug.DebugPanelViewModel>();
         services.AddTransient<SubagentPanelViewModel>();
         services.AddSingleton<ProjectScheduler>(sp => new ProjectScheduler(
             sp.GetRequiredService<Octopus.Storage.IProjectScheduleStore>(),

@@ -37,15 +37,64 @@ public sealed class PluginPanels
     public const string TabKeyPrefix = "panel:";
 
     private readonly PluginManager _manager;
+    private readonly PluginContextService? _contextService;
     private readonly ConcurrentDictionary<string, (string? Text, string? Color, string? Tooltip)> _badges = new(StringComparer.Ordinal);
     private List<PluginPanelItem> _items = [];
+    private volatile HashSet<string> _watchedContextKeys = new(StringComparer.Ordinal);
+    private int _contextRefreshQueued;
 
-    public PluginPanels(PluginManager manager)
+    public PluginPanels(PluginManager manager, PluginContextService? contextService = null)
     {
         _manager = manager;
+        _contextService = contextService;
         _manager.HostChanged += (_, _) => Rebuild();
         _manager.RegistrationsChanged += (_, _) => Rebuild();
+        _contextService?.Changed += OnContextChanged;
         Rebuild();
+    }
+
+    public PluginContextService? ContextService => _contextService;
+
+    private void OnContextChanged(object? sender, string key)
+    {
+        // Only trigger a UI-thread explorer tab sync when at least one panel's `when` clause references this key.
+        if (!_watchedContextKeys.Contains(key)) return;
+        if (Interlocked.Exchange(ref _contextRefreshQueued, 1) != 0) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            Interlocked.Exchange(ref _contextRefreshQueued, 0);
+            Changed?.Invoke(this, EventArgs.Empty);
+        });
+    }
+
+    private static HashSet<string> CollectWatchedContextKeys(IEnumerable<PluginPanelItem> items)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            var expr = item.Contribution.When;
+            if (string.IsNullOrWhiteSpace(expr) || expr.Equals("any", StringComparison.OrdinalIgnoreCase)) continue;
+            foreach (var orPart in expr.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+            {
+                foreach (var andPart in orPart.Split("&&", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                {
+                    var clause = andPart.Trim().TrimStart('!').Trim();
+                    var opIdx = clause.IndexOf("!=", StringComparison.Ordinal);
+                    if (opIdx < 0) opIdx = clause.IndexOf("==", StringComparison.Ordinal);
+                    var key = (opIdx >= 0 ? clause[..opIdx] : clause).Trim();
+                    if (key.Length == 0) continue;
+                    var lower = key.ToLowerInvariant();
+                    if (lower is "true" or "false" or "any" or "hasproject" or "isgitrepo" or "islocal" or "isssh" or "isremote" or "devicekind")
+                    {
+                        continue;
+                    }
+                    if (lower == "editortextfocus") keys.Add("editor.active");
+                    else if (lower == "terminalfocus") keys.Add("terminal.active");
+                    else keys.Add(key);
+                }
+            }
+        }
+        return keys;
     }
 
     public IReadOnlyList<PluginPanelItem> Items => _items;
@@ -109,7 +158,7 @@ public sealed class PluginPanels
     }
 
     /// <summary>Checks whether <paramref name="panel"/> should appear in the current explorer context.</summary>
-    public static bool MatchesContext(PanelContribution panel, bool hasProject, bool isGitRepo, string deviceKey)
+    public static bool MatchesContext(PanelContribution panel, bool hasProject, bool isGitRepo, string deviceKey, PluginContextService? contextService = null)
     {
         if (panel.Scope == PanelScope.Project && !hasProject) return false;
         if (string.IsNullOrWhiteSpace(panel.When) || panel.When.Equals("any", StringComparison.OrdinalIgnoreCase)) return true;
@@ -121,10 +170,10 @@ public sealed class PluginPanels
             ProjectLocationKind.Remote => "remote",
             _ => "local",
         };
-        return EvaluateWhen(panel.When, hasProject, isGitRepo, kindName);
+        return EvaluateWhen(panel.When, hasProject, isGitRepo, kindName, contextService);
     }
 
-    private static bool EvaluateWhen(string expr, bool hasProject, bool isGitRepo, string deviceKind)
+    private static bool EvaluateWhen(string expr, bool hasProject, bool isGitRepo, string deviceKind, PluginContextService? contextService)
     {
         // Supports simple OR (||) of AND (&&) clauses with optional negation (!).
         foreach (var orPart in expr.Split("||", StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -135,7 +184,7 @@ public sealed class PluginPanels
                 var clause = andPart.Trim();
                 var negate = clause.StartsWith('!');
                 if (negate) clause = clause[1..].Trim();
-                var matched = EvaluateAtom(clause, hasProject, isGitRepo, deviceKind);
+                var matched = EvaluateAtom(clause, hasProject, isGitRepo, deviceKind, contextService);
                 if (negate) matched = !matched;
                 if (!matched) { allTrue = false; break; }
             }
@@ -144,17 +193,8 @@ public sealed class PluginPanels
         return false;
     }
 
-    private static bool EvaluateAtom(string atom, bool hasProject, bool isGitRepo, string deviceKind)
+    private static bool EvaluateAtom(string atom, bool hasProject, bool isGitRepo, string deviceKind, PluginContextService? contextService)
     {
-        if (atom.Contains("==", StringComparison.Ordinal))
-        {
-            var parts = atom.Split("==", 2, StringSplitOptions.TrimEntries);
-            if (parts[0].Equals("deviceKind", StringComparison.OrdinalIgnoreCase))
-            {
-                return string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
-            }
-            return false;
-        }
         if (atom.Contains("!=", StringComparison.Ordinal))
         {
             var parts = atom.Split("!=", 2, StringSplitOptions.TrimEntries);
@@ -162,7 +202,16 @@ public sealed class PluginPanels
             {
                 return !string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
             }
-            return true;
+            return contextService is null || contextService.EvaluateWhen(atom);
+        }
+        if (atom.Contains("==", StringComparison.Ordinal))
+        {
+            var parts = atom.Split("==", 2, StringSplitOptions.TrimEntries);
+            if (parts[0].Equals("deviceKind", StringComparison.OrdinalIgnoreCase))
+            {
+                return string.Equals(deviceKind, parts[1].Trim('\'', '"'), StringComparison.OrdinalIgnoreCase);
+            }
+            return contextService is not null && contextService.EvaluateWhen(atom);
         }
         return atom.ToLowerInvariant() switch
         {
@@ -173,7 +222,7 @@ public sealed class PluginPanels
             "islocal" => deviceKind == "local",
             "isssh" => deviceKind == "ssh",
             "isremote" => deviceKind == "remote",
-            _ => true,
+            _ => contextService is null || contextService.EvaluateWhen(atom),
         };
     }
 
@@ -197,6 +246,7 @@ public sealed class PluginPanels
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();
 
+        _watchedContextKeys = CollectWatchedContextKeys(list);
         Dispatcher.UIThread.Post(() =>
         {
             _items = list;

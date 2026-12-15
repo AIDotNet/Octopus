@@ -115,9 +115,10 @@ public partial class AgentTimelineView
     private string? _selectionText;
     private bool _selectionPointerDown;
     private bool _crossDragging;
+    private bool _suppressSyntheticPointerRelease;
     private Point _selectionPressPoint;
     private Point _lastDragTimelinePoint;
-    private int _selectionPressTargetIndex = -1;
+    private Control? _selectionPressControl;
     private TimelinePosition? _selectionPressAnchor;
     private TimelinePosition? _lastSelectionAnchor;
     private (TimelinePosition Anchor, TimelinePosition Active)? _activeSelectionRange;
@@ -303,7 +304,7 @@ public partial class AgentTimelineView
         _crossDragging = false;
         _selectionPressPoint = point;
         _lastDragTimelinePoint = point;
-        _selectionPressTargetIndex = hitIndex;
+        _selectionPressControl = hitIndex >= 0 ? targets[hitIndex].Control : null;
         var logical = CollectLogicalTargets(targets);
         _selectionPressAnchor = HitTestTimeline(point, targets, logical, preferTargetIndex: hitIndex, anchor: null);
         _lastSelectionAnchor = _selectionPressAnchor;
@@ -338,9 +339,10 @@ public partial class AgentTimelineView
             var dy = point.Y - _selectionPressPoint.Y;
             if (dx * dx + dy * dy < CrossDragThreshold * CrossDragThreshold) return;
 
-            if (_selectionPressTargetIndex >= 0 && _selectionPressTargetIndex < targets.Count)
+            var originIndex = ResolveSelectionPressTargetIndex(targets);
+            if (originIndex >= 0)
             {
-                var origin = targets[_selectionPressTargetIndex];
+                var origin = targets[originIndex];
                 // Keep native single-control drag while pointer stays inside the originating control AND
                 // cannot edge-scroll further (either in interior or already at scroll boundary).
                 if (!canEdgeScroll && TryGetTargetRect(origin.Control, out var originRect) && originRect.Contains(point))
@@ -349,8 +351,15 @@ public partial class AgentTimelineView
                 }
 
                 // Snapshot the exact starting anchor from the control before taking over unified drag.
-                _selectionPressAnchor = CaptureCurrentAnchor(origin, _selectionPressTargetIndex) ?? _selectionPressAnchor;
+                _selectionPressAnchor = CaptureCurrentAnchor(origin, originIndex) ?? _selectionPressAnchor;
                 if (_selectionPressAnchor is null) return;
+                // StreamMark's SelectionController listens to PointerMoved with handledEventsToo=true and does
+                // not handle PointerCaptureLost. Release its internal drag state before stealing capture so it
+                // neither steals capture back on Bubble nor leaves _dragging=true stuck on future hover (#385).
+                if (origin.Markdown is { } originMarkdown)
+                {
+                    CancelMarkdownNativeDrag(originMarkdown, e);
+                }
                 _crossDragging = true;
                 _lastSelectionAnchor = _selectionPressAnchor;
                 HideBlockCopyOverlay();
@@ -358,6 +367,10 @@ public partial class AgentTimelineView
             }
             else if (_selectionPressAnchor is not null)
             {
+                if (_selectionPressControl is MarkdownView detachedOriginMarkdown)
+                {
+                    CancelMarkdownNativeDrag(detachedOriginMarkdown, e);
+                }
                 _crossDragging = true;
                 _lastSelectionAnchor = _selectionPressAnchor;
                 HideBlockCopyOverlay();
@@ -374,8 +387,59 @@ public partial class AgentTimelineView
         e.Handled = true;
     }
 
+    private int ResolveSelectionPressTargetIndex(List<SelectableTarget> targets)
+    {
+        if (_selectionPressControl is { } pressControl)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (ReferenceEquals(targets[i].Control, pressControl))
+                {
+                    return i;
+                }
+            }
+        }
+        if (_selectionPressAnchor is { } anchor)
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (targets[i].Key == anchor.Key)
+                {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private void CancelMarkdownNativeDrag(MarkdownView markdownView, PointerEventArgs sourceEvent)
+    {
+        var root = (Visual?)TopLevel.GetTopLevel(markdownView) ?? this;
+        var rootPosition = sourceEvent.GetPosition(root);
+        var props = sourceEvent.GetCurrentPoint(root).Properties;
+        var syntheticRelease = new PointerReleasedEventArgs(
+            markdownView,
+            sourceEvent.Pointer,
+            root,
+            rootPosition,
+            sourceEvent.Timestamp,
+            props,
+            sourceEvent.KeyModifiers,
+            MouseButton.Left);
+        _suppressSyntheticPointerRelease = true;
+        try
+        {
+            markdownView.RaiseEvent(syntheticRelease);
+        }
+        finally
+        {
+            _suppressSyntheticPointerRelease = false;
+        }
+    }
+
     private void OnSelectionPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_suppressSyntheticPointerRelease) return;
         var wasCrossDragging = _crossDragging;
         EndCrossDrag(e.Pointer);
 
@@ -411,6 +475,7 @@ public partial class AgentTimelineView
         }
         _crossDragging = false;
         _selectionPointerDown = false;
+        _selectionPressControl = null;
         InvalidateSelectableTargetsCache();
     }
 
@@ -419,7 +484,7 @@ public partial class AgentTimelineView
         _activeSelectionRange = null;
         _lastSelectionAnchor = null;
         _selectionPressAnchor = null;
-        _selectionPressTargetIndex = -1;
+        _selectionPressControl = null;
     }
 
     private bool CanScrollInDirection(double velocityPxPerSec)

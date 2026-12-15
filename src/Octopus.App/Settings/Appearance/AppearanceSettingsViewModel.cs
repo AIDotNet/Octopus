@@ -28,6 +28,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
     private DispatcherTimer? _previewTimer;
     private string _previewSample = "";
     private int _previewOffset;
+    private int _previewChunkSize = 1;
 
     [ObservableProperty]
     private string _theme;
@@ -288,8 +289,12 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             return;
         }
 
-        // Feed ~3 chars every 24 ms (~125 ch/s) so every reveal effect and granularity feels true to live streaming.
-        _previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(24), DispatcherPriority.Normal, OnPreviewTick);
+        // Keep total preview playback around ~2 seconds for both CJK (~36 ch/s) and Latin (~110 ch/s)
+        // so every entrance effect and granularity (letter / word / phrase) unfolds clearly across wrapped lines.
+        var isCjkSample = ContainsCjk(_previewSample);
+        var intervalMs = isCjkSample ? 28 : 27;
+        _previewChunkSize = isCjkSample ? 1 : 3;
+        _previewTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(intervalMs), DispatcherPriority.Normal, OnPreviewTick);
         _previewTimer.Start();
         OnPreviewTick(null, EventArgs.Empty);
     }
@@ -303,8 +308,7 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             stream?.Complete();
             return;
         }
-        const int chunkSize = 3;
-        var next = Math.Min(_previewSample.Length, _previewOffset + chunkSize);
+        var next = Math.Min(_previewSample.Length, _previewOffset + _previewChunkSize);
         if (next < _previewSample.Length && char.IsHighSurrogate(_previewSample[next - 1]))
         {
             next++;
@@ -316,6 +320,18 @@ public sealed partial class AppearanceSettingsViewModel : ObservableObject, IDis
             StopPreviewPlayback();
             stream.Complete();
         }
+    }
+
+    private static bool ContainsCjk(string text)
+    {
+        foreach (var ch in text)
+        {
+            if (ch >= 0x2E80)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void StopPreviewPlayback()

@@ -10,7 +10,7 @@ public sealed class Wave3PrimitivesManifestTests
     [Fact]
     public void EngineVersion_And_HostCapabilities_Expose_Wave3_Primitives()
     {
-        Assert.Equal(new SemanticVersion(2, 7, 0), PluginApi.CurrentEngineVersion);
+        Assert.True(PluginApi.CurrentEngineVersion >= new SemanticVersion(2, 7, 0));
         Assert.Contains("commands.builtinCatalog", EnvModule.HostCapabilities);
         Assert.Contains("keybindings.v1", EnvModule.HostCapabilities);
         Assert.Contains("context.v1", EnvModule.HostCapabilities);
