@@ -28,6 +28,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     private readonly Action<ItemRowViewModel>? _openInNewWindow;
     private readonly Action<string>? _revealDirectory;
     private readonly Action<string>? _copyText;
+    private string _publishedTitle;
 
     public ItemRowViewModel(
         ProjectItem item,
@@ -50,6 +51,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
         Action<string>? copyText = null)
     {
         Item = item;
+        _publishedTitle = item.DisplayTitle;
         ModelName = modelName;
         IsActive = isActive;
         _activate = activate;
@@ -72,6 +74,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
     public ProjectItem Item { get; }
     public string Id => Item.Id;
     public string Title => Item.DisplayTitle;
+    internal string PublishedTitle => _publishedTitle;
     public string? AgentId => Item.AgentId;
     public bool IsAgent => Item.Kind == ProjectItemKind.Agent;
     public bool IsTerminal => Item.Kind == ProjectItemKind.Terminal;
@@ -333,6 +336,7 @@ public sealed partial class ItemRowViewModel : ObservableObject
 
     public void RefreshTitle()
     {
+        _publishedTitle = Item.DisplayTitle;
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(TitleTip));
     }
