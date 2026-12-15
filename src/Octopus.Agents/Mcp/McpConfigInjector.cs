@@ -247,6 +247,7 @@ public sealed class McpConfigInjector
     {
         var args = new List<string>();
         Dictionary<string, string> env = [with(StringComparer.Ordinal)];
+        var idx = 0;
 
         foreach (var s in servers)
         {
@@ -278,7 +279,48 @@ public sealed class McpConfigInjector
             {
                 args.Add("-c");
                 args.Add($"mcp_servers.{key}.url={TomlString(s.Url)}");
+                if (s.Headers is { Count: > 0 })
+                {
+                    var mappedHeaders = new List<(string HeaderName, string EnvVar)>();
+                    foreach (var (rawKey, value) in s.Headers)
+                    {
+                        var headerName = rawKey.Trim();
+                        if (string.IsNullOrEmpty(headerName)) continue;
+
+                        var baseVarName = $"OCTOPUS_MCP_{idx}_HDR_{SanitizeEnvKey(headerName)}";
+                        var varName = baseVarName;
+                        var suffix = 2;
+                        while (env.ContainsKey(varName))
+                        {
+                            varName = $"{baseVarName}_{suffix++}";
+                        }
+
+                        env[varName] = value ?? string.Empty;
+                        mappedHeaders.Add((headerName, varName));
+                    }
+
+                    if (mappedHeaders.Count > 0)
+                    {
+                        // Forward HTTP headers via env_http_headers so bearer tokens and API keys stay in
+                        // process environment variables rather than appearing in plaintext CLI arguments (#386).
+                        if (mappedHeaders.All(static h => IsTomlBareKey(h.HeaderName)))
+                        {
+                            foreach (var (headerName, varName) in mappedHeaders)
+                            {
+                                args.Add("-c");
+                                args.Add($"mcp_servers.{key}.env_http_headers.{headerName}={TomlString(varName)}");
+                            }
+                        }
+                        else
+                        {
+                            var pairs = string.Join(", ", mappedHeaders.Select(h => $"{TomlString(h.HeaderName)}={TomlString(h.EnvVar)}"));
+                            args.Add("-c");
+                            args.Add($"mcp_servers.{key}.env_http_headers={{{pairs}}}");
+                        }
+                    }
+                }
             }
+            idx++;
         }
 
         return args.Count == 0 ? null : new SignalAttachment(args, env);
@@ -447,6 +489,19 @@ public sealed class McpConfigInjector
 
     private static string TomlString(string value) =>
         "\"" + value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal) + "\"";
+
+    private static bool IsTomlBareKey(string key)
+    {
+        if (key.Length == 0) return false;
+        foreach (var ch in key)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch) && ch is not ('_' or '-'))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     private static string SanitizeEnvKey(string key)
     {
