@@ -7197,7 +7197,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>
-    /// Sessions of this project / workspace group (not this one) and installed agents an <c>@query</c> may mention;
+    /// Sessions of every local project (not this one) and installed agents an <c>@query</c> may mention;
     /// shared by the composer's picker and devices (<c>acp/mentionTargets</c>).
     /// </summary>
     internal List<FileMentionSuggestion> ListCollabMentionSuggestions(string query)
@@ -7206,8 +7206,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var q = query.Trim();
         if (_collab is { IsEnabled: true })
         {
-            // 1. Active sessions in the current project / merged workspace group (excluding self).
-            foreach (var peer in _collab.ListPeers(_item.Id))
+            // 1. Active sessions in any local project (excluding self), so @ can reach sessions across projects.
+            foreach (var peer in _collab.ListPeers(_item.Id, "global"))
             {
                 if (peer.ItemId == _item.Id) continue;
                 var peerAliases = _collab.GetAgentAliases(peer.AgentId);
@@ -7216,13 +7216,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     || peer.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peer.AgentName.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peerAliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase))
-                    || (!string.IsNullOrEmpty(peer.Branch) && peer.Branch.Contains(q, StringComparison.OrdinalIgnoreCase));
+                    || (!string.IsNullOrEmpty(peer.Branch) && peer.Branch.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(peer.ProjectName) && peer.ProjectName.Contains(q, StringComparison.OrdinalIgnoreCase));
                 if (!matches) continue;
                 var sub = peer.Host is { } peerHost
                     ? (peer.ParentItemId == _item.Id ? $"↳ @{peerHost} · {peer.Status}" : $"@{peerHost} · {peer.Status}")
                     : peer.ParentItemId == _item.Id
                         ? $"↳ {peer.Status}"
                         : string.IsNullOrEmpty(peer.Branch) ? $"{peer.Surface} · {peer.Status}" : $"{peer.Branch} · {peer.Status}";
+                if (!string.IsNullOrEmpty(peer.ProjectName)
+                    && !string.Equals(peer.ProjectId, _project.Id, StringComparison.Ordinal))
+                {
+                    sub += $" · {peer.ProjectName}";
+                }
                 result.Add(new FileMentionSuggestion("session", peer.ItemId, peer.Title, peer.AgentId, sub, peer.Status, peerAliases));
             }
 

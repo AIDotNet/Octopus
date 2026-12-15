@@ -190,7 +190,10 @@ public interface ICollabCoordinator
 
     IReadOnlyList<CollabBubbledApproval> GetBubbledApprovalsForParent(string parentItemId);
 
-    /// <summary>Lists peer sessions visible from <paramref name="callerItemId"/> (current project or merged group).</summary>
+    /// <summary>
+    /// Lists peer sessions visible from <paramref name="callerItemId"/>: the current project ("project"), its merged
+    /// workspace group ("group", the default), or every local project ("global", for the user-driven @ picker only).
+    /// </summary>
     IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group");
 
     /// <summary>Lists installed agents eligible for delegation (with search aliases such as <c>agy</c> / <c>反重力</c>).</summary>
@@ -2014,7 +2017,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     Host: itemHost,
                     ModelVendor: vendor.Vendor,
                     ModelVendorSource: vendor.Source,
-                    BackendRefKind: vendor.BackendKind));
+                    BackendRefKind: vendor.BackendKind,
+                    ProjectId: project.Id,
+                    ProjectName: project.Name));
             }
         }
         if (!CanUseProjectTools(callerItemId)) return result;
@@ -2037,7 +2042,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     item.ParentItemId,
                     item.CollabIsolation,
                     BuildOneLineSummary(item.Id),
-                    hostName));
+                    hostName,
+                    ProjectId: project.Id,
+                    ProjectName: project.Name));
             }
         }
         return result;
@@ -8412,7 +8419,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             return (false, null, "Cannot send a collaboration message to yourself.");
         }
-        if (!IsPeerVisible(callerItemId, targetItemId))
+        // A mention the user typed into the composer may target a session in any local project. MCP tools keep the
+        // narrower project/group boundary; isDirectUserRelay is only set by the user's own relay paths.
+        if (!isDirectUserRelay && !IsPeerVisible(callerItemId, targetItemId))
         {
             return (false, null, $"Target session '{targetItemId}' is not visible in this project/group.");
         }
@@ -11304,6 +11313,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     {
         var current = _index.FindProjectOf(callerItemId);
         if (current is null || IsBotProject(current)) return [];
+        // "global" is only used by the user-driven @ picker (never by MCP tools): every local project is reachable.
+        if (string.Equals(scope, "global", StringComparison.OrdinalIgnoreCase))
+        {
+            return _index.Projects
+                .Where(p => !IsBotProject(p) && ProjectLocation.IsOnThisComputer(p))
+                .ToList();
+        }
         if (string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase) || current.GroupId is null)
         {
             return [current];

@@ -367,6 +367,54 @@ public sealed class MentionTests
         }
     }
 
+    [AvaloniaFact, FreshApp]
+    public void Composer_at_mention_searches_sessions_of_other_projects_globally()
+    {
+        var dirA = Directory.CreateTempSubdirectory("octopus-mention-global-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-mention-global-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var lead = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, lead);
+
+            var projectB = projects.AddProject(dirB, "Beta");
+            var other = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "CrossProjectWorker", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, other, activate: false);
+
+            var coordinator = AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+
+            var view = AppHost.Get<ITabContentRegistry>().GetOrCreate(projectA, lead);
+            var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+            Frames.Pump();
+
+            // A session of a different, unmerged project is reachable by its title and labelled with its project.
+            vm.InputText = "@CrossProject";
+            vm.ComposerCaretIndex = vm.InputText.Length;
+            Frames.Pump();
+            Assert.True(vm.IsFilePopupOpen);
+            var match = Assert.Single(vm.FilteredFiles, m => m.IsSession && m.TargetId == other.Id);
+            Assert.Contains("Beta", match.Subtitle, StringComparison.Ordinal);
+
+            // It is searchable by project name too.
+            vm.InputText = "@Beta";
+            vm.ComposerCaretIndex = vm.InputText.Length;
+            Frames.Pump();
+            Assert.Contains(vm.FilteredFiles, m => m.IsSession && m.TargetId == other.Id);
+
+            // MCP list_peers keeps the narrow project/group scope; "global" is only for the user-driven picker.
+            Assert.DoesNotContain(coordinator.ListPeers(lead.Id, "group"), p => p.ItemId == other.Id);
+            Assert.Contains(coordinator.ListPeers(lead.Id, "global"), p => p.ItemId == other.Id);
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch { }
+            try { Directory.Delete(dirB, recursive: true); } catch { }
+        }
+    }
+
     [Fact]
     public void MentionPicker_two_level_root_shows_compact_suggested_and_ordered_categories_and_drills_in()
     {

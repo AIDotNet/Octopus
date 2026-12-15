@@ -2863,6 +2863,44 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task User_relay_reaches_a_session_in_another_project_without_widening_mcp_scope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-relay-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-relay-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, peer, activate: false);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dirB);
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            coordinator.RegisterGuiSession(peerBridge);
+
+            // An agent-driven MCP read stays inside the caller's project/group boundary.
+            var read = await coordinator.ReadSessionAsync(me.Id, peer.Id, 10, ct);
+            Assert.Contains("not found in your current project", read.ToJsonString(), StringComparison.Ordinal);
+
+            // A mention the user typed into the composer reaches the same cross-project session.
+            var thread = await coordinator.SendUserDirectMessageAsync(me.Id, peer.Id, "Please review this.", ct);
+            Assert.NotNull(thread);
+            Assert.Contains("Please review this.", Assert.Single(peerBridge.DeliveredPrompts), StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch { }
+            try { Directory.Delete(dirB, recursive: true); } catch { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Cross_session_negotiation_enforces_hop_budget_and_supports_user_interjection_and_permission_bubbling()
     {
         var ct = TestContext.Current.CancellationToken;
