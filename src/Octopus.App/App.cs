@@ -388,11 +388,6 @@ public class App : Application
         // A Win32 window minimized by Show Desktop is not restored by Avalonia's Activate() when its state is misread;
         // use the native guard first, as the tray path and detached windows already do.
         WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(window);
-        if (window.WindowState == Avalonia.Controls.WindowState.Minimized)
-        {
-            window.WindowState = Avalonia.Controls.WindowState.Normal;
-        }
-        window.Activate();
         if (!OperatingSystem.IsMacOS())
         {
             var wasTopmost = window.Topmost;

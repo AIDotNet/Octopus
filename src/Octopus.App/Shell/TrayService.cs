@@ -121,8 +121,6 @@ internal sealed class TrayService(
         if (!window.IsVisible) window.Show();
         // Avalonia 12.2.x can report Normal for a minimized Win32 window, so managed state alone cannot bring it back.
         WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(window);
-        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-        window.Activate();
         // A new version found while the window was hidden is told about now.
         Updates.UpdateLifecycle.PresentNotes();
     }

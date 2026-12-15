@@ -93,24 +93,47 @@ public sealed class WindowsMinimizeRestoreGuardTests
         Assert.Equal(MinimizedTaskbarRestorePolicy.Action.None, hidden);
     }
 
-    [Fact]
-    public void MultiScreen_Activate_after_taskbar_restore_syncs_state_without_touching_system_menu()
+    [Theory]
+    [InlineData(1)] // WA_ACTIVE
+    [InlineData(2)] // WA_CLICKACTIVE
+    public void MultiScreen_Activate_after_taskbar_restore_syncs_state_without_touching_system_menu(int activation)
     {
         var action = MinimizedTaskbarRestorePolicy.Decide(
-            MinimizedTaskbarRestorePolicy.WmActivate,
-            wParam: (nint)MinimizedTaskbarRestorePolicy.WaActive,
-            isIconic: false);
+            MinimizedTaskbarRestorePolicy.WmActivate, activation, isIconic: false);
 
         Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
         Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action));
+    }
 
-        // Inactive and minimized activations are ordinary events and must not reconcile anything.
-        Assert.Equal(
-            MinimizedTaskbarRestorePolicy.Action.None,
-            MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam: 0, isIconic: false));
-        Assert.Equal(
-            MinimizedTaskbarRestorePolicy.Action.None,
-            MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam: 2, isIconic: false));
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(3, false)]
+    [InlineData(0x00010001, false)]
+    [InlineData(0x00020002, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void Activate_ignores_inactive_unknown_and_still_minimized_windows(int wParam, bool isIconic)
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam, isIconic);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.None, action);
+    }
+
+    [AvaloniaFact]
+    public void Foreground_request_without_native_handle_restores_minimized_window()
+    {
+        var window = new Window();
+        window.Show();
+        try
+        {
+            window.WindowState = WindowState.Minimized;
+            WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(window);
+            Assert.Equal(WindowState.Normal, window.WindowState);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [Fact]
