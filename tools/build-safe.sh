@@ -4,7 +4,8 @@
 # exhaust the machine. Usage:
 #   tools/build-safe.sh                          # whole Octopus.slnx, single node
 #   tools/build-safe.sh tests/Octopus.Cli.Tests  # one project and its references
-# Any extra arguments are forwarded to both restore and build.
+#   tools/build-safe.sh tests/Octopus.Cli.Tests -c Release
+# Let build restore implicitly so build-only arguments never reach the restore CLI.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,5 +25,4 @@ common=(-m:1 -nr:false -p:BuildInParallel=false -p:UseSharedCompilation=false --
 target="${1:-Octopus.slnx}"
 if [[ $# -gt 0 ]]; then shift; fi
 
-dotnet restore "$target" "${common[@]}" "$@"
-dotnet build "$target" --no-restore "${common[@]}" "$@"
+dotnet build "$target" "${common[@]}" "$@"
