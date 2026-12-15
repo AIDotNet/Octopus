@@ -33,6 +33,7 @@ public partial class SshHostFormView : UserControl
         PortInput.Text = initial?.Port ?? "";
         IdentityFileInput.Text = initial?.IdentityFile ?? "";
         ProxyJumpInput.Text = initial?.ProxyJump ?? "";
+        TestCommandInput.Text = initial?.TestCommand ?? "";
 
         ProtocolSelect.ItemsSource = new List<SelectOption>
         {
@@ -66,7 +67,8 @@ public partial class SshHostFormView : UserControl
         Blank(PortInput.Text),
         Blank(IdentityFileInput.Text),
         Blank(ProxyJumpInput.Text),
-        Protocol);
+        Protocol,
+        Protocol == SshHostProtocol.Ssh ? Blank(TestCommandInput.Text) : null);
 
     /// <summary>Puts each problem under the field it is in; the fields without a problem are cleared.</summary>
     public void ShowIssues(IReadOnlyList<SshHostIssue> issues)
@@ -83,6 +85,7 @@ public partial class SshHostFormView : UserControl
     {
         var telnet = Protocol == SshHostProtocol.Telnet;
         UserInput.IsVisible = IdentityFileInput.IsVisible = ProxyJumpInput.IsVisible = !telnet;
+        TestCommandInput.IsVisible = Protocol == SshHostProtocol.Ssh;
         // Without the user the port takes the whole row.
         Grid.SetColumn(PortInput, telnet ? 0 : 1);
         Grid.SetColumnSpan(PortInput, telnet ? 2 : 1);
@@ -148,6 +151,7 @@ public partial class SshHostFormView : UserControl
             SshTestOutcome.Connected => (AlertTone.Success, AppLangResources.Get(AppLangResourceKind.SettingsSshTestOk)),
             SshTestOutcome.AuthenticationNeeded => (AlertTone.Info, AppLangResources.Get(AppLangResourceKind.SettingsSshTestAuth)),
             SshTestOutcome.MoshServerMissing => (AlertTone.Warning, AppLangResources.Get(AppLangResourceKind.SettingsSshTestMoshMissing)),
+            SshTestOutcome.CommandRejected => (AlertTone.Warning, AppLangResources.Format(AppLangResourceKind.SettingsSshTestCommandRejected, result.Detail)),
             _ => (AlertTone.Danger, AppLangResources.Format(AppLangResourceKind.SettingsSshTestFailed, result.Detail)),
         };
         TestResult.IsVisible = true;
@@ -160,7 +164,7 @@ public partial class SshHostFormView : UserControl
         base.OnDetachedFromVisualTree(e);
     }
 
-    private IEnumerable<Input> Inputs() => [AliasInput, HostNameInput, UserInput, PortInput, IdentityFileInput, ProxyJumpInput];
+    private IEnumerable<Input> Inputs() => [AliasInput, HostNameInput, UserInput, PortInput, IdentityFileInput, ProxyJumpInput, TestCommandInput];
 
     private Input FieldOf(SshHostField field) => field switch
     {
@@ -169,6 +173,7 @@ public partial class SshHostFormView : UserControl
         SshHostField.User => UserInput,
         SshHostField.Port => PortInput,
         SshHostField.IdentityFile => IdentityFileInput,
+        SshHostField.TestCommand => TestCommandInput,
         _ => ProxyJumpInput,
     };
 
@@ -179,6 +184,7 @@ public partial class SshHostFormView : UserControl
         SshHostProblem.AliasExists => AppLangResourceKind.SettingsSshProblemAliasExists,
         SshHostProblem.Word => AppLangResourceKind.SettingsSshProblemWord,
         SshHostProblem.Port => AppLangResourceKind.SettingsSshProblemPort,
+        SshHostProblem.TestCommand => AppLangResourceKind.SettingsSshProblemTestCommand,
         _ => AppLangResourceKind.SettingsSshProblemKeyPath,
     };
 

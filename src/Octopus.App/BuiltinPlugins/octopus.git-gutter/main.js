@@ -104,7 +104,7 @@ export async function activate(ctx) {
   });
   ctx.subscriptions.push(addedType, modifiedType, deletedAfterType, deletedTopType);
 
-  /** @type {Map<string, { id: string, path: string, version: number, lineCount: number, isRemote: boolean, isReadOnly: boolean }>} */
+  /** @type {Map<string, { id: string, path: string, version: number, lineCount: number, isRemote: boolean, hasRemoteGit?: boolean, isReadOnly: boolean }>} */
   const editors = new Map();
   /** @type {Map<string, number>} */
   const refreshSeq = new Map();
@@ -120,7 +120,7 @@ export async function activate(ctx) {
 
   async function refreshEditor(info) {
     if (!info || !info.id || !info.path) return;
-    if (info.isRemote) {
+    if (info.isRemote && !info.hasRemoteGit) {
       textEditor.clearDecorations(info.id);
       return;
     }
@@ -216,6 +216,7 @@ export async function activate(ctx) {
         version: e.version,
         lineCount: e.lineCount,
         isRemote: prev?.isRemote ?? false,
+        hasRemoteGit: prev?.hasRemoteGit ?? false,
         isReadOnly: prev?.isReadOnly ?? false,
       };
       editors.set(e.editorId, updated);

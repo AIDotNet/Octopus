@@ -10,8 +10,14 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Octopus.App.Composition;
 using Octopus.App.Files;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
+using Octopus.App.Terminals;
+using Octopus.Core.Projects;
+using Octopus.Remote.Protocol;
+using Octopus.Storage;
 using TKCode.Arc;
 
 namespace Octopus.App.Bots.Remote;
@@ -27,6 +33,7 @@ public partial class SharedBotWorkspaceView : UserControl
     private MenuSurface? _tabContextMenu;
     private readonly Dictionary<string, DockPane> _panes = new(StringComparer.Ordinal);
     private readonly Dictionary<SharedBotFileDocument, FileTabView> _fileViews = [];
+    private readonly Dictionary<string, TerminalTabView> _terminalViews = new(StringComparer.Ordinal);
     private readonly RemoteBotConversationView _conversation = new();
     private (string Host, string Bot)? _owner;
     private bool _syncing;
@@ -200,6 +207,7 @@ public partial class SharedBotWorkspaceView : UserControl
             foreach (var pane in _panes.Values) pane.Content = null;
         }
         if (_conversation.Parent is DockPane conversationParent) conversationParent.Content = null;
+        DisposeTerminalViews();
         _panes.Clear();
         _layout = new DockLayout
         {
@@ -228,8 +236,13 @@ public partial class SharedBotWorkspaceView : UserControl
             {
                 var key = "chat:" + chat.Id;
                 desired.Add(key);
-                var pane = GetPane(key, chat.Title, ArcIcons.Sparkles);
+                var isTerminal = chat.Message.Surface == ItemSurfaces.Terminal;
+                var pane = GetPane(key, chat.Title, isTerminal ? ArcIcons.Terminal : ArcIcons.Sparkles);
                 pane.CanClose = model.CanOperate;
+                if (isTerminal && owner is { } currentOwner)
+                {
+                    pane.Content = GetOrCreateTerminalView(currentOwner.Host, currentOwner.Bot, chat);
+                }
             }
             foreach (var file in model.OpenFiles.Where(f => owner is { } current && f.HostId == current.Host && f.BotId == current.Bot))
             {
@@ -257,6 +270,10 @@ public partial class SharedBotWorkspaceView : UserControl
                 pane.CanClose = true;
                 _layout.Close(pane);
                 _panes.Remove(key);
+                if (key.StartsWith("chat:", StringComparison.Ordinal))
+                {
+                    DisposeTerminalView(key["chat:".Length..]);
+                }
             }
             foreach (var file in _fileViews.Keys.Where(f => !model.OpenFiles.Contains(f)).ToList()) _fileViews.Remove(file);
             var selectedKey = model.SelectedFile is { } selectedFile ? "file:" + selectedFile.RemotePath
@@ -291,22 +308,117 @@ public partial class SharedBotWorkspaceView : UserControl
     private void SetConversationContent()
     {
         var active = _layout.ActivePane;
-        var hasTrackedActiveChat = active is not null
-            && active.Id.StartsWith("chat:", StringComparison.Ordinal)
+        var activeChat = active is not null && active.Id.StartsWith("chat:", StringComparison.Ordinal)
+            ? _model?.Chats.FirstOrDefault(c => "chat:" + c.Id == active.Id)
+            : null;
+        var hasTrackedActiveGuiChat = active is not null
+            && activeChat is not null
+            && activeChat.Message.Surface != ItemSurfaces.Terminal
             && _panes.TryGetValue(active.Id, out var tracked)
             && ReferenceEquals(tracked, active);
         foreach (var pane in _panes.Values.Where(p => p.Id.StartsWith("chat:", StringComparison.Ordinal)))
         {
-            if (!hasTrackedActiveChat || !ReferenceEquals(pane, active)) pane.Content = null;
+            var chatId = pane.Id["chat:".Length..];
+            if (_terminalViews.ContainsKey(chatId)) continue;
+            if (!hasTrackedActiveGuiChat || !ReferenceEquals(pane, active)) pane.Content = null;
         }
-        if (_conversation.Parent is DockPane parent && (!hasTrackedActiveChat || !ReferenceEquals(parent, active)))
+        if (_conversation.Parent is DockPane parent && (!hasTrackedActiveGuiChat || !ReferenceEquals(parent, active)))
         {
             parent.Content = null;
         }
-        if (hasTrackedActiveChat && active is not null && !ReferenceEquals(active.Content, _conversation))
+        if (hasTrackedActiveGuiChat && active is not null && !ReferenceEquals(active.Content, _conversation))
         {
             active.Content = _conversation;
         }
+    }
+
+    private TerminalTabView GetOrCreateTerminalView(string hostId, string botId, SharedBotChatRowViewModel chat)
+    {
+        if (_terminalViews.TryGetValue(chat.Id, out var existing)) return existing;
+        var remote = AppHost.Get<RemoteProjects>();
+        var settings = AppHost.Get<ISettingsStore>();
+        var launcher = AppHost.Get<Octopus.App.Services.IItemLaunchService>();
+        var syntheticProject = new Project
+        {
+            Id = "bot:" + botId,
+            Name = _model?.SelectedBot?.Name ?? "Bot",
+            Path = _model?.SelectedBot?.Message.HomePath ?? "",
+            RemoteHost = hostId,
+        };
+        var syntheticItem = new ProjectItem
+        {
+            Id = chat.Id,
+            Kind = ProjectItemKind.Agent,
+            AgentId = chat.Message.AgentId,
+            Title = chat.Title,
+            Surface = Octopus.Core.Agents.AgentSurface.Terminal,
+        };
+        var view = new TerminalTabView
+        {
+            DataContext = new TerminalTabViewModel(
+                syntheticProject,
+                syntheticItem,
+                launcher,
+                remote.TerminalFactory(hostId, syntheticItem),
+                settings,
+                remoteRuntime: remote.Runtime,
+                teamSync: AppHost.TryGetExisting<TeamSyncService>(),
+                remoteHostId: hostId)
+            {
+                IsMirror = true,
+            },
+        };
+        _terminalViews[chat.Id] = view;
+        return view;
+    }
+
+    private void DisposeTerminalView(string chatId)
+    {
+        if (_terminalViews.Remove(chatId, out var view))
+        {
+            _ = DisposeTerminalViewCoreAsync(view);
+        }
+    }
+
+    private void DisposeTerminalViews()
+    {
+        if (_terminalViews.Count == 0) return;
+        var views = _terminalViews.Values.ToArray();
+        _terminalViews.Clear();
+        foreach (var view in views)
+        {
+            _ = DisposeTerminalViewCoreAsync(view);
+        }
+    }
+
+    private static async Task DisposeTerminalViewCoreAsync(TerminalTabView view)
+    {
+        try
+        {
+            await view.CloseAsync();
+        }
+        catch (Exception)
+        {
+            // Closing a disconnected remote terminal view must still release its DataContext and visual tree.
+        }
+        finally
+        {
+            if (Dispatcher.UIThread.CheckAccess())
+            {
+                ReleaseTerminalDataContext(view);
+            }
+            else
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => ReleaseTerminalDataContext(view));
+            }
+        }
+    }
+
+    private static void ReleaseTerminalDataContext(TerminalTabView view)
+    {
+        var dataContext = view.DataContext;
+        view.DataContext = null;
+        (dataContext as IDisposable)?.Dispose();
     }
 
     private void OnActivePaneChanged(object? sender, EventArgs e)

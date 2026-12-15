@@ -7,6 +7,8 @@ public interface IAppPaths
     string DataDirectory { get; }
     /// <summary>Files that can be deleted at any time (agent-scan.json).</summary>
     string CacheDirectory { get; }
+    /// <summary>Device key, relay session, and paired-peer metadata. Defaults to <c>&lt;DataDirectory&gt;/remote</c>.</summary>
+    string RemoteDirectory => Path.Combine(DataDirectory, "remote");
 }
 
 /// <summary>The dialect a command line must be quoted for. Chosen by shell, not by operating system.</summary>

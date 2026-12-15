@@ -12,7 +12,7 @@ namespace Octopus.App.Remote;
 /// read and write is the host's doing. The host says when something under a watched folder changed; the tree is then
 /// read again.
 /// </summary>
-public sealed class HostFileTree : IRemoteFileTree
+public sealed class HostFileTree : IRemoteFileTree, IDisposable
 {
     /// <summary>An answer this recent is not asked for again: the tree asks for the same folder several times in a row.</summary>
     private static readonly TimeSpan Fresh = TimeSpan.FromSeconds(2);
@@ -20,6 +20,7 @@ public sealed class HostFileTree : IRemoteFileTree
 
     private readonly RemoteClientRuntime _runtime;
     private readonly string _hostId;
+    private readonly Action<string> _onStateChanged;
     private readonly ConcurrentDictionary<string, (long At, IReadOnlyList<FileEntry> Entries)> _listed = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Task<IReadOnlyList<FileEntry>>> _reading = new(StringComparer.Ordinal);
     private readonly object _gate = new();
@@ -30,16 +31,29 @@ public sealed class HostFileTree : IRemoteFileTree
     private RemoteHostClient? _listening;
     private string? _status;
     private int _running;
+    private int _disposed;
 
     public HostFileTree(RemoteClientRuntime runtime, string hostId)
     {
         _runtime = runtime;
         _hostId = hostId;
-        // After a reconnect the host has forgotten what this device watched.
-        runtime.StateChanged += id =>
+        _onStateChanged = OnRuntimeStateChanged;
+        // After a reconnect the host has forgotten what this device watched; on disconnect drop the dead client reference.
+        runtime.StateChanged += _onStateChanged;
+    }
+
+    private void OnRuntimeStateChanged(string id)
+    {
+        if (id != _hostId || Volatile.Read(ref _disposed) != 0) return;
+        var state = _runtime.StateOf(_hostId);
+        if (state == RemoteHostState.Connected)
         {
-            if (id == hostId && runtime.StateOf(hostId) == RemoteHostState.Connected) _ = RewatchAsync();
-        };
+            _ = RewatchAsync();
+        }
+        else if (state == RemoteHostState.Disconnected)
+        {
+            Unlisten();
+        }
     }
 
     public string? Status
@@ -303,12 +317,38 @@ public sealed class HostFileTree : IRemoteFileTree
         RemoteHostClient? previous;
         lock (_gate)
         {
+            if (Volatile.Read(ref _disposed) != 0) return;
             if (ReferenceEquals(_listening, client)) return;
             previous = _listening;
             _listening = client;
         }
         previous?.FolderChanged -= OnFolderChanged;
         client.FolderChanged += OnFolderChanged;
+    }
+
+    private void Unlisten()
+    {
+        RemoteHostClient? previous;
+        lock (_gate)
+        {
+            previous = _listening;
+            _listening = null;
+        }
+        previous?.FolderChanged -= OnFolderChanged;
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _runtime.StateChanged -= _onStateChanged;
+        Unlisten();
+        lock (_gate)
+        {
+            _watchers.Clear();
+            _treeWatchers.Clear();
+        }
+        _listed.Clear();
+        _reading.Clear();
     }
 
     private long _lastFolderRefreshTick;
@@ -362,10 +402,14 @@ public sealed class HostFileTree : IRemoteFileTree
 /// For a project that is not on this computer, what reads its files and runs its git: an SSH host's tree (no git), or a
 /// host that runs Octopus (both). The one place that knows which.
 /// </summary>
-public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRuntime runtime)
+public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRuntime runtime) : IDisposable
 {
     private readonly ConcurrentDictionary<string, HostFileTree> _trees = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, RemoteGitService> _git = new(StringComparer.Ordinal);
+    private readonly Lock _hostsGate = new();
+    private HashSet<string>? _knownPairedHosts;
+    private int _subscribedHosts;
+    private int _disposed;
 
     /// <summary>The tree of the machine the project is on; null for a project of this computer.</summary>
     public IRemoteFileTree? TreeOf(Project? project) =>
@@ -378,9 +422,84 @@ public sealed class RemoteProjectAccess(Services.RemoteFiles ssh, RemoteClientRu
     public IGitService? GitOf(Project? project) => project?.RemoteHost is { } host ? GitOfHost(host) : null;
 
     /// <summary>The one tree of a host that runs Octopus: what it has read and what it watches is shared by all who ask.</summary>
-    public HostFileTree TreeOfHost(string hostId) => _trees.GetOrAdd(hostId, id => new HostFileTree(runtime, id));
+    public HostFileTree TreeOfHost(string hostId)
+    {
+        EnsureHostsSubscribed();
+        return _trees.GetOrAdd(hostId, id => new HostFileTree(runtime, id));
+    }
 
-    public RemoteGitService GitOfHost(string hostId) => _git.GetOrAdd(hostId, id => new RemoteGitService(runtime, id));
+    public RemoteGitService GitOfHost(string hostId)
+    {
+        EnsureHostsSubscribed();
+        return _git.GetOrAdd(hostId, id => new RemoteGitService(runtime, id));
+    }
+
+    /// <summary>Removes and disposes cached file tree and git state for <paramref name="hostId"/> when that host is removed.</summary>
+    public void EvictHost(string hostId)
+    {
+        if (string.IsNullOrEmpty(hostId)) return;
+        if (_trees.TryRemove(hostId, out var tree))
+        {
+            tree.Dispose();
+        }
+        _git.TryRemove(hostId, out _);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Volatile.Read(ref _subscribedHosts) != 0)
+        {
+            runtime.Hosts.Changed -= OnPairedHostsChanged;
+        }
+        foreach (var hostId in _trees.Keys)
+        {
+            if (_trees.TryRemove(hostId, out var tree))
+            {
+                tree.Dispose();
+            }
+        }
+        _git.Clear();
+    }
+
+    private void EnsureHostsSubscribed()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        if (Interlocked.Exchange(ref _subscribedHosts, 1) != 0) return;
+        lock (_hostsGate)
+        {
+            _knownPairedHosts = new HashSet<string>(runtime.Hosts.Peers.Select(p => p.Id), StringComparer.Ordinal);
+        }
+        runtime.Hosts.Changed += OnPairedHostsChanged;
+    }
+
+    private void OnPairedHostsChanged()
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+        var current = new HashSet<string>(runtime.Hosts.Peers.Select(p => p.Id), StringComparer.Ordinal);
+        List<string>? removed = null;
+        lock (_hostsGate)
+        {
+            if (_knownPairedHosts is not null)
+            {
+                foreach (var previous in _knownPairedHosts)
+                {
+                    if (!current.Contains(previous))
+                    {
+                        (removed ??= []).Add(previous);
+                    }
+                }
+            }
+            _knownPairedHosts = current;
+        }
+        if (removed is not null)
+        {
+            foreach (var hostId in removed)
+            {
+                EvictHost(hostId);
+            }
+        }
+    }
 
     public string HostName(string hostId) => runtime.HostName(hostId);
 

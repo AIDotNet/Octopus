@@ -6,6 +6,7 @@
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:ex="using:Octopus.App.Explorer"
              xmlns:files="using:Octopus.App.Explorer.Files"
+             xmlns:sol="using:Octopus.App.Explorer.Solution"
              xmlns:git="using:Octopus.App.Explorer.Git"
              xmlns:tunnels="using:Octopus.App.Explorer.Tunnels"
              xmlns:sessions="using:Octopus.App.Explorer.Sessions"
@@ -162,6 +163,13 @@
                 <common:DeferredContent IsRealized="{Binding IsFilesTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
                         <files:FilesTabView />
+                    </DataTemplate>
+                </common:DeferredContent>
+            </Panel>
+            <Panel IsVisible="{Binding IsSolutionTab}">
+                <common:DeferredContent IsRealized="{Binding IsSolutionTabRealized}">
+                    <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
+                        <sol:SolutionTabView DataContext="{Binding Solution}" />
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

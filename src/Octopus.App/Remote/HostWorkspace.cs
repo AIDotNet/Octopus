@@ -39,7 +39,7 @@ namespace Octopus.App.Remote;
 /// and sessions the window shows. Requests arrive on network threads and are carried out on the UI thread, where the
 /// project service lives. What a device adds appears in the window too, but never takes its front tab or project.
 /// </summary>
-public sealed partial class HostWorkspace : IHostWorkspaceRuntime
+public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRescanController
 {
     private readonly IProjectService _projects;
     private readonly IItemLaunchService _launcher;
@@ -84,7 +84,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     private readonly HostConversations _conversations;
     private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
     private readonly Lock _agentsSignatureGate = new();
-    private readonly CancellationTokenSource _agentScanLoopStop = new();
+    private readonly Lock _agentScanLoopGate = new();
+    private CancellationTokenSource? _agentScanLoopCts;
+    private bool _agentScanLoopDisposed;
     private string _lastExposedAgentsSignature;
     private readonly HostAgentModels _agentModels;
 
@@ -161,7 +163,31 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         scanner.Changed += OnAgentsStateChanged;
         catalog.Changed += OnAgentsStateChanged;
         settings.Changed += OnAgentsStateChanged;
-        _ = AgentRescanLoopAsync();
+    }
+
+    public void StartAgentRescanLoop()
+    {
+        CancellationToken token;
+        lock (_agentScanLoopGate)
+        {
+            if (_agentScanLoopDisposed || _agentScanLoopCts is not null) return;
+            _agentScanLoopCts = new CancellationTokenSource();
+            token = _agentScanLoopCts.Token;
+        }
+        _ = AgentRescanLoopAsync(token);
+    }
+
+    public void StopAgentRescanLoop()
+    {
+        CancellationTokenSource? cts;
+        lock (_agentScanLoopGate)
+        {
+            cts = _agentScanLoopCts;
+            _agentScanLoopCts = null;
+        }
+        if (cts is null) return;
+        cts.Cancel();
+        cts.Dispose();
     }
 
     public event Action? Changed;
@@ -1316,6 +1342,81 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         await OnUiAsync(() => _conversations.ManageQueueAsync(project, item, action)).ConfigureAwait(false);
     }
 
+    public async Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var (project, item) = await OnUi(() => FindConversation(itemId)).ConfigureAwait(false);
+        var sessionId = await OnUiAsync(() => _conversations.ForkSessionIdAsync(project, item, cancellationToken)).ConfigureAwait(false);
+        return await OnUi(() =>
+        {
+            if (_bots?.FindBotByChatId(itemId) is { } ownerBot)
+            {
+                var sourceChat = ownerBot.Chats.FirstOrDefault(c => string.Equals(c.Id, itemId, StringComparison.Ordinal));
+                var agentId = string.IsNullOrWhiteSpace(sourceChat?.AgentId) ? ownerBot.AgentId : sourceChat.AgentId;
+                var launch = new AgentLaunchOptions
+                {
+                    Surface = AgentSurface.Gui,
+                    Model = sourceChat?.Model ?? ownerBot.Model,
+                    Effort = sourceChat?.Effort,
+                    Permission = sourceChat?.Permission,
+                    Fast = sourceChat?.Fast,
+                    BackendRef = sourceChat?.BackendRef ?? ownerBot.BackendRef,
+                    AccountId = sourceChat?.AccountId,
+                    SessionId = sessionId,
+                };
+                var created = _bots.CreateChat(ownerBot.Id, agentId, title: null, activate: false, launch: launch)
+                    ?? throw new RemoteException(RemoteMethods.StartFailed, "Could not create a forked bot chat.");
+                var refreshedBot = FindBot(_bots, ownerBot.Id);
+                return new AcpForkResponseMessage
+                {
+                    ItemId = created.Id,
+                    Title = created.DisplayTitle,
+                    BotId = ownerBot.Id,
+                    BotChat = ToBotChatMessage(refreshedBot, created),
+                };
+            }
+
+            var forkedItem = new ProjectItem
+            {
+                Kind = ProjectItemKind.Agent,
+                AgentId = item.AgentId,
+                Title = item.DisplayTitle,
+                WorkspaceId = item.WorkspaceId,
+                WorkingDirectory = item.WorkingDirectory,
+                Surface = AgentSurface.Gui,
+                AcpSessionId = sessionId,
+                Launch = new AgentLaunchOptions
+                {
+                    Surface = AgentSurface.Gui,
+                    Model = item.Launch?.Model,
+                    Effort = item.Launch?.Effort,
+                    Permission = item.Launch?.Permission,
+                    Fast = item.Launch?.Fast,
+                    BackendRef = item.Launch?.BackendRef,
+                    AccountId = item.Launch?.AccountId,
+                    SessionId = sessionId,
+                },
+            };
+            _projects.AddItem(project, forkedItem, activate: false);
+            return new AcpForkResponseMessage
+            {
+                ItemId = forkedItem.Id,
+                Title = forkedItem.DisplayTitle,
+            };
+        }).ConfigureAwait(false);
+    }
+
+    public async Task<AcpSessionListMessage> ListConversationSessionsAsync(string itemId, CancellationToken cancellationToken = default)
+    {
+        var (project, item) = await OnUi(() => FindConversation(itemId)).ConfigureAwait(false);
+        return await OnUiAsync(() => _conversations.ListSessionsAsync(project, item, cancellationToken)).ConfigureAwait(false);
+    }
+
+    public async Task LoadConversationSessionAsync(AcpSessionLoadRequestMessage request, CancellationToken cancellationToken = default)
+    {
+        var (project, item) = await OnUi(() => FindConversation(request.ItemId)).ConfigureAwait(false);
+        await OnUiAsync(() => _conversations.LoadSessionAsync(project, item, request.SessionId)).ConfigureAwait(false);
+    }
+
     private (Project Project, ProjectItem Item) FindConversation(string itemId, bool reopenClosedBotChat = false) =>
         FindItem(itemId, reopenClosedBotChat, requireGui: true);
 
@@ -1356,6 +1457,24 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
             var data = new byte[(int)Math.Min(length, size - offset)];
             stream.ReadExactly(data);
             return (data, size);
+        }).ConfigureAwait(false);
+    }
+
+    public async Task<(Stream Stream, long Size)?> OpenReadStreamAsync(string path, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var full = await InsideProjectAsync(path, allowReadOnly: true).ConfigureAwait(false);
+        return await IoAsync<(Stream Stream, long Size)?>(() =>
+        {
+            if (!File.Exists(full)) throw new RemoteException(RemoteMethods.NotFound, $"The file '{full}' does not exist on the host.");
+            var stream = new FileStream(
+                full,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 64 * 1024,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            return (stream, stream.Length);
         }).ConfigureAwait(false);
     }
 
@@ -1818,7 +1937,18 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
 
     public void Dispose()
     {
-        _agentScanLoopStop.Cancel();
+        CancellationTokenSource? cts;
+        lock (_agentScanLoopGate)
+        {
+            _agentScanLoopDisposed = true;
+            cts = _agentScanLoopCts;
+            _agentScanLoopCts = null;
+        }
+        if (cts is not null)
+        {
+            cts.Cancel();
+            cts.Dispose();
+        }
         _scanner.Changed -= OnAgentScanChanged;
         _projects.Changed -= OnProjectsChanged;
         _activity.Changed -= OnActivityChanged;
@@ -1854,16 +1984,16 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         }
     }
 
-    private async Task AgentRescanLoopAsync()
+    private async Task AgentRescanLoopAsync(CancellationToken token)
     {
         using var timer = new PeriodicTimer(AgentRescanInterval);
         try
         {
-            while (await timer.WaitForNextTickAsync(_agentScanLoopStop.Token).ConfigureAwait(false))
+            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
                 if (_scanner.IsScanning) continue;
-                try { await _scanner.ScanAsync(_agentScanLoopStop.Token).ConfigureAwait(false); }
-                catch (Exception) when (!_agentScanLoopStop.IsCancellationRequested) { }
+                try { await _scanner.ScanAsync(token).ConfigureAwait(false); }
+                catch (Exception) when (!token.IsCancellationRequested) { }
             }
         }
         catch (OperationCanceledException) { }
@@ -2575,6 +2705,34 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         }
     }
 
+    public Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId) => OnUi(() =>
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, botId);
+        var chat = bot.Chats.FirstOrDefault(c => c.Id == chatId)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
+        var agentId = string.IsNullOrWhiteSpace(chat.AgentId) ? bot.AgentId : chat.AgentId;
+        var definition = _catalog.Find(agentId);
+        var resumeSupported = definition?.Capabilities.Resume?.ById is { Count: > 0 }
+            || definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 };
+        var sessionId = definition?.Capabilities.Resume?.ById is { Count: > 0 } ? chat.AcpSessionId : null;
+        var launch = new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Terminal,
+            Model = chat.Model ?? bot.Model,
+            Effort = chat.Effort,
+            Permission = chat.Permission,
+            Fast = chat.Fast,
+            BackendRef = chat.BackendRef ?? bot.BackendRef,
+            AccountId = chat.AccountId,
+            SessionId = sessionId,
+            Resume = resumeSupported && sessionId is null && definition?.Capabilities.Resume?.ContinueLatest is { Count: > 0 },
+        };
+        var created = bots.CreateChat(bot.Id, agentId, title: null, activate: false, launch: launch)
+            ?? throw new RemoteException(RemoteMethods.NotFound, "The bot does not exist on the host.");
+        return ToBotChatMessage(FindBot(bots, bot.Id), created);
+    });
+
     public Task<BotWorkItemMessage> CreateBotItemAsync(CreateBotItemMessage request) => OnUi(() =>
     {
         var bots = RequireBots();
@@ -2689,21 +2847,104 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
     public async Task<BotMessage> ConfigureBotConnectorAsync(ConfigureBotConnectorMessage request)
     {
         var bots = RequireBots();
-        var app = BotCatalog.FindConnectorApp(request.AppId)
-            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown connector.");
-        // A browser sign-in (OAuth) can only be completed on the host's own screen.
-        if (string.Equals(app.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase))
-            throw new RemoteException(RemoteProtocol.InvalidParams, "This connector needs a sign-in on the computer.");
         var token = request.BearerToken?.Trim();
         if (token is { Length: > 4096 })
             throw new RemoteException(RemoteProtocol.InvalidParams, "The token is too long.");
         var variable = request.VariableValue?.Trim();
         if (variable is { Length: > 2048 })
             throw new RemoteException(RemoteProtocol.InvalidParams, "The value is too long.");
+        var url = request.Url?.Trim();
+        if (url is { Length: > 2048 })
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The URL is too long.");
+        var transport = string.IsNullOrWhiteSpace(request.Transport) ? "http" : request.Transport.Trim();
         await OnUi(() => { FindBot(bots, request.BotId); return true; }).ConfigureAwait(false);
-        var binding = await bots.AddConnectorWithConfigAsync(request.BotId, app.Id, variable, string.IsNullOrEmpty(token) ? null : token).ConfigureAwait(false)
+
+        if (!string.IsNullOrWhiteSpace(request.ConnectorId))
+        {
+            _ = await bots.ConfigureConnectorAsync(
+                request.BotId,
+                request.ConnectorId.Trim(),
+                string.IsNullOrEmpty(url) ? null : url,
+                transport,
+                variable,
+                string.IsNullOrEmpty(token) ? null : token,
+                request.ClearToken).ConfigureAwait(false)
+                ?? throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+            return await OnUi(() => ToBotMessage(FindBot(bots, request.BotId))).ConfigureAwait(false);
+        }
+
+        if (string.Equals(request.AppId, "custom-url", StringComparison.OrdinalIgnoreCase)
+            || (string.IsNullOrWhiteSpace(request.AppId) && !string.IsNullOrWhiteSpace(url)))
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                throw new RemoteException(RemoteProtocol.InvalidParams, "A connector URL is required.");
+            var displayName = string.IsNullOrWhiteSpace(request.DisplayName) ? url : request.DisplayName.Trim();
+            _ = await bots.AddCustomUrlConnectorAsync(
+                request.BotId,
+                displayName,
+                url,
+                transport,
+                string.IsNullOrEmpty(token) ? null : token).ConfigureAwait(false)
+                ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The connector could not be set up.");
+            return await OnUi(() => ToBotMessage(FindBot(bots, request.BotId))).ConfigureAwait(false);
+        }
+
+        var app = BotCatalog.FindConnectorApp(request.AppId)
+            ?? throw new RemoteException(RemoteProtocol.InvalidParams, "Unknown connector.");
+        // A browser sign-in (OAuth) can only be completed on the host's own screen unless a manual Bearer token is provided.
+        if (string.Equals(app.AuthMode, "oauth", StringComparison.OrdinalIgnoreCase) && string.IsNullOrEmpty(token))
+            throw new RemoteException(RemoteProtocol.InvalidParams, "This connector needs a sign-in on the host or a manual Bearer token.");
+        _ = await bots.AddConnectorWithConfigAsync(
+            request.BotId,
+            app.Id,
+            variable,
+            string.IsNullOrEmpty(token) ? null : token,
+            string.IsNullOrEmpty(url) ? null : url).ConfigureAwait(false)
             ?? throw new RemoteException(RemoteProtocol.InvalidParams, "The connector could not be set up.");
         return await OnUi(() => ToBotMessage(FindBot(bots, request.BotId))).ConfigureAwait(false);
+    }
+
+    public Task<BotMessage> RemoveBotConnectorAsync(RemoveBotConnectorMessage request) => OnUi(() =>
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, request.BotId);
+        if (bot.Connectors.All(c => !string.Equals(c.Id, request.ConnectorId, StringComparison.Ordinal)))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+        }
+        bots.RemoveConnector(request.BotId, request.ConnectorId);
+        return ToBotMessage(FindBot(bots, request.BotId));
+    });
+
+    public async Task<ProbeBotConnectorResultMessage> ProbeBotConnectorAsync(ProbeBotConnectorMessage request, CancellationToken cancellationToken = default)
+    {
+        var bots = RequireBots();
+        var connector = await OnUi(() =>
+        {
+            var bot = FindBot(bots, request.BotId);
+            return bot.Connectors.FirstOrDefault(c => string.Equals(c.Id, request.ConnectorId, StringComparison.Ordinal))
+                ?? throw new RemoteException(RemoteMethods.NotFound, "The connector does not exist on the host.");
+        }).ConfigureAwait(false);
+        var url = string.IsNullOrWhiteSpace(request.UrlOverride) ? connector.Url : request.UrlOverride.Trim();
+        var transport = string.IsNullOrWhiteSpace(request.TransportOverride) ? connector.Transport : request.TransportOverride.Trim();
+        var token = !string.IsNullOrWhiteSpace(request.BearerTokenOverride)
+            ? request.BearerTokenOverride.Trim()
+            : await bots.ConnectorRuntime.GetTokenAsync(request.BotId, connector.Id, cancellationToken).ConfigureAwait(false);
+        var result = await bots.ConnectorRuntime.ProbeAsync(url, transport, token, cancellationToken).ConfigureAwait(false);
+        return new ProbeBotConnectorResultMessage
+        {
+            Ok = result.Status == ConnectorProbeStatus.Reachable,
+            Status = result.Status switch
+            {
+                ConnectorProbeStatus.Reachable => "reachable",
+                ConnectorProbeStatus.AuthRequired => "authRequired",
+                ConnectorProbeStatus.InvalidUrl => "invalidUrl",
+                _ => "failed",
+            },
+            HttpStatusCode = result.HttpStatusCode,
+            Message = result.Message,
+            SupportsOAuth = result.SupportsOAuth,
+        };
     }
 
     private IBotService RequireBots() =>
@@ -3053,6 +3294,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
                 AuthMode = c.AuthMode,
                 HasSecret = c.HasSecret,
                 Enabled = c.Enabled,
+                VariableValue = c.VariableValue,
+                Description = c.Description,
             })],
             Items = [.. bot.Items.Select(ToBotWorkItemMessage)],
         };
@@ -3296,6 +3539,44 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime
         : path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal)
             ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), path[2..])
             : path;
+
+    public bool SupportsLsp => _locator is not null && _login is not null;
+
+    public Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Action<ReadOnlyMemory<byte>> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        StartLspAsync(
+            request,
+            (data, _) =>
+            {
+                onStdout(data);
+                return ValueTask.CompletedTask;
+            },
+            onClosed,
+            cancellationToken);
+
+    public async Task<ILspProcessAttachment> StartLspAsync(
+        LspStartMessage request,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onStdout,
+        Action onClosed,
+        CancellationToken cancellationToken = default)
+    {
+        if (_locator is null || _login is null)
+        {
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote language servers are not available on this host.");
+        }
+        var workingDir = await InsideProjectAsync(request.WorkingDirectory, allowReadOnly: true).ConfigureAwait(false);
+        return await Octopus.Runtime.Remote.HostLspProcess.StartAsync(
+            request,
+            workingDir,
+            _locator,
+            _login,
+            onStdout,
+            onClosed,
+            cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<SystemMetricsSnapshotMessage> GetSystemMetricsAsync(SystemMetricsRequestMessage request, CancellationToken cancellationToken = default)
     {

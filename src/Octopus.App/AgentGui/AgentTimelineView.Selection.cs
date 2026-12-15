@@ -116,6 +116,7 @@ public partial class AgentTimelineView
     private TimelinePosition? _selectionPressAnchor;
     private TimelinePosition? _lastSelectionAnchor;
     private (TimelinePosition Anchor, TimelinePosition Active)? _activeSelectionRange;
+    private List<SelectableTarget>? _cachedSelectableTargets;
     private MenuSurface? _activeContextMenu;
 
     private DispatcherTimer? _edgeAutoScrollTimer;
@@ -242,6 +243,7 @@ public partial class AgentTimelineView
         TrackFocusedStandaloneBlock(e.Source);
 
         var targets = CollectSelectableTargets();
+        _cachedSelectableTargets = targets;
         if (targets.Count == 0) return;
 
         var sourceVisual = e.Source as Visual;
@@ -314,7 +316,7 @@ public partial class AgentTimelineView
         var point = e.GetPosition(this);
         _lastDragTimelinePoint = point;
 
-        var targets = CollectSelectableTargets();
+        var targets = GetOrCollectSelectableTargets();
         if (targets.Count == 0)
         {
             StopEdgeAutoScroll();
@@ -404,6 +406,7 @@ public partial class AgentTimelineView
         }
         _crossDragging = false;
         _selectionPointerDown = false;
+        InvalidateSelectableTargetsCache();
     }
 
     private void ClearActiveModelSelection()
@@ -538,7 +541,7 @@ public partial class AgentTimelineView
     private void UpdateCrossDragSelectionAt(Point timelinePoint, List<SelectableTarget>? existingTargets = null)
     {
         if (_selectionPressAnchor is not { } anchor) return;
-        var targets = existingTargets ?? CollectSelectableTargets();
+        var targets = existingTargets ?? GetOrCollectSelectableTargets();
         if (targets.Count == 0) return;
         var logicalTargets = CollectLogicalTargets(targets);
         var active = HitTestTimeline(timelinePoint, targets, logicalTargets, preferTargetIndex: -1, anchor: anchor);
@@ -1281,6 +1284,12 @@ public partial class AgentTimelineView
         }
         return null;
     }
+
+    private void OnTimelineLayoutUpdated(object? sender, EventArgs e) => InvalidateSelectableTargetsCache();
+
+    private void InvalidateSelectableTargetsCache() => _cachedSelectableTargets = null;
+
+    private List<SelectableTarget> GetOrCollectSelectableTargets() => _cachedSelectableTargets ??= CollectSelectableTargets();
 
     private List<SelectableTarget> CollectSelectableTargets()
     {

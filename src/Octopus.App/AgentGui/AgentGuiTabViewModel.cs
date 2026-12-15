@@ -353,6 +353,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private enum QueuedUiEventKind
     {
         TextDelta,
+        ToolStdoutDelta,
         RuntimeEvent,
         BarrierAction,
     }
@@ -365,6 +366,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         public string? Channel;
         public string? MessageId;
         public string? SessionId;
+        public string? ToolCallId;
+        public bool IsTerminalOutput;
         public StringBuilder? TextBuffer;
         public AcpRuntimeEvent? RuntimeEvent;
         public Action? BarrierAction;
@@ -521,6 +524,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private OrchestrationSnapshot? _lastOrchestrationSnapshot;
     private bool _delayedFlushScheduled;
     private bool _immediateFlushPosted;
+    private System.Threading.Timer? _streamFlushTimer;
     private volatile bool _disposed;
     private bool _interruptedTurnHandled;
     private readonly Octopus.Core.Usage.IUsageBudgetGuard? _budgetGuard;
@@ -7503,13 +7507,121 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return;
         }
 
+        if (evt is AcpToolCallEvent toolCall && IsPureStdoutDeltaToolCall(toolCall))
+        {
+            EnqueueToolStdoutDelta(toolCall, epoch, sessionGeneration);
+            return;
+        }
+
         EnqueueRuntimeEvent(evt, epoch, sessionGeneration);
+    }
+
+    private static bool IsPureStdoutDeltaToolCall(AcpToolCallEvent evt)
+    {
+        var u = evt.Update;
+        return !string.IsNullOrEmpty(u.ToolCallId)
+            && !string.IsNullOrEmpty(u.StdoutDelta)
+            && u.ParentToolCallId is null
+            && u.Title is null
+            && u.Name is null
+            && u.Description is null
+            && u.Kind is null
+            && u.Status is null
+            && u.TextOutputs.Count == 0
+            && u.Images.Count == 0
+            && u.Diffs.Count == 0
+            && u.Locations.Count == 0
+            && u.TerminalIds.Count == 0
+            && !u.IsImageGeneration
+            && u.ImagePrompt is null
+            && u.ImageProgress is null
+            && u.ImageAspectRatio is null
+            && u.Command is null
+            && u.WorkingDirectory is null
+            && u.Stdout is null
+            && u.Stderr is null
+            && u.ExitCode is null
+            && !u.IsBackground
+            && !u.IsSubagentLaunch
+            && !u.SubagentRunsAsynchronously
+            && u.SubagentType is null
+            && u.SubagentModel is null
+            && u.SubagentPrompt is null
+            && u.SubagentChildSessionId is null
+            && u.WorktreeIsolation is null
+            && u.TargetSubagentIds.Count == 0
+            && u.SubagentStates.Count == 0
+            && u.BackgroundTaskId is null
+            && u.WorkflowAction is null
+            && u.WorkflowTasks.Count == 0
+            && u.PlanMarkdown is null
+            && !u.RawInput.HasValue
+            && !u.RawOutput.HasValue
+            && !u.Meta.HasValue;
+    }
+
+    private void ScheduleDelayedFlushLocked()
+    {
+        if (_delayedFlushScheduled || _immediateFlushPosted || _disposed) return;
+        _delayedFlushScheduled = true;
+        if (_streamFlushTimer is null)
+        {
+            _streamFlushTimer = new System.Threading.Timer(
+                static state => ((AgentGuiTabViewModel)state!).OnStreamFlushTimerFired(),
+                this,
+                StreamFlushIntervalMs,
+                Timeout.Infinite);
+        }
+        else
+        {
+            try { _streamFlushTimer.Change(StreamFlushIntervalMs, Timeout.Infinite); }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void OnStreamFlushTimerFired()
+    {
+        if (_disposed) return;
+        UiContext.PostToUi(DrainEventQueue);
+    }
+
+    private void EnqueueToolStdoutDelta(AcpToolCallEvent toolCall, long turnEpoch, long sessionGeneration)
+    {
+        var u = toolCall.Update;
+        var delta = u.StdoutDelta;
+        if (string.IsNullOrEmpty(delta)) return;
+        lock (_streamGate)
+        {
+            if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.ToolStdoutDelta } last
+                && last.SessionGeneration == sessionGeneration
+                && last.TurnEpoch == turnEpoch
+                && last.IsTerminalOutput == toolCall.IsTerminalOutput
+                && string.Equals(last.ToolCallId, u.ToolCallId, StringComparison.Ordinal)
+                && string.Equals(last.SessionId ?? "", toolCall.SessionId ?? "", StringComparison.Ordinal))
+            {
+                last.TextBuffer!.Append(delta);
+            }
+            else
+            {
+                _eventQueue.Add(new QueuedUiEvent
+                {
+                    Kind = QueuedUiEventKind.ToolStdoutDelta,
+                    SessionGeneration = sessionGeneration,
+                    TurnEpoch = turnEpoch,
+                    ToolCallId = u.ToolCallId,
+                    SessionId = toolCall.SessionId,
+                    IsTerminalOutput = toolCall.IsTerminalOutput,
+                    TextBuffer = new StringBuilder(delta),
+                });
+            }
+
+            ScheduleDelayedFlushLocked();
+        }
     }
 
     private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch, long sessionGeneration)
     {
         if (string.IsNullOrEmpty(delta.Text)) return;
-        var shouldScheduleDelayed = false;
         lock (_streamGate)
         {
             if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.TextDelta } last
@@ -7541,18 +7653,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 });
             }
 
-            if (!_delayedFlushScheduled && !_immediateFlushPosted)
-            {
-                _delayedFlushScheduled = true;
-                shouldScheduleDelayed = true;
-            }
-        }
-
-        if (shouldScheduleDelayed)
-        {
-            _ = Task.Delay(StreamFlushIntervalMs).ContinueWith(
-                _ => UiContext.PostToUi(DrainEventQueue),
-                TaskScheduler.Default);
+            ScheduleDelayedFlushLocked();
         }
     }
 
@@ -7645,7 +7746,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     continue;
                 }
 
-                var isTurnEpochItem = item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.BarrierAction
+                var isTurnEpochItem = item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.ToolStdoutDelta or QueuedUiEventKind.BarrierAction
                     || (item.RuntimeEvent is not null && IsTurnScopedEvent(item.RuntimeEvent));
                 if (isTurnEpochItem && item.TurnEpoch > 0)
                 {
@@ -7718,6 +7819,26 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         }
                         _telemetry?.RecordStreamChunk(_item.Id, text, isThought);
                         needsScroll = true;
+                        break;
+                    }
+
+                    case QueuedUiEventKind.ToolStdoutDelta:
+                    {
+                        var text = item.TextBuffer?.ToString();
+                        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(item.ToolCallId)) break;
+                        var coalesced = new AcpToolCallEvent(new AcpToolCallUpdate
+                        {
+                            ToolCallId = item.ToolCallId,
+                            StdoutDelta = text,
+                        })
+                        {
+                            SessionId = item.SessionId,
+                            IsTerminalOutput = item.IsTerminalOutput,
+                        };
+                        if (ProcessRuntimeEventOnUi(coalesced, item.TurnEpoch, item.SessionGeneration))
+                        {
+                            needsScroll = true;
+                        }
                         break;
                     }
 
@@ -8012,6 +8133,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             _delayedFlushScheduled = false;
             _immediateFlushPosted = false;
             _lastTurnStreamingTimestamp = 0;
+            if (_streamFlushTimer is not null)
+            {
+                try { _streamFlushTimer.Change(Timeout.Infinite, Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
+            }
         }
     }
 
@@ -8065,6 +8191,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         UserTurnItem? currentUser = null;
         StringBuilder? userBuf = null;
         AssistantTurnItem? currentAssistant = null;
+        StringBuilder? replayDeltaBuf = null;
+        string? replayDeltaChannel = null;
+        string? replayDeltaMessageId = null;
+        string? replayDeltaSessionId = null;
+
+        void FlushReplayTextDelta()
+        {
+            if (replayDeltaBuf is null || replayDeltaBuf.Length == 0)
+            {
+                return;
+            }
+            var text = replayDeltaBuf.ToString();
+            replayDeltaBuf.Clear();
+            var turn = EnsureReplayAssistant();
+            if (replayDeltaChannel == "reasoning") turn.AppendThought(text, replayDeltaMessageId);
+            else turn.AppendMessage(text, replayDeltaMessageId);
+        }
 
         void CommitUser()
         {
@@ -8101,6 +8244,35 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 continue;
             }
+            if (evt is AcpTextDeltaEvent delta)
+            {
+                if (string.IsNullOrEmpty(delta.Text)) continue;
+                if (replayDeltaBuf is { Length: > 0 }
+                    && replayDeltaChannel == delta.Channel
+                    && string.Equals(replayDeltaSessionId ?? "", delta.SessionId ?? "", StringComparison.Ordinal)
+                    && (string.IsNullOrEmpty(replayDeltaMessageId)
+                        || string.IsNullOrEmpty(delta.MessageId)
+                        || string.Equals(replayDeltaMessageId, delta.MessageId, StringComparison.Ordinal)))
+                {
+                    if (string.IsNullOrEmpty(replayDeltaMessageId) && !string.IsNullOrEmpty(delta.MessageId))
+                    {
+                        replayDeltaMessageId = delta.MessageId;
+                    }
+                    replayDeltaBuf.Append(delta.Text);
+                }
+                else
+                {
+                    FlushReplayTextDelta();
+                    replayDeltaChannel = delta.Channel;
+                    replayDeltaMessageId = delta.MessageId;
+                    replayDeltaSessionId = delta.SessionId;
+                    (replayDeltaBuf ??= new StringBuilder(Math.Max(256, delta.Text.Length))).Append(delta.Text);
+                }
+                continue;
+            }
+
+            FlushReplayTextDelta();
+
             switch (evt)
             {
                 case AcpUserMessageEvent user:
@@ -8146,14 +8318,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                         MimeType = userImg.Image.MimeType,
                         Base64Data = userImg.Image.Base64Data,
                     }));
-                    break;
-                }
-
-                case AcpTextDeltaEvent delta:
-                {
-                    var turn = EnsureReplayAssistant();
-                    if (delta.Channel == "reasoning") turn.AppendThought(delta.Text, delta.MessageId);
-                    else turn.AppendMessage(delta.Text, delta.MessageId);
                     break;
                 }
 
@@ -8219,6 +8383,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
+        FlushReplayTextDelta();
         CommitUser();
         currentAssistant?.Complete(showDuration: false);
 
@@ -11156,6 +11321,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return _opener.OpenAgent(_definition.Id, opts, _item.WorkspaceId, _item.WorkingDirectory, parentItemId: parentItemId) is not null;
     }
 
+    internal async Task<string?> ForkSessionIdForRemoteAsync(CancellationToken cancellationToken = default)
+    {
+        if (_session is null || !CanForkSession) return null;
+        var session = _session;
+        AcpSessionStartResult forked;
+        try
+        {
+            forked = await session.ForkSessionAsync(WorkingDirectory, cancellationToken: cancellationToken);
+        }
+        catch (AcpRpcException ex) when (ex.Code == ResourceNotFoundCode
+            && session.SessionId is { Length: > 0 } sourceId
+            && ClaudeTranscriptElsewhere(sourceId) is { } overrides)
+        {
+            forked = await session.ForkSessionInSeparateProcessAsync(sourceId, WorkingDirectory, overrides, cancellationToken: cancellationToken);
+        }
+        return string.IsNullOrWhiteSpace(forked.SessionId) ? null : forked.SessionId;
+    }
+
     private async Task<bool> TryForkIntoNewTabAsync(string? draftText, string? cursorId, bool attachParentOnDraft)
     {
         if (_session is null || !CanForkSession) return false;
@@ -12616,6 +12799,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         botLease?.Dispose();
         pluginLease?.Dispose();
         _collabSub?.Dispose();
+        System.Threading.Timer? flushTimer;
+        lock (_streamGate)
+        {
+            flushTimer = _streamFlushTimer;
+            _streamFlushTimer = null;
+            _eventQueue.Clear();
+            _delayedFlushScheduled = false;
+            _immediateFlushPosted = false;
+        }
+        flushTimer?.Dispose();
         _collabSub = null;
         if (ActiveTabModels.TryGetValue(_item.Id, out var existingRef)
             && existingRef.TryGetTarget(out var existingTarget)

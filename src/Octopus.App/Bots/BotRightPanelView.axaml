@@ -625,7 +625,7 @@
                                     </Grid>
                                 </Button>
                                 <Border Classes="bot-settings-sep" />
-                                <Button Classes="row" Padding="12,9" IsEnabled="{Binding IsLocal}" Command="{Binding OpenConnectorCatalogCommand}">
+                                <Button Classes="row" Padding="12,9" IsEnabled="{Binding CanChangeSettings}" Command="{Binding OpenConnectorCatalogCommand}">
                                     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                         <lucide:LucideIcon Kind="Wrench" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsTools}" VerticalAlignment="Center" />
@@ -634,7 +634,7 @@
                                     </Grid>
                                 </Button>
                                 <Border Classes="bot-settings-sep" />
-                                <Button Classes="row" Padding="12,9" IsEnabled="{Binding IsLocal}" Command="{Binding RevealSkillsFolderCommand}">
+                                <Button Classes="row" Padding="12,9" IsEnabled="{Binding CanChangeSettings}" Command="{Binding RevealSkillsFolderCommand}">
                                     <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                         <lucide:LucideIcon Kind="BookOpen" Size="15" Foreground="{arc:ArcDesignTokenResource TextSecondary}" VerticalAlignment="Center" />
                                         <TextBlock Grid.Column="1" Classes="body" Text="{l:AppLangResource BotSettingsSkills}" VerticalAlignment="Center" />
@@ -1055,7 +1055,7 @@
                            Text="{Binding ConnectorsEmptyDescription}" />
 
                 <arc:Button x:Name="EmptyAddConnectorButton" Variant="Primary" Size="Medium" HorizontalAlignment="Center"
-                            IsEnabled="{Binding IsLocal}" Command="{Binding OpenConnectorCatalogCommand}">
+                            IsEnabled="{Binding CanChangeSettings}" Command="{Binding OpenConnectorCatalogCommand}">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                         <lucide:LucideIcon Kind="Plus" Size="14" VerticalAlignment="Center" />
                         <TextBlock Text="{l:AppLangResource BotConnectorsAddButton}" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -1066,7 +1066,7 @@
             <Grid IsVisible="{Binding HasConnectors}" RowDefinitions="Auto,*,Auto">
                 <Border Padding="10,8,10,6">
                     <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
-                                IsEnabled="{Binding IsLocal}" Command="{Binding OpenConnectorCatalogCommand}">
+                                IsEnabled="{Binding CanChangeSettings}" Command="{Binding OpenConnectorCatalogCommand}">
                         <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <lucide:LucideIcon Kind="Plus" Size="13" VerticalAlignment="Center" />
                             <TextBlock Text="{l:AppLangResource BotConnectorsAddButton}" VerticalAlignment="Center" />

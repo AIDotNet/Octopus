@@ -3,6 +3,7 @@
              xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
              xmlns:appearance="using:Octopus.App.Appearance"
              xmlns:common="using:Octopus.App.Common"
+             xmlns:gui="using:Octopus.App.AgentGui"
              xmlns:l="using:Octopus.App.Localization"
              xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide"
              xmlns:mentions="using:Octopus.App.Common.Mentions"
@@ -823,7 +824,7 @@
 
                                                             <!-- Body (hidden when collapsed) -->
                                                             <StackPanel Spacing="6" IsVisible="{Binding IsExpanded}">
-                                                                <arc:Markdown IsVisible="{Binding UseMarkdownBody}" Text="{Binding RenderedMarkdown}" />
+                                                                <gui:BoundMarkdown IsVisible="{Binding UseMarkdownBody}" Block="{Binding MarkdownBlock}" />
 
                                                                 <SelectableTextBlock Classes="body"
                                                                                      IsVisible="{Binding UsePlainStreamingBody}"

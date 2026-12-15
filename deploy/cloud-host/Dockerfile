@@ -126,7 +126,8 @@ RUN printf '%s\n' "${APP_VERSION}" > /opt/octopus-host/version.txt \
 ENV HOME=/home/octo \
     LANG=en_US.UTF-8 \
     LC_ALL=en_US.UTF-8 \
-    OCTOPUS_DATA_DIR=/var/lib/octopus \
+    OCTOPUS_DATA_DIR=/home/octo/.octopus \
+    OCTOPUS_STATE_DIR=/var/lib/octopus \
     OCTOPUS_RUNTIME_DIR=/var/lib/octopus/runtime \
     PATH="/usr/local/share/octo-tools/npm/bin:/home/octo/.local/bin:/home/octo/.local/share/fnm/aliases/default/bin:${PATH}"
 

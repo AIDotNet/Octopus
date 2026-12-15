@@ -108,6 +108,7 @@ let pricePollAttempts = 0;
 let progress = { done: 0, total: 0 };
 let skipped = 0;
 let lastScan;
+let openHistoryViews = 0;
 const listeners = new Set();
 
 const SOURCES = [
@@ -835,6 +836,7 @@ async function ensureLoaded() {
           if (parsed.meta && typeof parsed.meta === 'object') snapshotMeta = parsed.meta;
           if (typeof parsed.skipped === 'number' && Number.isFinite(parsed.skipped)) skipped = parsed.skipped;
           if (typeof parsed.lastFullListing === 'number') lastFullListing = parsed.lastFullListing;
+          const toLoad = [];
           for (const entry of parsed.segs) {
             if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'number') continue;
             const [day, gen] = entry;
@@ -844,10 +846,26 @@ async function ensureLoaded() {
               manifestDirty = true;
               continue;
             }
-            try {
-              loadSegment(day, await fs.readText(dataFile(STORE_DIR, `${day}.${gen}.json`)));
-            } catch {
-              // A segment that can't be read loses only its own day.
+            toLoad.push([day, gen]);
+          }
+          const loadBatchSize = 8;
+          for (let i = 0; i < toLoad.length; i += loadBatchSize) {
+            const batch = toLoad.slice(i, i + loadBatchSize);
+            const texts = await Promise.all(batch.map(async ([day, gen]) => {
+              try {
+                return await fs.readText(dataFile(STORE_DIR, `${day}.${gen}.json`));
+              } catch {
+                // A segment that can't be read loses only its own day.
+                return undefined;
+              }
+            }));
+            for (let j = 0; j < batch.length; j++) {
+              if (texts[j] === undefined) continue;
+              try {
+                loadSegment(batch[j][0], texts[j]);
+              } catch {
+                // A segment that can't be read loses only its own day.
+              }
             }
           }
           storeKnown = true;
@@ -1284,6 +1302,34 @@ export async function reestimateAtCurrentPrices() {
   }
 }
 
+export function hasOpenHistoryView() {
+  return openHistoryViews > 0;
+}
+
+export function hasActiveBudget() {
+  let budget;
+  try {
+    budget = agents.budget?.();
+  } catch {
+    return false;
+  }
+  if (!budget || !budget.enabled) return false;
+  if ((typeof budget.dailyLimitUsd === 'number' && budget.dailyLimitUsd > 0)
+    || (typeof budget.weeklyLimitUsd === 'number' && budget.weeklyLimitUsd > 0)
+    || (typeof budget.monthlyLimitUsd === 'number' && budget.monthlyLimitUsd > 0)) {
+    return true;
+  }
+  if (budget.perAgentDailyLimits && typeof budget.perAgentDailyLimits === 'object'
+    && Object.values(budget.perAgentDailyLimits).some(v => typeof v === 'number' && v > 0)) {
+    return true;
+  }
+  if (budget.perProjectDailyLimits && typeof budget.perProjectDailyLimits === 'object'
+    && Object.values(budget.perProjectDailyLimits).some(v => typeof v === 'number' && v > 0)) {
+    return true;
+  }
+  return false;
+}
+
 export function ensureScanned() {
   if (SOURCES.some(s => permissions.has(`fs.agentData.${s.agent}`)) && !scanning && (!lastScan || Date.now() - lastScan > 5 * 60_000)) scan();
 }
@@ -1487,6 +1533,7 @@ export function scan({ refreshPrices = false } = {}) {
 
 export class HistoryView {
   constructor(ctx) {
+    openHistoryViews += 1;
     this.ctx = ctx;
     this.groupBy = ctx.state?.groupBy ?? 'model';
     this.days = ctx.state?.days ?? 14;
@@ -1508,6 +1555,7 @@ export class HistoryView {
   }
 
   dispose() {
+    openHistoryViews = Math.max(0, openHistoryViews - 1);
     listeners.delete(this.listener);
     this.budgetSub?.dispose?.();
   }

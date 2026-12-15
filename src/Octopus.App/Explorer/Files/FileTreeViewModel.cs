@@ -7,6 +7,7 @@ using Octopus.App.Composition;
 using Octopus.App.Files;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
+using Octopus.App.Preview;
 using Octopus.App.Services;
 using Octopus.FileSystem;
 using Octopus.Git;
@@ -28,6 +29,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Where the folders are read from: this computer, or an SSH host for the project being shown.</summary>
     private IFileTreeService _service;
     private readonly IFileOpener _opener;
+    private readonly IItemOpener? _itemOpener;
     private readonly IDialogService _dialogs;
     private readonly IPickerService? _pickers;
     private readonly FileUploadService _uploader;
@@ -66,7 +68,8 @@ public sealed partial class FileTreeViewModel : ObservableObject
         PathComparer paths,
         IDialogService dialogs,
         IPickerService? pickers = null,
-        FileUploadService? uploader = null)
+        FileUploadService? uploader = null,
+        IItemOpener? itemOpener = null)
     {
         _dialogs = dialogs;
         _pickers = pickers;
@@ -74,6 +77,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
         _local = service;
         _service = service;
         _opener = opener;
+        _itemOpener = itemOpener;
         _paths = paths;
         TryAttachPluginDecorations();
     }
@@ -190,12 +194,56 @@ public sealed partial class FileTreeViewModel : ObservableObject
     /// <summary>Raised when every folder should close.</summary>
     public event EventHandler? CollapseAllRequested;
 
+    /// <summary>Raised when a specific node should be expanded into view and scrolled to in the tree.</summary>
+    public event EventHandler<FileNodeViewModel>? RevealNodeRequested;
+
     /// <summary>Raised when an upload/copy batch finishes, is cancelled, or fails, so the view can show a toast.</summary>
     public event EventHandler<(string Message, bool IsError, bool IsWarning)>? UploadNotification;
 
     partial void OnIsUploadingChanged(bool value) => CancelUploadCommand.NotifyCanExecuteChanged();
 
-    partial void OnShowHiddenChanged(bool value) => Reload();
+    partial void OnShowHiddenChanged(bool value)
+    {
+        if (!value) PruneHiddenNodes();
+        _ = ReloadAsync();
+    }
+
+    private void PruneHiddenNodes()
+    {
+        if (Root is null) return;
+        PruneHiddenInCollection(_roots);
+    }
+
+    private void PruneHiddenInCollection(BatchObservableCollection<FileNodeViewModel> rows)
+    {
+        if (rows.Count == 0) return;
+        List<FileNodeViewModel>? kept = null;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var node = rows[i];
+            if (node.IsHidden)
+            {
+                if (kept is null)
+                {
+                    kept = [with(capacity: rows.Count - 1)];
+                    for (var j = 0; j < i; j++) kept.Add(rows[j]);
+                }
+                Forget(node);
+            }
+            else
+            {
+                kept?.Add(node);
+                if (node.IsDirectory && node.IsLoaded)
+                {
+                    PruneHiddenInCollection(node.BatchChildren);
+                }
+            }
+        }
+        if (kept is not null)
+        {
+            rows.ReplaceAll(kept);
+        }
+    }
 
     partial void OnShowGitStatusChanged(bool value) => ReapplyGitDecorations();
 
@@ -204,6 +252,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private void NotifyContextCommands()
     {
         OpenContextCommand.NotifyCanExecuteChanged();
+        OpenWebPreviewContextCommand.NotifyCanExecuteChanged();
         ShowDiffContextCommand.NotifyCanExecuteChanged();
         OpenExternalContextCommand.NotifyCanExecuteChanged();
         RevealContextCommand.NotifyCanExecuteChanged();
@@ -367,8 +416,18 @@ public sealed partial class FileTreeViewModel : ObservableObject
     public void EnsureLoaded(FileNodeViewModel node)
     {
         if (!node.IsDirectory) return;
-        if (!node.IsLoaded) Refresh(node, populateFolders: true);
-        else PopulateFolders(node.BatchChildren);
+        if (!node.IsLoaded)
+        {
+            Refresh(node, populateFolders: true);
+        }
+        else
+        {
+            if (_pluginDecorations is { HasFileProviders: true })
+            {
+                _ = RefreshPluginFileDecorationsForDirectoryAsync(node.FullPath, _generation);
+            }
+            PopulateFolders(node.BatchChildren);
+        }
     }
 
     /// <summary>Async variant of <see cref="EnsureLoaded"/> used by UI expansion so large folders never block the UI thread.</summary>
@@ -377,6 +436,10 @@ public sealed partial class FileTreeViewModel : ObservableObject
         if (!node.IsDirectory) return;
         if (node.IsLoaded)
         {
+            if (_pluginDecorations is { HasFileProviders: true })
+            {
+                _ = RefreshPluginFileDecorationsForDirectoryAsync(node.FullPath, _generation);
+            }
             PopulateFolders(node.BatchChildren);
             return;
         }
@@ -387,6 +450,88 @@ public sealed partial class FileTreeViewModel : ObservableObject
         if (!_nodes.TryGetValue(node.FullPath, out var known) || !ReferenceEquals(known, node)) return;
         Apply(node, node.BatchChildren, listing);
         PopulateFolders(node.BatchChildren);
+    }
+
+    /// <summary>Returns true when <paramref name="targetPath"/> lives inside the currently loaded <see cref="Root"/>.</summary>
+    public bool IsUnderRoot(string? targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(Root) || string.IsNullOrWhiteSpace(targetPath)) return false;
+        return TryGetRelativeSegments(Root, targetPath, _paths, out var segments) && segments.Length > 0;
+    }
+
+    /// <summary>
+    /// Expands all ancestor folders (loading unloaded local or remote directories lazily), selects the leaf node
+    /// matching <paramref name="targetPath"/>, and raises <see cref="RevealNodeRequested"/>.
+    /// </summary>
+    public async Task<bool> LocateAsync(string? targetPath, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(Root) || string.IsNullOrWhiteSpace(targetPath)) return false;
+        if (!TryGetRelativeSegments(Root, targetPath, _paths, out var segments) || segments.Length == 0) return false;
+
+        var generation = _generation;
+        var currentList = (IList<FileNodeViewModel>)Roots;
+        FileNodeViewModel? matched = null;
+
+        for (var i = 0; i < segments.Length; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (generation != _generation) return false;
+
+            var segment = segments[i];
+            matched = null;
+            for (var j = 0; j < currentList.Count; j++)
+            {
+                if (_paths.Equals(currentList[j].Name, segment))
+                {
+                    matched = currentList[j];
+                    break;
+                }
+            }
+            if (matched is null) return false;
+
+            var isLast = i == segments.Length - 1;
+            if (!isLast)
+            {
+                if (!matched.IsDirectory) return false;
+                if (!matched.IsLoaded)
+                {
+                    await EnsureLoadedAsync(matched);
+                    if (generation != _generation) return false;
+                }
+                matched.IsExpanded = true;
+                currentList = matched.BatchChildren;
+            }
+        }
+
+        if (matched is null) return false;
+        SelectedNode = matched;
+        RevealNodeRequested?.Invoke(this, matched);
+        return true;
+    }
+
+    private static bool TryGetRelativeSegments(string root, string targetPath, PathComparer comparer, out string[] segments)
+    {
+        var normRoot = root.Replace('\\', '/').TrimEnd('/');
+        var normTarget = targetPath.Replace('\\', '/').TrimEnd('/');
+        if (normRoot.Length == 0 || normTarget.Length <= normRoot.Length)
+        {
+            segments = [];
+            return false;
+        }
+        var comparison = comparer.Equals("a", "A") ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!normTarget.StartsWith(normRoot, comparison))
+        {
+            segments = [];
+            return false;
+        }
+        if (normTarget[normRoot.Length] != '/')
+        {
+            segments = [];
+            return false;
+        }
+        var relative = normTarget[(normRoot.Length + 1)..];
+        segments = relative.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        return segments.Length > 0;
     }
 
     /// <summary>A directory changed on disk: reread it when it is on screen, keeping what is open and selected.</summary>
@@ -526,6 +671,7 @@ public sealed partial class FileTreeViewModel : ObservableObject
     partial void OnIsRemoteChanged(bool value)
     {
         RevealProjectCommand.NotifyCanExecuteChanged();
+        OpenWebPreviewContextCommand.NotifyCanExecuteChanged();
         OpenExternalContextCommand.NotifyCanExecuteChanged();
         RevealContextCommand.NotifyCanExecuteChanged();
     }
@@ -552,6 +698,29 @@ public sealed partial class FileTreeViewModel : ObservableObject
     private void OpenContext() => RequestOpen(ContextNode);
 
     private bool CanOpenContext() => ContextNode is { IsDirectory: false };
+
+    /// <summary>Raised when the user explicitly requests opening a local HTML file in the built-in WebPreview.</summary>
+    public event EventHandler<string>? OpenWebPreviewRequested;
+
+    private bool CanOpenWebPreviewContext() =>
+        ContextNode is { IsDirectory: false } node && !IsRemote && PreviewUrlPolicy.IsHtmlFilePath(node.FullPath);
+
+    [RelayCommand(CanExecute = nameof(CanOpenWebPreviewContext))]
+    private void OpenWebPreviewContext()
+    {
+        if (ContextNode is not { IsDirectory: false } node || IsRemote || !PreviewUrlPolicy.IsHtmlFilePath(node.FullPath))
+        {
+            return;
+        }
+        if (OpenWebPreviewRequested is { } handler)
+        {
+            handler.Invoke(this, node.FullPath);
+        }
+        else
+        {
+            _itemOpener?.OpenWebPreview(node.FullPath);
+        }
+    }
 
     [RelayCommand(CanExecute = nameof(CanShowDiffContext))]
     private void ShowDiffContext()
@@ -973,22 +1142,44 @@ public sealed partial class FileTreeViewModel : ObservableObject
         HashSet<string> folders = [with(StringComparer.Ordinal)];
         if (status is not null)
         {
-            var markUntracked = status.Changes.Count(c => c.Kind == GitChangeKind.Untracked) <= UntrackedMarkLimit;
+            var untrackedCount = 0;
+            for (var i = 0; i < status.Changes.Count; i++)
+            {
+                if (status.Changes[i].Kind == GitChangeKind.Untracked) untrackedCount++;
+            }
+            var markUntracked = untrackedCount <= UntrackedMarkLimit;
             // The unstaged side wins when a file has both: it is what the person still has to deal with.
             var useRepoRelativeFallback = repoRoot is not null
                 && RealPath.RelativeCrossPlatform(repoRoot, projectRealPath) is null;
-            foreach (var change in status.Changes.OrderBy(c => c.IsStaged ? 0 : 1))
+            var normalizedProjectRoot = string.IsNullOrWhiteSpace(projectRealPath) ? "" : NormalizeCrossPlatformPath(projectRealPath);
+            var projectRootPrefix = normalizedProjectRoot.Length == 0 || normalizedProjectRoot.EndsWith('/')
+                ? normalizedProjectRoot
+                : normalizedProjectRoot + "/";
+            var projectRootIsWindows = IsWindowsStylePath(normalizedProjectRoot);
+
+            for (var pass = 0; pass < 2; pass++)
             {
-                var relative = ResolveChangeRelativePath(projectRealPath, change, useRepoRelativeFallback);
-                if (string.IsNullOrEmpty(relative) || relative == ".") continue;
-                if (!change.IsDirectory) changesByPath[relative] = change;
-                if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
-                files[relative] = change.Kind;
-                // An untracked folder listed whole is itself marked with the dot.
-                if (change.IsDirectory) folders.Add(relative);
-                for (var i = relative.LastIndexOf('/'); i > 0; i = relative.LastIndexOf('/', i - 1))
+                var wantStaged = pass == 0;
+                for (var idx = 0; idx < status.Changes.Count; idx++)
                 {
-                    folders.Add(relative[..i]);
+                    var change = status.Changes[idx];
+                    if (change.IsStaged != wantStaged) continue;
+                    var relative = ResolveChangeRelativePath(
+                        normalizedProjectRoot,
+                        projectRootPrefix,
+                        projectRootIsWindows,
+                        change,
+                        useRepoRelativeFallback);
+                    if (string.IsNullOrEmpty(relative) || relative == ".") continue;
+                    if (!change.IsDirectory) changesByPath[relative] = change;
+                    if (change.Kind == GitChangeKind.Untracked && !markUntracked) continue;
+                    files[relative] = change.Kind;
+                    // An untracked folder listed whole is itself marked with the dot.
+                    if (change.IsDirectory) folders.Add(relative);
+                    for (var i = relative.LastIndexOf('/'); i > 0; i = relative.LastIndexOf('/', i - 1))
+                    {
+                        if (!folders.Add(relative[..i])) break;
+                    }
                 }
             }
         }
@@ -1000,10 +1191,47 @@ public sealed partial class FileTreeViewModel : ObservableObject
         ShowDiffContextCommand.NotifyCanExecuteChanged();
     }
 
-    private static string? ResolveChangeRelativePath(string projectRealPath, GitChange change, bool useRepoRelativeFallback)
+    private static string NormalizeCrossPlatformPath(string path)
     {
-        var relative = RealPath.RelativeCrossPlatform(projectRealPath, change.FullPath);
-        if (!string.IsNullOrEmpty(relative)) return relative;
+        var normalized = path.Replace('\\', '/');
+        if (normalized.Length > 1 && normalized.EndsWith('/'))
+        {
+            if (!(normalized.Length == 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':'))
+            {
+                normalized = normalized.TrimEnd('/');
+            }
+        }
+        return normalized;
+    }
+
+    private static bool IsWindowsStylePath(string normalized) =>
+        (normalized.Length >= 2 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':')
+        || normalized.StartsWith("//", StringComparison.Ordinal);
+
+    private static string? ResolveChangeRelativePath(
+        string normalizedProjectRoot,
+        string projectRootPrefix,
+        bool projectRootIsWindows,
+        GitChange change,
+        bool useRepoRelativeFallback)
+    {
+        var fullPath = change.FullPath;
+        if (normalizedProjectRoot.Length > 0 && !string.IsNullOrWhiteSpace(fullPath))
+        {
+            var normPath = NormalizeCrossPlatformPath(fullPath);
+            var comparison = projectRootIsWindows || IsWindowsStylePath(normPath)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (string.Equals(normPath, normalizedProjectRoot, comparison))
+            {
+                return "";
+            }
+            if (normPath.StartsWith(projectRootPrefix, comparison))
+            {
+                var relative = normPath[projectRootPrefix.Length..].TrimStart('/');
+                if (relative.Length > 0) return relative;
+            }
+        }
         if (useRepoRelativeFallback && !string.IsNullOrWhiteSpace(change.Path))
         {
             return change.Path.Replace('\\', '/').TrimStart('/');
@@ -1138,7 +1366,9 @@ public sealed partial class FileTreeViewModel : ObservableObject
             var parentRows = ParentRowsOf(parent);
             if (parentRows.Count > 0) parentRows.NotifyReset();
         }
-        if (_pluginDecorations is { HasFileProviders: true } && (parent?.FullPath ?? Root) is { Length: > 0 } loadedDir)
+        if ((parent is null || parent.IsExpanded)
+            && _pluginDecorations is { HasFileProviders: true }
+            && (parent?.FullPath ?? Root) is { Length: > 0 } loadedDir)
         {
             _ = RefreshPluginFileDecorationsForDirectoryAsync(loadedDir, _generation);
         }

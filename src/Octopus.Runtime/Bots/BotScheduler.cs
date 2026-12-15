@@ -45,7 +45,10 @@ public sealed class BotScheduler : IDisposable
     private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _chatRunGates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _activeRuns = new();
+    private readonly Lock _timerGate = new();
     private IDisposable? _timer;
+    private bool _started;
+    private bool _disposed;
     private bool _ticking;
     private bool _syncing;
 
@@ -107,15 +110,57 @@ public sealed class BotScheduler : IDisposable
 
     public void Start()
     {
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _started = true;
+        }
         foreach (var bot in _bots.Bots.ToList())
         {
             SyncBuiltIns(bot.Id);
         }
-        if (_timer is null)
+        SyncTimer();
+        if (HasActiveSchedules())
         {
-            _timer = HostDispatcher.StartPeriodic(TickInterval, TickAsync, _time);
+            _ = TickAsync();
         }
-        _ = TickAsync();
+    }
+
+    private bool HasActiveSchedules()
+    {
+        var bots = _bots.Bots;
+        for (var b = 0; b < bots.Count; b++)
+        {
+            var schedules = bots[b].Schedules;
+            for (var i = 0; i < schedules.Count; i++)
+            {
+                var s = schedules[i];
+                if (s.Enabled && !s.IsCompleted)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private void SyncTimer()
+    {
+        IDisposable? toDispose = null;
+        lock (_timerGate)
+        {
+            if (_disposed || !_started) return;
+            if (HasActiveSchedules())
+            {
+                _timer ??= HostDispatcher.StartPeriodic(TickInterval, TickAsync, _time);
+            }
+            else if (_timer is { } timer)
+            {
+                _timer = null;
+                toDispose = timer;
+            }
+        }
+        toDispose?.Dispose();
     }
 
     /// <summary>Fires every schedule that is due. Safe to call at any time; overlapping calls do nothing.</summary>
@@ -933,14 +978,20 @@ public sealed class BotScheduler : IDisposable
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
         // Settings toggles and new bots arrive as Bots changes; our own writes arrive as Schedules changes.
-        if (e.Kind != BotChangeKind.Bots) return;
-        if (e.Bot is { } bot)
+        if (e.Kind == BotChangeKind.Bots)
         {
-            SyncBuiltIns(bot.Id);
+            if (e.Bot is { } bot)
+            {
+                SyncBuiltIns(bot.Id);
+            }
+            else
+            {
+                foreach (var b in _bots.Bots.ToList()) SyncBuiltIns(b.Id);
+            }
         }
-        else
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Schedules)
         {
-            foreach (var b in _bots.Bots.ToList()) SyncBuiltIns(b.Id);
+            SyncTimer();
         }
     }
 
@@ -1013,8 +1064,15 @@ public sealed class BotScheduler : IDisposable
 
     public void Dispose()
     {
+        IDisposable? timer;
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            timer = _timer;
+            _timer = null;
+        }
         _bots.Changed -= OnBotsChanged;
-        _timer?.Dispose();
-        _timer = null;
+        timer?.Dispose();
     }
 }

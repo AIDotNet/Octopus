@@ -93,7 +93,7 @@ public partial class ExplorerPanelView : UserControl
         Tabs.LabelsSettled += ScheduleTrailingInset;
         Model.PropertyChanged += (_, e) =>
         {
-            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasDebugTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
+            if (e.PropertyName is nameof(ExplorerPanelViewModel.HasProject) or nameof(ExplorerPanelViewModel.HasSolutionTab) or nameof(ExplorerPanelViewModel.IsGitRepository) or nameof(ExplorerPanelViewModel.IsSshProject) or nameof(ExplorerPanelViewModel.IsHostProject) or nameof(ExplorerPanelViewModel.HasSchedulesTab) or nameof(ExplorerPanelViewModel.HasDebugTab) or nameof(ExplorerPanelViewModel.HasSubagentTab))
             {
                 if (Model.IsBatchUpdating) _syncOptionsPending = true;
                 else SyncOptions();
@@ -163,6 +163,7 @@ public partial class ExplorerPanelView : UserControl
     }
 
     private readonly ToggleGroupOption _filesOption;
+    private ToggleGroupOption? _solutionOption;
     private ToggleGroupOption? _gitOption;
     private ToggleGroupOption? _sessionsOption;
     private ToggleGroupOption? _collabOption;
@@ -195,6 +196,11 @@ public partial class ExplorerPanelView : UserControl
         if (Model.HasProject)
         {
             wanted.Add(_filesOption);
+            if (Model.HasSolutionTab)
+            {
+                _solutionOption ??= TabOption("solution", LucideIconKind.Boxes, AppLangResourceKind.ExplorerSolutionTab, m => m.IsSolutionTab);
+                wanted.Add(_solutionOption);
+            }
             if (Model.IsGitRepository)
             {
                 _gitOption ??= TabOption("git", LucideIconKind.GitBranch, AppLangResourceKind.ExplorerTabChanges, m => m.IsGitTab,

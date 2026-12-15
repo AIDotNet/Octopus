@@ -94,6 +94,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityProtocolV2,
             RemoteMethods.CapabilityCompression,
             RemoteMethods.CapabilityFileStream,
+            RemoteMethods.CapabilityLsp,
             RemoteMethods.CapabilitySessionResume,
             RemoteMethods.CapabilityTransportQuic,
             RemoteMethods.CapabilityTransportP2p,

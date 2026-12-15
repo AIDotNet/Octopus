@@ -20,6 +20,7 @@ public sealed partial class FileSearchViewModel(
     ITabContentRegistry? tabs = null) : ObservableObject
 {
     public static readonly TimeSpan DebounceDelay = TimeSpan.FromMilliseconds(250);
+    public static readonly TimeSpan IndexedDebounceDelay = TimeSpan.FromMilliseconds(80);
 
     private CancellationTokenSource? _cancel;
     private string? _root;
@@ -182,17 +183,17 @@ public sealed partial class FileSearchViewModel(
             return;
         }
         var cts = _cancel = new CancellationTokenSource();
-        if (!allowIndexedSearch || Mode != SearchMode.Content || _root is not { } root
-            || !service.HasIndexedContentSearch(root, Query.Trim(), CurrentOptions))
+        var delay = allowIndexedSearch && Mode == SearchMode.Content && _root is { } root
+            && service.HasIndexedContentSearch(root, Query.Trim(), CurrentOptions)
+            ? IndexedDebounceDelay
+            : DebounceDelay;
+        try
         {
-            try
-            {
-                await Task.Delay(DebounceDelay, cts.Token);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
+            await Task.Delay(delay, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
         }
         if (ReferenceEquals(_cancel, cts)) await RunAsync(cts);
     }

@@ -104,6 +104,9 @@ internal static class PluginsAppModule
             new Lazy<PluginWorkbench>(() => p.GetRequiredService<PluginWorkbench>()),
             p.GetRequiredService<PluginContextService>()));
         services.AddSingleton<IPluginTextEditorBufferProvider>(p => p.GetRequiredService<PluginTextEditorService>());
+        services.AddSingleton<IRemoteGitServiceResolver>(p => new RemoteGitServiceResolver(
+            p.GetService<Octopus.App.Remote.RemoteProjectAccess>(),
+            p.GetService<Octopus.App.Remote.RemoteClientRuntime>()));
         services.AddSingleton<GitModule>();
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<GitModule>());
         services.AddSingleton(p => new PluginAppCommandExecutor(
@@ -593,5 +596,20 @@ public sealed class PickedPathGrants(IPluginStateStore state) : IPickedPathGrant
             var picked = record.PathGrants.Where(g => g.Scope == "picked").ToList();
             foreach (var old in picked.Take(Math.Max(0, picked.Count - MaxPicked))) record.PathGrants.Remove(old);
         });
+    }
+}
+
+internal sealed class RemoteGitServiceResolver(
+    Octopus.App.Remote.RemoteProjectAccess? access,
+    Octopus.App.Remote.RemoteClientRuntime? runtime) : IRemoteGitServiceResolver
+{
+    public Octopus.Git.IGitService? Resolve(string remoteHostId)
+    {
+        if (access is null || string.IsNullOrWhiteSpace(remoteHostId)) return null;
+        if (runtime is not null && runtime.Hosts.Find(remoteHostId) is null && runtime.ClientOf(remoteHostId) is null)
+        {
+            return null;
+        }
+        return access.GitOfHost(remoteHostId);
     }
 }

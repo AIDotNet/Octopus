@@ -8,6 +8,7 @@ const t = (zh, en) => ((env.language ?? '').startsWith('zh') ? zh : en);
 
 let barItem;
 let latest = null;
+let lastBarKey = 'hidden';
 let invalidatePopover = () => {};
 
 function fmtCount(n) {
@@ -89,7 +90,10 @@ function refreshStatusBar() {
   if (!barItem) return;
   const s = latest;
   if (!s) {
-    barItem.update({ visible: false, text: '' });
+    if (lastBarKey !== 'hidden') {
+      lastBarKey = 'hidden';
+      barItem.update({ visible: false, text: '' });
+    }
     return;
   }
 
@@ -117,7 +121,10 @@ function refreshStatusBar() {
   }
 
   if (parts.length === 0) {
-    barItem.update({ visible: false, text: '' });
+    if (lastBarKey !== 'hidden') {
+      lastBarKey = 'hidden';
+      barItem.update({ visible: false, text: '' });
+    }
     return;
   }
 
@@ -129,12 +136,19 @@ function refreshStatusBar() {
     else if (s.cacheHitRate < 25 && s.lastInputTokens > 1000) level = 'warning';
   }
 
+  const icon = s.isStreaming ? 'lucide:activity' : 'lucide:zap';
+  const text = parts.join(' · ');
+  const tooltip = buildTooltip(s);
+  const key = `${icon}|${text}|${level}|${tooltip}`;
+  if (key === lastBarKey) return;
+  lastBarKey = key;
+
   barItem.update({
     visible: true,
-    icon: s.isStreaming ? 'lucide:activity' : 'lucide:zap',
-    text: parts.join(' · '),
+    icon,
+    text,
     level,
-    tooltip: buildTooltip(s),
+    tooltip,
   });
 }
 
@@ -247,6 +261,7 @@ export function activate(ctx) {
 
   ctx.subscriptions.push(
     config.onDidChange(() => {
+      if (!latest && lastBarKey === 'hidden') return;
       refreshStatusBar();
       invalidatePopover();
     })
@@ -254,10 +269,13 @@ export function activate(ctx) {
 
   ctx.subscriptions.push(
     env.onDidChangeLanguage(() => {
+      if (!latest && lastBarKey === 'hidden') return;
       refreshStatusBar();
       invalidatePopover();
     })
   );
 
-  refreshStatusBar();
+  if (latest) {
+    refreshStatusBar();
+  }
 }

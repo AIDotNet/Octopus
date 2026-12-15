@@ -202,13 +202,105 @@ public sealed partial class RemoteBotGroupRoomViewModel : ObservableObject, IDis
 
     private void ReplaceEntries(IEnumerable<BotGroupEntryDto> messages, int generation)
     {
-        Entries.Clear();
+        var existingById = new Dictionary<string, RemoteGroupEntryViewModel>(Entries.Count, StringComparer.Ordinal);
+        for (var i = 0; i < Entries.Count; i++)
+        {
+            existingById.TryAdd(Entries[i].Id, Entries[i]);
+        }
+
+        List<RemoteGroupEntryViewModel> desired = [];
+        HashSet<string> desiredIds = [with(StringComparer.Ordinal)];
         foreach (var message in messages)
         {
-            Entries.Add(new RemoteGroupEntryViewModel(message, () => Current(generation)
-                ? MutateAsync((client, group, _, ct) => client.ContinueBotGroupHandoffAsync(new BotGroupContinueHandoffMessage { GroupId = group.Id, MessageId = message.Id }, ct))
-                : Task.CompletedTask));
+            desiredIds.Add(message.Id);
+            if (existingById.TryGetValue(message.Id, out var existing) && SameEntry(existing.Message, message))
+            {
+                desired.Add(existing);
+            }
+            else
+            {
+                var messageId = message.Id;
+                desired.Add(new RemoteGroupEntryViewModel(message, () => Current(generation)
+                    ? MutateAsync((client, group, _, ct) => client.ContinueBotGroupHandoffAsync(
+                        new BotGroupContinueHandoffMessage { GroupId = group.Id, MessageId = messageId }, ct))
+                    : Task.CompletedTask));
+            }
         }
+
+        for (var i = Entries.Count - 1; i >= 0; i--)
+        {
+            if (!desiredIds.Contains(Entries[i].Id))
+            {
+                Entries.RemoveAt(i);
+            }
+        }
+
+        for (var i = 0; i < desired.Count; i++)
+        {
+            var next = desired[i];
+            if (i < Entries.Count && ReferenceEquals(Entries[i], next)) continue;
+            if (i < Entries.Count && string.Equals(Entries[i].Id, next.Id, StringComparison.Ordinal))
+            {
+                Entries[i] = next;
+                continue;
+            }
+            var oldIndex = -1;
+            for (var j = i + 1; j < Entries.Count; j++)
+            {
+                if (string.Equals(Entries[j].Id, next.Id, StringComparison.Ordinal))
+                {
+                    oldIndex = j;
+                    break;
+                }
+            }
+            if (oldIndex >= 0)
+            {
+                Entries.Move(oldIndex, i);
+                if (!ReferenceEquals(Entries[i], next))
+                {
+                    Entries[i] = next;
+                }
+            }
+            else
+            {
+                Entries.Insert(i, next);
+            }
+        }
+
+        while (Entries.Count > desired.Count)
+        {
+            Entries.RemoveAt(Entries.Count - 1);
+        }
+    }
+
+    private static bool SameEntry(BotGroupEntryDto a, BotGroupEntryDto b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (!string.Equals(a.Id, b.Id, StringComparison.Ordinal)
+            || a.Sequence != b.Sequence
+            || a.IsOwner != b.IsOwner
+            || !string.Equals(a.AuthorBotName, b.AuthorBotName, StringComparison.Ordinal)
+            || a.CreatedAt != b.CreatedAt
+            || !string.Equals(a.Text, b.Text, StringComparison.Ordinal)
+            || a.PausedByHopLimit != b.PausedByHopLimit
+            || a.Turns.Count != b.Turns.Count)
+        {
+            return false;
+        }
+        for (var i = 0; i < a.Turns.Count; i++)
+        {
+            var ta = a.Turns[i];
+            var tb = b.Turns[i];
+            if (!string.Equals(ta.BotName, tb.BotName, StringComparison.Ordinal)
+                || !string.Equals(ta.Status, tb.Status, StringComparison.Ordinal)
+                || !string.Equals(ta.StreamingPreview, tb.StreamingPreview, StringComparison.Ordinal)
+                || !string.Equals(ta.Reply, tb.Reply, StringComparison.Ordinal)
+                || !string.Equals(ta.Error, tb.Error, StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     private void UpdateGroupDetails(BotGroupMessageDto group)

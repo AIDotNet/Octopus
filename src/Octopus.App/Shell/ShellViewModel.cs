@@ -50,12 +50,19 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     private readonly Activity.IItemActivityService? _activity;
     private readonly Octopus.Agents.IAgentCatalog? _agentCatalog;
     private readonly ITeamConfigService? _teamConfig;
+    private readonly Lazy<BotPanelViewModel>? _botPanel;
+    private readonly Lazy<BotRightPanelViewModel>? _botRightPanel;
+    private readonly Lazy<BotGroupRightPanelViewModel>? _botGroupRightPanel;
+    private readonly Lazy<Octopus.App.Bots.Calendar.BotCalendarViewModel>? _botCalendar;
+    private readonly Octopus.App.Remote.RemoteProjectAccess? _hostFiles;
     private readonly HashSet<string> _dismissedTeamBanners = new(StringComparer.Ordinal);
     private string? _pendingTeamTrustKey;
     private string? _pendingTeamTrustHash;
     private string? _pendingTeamDismissToken;
     private string? _lastProjectId;
     private bool _isSettingsOverlayOpen;
+    private bool _botRightPanelWired;
+    private bool _botCalendarSubscribed;
 
     public ShellViewModel(
         ISettingsStore settings,
@@ -78,10 +85,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Octopus.App.Plugins.PluginPanels? pluginPanels = null,
         ISubagentService? subagents = null,
         IBotService? bots = null,
-        BotPanelViewModel? botPanel = null,
-        BotRightPanelViewModel? botRightPanel = null,
+        Lazy<BotPanelViewModel>? botPanel = null,
+        Lazy<BotRightPanelViewModel>? botRightPanel = null,
         IBotGroupService? botGroups = null,
-        BotGroupRightPanelViewModel? botGroupRightPanel = null,
+        Lazy<BotGroupRightPanelViewModel>? botGroupRightPanel = null,
         Octopus.Core.Usage.IUsageBudgetGuard? budgetGuard = null,
         PluginMarketplaceViewModel? pluginMarketplace = null,
         WorkbenchLayoutService? layout = null,
@@ -95,7 +102,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
         ITeamConfigService? teamConfig = null,
         TeamSpaceBarViewModel? teamSpace = null,
-        Octopus.App.Bots.Calendar.BotCalendarViewModel? botCalendar = null)
+        Lazy<Octopus.App.Bots.Calendar.BotCalendarViewModel>? botCalendar = null)
     {
         _settings = settings;
         _theme = theme;
@@ -136,13 +143,12 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         projects.Changed += OnProjectsChanged;
         _bots?.Changed += OnBotsChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
-        BotPanel = botPanel;
-        BotRightPanel = botRightPanel;
-        BotGroupRightPanel = botGroupRightPanel;
-        BotCalendar = botCalendar;
-        BotCalendar?.PropertyChanged += OnBotCalendarPropertyChanged;
+        _botPanel = botPanel;
+        _botRightPanel = botRightPanel;
+        _botGroupRightPanel = botGroupRightPanel;
+        _botCalendar = botCalendar;
+        _hostFiles = hostFiles;
         SharedBots = sharedBots;
-        if (sharedBots is not null) BotRightPanel?.UseSharedBots(sharedBots, hostFiles);
         SharedBots?.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(SharedBotsViewModel.HasRemoteSelection) or nameof(SharedBotsViewModel.HasSelectedGroup)
@@ -334,6 +340,10 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Account.PropertyChanged -= OnAccountChanged;
         Workspace.PropertyChanged -= OnWorkspacePropertyChanged;
         Onboarding?.PropertyChanged -= OnOnboardingPropertyChanged;
+        if (_botCalendarSubscribed && _botCalendar is { IsValueCreated: true })
+        {
+            _botCalendar.Value.PropertyChanged -= OnBotCalendarPropertyChanged;
+        }
         QuickJump.Dispose();
         WeakReferenceMessenger.Default.UnregisterAll(this);
     }
@@ -349,10 +359,39 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public ProjectPanelViewModel Panel { get; }
     public CodexSidebarViewModel? CodexSidebar { get; }
     public PluginMarketplaceViewModel? PluginMarketplace { get; }
-    public BotPanelViewModel? BotPanel { get; }
-    public BotRightPanelViewModel? BotRightPanel { get; }
-    public Octopus.App.Bots.Calendar.BotCalendarViewModel? BotCalendar { get; }
-    public BotGroupRightPanelViewModel? BotGroupRightPanel { get; }
+    public BotPanelViewModel? BotPanel => _botPanel?.Value;
+    public BotRightPanelViewModel? BotRightPanel
+    {
+        get
+        {
+            if (_botRightPanel is null) return null;
+            var panel = _botRightPanel.Value;
+            if (!_botRightPanelWired)
+            {
+                _botRightPanelWired = true;
+                if (SharedBots is not null)
+                {
+                    panel.UseSharedBots(SharedBots, _hostFiles);
+                }
+            }
+            return panel;
+        }
+    }
+    public Octopus.App.Bots.Calendar.BotCalendarViewModel? BotCalendar
+    {
+        get
+        {
+            if (_botCalendar is null) return null;
+            var calendar = _botCalendar.Value;
+            if (!_botCalendarSubscribed)
+            {
+                _botCalendarSubscribed = true;
+                calendar.PropertyChanged += OnBotCalendarPropertyChanged;
+            }
+            return calendar;
+        }
+    }
+    public BotGroupRightPanelViewModel? BotGroupRightPanel => _botGroupRightPanel?.Value;
     public SharedBotsViewModel? SharedBots { get; }
     public WorkspaceViewModel Workspace { get; }
     public LauncherViewModel Launcher { get; }
@@ -470,9 +509,9 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     {
         IsBotMode = _bots?.IsBotMode == true;
         IsSharedBotMode = IsBotMode && SharedBots?.HasRemoteSelection == true;
-        IsBotCalendarActive = IsBotMode && !IsSharedBotMode && _bots?.IsCalendarActive == true && BotCalendar is not null;
+        IsBotCalendarActive = IsBotMode && !IsSharedBotMode && _bots?.IsCalendarActive == true && _botCalendar is not null;
         IsBotGroupActive = IsBotMode && !IsBotCalendarActive && (IsSharedBotMode ? SharedBots?.HasSelectedGroup == true
-            : _botGroups?.CurrentGroup is not null && BotGroupRightPanel is not null);
+            : _botGroups?.CurrentGroup is not null && _botGroupRightPanel is not null);
         OnPropertyChanged(nameof(ActiveGroupRightPanel));
         OnPropertyChanged(nameof(StatusContextName));
         OnPropertyChanged(nameof(HasStatusContext));

@@ -1598,6 +1598,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     _contextSize = usageEvt.Usage.Size;
                 }
                 _telemetry?.RecordContextUsage(_item.Id, usageEvt.Usage.Used, usageEvt.Usage.Size, usageEvt.Usage.CostAmount, usageEvt.Usage.CostCurrency);
+                BroadcastTelemetry();
                 break;
 
             case AcpCompactionEvent compactionEvt:
@@ -2734,7 +2735,118 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             Composer = CloneComposer(_composer),
             Tasks = _tasks is { Count: > 0 } ? [.. _tasks.Select(CloneWorkflowTask)] : null,
             SwitchableAgents = switchable is { Count: > 0 } ? switchable : null,
+            Telemetry = BuildTelemetryLocked(),
+            CanFork = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsFork == true,
+            CanListSessions = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsList == true,
         };
+    }
+
+    private AcpTelemetryMessage? BuildTelemetryLocked()
+    {
+        var live = _telemetry?.Get(_item.Id);
+        if (live is null && _contextUsed <= 0 && _contextSize <= 0)
+        {
+            return null;
+        }
+        return new AcpTelemetryMessage
+        {
+            CurrentTps = live is { CurrentTps: > 0 } ? Math.Round(live.CurrentTps, 2) : null,
+            IsTpsEstimated = live?.IsTpsEstimated ?? false,
+            AverageTps = live is { AverageTps: > 0 } ? Math.Round(live.AverageTps, 2) : null,
+            CacheHitRate = live?.CacheHitRate,
+            SessionCacheHitRate = live?.SessionCacheHitRate,
+            IsStreaming = live?.IsStreaming ?? _state == AcpStates.Working,
+            TurnCount = live?.TurnCount ?? 0,
+            InputTokens = live?.TotalInputTokens ?? 0,
+            OutputTokens = live?.TotalOutputTokens ?? 0,
+            CachedTokens = live?.TotalCachedReadTokens ?? 0,
+            ThoughtTokens = live?.TotalThoughtTokens ?? 0,
+            TotalTokens = live?.TotalTokens ?? 0,
+            LastTurnDurationSeconds = live is { LastTurnDurationSeconds: > 0 } ? Math.Round(live.LastTurnDurationSeconds, 2) : null,
+            ContextUsed = _contextUsed > 0 ? _contextUsed : live is { ContextUsed: > 0 } ? live.ContextUsed : null,
+            ContextSize = _contextSize > 0 ? _contextSize : live is { ContextSize: > 0 } ? live.ContextSize : null,
+            CostAmount = live?.CostAmount is { } c ? (decimal)c : null,
+            CostCurrency = live?.CostCurrency,
+            ModelId = live?.ModelId ?? _composer.Model,
+            AgentName = live?.AgentName ?? _definition.Name,
+        };
+    }
+
+    private void BroadcastTelemetry()
+    {
+        AcpTelemetryMessage? telemetry;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            telemetry = BuildTelemetryLocked();
+        }
+        if (telemetry is not null)
+        {
+            Broadcast(new AcpUpdateMessage
+            {
+                ItemId = _item.Id,
+                Telemetry = telemetry,
+            });
+        }
+    }
+
+    public async Task<AcpSessionStartResult> ForkSessionAsync(CancellationToken cancellationToken = default)
+    {
+        IAcpSession? session;
+        lock (_gate) session = _session;
+        if (session is not { IsConnected: true })
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The conversation is not connected.");
+        }
+        return await session.ForkSessionAsync(_project.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<AcpSessionListMessage> ListSessionsAsync(CancellationToken cancellationToken = default)
+    {
+        IAcpSession? session;
+        string? currentSessionId;
+        lock (_gate)
+        {
+            session = _session;
+            currentSessionId = _session?.SessionId ?? _item.AcpSessionId;
+        }
+        if (session is not { IsConnected: true } || session.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsList != true)
+        {
+            return new AcpSessionListMessage { Supported = false };
+        }
+        var listed = await session.ListSessionsAsync(_project.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return new AcpSessionListMessage
+        {
+            Supported = true,
+            Sessions =
+            [
+                .. listed.Sessions.Select(s => new AcpSessionSummaryMessage
+                {
+                    SessionId = s.SessionId,
+                    Title = s.Title,
+                    Cwd = s.Cwd,
+                    UpdatedAt = s.UpdatedAt?.ToString("O"),
+                    IsCurrent = string.Equals(s.SessionId, currentSessionId, StringComparison.Ordinal),
+                }),
+            ],
+        };
+    }
+
+    public async Task LoadSessionAsync(string sessionId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "Session id is required.");
+        }
+        IAcpSession? session;
+        lock (_gate) session = _session;
+        if (session is not { IsConnected: true })
+        {
+            throw new RemoteException(RemoteMethods.NotAllowed, "The conversation is not connected.");
+        }
+        var started = await session.StartAsync(_project.Path, resumeSessionId: sessionId.Trim(), cancellationToken: cancellationToken).ConfigureAwait(false);
+        _item.AcpSessionId = started.SessionId;
+        BroadcastTelemetry();
     }
 
     public void PushSwitchableAgents()

@@ -1061,13 +1061,19 @@ public sealed class DialogService(
     }
 
     public Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots) =>
+        ShowConnectorCatalogAsync(bot, bots, remoteOps: null);
+
+    public Task ShowConnectorCatalogAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.RemoteConnectorCatalogOperations? remoteOps) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null)
             {
                 return;
             }
-            var model = new Octopus.App.Bots.ConnectorCatalogViewModel(bot, bots);
+            var model = new Octopus.App.Bots.ConnectorCatalogViewModel(bot, bots, remoteOps: remoteOps);
             var view = new Octopus.App.Bots.ConnectorCatalogView(model);
             var dialog = new Dialog
             {

@@ -296,6 +296,18 @@ public sealed partial class CodeViewerModel
             PreferredModelId: inlineSettings?.ModelId);
 
         var buffer = new StringBuilder(512);
+        var lastUiFlushTick = 0L;
+        var hasUnflushedDelta = false;
+
+        void FlushChatUi()
+        {
+            if (!hasUnflushedDelta || Disposed) return;
+            hasUnflushedDelta = false;
+            lastUiFlushTick = Environment.TickCount64;
+            assistantMessage.Text = buffer.ToString();
+            EditorChatMessageAppended?.Invoke();
+        }
+
         try
         {
             await foreach (var chunk in client.StreamChatAsync(request, cts.Token))
@@ -303,8 +315,16 @@ public sealed partial class CodeViewerModel
                 if (cts.IsCancellationRequested || Disposed) break;
                 if (chunk.TextDelta.Length == 0) continue;
                 buffer.Append(chunk.TextDelta);
-                assistantMessage.Text = buffer.ToString();
-                EditorChatMessageAppended?.Invoke();
+                hasUnflushedDelta = true;
+                var now = Environment.TickCount64;
+                if (lastUiFlushTick == 0 || now - lastUiFlushTick >= AiStreamFlushIntervalMs)
+                {
+                    FlushChatUi();
+                }
+            }
+            if (!cts.IsCancellationRequested && !Disposed && hasUnflushedDelta)
+            {
+                FlushChatUi();
             }
         }
         catch (OperationCanceledException)
@@ -323,6 +343,10 @@ public sealed partial class CodeViewerModel
         }
         catch (InlineAiException ex)
         {
+            if (hasUnflushedDelta && !cts.IsCancellationRequested)
+            {
+                FlushChatUi();
+            }
             EditorChatError = ex.Message;
             if (assistantMessage.Text.Length == 0)
             {
@@ -331,6 +355,10 @@ public sealed partial class CodeViewerModel
         }
         catch (Exception ex)
         {
+            if (hasUnflushedDelta && !cts.IsCancellationRequested)
+            {
+                FlushChatUi();
+            }
             EditorChatError = ex.Message;
             if (assistantMessage.Text.Length == 0)
             {

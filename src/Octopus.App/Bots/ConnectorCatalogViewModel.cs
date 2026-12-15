@@ -119,17 +119,30 @@ public sealed class ConnectorCatalogHeaderViewModel(string header, LucideIconKin
     public Avalonia.Thickness Margin { get; } = isFirst ? new(2, 0, 2, 6) : new(2, 12, 2, 6);
 }
 
+/// <summary>Optional RPC callbacks allowing <see cref="ConnectorCatalogViewModel"/> to manage connectors on a remote host.</summary>
+public sealed record RemoteConnectorCatalogOperations(
+    Func<IReadOnlyList<BotConnectorBinding>> GetBindings,
+    Func<string, CancellationToken, Task> AddCatalogAppAsync,
+    Func<string, CancellationToken, Task> RemoveConnectorAsync,
+    Func<string, string, string, string?, CancellationToken, Task> AddCustomUrlAsync);
+
 /// <summary>ViewModel for the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
 public sealed partial class ConnectorCatalogViewModel : ObservableObject
 {
     private readonly string _botId;
     private readonly IBotService _bots;
+    private readonly RemoteConnectorCatalogOperations? _remoteOps;
     private readonly Action<string> _openUrl;
 
-    public ConnectorCatalogViewModel(BotDefinition bot, IBotService bots, Action<string>? openUrl = null)
+    public ConnectorCatalogViewModel(
+        BotDefinition bot,
+        IBotService bots,
+        Action<string>? openUrl = null,
+        RemoteConnectorCatalogOperations? remoteOps = null)
     {
         _botId = bot.Id;
         _bots = bots;
+        _remoteOps = remoteOps;
         _openUrl = openUrl ?? (url => AppHost.Get<IFileOpener>().OpenUrl(url));
         BotName = bot.Name;
         SelectedCategoryId = "all";
@@ -195,7 +208,23 @@ public sealed partial class ConnectorCatalogViewModel : ObservableObject
     private async Task AddByUrlAsync()
     {
         if (string.IsNullOrWhiteSpace(CustomUrl)) return;
-        await _bots.AddCustomUrlConnectorAsync(_botId, CustomUrlName, CustomUrl, CustomTransport, CustomBearerToken);
+        if (_remoteOps is not null)
+        {
+            try
+            {
+                await _remoteOps.AddCustomUrlAsync(CustomUrlName, CustomUrl, CustomTransport, CustomBearerToken, CancellationToken.None);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                CustomUrlTestStatus = ex.Message;
+                HasCustomUrlTestStatus = true;
+                return;
+            }
+        }
+        else
+        {
+            await _bots.AddCustomUrlConnectorAsync(_botId, CustomUrlName, CustomUrl, CustomTransport, CustomBearerToken);
+        }
         CustomUrlName = "";
         CustomUrl = "";
         CustomBearerToken = "";
@@ -238,10 +267,10 @@ public sealed partial class ConnectorCatalogViewModel : ObservableObject
     {
         Groups.Clear();
         CatalogItems.Clear();
-        var bot = _bots.Bots.FirstOrDefault(b => b.Id == _botId);
-        var addedIds = bot is null
+        var bindings = _remoteOps?.GetBindings() ?? _bots.Bots.FirstOrDefault(b => b.Id == _botId)?.Connectors;
+        var addedIds = bindings is null
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-            : bot.Connectors.Select(c => c.AppId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            : bindings.Select(c => c.AppId).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var query = SearchQuery.Trim();
         var isZh = ArcLanguage.Current.ToString().StartsWith("zh", StringComparison.OrdinalIgnoreCase);
@@ -280,6 +309,11 @@ public sealed partial class ConnectorCatalogViewModel : ObservableObject
 
     private void ToggleApp(ConnectorAppRowViewModel row)
     {
+        if (_remoteOps is not null)
+        {
+            _ = ToggleRemoteAppAsync(row);
+            return;
+        }
         var bot = _bots.Bots.FirstOrDefault(b => b.Id == _botId);
         if (bot is null) return;
         var existing = bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, row.AppId, StringComparison.OrdinalIgnoreCase));
@@ -292,6 +326,31 @@ public sealed partial class ConnectorCatalogViewModel : ObservableObject
         {
             _bots.AddConnector(_botId, row.AppId);
             row.IsAdded = true;
+        }
+    }
+
+    private async Task ToggleRemoteAppAsync(ConnectorAppRowViewModel row)
+    {
+        if (_remoteOps is null) return;
+        try
+        {
+            var bindings = _remoteOps.GetBindings();
+            var existing = bindings.FirstOrDefault(c => string.Equals(c.AppId, row.AppId, StringComparison.OrdinalIgnoreCase));
+            if (existing is not null)
+            {
+                await _remoteOps.RemoveConnectorAsync(existing.Id, CancellationToken.None);
+                row.IsAdded = false;
+            }
+            else
+            {
+                await _remoteOps.AddCatalogAppAsync(row.AppId, CancellationToken.None);
+                row.IsAdded = true;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            CustomUrlTestStatus = ex.Message;
+            HasCustomUrlTestStatus = true;
         }
     }
 }

@@ -24,12 +24,17 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
     private static readonly IBrush PillTextBrush = new SolidColorBrush(Color.FromArgb(245, 226, 232, 240)).ToImmutable();
     private static readonly Typeface BadgeTypeface = new(FontFamily.Default, FontStyle.Normal, FontWeight.SemiBold);
 
+    private const long RunningFoldPillThrottleMs = 250;
+
+    private readonly record struct CachedFoldPill(long OutputLines, string CommandLine, FormattedText Text, long LastUsed, long UpdatedAtTick);
+
     private readonly Func<TerminalCommandBlockStore?> _storeProvider;
     private readonly Func<bool> _enabledProvider;
     private readonly List<TerminalCommandBlock> _visibleBlocks = [];
     private readonly Dictionary<(string Text, IBrush Brush), FormattedText> _badgeCache = [];
     private readonly Dictionary<int, string> _failedBadgeLabels = [];
-    private readonly Dictionary<(long BlockId, long OutputLines, string CmdPreview), FormattedText> _foldPillCache = [];
+    private readonly Dictionary<long, CachedFoldPill> _foldPillCache = [];
+    private long _foldPillClock;
     private double _badgeCacheFontSize = -1;
     private double _foldCacheFontSize = -1;
 
@@ -137,7 +142,7 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                         var fh = (foldVisEnd - foldVisStart + 1) * cellH;
                         drawingContext.FillRectangle(FoldMaskBrush, new Rect(originX, fy, viewportWidth, fh));
 
-                        var ft = GetCachedFoldPillText(block.Id, block.OutputLineCount, block.CommandLine ?? "", foldFontSize);
+                        var ft = GetCachedFoldPillText(block.Id, block.OutputLineCount, block.CommandLine ?? "", block.IsRunning, foldFontSize);
                         var pillW = Math.Min(viewportWidth - 16, ft.Width + 18);
                         var pillH = Math.Min(fh, Math.Max(cellH, ft.Height + 6));
                         var pillRect = new Rect(originX + 6, fy + 1, Math.Max(80, pillW), pillH);
@@ -160,16 +165,36 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
         return label;
     }
 
-    private FormattedText GetCachedFoldPillText(long blockId, long outputLineCount, string commandLine, double fontSize)
+    private FormattedText GetCachedFoldPillText(long blockId, long outputLineCount, string commandLine, bool isRunning, double fontSize)
     {
-        var key = (blockId, outputLineCount, commandLine);
-        if (_foldPillCache.TryGetValue(key, out var cached))
+        var hasExisting = _foldPillCache.TryGetValue(blockId, out var cached);
+        if (hasExisting && string.Equals(cached.CommandLine, commandLine, StringComparison.Ordinal))
         {
-            return cached;
+            if (cached.OutputLines == outputLineCount
+                || (isRunning && Environment.TickCount64 - cached.UpdatedAtTick < RunningFoldPillThrottleMs))
+            {
+                _foldPillCache[blockId] = cached with { LastUsed = ++_foldPillClock };
+                return cached.Text;
+            }
         }
-        if (_foldPillCache.Count >= 64)
+        if (!hasExisting && _foldPillCache.Count >= 64)
         {
-            _foldPillCache.Clear();
+            var oldestId = 0L;
+            var oldestUsed = long.MaxValue;
+            var found = false;
+            foreach (var (id, entry) in _foldPillCache)
+            {
+                if (!found || entry.LastUsed < oldestUsed)
+                {
+                    oldestUsed = entry.LastUsed;
+                    oldestId = id;
+                    found = true;
+                }
+            }
+            if (found)
+            {
+                _foldPillCache.Remove(oldestId);
+            }
         }
         var cmdPreview = string.IsNullOrWhiteSpace(commandLine)
             ? ""
@@ -184,7 +209,7 @@ internal sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
             BadgeTypeface,
             fontSize,
             PillTextBrush);
-        _foldPillCache[key] = ft;
+        _foldPillCache[blockId] = new CachedFoldPill(outputLineCount, commandLine, ft, ++_foldPillClock, Environment.TickCount64);
         return ft;
     }
 

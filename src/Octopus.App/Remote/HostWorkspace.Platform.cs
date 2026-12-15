@@ -149,6 +149,7 @@ public sealed partial class HostWorkspace
                 SshTestOutcome.Connected => "connected",
                 SshTestOutcome.AuthenticationNeeded => "authNeeded",
                 SshTestOutcome.MoshServerMissing => "moshMissing",
+                SshTestOutcome.CommandRejected => "commandRejected",
                 _ => "failed",
             },
             Detail = result.Detail,

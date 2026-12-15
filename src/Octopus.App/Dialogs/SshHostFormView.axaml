@@ -32,6 +32,10 @@
         <arc:Input x:Name="ProxyJumpInput" Size="Small"
                    Label="{l:AppLangResource SettingsSshFieldProxyJump}"
                    Placeholder="bastion" />
+        <arc:Input x:Name="TestCommandInput" Size="Small"
+                   Label="{l:AppLangResource SettingsSshFieldTestCommand}"
+                   Description="{l:AppLangResource SettingsSshFieldTestCommandHint}"
+                   Placeholder="exit 0" />
         <!-- Tries what is typed, before it is saved. -->
         <StackPanel x:Name="TestRow" Spacing="8">
             <arc:Button x:Name="TestButton" Variant="Secondary" Size="Small" HorizontalAlignment="Left"

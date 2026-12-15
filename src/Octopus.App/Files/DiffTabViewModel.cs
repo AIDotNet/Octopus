@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Security.Cryptography;
+using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
@@ -41,6 +42,10 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
     private bool _watching;
     private int _watchGeneration;
     private bool _hasLoaded;
+    private GitDirectories? _gitDirectories;
+    private WorktreeStamp? _lastRefreshStamp;
+    private Timer? _conflictHunkTimer;
+    private int _conflictHunkVersion;
     private GitFileDiff? _pendingFallbackDiff;
     private bool _fallbackMaterialized = true;
     private string _codeText = "";
@@ -276,6 +281,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
             SaveError = res.Error ?? "git add failed.";
             return;
         }
+        CancelPendingConflictHunkRefresh();
         IsConflictMode = false;
         ConflictHunks.Clear();
         OnPropertyChanged(nameof(HasConflictHunks));
@@ -285,12 +291,56 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
     private void ApplyConflictResolution(Func<string, string> transform)
     {
         if (!IsConflictMode) return;
+        CancelPendingConflictHunkRefresh();
         var current = ReadModifiedEditor?.Invoke() ?? ModifiedText;
         var updated = transform(current);
         ModifiedText = updated;
         DiffLoadId++;
         IsDirty = !string.Equals(updated, _modifiedBaseline, StringComparison.Ordinal);
         RefreshConflictHunks(updated);
+    }
+
+    private void ScheduleRefreshConflictHunks()
+    {
+        Interlocked.Increment(ref _conflictHunkVersion);
+        if (_conflictHunkTimer is null)
+        {
+            _conflictHunkTimer = new Timer(OnConflictHunkTimerElapsed, null, 200, Timeout.Infinite);
+        }
+        else
+        {
+            try
+            {
+                _conflictHunkTimer.Change(200, Timeout.Infinite);
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+    }
+
+    private void CancelPendingConflictHunkRefresh()
+    {
+        Interlocked.Increment(ref _conflictHunkVersion);
+        try
+        {
+            _conflictHunkTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private void OnConflictHunkTimerElapsed(object? _)
+    {
+        if (_disposed) return;
+        var version = Volatile.Read(ref _conflictHunkVersion);
+        _ui.Post(() =>
+        {
+            if (_disposed || !IsConflictMode || version != Volatile.Read(ref _conflictHunkVersion)) return;
+            var text = ReadModifiedEditor?.Invoke() ?? ModifiedText;
+            RefreshConflictHunks(text);
+        });
     }
 
     private void RefreshConflictHunks(string text)
@@ -398,8 +448,12 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         if (_request.Commit is null && _request.BaseRef is null)
         {
             StartWatches();
+            var wasDirtyWhileHidden = _dirtyWhileHidden;
             _dirtyWhileHidden = false;
-            if (!HasUnsavedChanges) _ = RefreshAsync();
+            if (!HasUnsavedChanges && (wasDirtyWhileHidden || !_hasLoaded || HasWorktreeStampChanged()))
+            {
+                _ = RefreshAsync();
+            }
         }
         else if (_dirtyWhileHidden && !HasUnsavedChanges)
         {
@@ -448,9 +502,86 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         _ui.Post(() =>
         {
             if (_disposed || !_watching || generation != _watchGeneration) return;
+            _gitDirectories = directories;
+            if (_hasLoaded && _lastRefreshStamp is null)
+            {
+                _lastRefreshStamp = TryCaptureWorktreeStamp();
+            }
             _watches.Add(_files.WatchGitDirectory(directories.GitDirectory, directories.CommonDirectory, Reload, Debounce));
         });
     }
+
+    private WorktreeStamp? TryCaptureWorktreeStamp()
+    {
+        if (_gitDirectories is not { } dirs) return null;
+        try
+        {
+            var fileInfo = new FileInfo(Request.FullPath);
+            var fileExists = fileInfo.Exists;
+            var fileWrite = fileExists ? fileInfo.LastWriteTimeUtc.Ticks : 0L;
+            var fileLen = fileExists ? fileInfo.Length : -1L;
+
+            var indexInfo = new FileInfo(System.IO.Path.Combine(dirs.GitDirectory, "index"));
+            var indexWrite = indexInfo.Exists ? indexInfo.LastWriteTimeUtc.Ticks : 0L;
+            var indexLen = indexInfo.Exists ? indexInfo.Length : -1L;
+
+            var headPath = System.IO.Path.Combine(dirs.GitDirectory, "HEAD");
+            var headInfo = new FileInfo(headPath);
+            var headWrite = headInfo.Exists ? headInfo.LastWriteTimeUtc.Ticks : 0L;
+            var refStamp = 0L;
+            if (headInfo.Exists)
+            {
+                var headText = File.ReadAllText(headPath).Trim();
+                if (headText.StartsWith("ref:", StringComparison.Ordinal))
+                {
+                    var refRel = headText[4..].Trim().Replace('/', System.IO.Path.DirectorySeparatorChar);
+                    var commonDir = string.IsNullOrEmpty(dirs.CommonDirectory) ? dirs.GitDirectory : dirs.CommonDirectory;
+                    var refInfo = new FileInfo(System.IO.Path.Combine(commonDir, refRel));
+                    if (refInfo.Exists)
+                    {
+                        refStamp = refInfo.LastWriteTimeUtc.Ticks;
+                    }
+                    else
+                    {
+                        var packedInfo = new FileInfo(System.IO.Path.Combine(commonDir, "packed-refs"));
+                        if (packedInfo.Exists) refStamp = packedInfo.LastWriteTimeUtc.Ticks;
+                    }
+                }
+            }
+
+            return new WorktreeStamp(fileExists, fileWrite, fileLen, indexWrite, indexLen, headWrite, refStamp);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private bool HasWorktreeStampChanged()
+    {
+        if (_lastRefreshStamp is not { } last) return true;
+        var current = TryCaptureWorktreeStamp();
+        return current is null || current.Value != last;
+    }
+
+    private static Task<(byte[]? Hash, long Length, CodeFileText? Doc)> ReadWorktreeFileAsync(string fullPath) =>
+        Task.Run<(byte[]? Hash, long Length, CodeFileText? Doc)>(() =>
+        {
+            if (!File.Exists(fullPath)) return (null, -1L, null);
+            var bytes = File.ReadAllBytes(fullPath);
+            var hash = SHA256.HashData(bytes);
+            var doc = CodeFileText.TryDecode(bytes, out var decoded) ? decoded : null;
+            return (hash, bytes.Length, doc);
+        });
+
+    private readonly record struct WorktreeStamp(
+        bool FileExists,
+        long FileWriteTicks,
+        long FileLength,
+        long IndexWriteTicks,
+        long IndexLength,
+        long HeadWriteTicks,
+        long RefWriteTicks);
 
     /// <summary>Reads the diff again. A newer read makes an older one drop its result.</summary>
     public void Refresh() => _ = RefreshAsync();
@@ -473,13 +604,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
 
             if (conflict is not null)
             {
-                if (File.Exists(Request.FullPath))
-                {
-                    var bytes = await Task.Run(() => File.ReadAllBytes(Request.FullPath));
-                    diskHash = SHA256.HashData(bytes);
-                    diskLength = bytes.Length;
-                    if (CodeFileText.TryDecode(bytes, out var decoded)) worktreeDoc = decoded;
-                }
+                (diskHash, diskLength, worktreeDoc) = await ReadWorktreeFileAsync(Request.FullPath);
                 var working = worktreeDoc?.Text ?? conflict.WorkingText;
                 var leftSide = ComparingWithTheirs ? conflict.TheirsText : conflict.OursText;
                 diff = BuildFallbackDiff(leftSide, working);
@@ -504,12 +629,9 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
                 if (experiments.DiffEditor && diff is { Kind: GitFileDiffKind.Text, IsTruncated: false })
                 {
                     pair = await _git.GetFileDiffPairAsync(Request.RepositoryRoot, Request.Path, Request.Staged, Request.OriginalPath, Request.Commit);
-                    if (pair is { CanEditModified: true } && experiments.CodeEditor && File.Exists(Request.FullPath))
+                    if (pair is { CanEditModified: true } && experiments.CodeEditor)
                     {
-                        var bytes = await Task.Run(() => File.ReadAllBytes(Request.FullPath));
-                        diskHash = SHA256.HashData(bytes);
-                        diskLength = bytes.Length;
-                        if (CodeFileText.TryDecode(bytes, out var decoded)) worktreeDoc = decoded;
+                        (diskHash, diskLength, worktreeDoc) = await ReadWorktreeFileAsync(Request.FullPath);
                     }
                 }
                 else if (diff is null or { Kind: not GitFileDiffKind.Text }
@@ -517,15 +639,15 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
                 {
                     var fallbackOriginal = Request.FallbackOriginalText ?? "";
                     var fallbackModified = Request.FallbackModifiedText ?? "";
-                    if (Request.Commit is null && !Request.Staged && File.Exists(Request.FullPath))
+                    if (Request.Commit is null && !Request.Staged)
                     {
                         try
                         {
-                            var bytes = await Task.Run(() => File.ReadAllBytes(Request.FullPath));
-                            if (CodeFileText.TryDecode(bytes, out var decoded))
+                            var (h, len, decoded) = await ReadWorktreeFileAsync(Request.FullPath);
+                            if (decoded is not null)
                             {
-                                diskHash = SHA256.HashData(bytes);
-                                diskLength = bytes.Length;
+                                diskHash = h;
+                                diskLength = len;
                                 worktreeDoc = decoded;
                                 if (!string.IsNullOrEmpty(decoded.Text) || string.IsNullOrEmpty(fallbackModified))
                                 {
@@ -551,6 +673,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
             pair = null;
         }
         if (version != _version || _disposed) return;
+        CancelPendingConflictHunkRefresh();
         if (conflict is not null)
         {
             IsConflictMode = true;
@@ -566,6 +689,10 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HasConflictHunks));
         }
         Apply(diff, pair, worktreeDoc, diskHash, diskLength);
+        if (_request.Commit is null && _request.BaseRef is null)
+        {
+            _lastRefreshStamp = TryCaptureWorktreeStamp();
+        }
     }
 
     private static GitFileDiff BuildFallbackDiff(string originalText, string modifiedText)
@@ -660,10 +787,23 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
             return;
         }
         var digits = diff.Lines.Max(l => Math.Max(l.OldNumber ?? 0, l.NewNumber ?? 0)).ToString().Length;
-        var rows = diff.Lines.Select(l => new DiffRowViewModel(l, digits)).ToArray();
-        var marks = rows.Select(r => r.ToMark()).ToArray();
-        var text = string.Concat(rows.Select(r => r.Text + "\n"));
-        UpdateFallbackData(rows, marks, text);
+        var count = diff.Lines.Count;
+        var rows = new DiffRowViewModel[count];
+        var marks = new CodeLineMark[count];
+        var totalChars = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var row = new DiffRowViewModel(diff.Lines[i], digits);
+            rows[i] = row;
+            marks[i] = row.ToMark();
+            totalChars += row.Text.Length + 1;
+        }
+        var sb = new StringBuilder(totalChars);
+        for (var i = 0; i < count; i++)
+        {
+            sb.Append(rows[i].Text).Append('\n');
+        }
+        UpdateFallbackData(rows, marks, sb.ToString());
     }
 
     private void UpdateFallbackData(IReadOnlyList<DiffRowViewModel> rows, IReadOnlyList<CodeLineMark> marks, string text)
@@ -771,7 +911,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
         SaveError = null;
         var current = read();
         IsDirty = !string.Equals(current, _modifiedBaseline, StringComparison.Ordinal);
-        if (IsConflictMode) RefreshConflictHunks(current);
+        if (IsConflictMode) ScheduleRefreshConflictHunks();
     }
 
     public Task<bool> SaveAsync() => SaveAsync(forceWrite: false);
@@ -785,18 +925,26 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
             IsDirty = false;
             return true;
         }
-        var bytes = _worktreeDocument.Encode(current);
+        var doc = _worktreeDocument;
+        byte[] hash;
+        int length;
         try
         {
-            await Task.Run(() => AtomicFileWriter.WriteAllBytes(Request.FullPath, bytes));
+            (hash, length) = await Task.Run(() =>
+            {
+                var bytes = doc.Encode(current);
+                AtomicFileWriter.WriteAllBytes(Request.FullPath, bytes);
+                return (SHA256.HashData(bytes), bytes.Length);
+            });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             SaveError = e.Message;
             return false;
         }
-        _diskHash = SHA256.HashData(bytes);
-        _diskLength = bytes.Length;
+        if (_disposed) return false;
+        _diskHash = hash;
+        _diskLength = length;
         _modifiedBaseline = current;
         ModifiedText = current;
         IsDirty = false;
@@ -809,6 +957,7 @@ public sealed partial class DiffTabViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Interlocked.Exchange(ref _conflictHunkTimer, null)?.Dispose();
         _settings.Changed -= OnSettingsChanged;
         DisposePrReview();
         StopWatches();

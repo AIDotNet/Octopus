@@ -23,11 +23,18 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
     private readonly IAgentDefinitionStore? _store;
     private readonly Services.IDialogService? _dialogs;
     private readonly IAgentInstaller? _installer;
+    private readonly Octopus.Acp.Process.AcpAdapterInstaller? _acpAdapterInstaller;
     /// <summary>Install state by agent id, kept here because <see cref="Rebuild"/> replaces the rows.</summary>
     private readonly HashSet<string> _installing = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _installErrors = new(StringComparer.Ordinal);
     /// <summary>Agents whose install failed for lack of rights: their button now installs as administrator.</summary>
     private readonly HashSet<string> _needsAdmin = new(StringComparer.Ordinal);
+    /// <summary>Upgrade state by installed agent id, kept across <see cref="Rebuild"/>.</summary>
+    private readonly HashSet<string> _upgrading = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _upgradeErrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _upgradeNotices = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _upgradeNeedsAdmin = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _availableVersions = new(StringComparer.Ordinal);
     private int _planGeneration;
     private string _installationSignature = "";
     private bool _disposed;
@@ -83,6 +90,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
             remoteRuntime.Hosts.Changed += OnRemoteHostsChanged;
         }
         _installer = installer;
+        _acpAdapterInstaller = acpAdapterInstaller;
         _settings = settings;
         RebuildCollabDevices();
         _catalog = catalog;
@@ -573,6 +581,11 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
                 });
                 continue;
             }
+            var availableVersion = _availableVersions.GetValueOrDefault(definition.Id);
+            if (!AgentUpgradePlanner.IsNewerVersion(installation.Version, availableVersion))
+            {
+                availableVersion = null;
+            }
             Installed.Add(new AgentRowViewModel(definition, installation, _services)
             {
                 IsExpanded = _settings.Current.Agents.ExpansionStates.GetValueOrDefault(definition.Id),
@@ -580,6 +593,12 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
                 CanRemove = canRemove,
                 RemoveText = removeText,
                 CanEdit = CanEditAgents,
+                Updater = _installer is null ? null : UpgradeAgentAsync,
+                IsUpgrading = _upgrading.Contains(definition.Id),
+                UpgradeError = _upgradeErrors.GetValueOrDefault(definition.Id),
+                UpgradeNotice = _upgradeNotices.GetValueOrDefault(definition.Id),
+                UpgradeNeedsAdmin = _upgradeNeedsAdmin.Contains(definition.Id),
+                AvailableVersion = availableVersion,
             });
         }
         if (expandFirst && Installed.Count > 0 && _settings.Current.Agents.ExpansionStates.Count == 0)
@@ -588,7 +607,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
             preferred.IsExpanded = true;
         }
         _installationSignature = Signature();
-        _ = LoadInstallPlansAsync([.. NotInstalled]);
+        _ = LoadInstallPlansAsync([.. NotInstalled], [.. Installed]);
         OnPropertyChanged(nameof(HasInstalled));
         OnPropertyChanged(nameof(HasNotInstalled));
         OnPropertyChanged(nameof(NotInstalledTitle));
@@ -596,18 +615,20 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
         OnPropertyChanged(nameof(LastScanText));
     }
 
-    /// <summary>Finds, off the UI thread, which uninstalled agents Octopus can install here (npm, uv, brew, … on PATH).</summary>
-    private async Task LoadInstallPlansAsync(IReadOnlyList<UninstalledAgentViewModel> rows)
+    /// <summary>Finds, off the UI thread, install plans for uninstalled agents and upgrade plans/versions for installed agents.</summary>
+    private async Task LoadInstallPlansAsync(
+        IReadOnlyList<UninstalledAgentViewModel> uninstalledRows,
+        IReadOnlyList<AgentRowViewModel> installedRows)
     {
-        if (_installer is null || rows.Count == 0) return;
+        if (_installer is null || (uninstalledRows.Count == 0 && installedRows.Count == 0)) return;
         var generation = ++_planGeneration;
-        var results = await Task.Run(async () =>
+        var (installResults, upgradeResults) = await Task.Run<((UninstalledAgentViewModel Row, AgentInstallPlan? Plan)[]? Installs, (AgentRowViewModel Row, AgentInstallPlan? Plan)[]? Upgrades)>(async () =>
         {
-            var resolved = new (UninstalledAgentViewModel Row, AgentInstallPlan? Plan)[rows.Count];
-            for (var i = 0; i < rows.Count; i++)
+            var resolvedInstalls = new (UninstalledAgentViewModel Row, AgentInstallPlan? Plan)[uninstalledRows.Count];
+            for (var i = 0; i < uninstalledRows.Count; i++)
             {
-                if (_disposed || generation != _planGeneration) return null;
-                var row = rows[i];
+                if (_disposed || generation != _planGeneration) return (null, null);
+                var row = uninstalledRows[i];
                 AgentInstallPlan? plan;
                 try
                 {
@@ -617,19 +638,147 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
                 {
                     plan = null;
                 }
-                resolved[i] = (row, plan);
+                resolvedInstalls[i] = (row, plan);
             }
-            return resolved;
+
+            var resolvedUpgrades = new (AgentRowViewModel Row, AgentInstallPlan? Plan)[installedRows.Count];
+            for (var i = 0; i < installedRows.Count; i++)
+            {
+                if (_disposed || generation != _planGeneration) return (null, null);
+                var row = installedRows[i];
+                AgentInstallPlan? plan;
+                try
+                {
+                    plan = await _installer.PlanUpgradeAsync(row.Definition, row.Installation).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    plan = null;
+                }
+                resolvedUpgrades[i] = (row, plan);
+            }
+            return (resolvedInstalls, resolvedUpgrades);
         }).ConfigureAwait(false);
-        if (results is null || _disposed || generation != _planGeneration) return;
+        if (installResults is null || upgradeResults is null || _disposed || generation != _planGeneration) return;
         UiContext.PostToUi(() =>
         {
             if (_disposed || generation != _planGeneration) return;
-            foreach (var (row, plan) in results)
+            foreach (var (row, plan) in installResults)
             {
                 row.InstallPlan = plan;
             }
+            foreach (var (row, plan) in upgradeResults)
+            {
+                row.UpgradePlan = plan;
+            }
         }, Avalonia.Threading.DispatcherPriority.Background);
+
+        // Background latest-version probe (best-effort; never blocks showing the Update buttons).
+        _ = CheckLatestVersionsAsync(installedRows, generation);
+    }
+
+    private async Task CheckLatestVersionsAsync(IReadOnlyList<AgentRowViewModel> rows, int generation)
+    {
+        if (_installer is null || rows.Count == 0) return;
+        foreach (var row in rows)
+        {
+            if (_disposed || generation != _planGeneration) return;
+            if (string.IsNullOrWhiteSpace(row.Installation?.Version)) continue;
+            string? latest;
+            try
+            {
+                latest = await _installer.CheckLatestVersionAsync(row.Definition, row.Installation).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException)
+            {
+                latest = null;
+            }
+            if (_disposed || generation != _planGeneration || string.IsNullOrWhiteSpace(latest)) continue;
+            if (!AgentUpgradePlanner.IsNewerVersion(row.Installation.Version, latest)) continue;
+            UiContext.PostToUi(() =>
+            {
+                if (_disposed || generation != _planGeneration) return;
+                _availableVersions[row.Id] = latest;
+                foreach (var current in Installed.Where(r => r.Id == row.Id).Append(row).Distinct())
+                {
+                    current.AvailableVersion = latest;
+                }
+            }, Avalonia.Threading.DispatcherPriority.Background);
+        }
+    }
+
+    /// <summary>
+    /// Upgrades an installed agent using the shared <see cref="InstallFlow"/>, clears cached ACP adapter files when
+    /// applicable, and rescans so the row shows the updated version without terminating active sessions.
+    /// </summary>
+    internal async Task UpgradeAgentAsync(AgentRowViewModel row)
+    {
+        if (_installer is null || row.UpgradePlan is not { } plan || _upgrading.Contains(row.Id)) return;
+        var flow = new InstallFlow(_installer, _dialogs, _services.LaunchPlanner, _settings);
+        var usesAcpAdapter = string.Equals(row.Definition.Acp?.Mode, "adapter", StringComparison.OrdinalIgnoreCase);
+
+        _upgrading.Add(row.Id);
+        _upgradeErrors.Remove(row.Id);
+        _upgradeNotices.Remove(row.Id);
+        row.UpgradeError = null;
+        row.UpgradeNotice = null;
+        row.IsUpgrading = true;
+
+        string? error = null;
+        string? notice = null;
+        var needsAdmin = false;
+        try
+        {
+            var attempt = await flow.UpgradeAgentAsync(
+                row.Id,
+                row.Name,
+                row.Installation?.Version,
+                plan,
+                row.UpgradeNeedsAdmin,
+                usesAcpAdapter,
+                _scanner,
+                clearAdapterCache: usesAcpAdapter && _acpAdapterInstaller is not null
+                    ? () => _acpAdapterInstaller.ClearCachedAdapter(row.Id)
+                    : null,
+                isCancelled: () => _disposed);
+            error = attempt.Error;
+            needsAdmin = attempt.NeedsAdmin;
+            if (attempt.Succeeded)
+            {
+                _upgradeNeedsAdmin.Remove(row.Id);
+                if (!AgentUpgradePlanner.IsNewerVersion(attempt.NewVersion, _availableVersions.GetValueOrDefault(row.Id)))
+                {
+                    _availableVersions.Remove(row.Id);
+                }
+                notice = attempt.AdapterCacheCleared
+                    ? AppLangResources.Format(AppLangResourceKind.SettingsUpdateSucceededWithAdapter, attempt.NewVersion ?? row.Name)
+                    : AppLangResources.Format(AppLangResourceKind.SettingsUpdateSucceeded, attempt.NewVersion ?? row.Name);
+            }
+        }
+        finally
+        {
+            _upgrading.Remove(row.Id);
+            if (error is not null) _upgradeErrors[row.Id] = error;
+            if (notice is not null) _upgradeNotices[row.Id] = notice;
+            if (needsAdmin) _upgradeNeedsAdmin.Add(row.Id);
+            if (!_disposed)
+            {
+                UiContext.Run(() =>
+                {
+                    foreach (var current in Installed.Where(r => r.Id == row.Id).Append(row).Distinct())
+                    {
+                        current.IsUpgrading = false;
+                        current.UpgradeError = error;
+                        current.UpgradeNotice = notice;
+                        current.UpgradeNeedsAdmin = _upgradeNeedsAdmin.Contains(row.Id);
+                        if (!_availableVersions.ContainsKey(row.Id))
+                        {
+                            current.AvailableVersion = null;
+                        }
+                    }
+                });
+            }
+        }
     }
 
     /// <summary>

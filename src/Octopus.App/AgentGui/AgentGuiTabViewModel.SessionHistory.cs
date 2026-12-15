@@ -420,6 +420,36 @@ public sealed partial class AgentGuiTabViewModel
             ? LoadMoreSessionHistoryAsync()
             : RefreshSessionHistoryAsync();
 
+    internal async Task<Octopus.Remote.Protocol.AcpSessionListMessage> ListSessionsForRemoteAsync(CancellationToken cancellationToken = default)
+    {
+        var session = _session;
+        if (session is null || !CanListSessions)
+        {
+            return new Octopus.Remote.Protocol.AcpSessionListMessage { Supported = false };
+        }
+        var fetch = await FetchSessionHistoryPageAsync(session, SessionHistoryScope.Workspace, cursor: null, cancellationToken);
+        var currentId = session.SessionId;
+        var list = new List<Octopus.Remote.Protocol.AcpSessionSummaryMessage>(fetch.Sessions.Count);
+        HashSet<string> seen = [with(StringComparer.Ordinal)];
+        foreach (var info in fetch.Sessions)
+        {
+            if (string.IsNullOrWhiteSpace(info.SessionId) || !seen.Add(info.SessionId)) continue;
+            list.Add(new Octopus.Remote.Protocol.AcpSessionSummaryMessage
+            {
+                SessionId = info.SessionId,
+                Title = info.Title,
+                UpdatedAt = info.UpdatedAt?.ToString("O"),
+                Cwd = info.Cwd,
+                IsCurrent = string.Equals(info.SessionId, currentId, StringComparison.Ordinal),
+            });
+        }
+        return new Octopus.Remote.Protocol.AcpSessionListMessage
+        {
+            Supported = true,
+            Sessions = list,
+        };
+    }
+
     public async Task LoadSessionByIdAsync(string sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)) return;

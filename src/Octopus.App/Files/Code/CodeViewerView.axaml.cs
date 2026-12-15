@@ -39,11 +39,12 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     private int _loadedId;
     private IDisposable? _lspAttachment;
     private CancellationTokenSource? _lspCts;
-    private readonly CodeEditorInterop.GutterColumnHandle? _breakpointGutter;
-    private readonly CodeEditorInterop.GutterColumnHandle? _pluginBeforeGutter;
-    private readonly CodeEditorInterop.GutterColumnHandle? _pluginAfterGutter;
-    private readonly CodeEditorInterop.PluginViewZoneHost? _pluginViewZones;
-    private readonly CodeEditorInterop.GhostTextHost? _ghostTextHost;
+    private CodeEditorInterop.GutterColumnHandle? _breakpointGutter;
+    private CodeEditorInterop.GutterColumnHandle? _pluginBeforeGutter;
+    private CodeEditorInterop.GutterColumnHandle? _pluginAfterGutter;
+    private CodeEditorInterop.PluginViewZoneHost? _pluginViewZones;
+    private CodeEditorInterop.GhostTextHost? _ghostTextHost;
+    private DiffEditor? _inlineAiDiff;
     private readonly DispatcherTimer _pluginContentDebounceTimer;
     private IBreakpointStore? _breakpointStore;
     private IDebugSessionManager? _debugSessions;
@@ -59,23 +60,12 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     public CodeViewerView()
     {
         InitializeComponent();
+        CodeEditorActionHostFactory.Attach(Editor, () => _model);
+        AttachEditorContextMenu();
         DebugOverlay.Attach(Editor);
         PluginOverlay.Attach(Editor);
-        _breakpointGutter = CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
-        _pluginBeforeGutter = CodeEditorInterop.RegisterGutterColumn(
-            Editor,
-            CodeEditorInterop.PluginBeforeGutterColumnId,
-            CodeEditorInterop.PluginBeforeGutterColumnOrder,
-            CodeEditorInterop.PluginBeforeGutterColumnWidth,
-            isVisible: false);
-        _pluginAfterGutter = CodeEditorInterop.RegisterGutterColumn(
-            Editor,
-            CodeEditorInterop.PluginAfterGutterColumnId,
-            CodeEditorInterop.PluginAfterGutterColumnOrder,
-            CodeEditorInterop.PluginAfterGutterColumnWidth,
-            isVisible: false);
-        _pluginViewZones = CodeEditorInterop.CreatePluginViewZoneHost(Editor);
-        _ghostTextHost = CodeEditorInterop.CreateGhostTextHost(Editor);
+        EnsureEditorHandles();
+        InlineAiDiffSlot.Realized += OnInlineAiDiffRealized;
         _pluginContentDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
         _pluginContentDebounceTimer.Tick += OnPluginContentDebounceTick;
         CodeEditorInterop.SubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
@@ -98,12 +88,91 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     }
 
     public CodeEditor EditorControl => Editor;
-    public CodeSurface FallbackSurface => Fallback;
-    public DiffEditor InlineAiDiffControl => InlineAiDiff;
+    public CodeSurface FallbackSurface =>
+        FallbackSlot.Content as CodeSurface
+        ?? FallbackSlot.Realize() as CodeSurface
+        ?? throw new InvalidOperationException("Fallback surface could not be realized.");
+    public DiffEditor InlineAiDiffControl =>
+        EnsureInlineAiDiff()
+        ?? throw new InvalidOperationException("Inline AI diff editor could not be realized.");
     public DebugEditorGutterOverlay DebugOverlayControl => DebugOverlay;
     public PluginEditorGutterOverlay PluginOverlayControl => PluginOverlay;
     internal CodeEditorInterop.GutterColumnHandle? BreakpointGutterColumn => _breakpointGutter;
     internal string? PausedLineDecorationId => _pausedLineDecorationId;
+
+    private void EnsureEditorHandles()
+    {
+        _breakpointGutter ??= CodeEditorInterop.RegisterBreakpointGutterColumn(Editor, isVisible: false);
+        _pluginBeforeGutter ??= CodeEditorInterop.RegisterGutterColumn(
+            Editor,
+            CodeEditorInterop.PluginBeforeGutterColumnId,
+            CodeEditorInterop.PluginBeforeGutterColumnOrder,
+            CodeEditorInterop.PluginBeforeGutterColumnWidth,
+            isVisible: false);
+        _pluginAfterGutter ??= CodeEditorInterop.RegisterGutterColumn(
+            Editor,
+            CodeEditorInterop.PluginAfterGutterColumnId,
+            CodeEditorInterop.PluginAfterGutterColumnOrder,
+            CodeEditorInterop.PluginAfterGutterColumnWidth,
+            isVisible: false);
+        _pluginViewZones ??= CodeEditorInterop.CreatePluginViewZoneHost(Editor);
+        _ghostTextHost ??= CodeEditorInterop.CreateGhostTextHost(Editor);
+    }
+
+    private void DisposeEditorHandles()
+    {
+        if (_ghostTextHost is { } ghost)
+        {
+            _ghostTextHost = null;
+            ghost.Dispose();
+        }
+        if (_pluginViewZones is { } zones)
+        {
+            _pluginViewZones = null;
+            zones.Dispose();
+        }
+        if (_breakpointGutter is { } bp)
+        {
+            _breakpointGutter = null;
+            bp.Dispose();
+        }
+        if (_pluginBeforeGutter is { } before)
+        {
+            _pluginBeforeGutter = null;
+            before.Dispose();
+        }
+        if (_pluginAfterGutter is { } after)
+        {
+            _pluginAfterGutter = null;
+            after.Dispose();
+        }
+    }
+
+    private void OnInlineAiDiffRealized(object? sender, EventArgs e)
+    {
+        _inlineAiDiff = InlineAiDiffSlot.Content?.FindControl<DiffEditor>("InlineAiDiff");
+        if (_inlineAiDiff is not null)
+        {
+            ApplyFontToInlineAiDiff(_model?.MonoFontFamily);
+            if (_model is { ShowInlineAiDiffOverlay: true })
+            {
+                _inlineAiDiff.OriginalText = _model.InlineAiOriginalText;
+                _inlineAiDiff.ModifiedText = _model.InlineAiProposedText;
+            }
+        }
+    }
+
+    private DiffEditor? EnsureInlineAiDiff()
+    {
+        if (_inlineAiDiff is not null) return _inlineAiDiff;
+        var content = InlineAiDiffSlot.Realize();
+        _inlineAiDiff = content?.FindControl<DiffEditor>("InlineAiDiff");
+        if (_inlineAiDiff is not null)
+        {
+            ApplyFontToInlineAiDiff(_model?.MonoFontFamily);
+        }
+        return _inlineAiDiff;
+    }
 
     public bool OpenFind() => RunEditorAction(CodeEditorInterop.ActionStartFind);
     public bool OpenReplace() => RunEditorAction(CodeEditorInterop.ActionStartFindReplace);
@@ -168,9 +237,18 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     public void FocusViewer()
     {
-        if (_model?.ShowCodeEditor == true) Editor.Focus();
-        else if (_model?.ShowReadOnlyFallback == true) Fallback.CodeView.Focus();
-        else Focus();
+        if (_model?.ShowCodeEditor == true)
+        {
+            Editor.Focus();
+        }
+        else if (_model?.ShowReadOnlyFallback == true)
+        {
+            (FallbackSlot.Content as CodeSurface ?? FallbackSlot.Realize() as CodeSurface)?.CodeView.Focus();
+        }
+        else
+        {
+            Focus();
+        }
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -194,11 +272,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             CodeEditorInterop.UnsubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
             _didLayoutSubscribed = false;
         }
-        DetachPluginEditorRegistration();
-        DetachLanguageServer();
+        // Keep LSP and plugin editor registration alive across transient dock tab switches so semantic tokens,
+        // diagnostics, and git-gutter decorations never flicker or re-diff on return; OnDataContextChanged detaches
+        // and disposes cleanly when the tab is closed or switched to another file.
         _ghostTextHost?.Clear();
-        InlineAiDiff.OriginalText = "";
-        InlineAiDiff.ModifiedText = "";
+        if (_inlineAiDiff is not null)
+        {
+            _inlineAiDiff.OriginalText = "";
+            _inlineAiDiff.ModifiedText = "";
+        }
         DetachDebuggerServices();
         DetachVerticalScrollBar();
     }
@@ -225,7 +307,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             _model.PreviewHtmlRequested -= OnPreviewHtmlRequested;
             _model.DocumentSaved -= OnModelDocumentSaved;
             _ghostTextHost?.Clear();
-            _model.ReadEditor = null;
+            _model.DetachEditorReaders();
             _model.ReadSelection = null;
             _model.ApplyEditorEdit = null;
             _model.CopyTextAsync = null;
@@ -234,16 +316,26 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         _model = DataContext as CodeViewerModel;
         if (_model is null)
         {
+            DetachVerticalScrollBar();
             Editor.Text = "";
             Editor.ClearValue(FontFamilyProperty);
-            InlineAiDiff.OriginalText = "";
-            InlineAiDiff.ModifiedText = "";
-            InlineAiDiff.ClearValue(FontFamilyProperty);
+            if (_inlineAiDiff is not null)
+            {
+                _inlineAiDiff.OriginalText = "";
+                _inlineAiDiff.ModifiedText = "";
+                _inlineAiDiff.ClearValue(FontFamilyProperty);
+            }
             SyncDebuggerState();
+            DisposeEditorHandles();
             return;
         }
+        EnsureEditorHandles();
         ApplyFont(_model.MonoFontFamily);
-        _model.ReadEditor = () => Editor.Text ?? "";
+        _model.AttachEditorReaders(
+            () => Editor.Text ?? "",
+            () => CodeEditorInterop.GetModelDisplayLineCount(Editor),
+            () => CodeEditorInterop.GetModelAlternativeVersionId(Editor),
+            (startLine, endLine) => CodeEditorInterop.GetModelLinesInRange(Editor, startLine, endLine));
         _model.ReadSelection = () => CodeEditorInterop.GetSelection(Editor);
         _model.ApplyEditorEdit = ApplyInlineAiEdit;
         _model.CopyTextAsync = CopyTextToClipboardAsync;
@@ -274,14 +366,25 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         if (!string.IsNullOrWhiteSpace(family))
         {
-            var font = new FontFamily(family);
-            Editor.FontFamily = font;
-            InlineAiDiff.FontFamily = font;
+            Editor.FontFamily = new FontFamily(family);
         }
         else
         {
             Editor.ClearValue(FontFamilyProperty);
-            InlineAiDiff.ClearValue(FontFamilyProperty);
+        }
+        ApplyFontToInlineAiDiff(family);
+    }
+
+    private void ApplyFontToInlineAiDiff(string? family)
+    {
+        if (_inlineAiDiff is null) return;
+        if (!string.IsNullOrWhiteSpace(family))
+        {
+            _inlineAiDiff.FontFamily = new FontFamily(family);
+        }
+        else
+        {
+            _inlineAiDiff.ClearValue(FontFamilyProperty);
         }
     }
 
@@ -423,16 +526,22 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private void OnInlineAiClosed()
     {
-        InlineAiDiff.OriginalText = "";
-        InlineAiDiff.ModifiedText = "";
+        if (_inlineAiDiff is not null)
+        {
+            _inlineAiDiff.OriginalText = "";
+            _inlineAiDiff.ModifiedText = "";
+        }
         Editor.Focus();
     }
 
     private void OnInlineAiDiffUpdated()
     {
         if (_model is null) return;
-        InlineAiDiff.OriginalText = _model.InlineAiOriginalText;
-        InlineAiDiff.ModifiedText = _model.InlineAiProposedText;
+        if (EnsureInlineAiDiff() is { } diff)
+        {
+            diff.OriginalText = _model.InlineAiOriginalText;
+            diff.ModifiedText = _model.InlineAiProposedText;
+        }
     }
 
     private bool ApplyInlineAiEdit(TextRange range, string replacementText)
@@ -773,7 +882,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
 
         model.BeginEditorLoad();
-        Editor.Text = model.EditorText;
+        // Set LanguageId BEFORE Text so Monaco tokenizes immediately under the real grammar instead of flashing plaintext.
+        if (!string.Equals(Editor.LanguageId, model.EditorLanguageId, StringComparison.Ordinal))
+        {
+            Editor.LanguageId = model.EditorLanguageId;
+        }
+        if (!string.Equals(Editor.Text, model.EditorText, StringComparison.Ordinal))
+        {
+            Editor.Text = model.EditorText;
+        }
         _pausedLineDecorationId = null;
         model.EditorLoaded(Editor.Text ?? "");
         RefreshCursorStatus();
@@ -788,7 +905,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
         AttachVerticalScrollBarIfNeeded();
         SyncDebuggerState();
-        SyncPluginEditorRegistration(reloading);
+        SyncPluginEditorRegistration(isContentSync: true, notifyContentChanged: reloading);
     }
 
     private void RestoreViewport(double? vertical, double? horizontal)
@@ -829,7 +946,28 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         try
         {
-            var attachment = await manager.AttachAsync(Editor, model.Path, model.EditorLanguageId, model.ProjectRoot, cts.Token);
+            RemoteLspTarget? remoteTarget = null;
+            if (model.RemoteCopy is { RemotePath: { Length: > 0 } remotePath } remoteCopy)
+            {
+                var projects = AppHost.Services.GetService(typeof(IProjectService)) as IProjectService;
+                var currentProject = projects?.Current;
+                if (!string.IsNullOrWhiteSpace(remoteCopy.MachineId))
+                {
+                    var kind = currentProject is not null && string.Equals(currentProject.SshHost, remoteCopy.MachineId, StringComparison.Ordinal)
+                        ? "ssh"
+                        : "host";
+                    remoteTarget = new RemoteLspTarget(kind, remoteCopy.MachineId, remotePath, currentProject?.Path ?? model.ProjectRoot);
+                }
+                else if (!string.IsNullOrWhiteSpace(currentProject?.SshHost))
+                {
+                    remoteTarget = new RemoteLspTarget("ssh", currentProject.SshHost, remotePath, currentProject.Path);
+                }
+                else if (!string.IsNullOrWhiteSpace(currentProject?.RemoteHost))
+                {
+                    remoteTarget = new RemoteLspTarget("host", currentProject.RemoteHost, remotePath, currentProject.Path);
+                }
+            }
+            var attachment = await manager.AttachAsync(Editor, model.Path, model.EditorLanguageId, model.ProjectRoot, remoteTarget, cts.Token);
             if (attachment is null) return;
             if (cts.IsCancellationRequested || !ReferenceEquals(_model, model) || !model.UseLanguageServer)
             {
@@ -912,6 +1050,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private void AttachVerticalScrollBarIfNeeded()
     {
+        if (_verticalScrollBar is not null && _verticalScrollBar.IsAttachedToVisualTree()) return;
         var current = FindScrollBar(Orientation.Vertical);
         if (ReferenceEquals(_verticalScrollBar, current)) return;
         DetachVerticalScrollBar();
@@ -1016,6 +1155,18 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             return;
         }
 
+        var view = CodeEditorInterop.GetEditorView(Editor);
+        var gutterWidth = CodeEditorInterop.GetGutterWidth(Editor);
+        if (view is null || e.GetPosition(view).X > gutterWidth)
+        {
+            if (_lastGutterHoverTip is not null)
+            {
+                _lastGutterHoverTip = null;
+                ToolTip.SetTip(Editor, null);
+            }
+            return;
+        }
+
         string? tip = null;
         if (_pluginAfterGutter is { IsVisible: true }
             && CodeEditorInterop.TryHitTestGutterColumn(Editor, e, CodeEditorInterop.PluginAfterGutterColumnId, out var afterLine)
@@ -1104,7 +1255,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         {
             if (_model is not { ShowCodeEditor: true } model) return _cachedPluginBuffer;
             var text = Editor.Text ?? "";
-            var snap = new PluginTextEditorBufferSnapshot(model.Path, model.ContentVersion, text, model.IsDirty, model.RemoteCopy is not null);
+            var snap = new PluginTextEditorBufferSnapshot(
+                model.Path,
+                model.ContentVersion,
+                text,
+                model.IsDirty,
+                model.RemoteCopy is not null,
+                model.RemoteCopy?.MachineId,
+                model.RemoteCopy?.RemotePath);
             _cachedPluginBuffer = snap;
             return (PluginTextEditorBufferSnapshot?)snap;
         }).GetTask();
@@ -1148,7 +1306,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             if (!applied) return (false, model.ContentVersion, "rejected");
 
             var updatedText = Editor.Text ?? "";
-            _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(model.Path, model.ContentVersion, updatedText, model.IsDirty, model.RemoteCopy is not null);
+            _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(
+                model.Path,
+                model.ContentVersion,
+                updatedText,
+                model.IsDirty,
+                model.RemoteCopy is not null,
+                model.RemoteCopy?.MachineId,
+                model.RemoteCopy?.RemotePath);
             return (true, model.ContentVersion, null);
         }).GetTask();
 
@@ -1179,7 +1344,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     Task<bool> IPluginTextEditorHost.SaveAsync() =>
         _model?.SaveAsync() ?? Task.FromResult(false);
 
-    private void SyncPluginEditorRegistration(bool isContentReload = false)
+    private void SyncPluginEditorRegistration(bool isContentSync = false, bool notifyContentChanged = false)
     {
         if (_model is not { ShowCodeEditor: true } model || string.IsNullOrWhiteSpace(model.Path))
         {
@@ -1189,12 +1354,22 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         var service = TryGetPluginEditorService();
         if (service is null) return;
 
-        var currentText = Editor.Text ?? model.EditorText ?? "";
-        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(model.Path, model.ContentVersion, currentText, model.IsDirty, model.RemoteCopy is not null);
-
         if (string.Equals(_registeredPluginEditorId, model.EditorInstanceId, StringComparison.Ordinal))
         {
-            if (isContentReload)
+            if (!isContentSync && _cachedPluginBuffer is not null)
+            {
+                return;
+            }
+            var syncedText = !string.IsNullOrEmpty(Editor.Text) ? Editor.Text : (model.EditorText ?? "");
+            _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(
+                model.Path,
+                model.ContentVersion,
+                syncedText,
+                model.IsDirty,
+                model.RemoteCopy is not null,
+                model.RemoteCopy?.MachineId,
+                model.RemoteCopy?.RemotePath);
+            if (notifyContentChanged)
             {
                 service.NotifyEditorContentChanged(model.EditorInstanceId, BuildPluginMetadata(model, CodeEditorInterop.GetSelections(Editor)));
             }
@@ -1202,6 +1377,15 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
 
         DetachPluginEditorRegistration();
+        var currentText = !string.IsNullOrEmpty(Editor.Text) ? Editor.Text : (model.EditorText ?? "");
+        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(
+            model.Path,
+            model.ContentVersion,
+            currentText,
+            model.IsDirty,
+            model.RemoteCopy is not null,
+            model.RemoteCopy?.MachineId,
+            model.RemoteCopy?.RemotePath);
         _registeredPluginEditorId = model.EditorInstanceId;
         model.BeforeSaveAsync = () => TryGetPluginEditorService()?.RunWillSaveAsync(model.EditorInstanceId, "manual") ?? Task.CompletedTask;
         service.RegisterEditor(this, isActive: Editor.IsKeyboardFocusWithin);
@@ -1237,7 +1421,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         _pluginContentDebounceTimer.Stop();
         if (_model is not { ShowCodeEditor: true } model || _registeredPluginEditorId is not { } id) return;
         var text = Editor.Text ?? "";
-        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(model.Path, model.ContentVersion, text, model.IsDirty, model.RemoteCopy is not null);
+        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(
+            model.Path,
+            model.ContentVersion,
+            text,
+            model.IsDirty,
+            model.RemoteCopy is not null,
+            model.RemoteCopy?.MachineId,
+            model.RemoteCopy?.RemotePath);
         TryGetPluginEditorService()?.NotifyEditorContentChanged(id, BuildPluginMetadata(model, CodeEditorInterop.GetSelections(Editor)));
     }
 
@@ -1245,7 +1436,14 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         if (_model is not { ShowCodeEditor: true } model || _registeredPluginEditorId is not { } id) return;
         _pluginContentDebounceTimer.Stop();
-        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(model.Path, version, model.Text, IsDirty: false, model.RemoteCopy is not null);
+        _cachedPluginBuffer = new PluginTextEditorBufferSnapshot(
+            model.Path,
+            version,
+            model.Text,
+            IsDirty: false,
+            model.RemoteCopy is not null,
+            model.RemoteCopy?.MachineId,
+            model.RemoteCopy?.RemotePath);
         TryGetPluginEditorService()?.NotifyEditorSaved(id, BuildPluginMetadata(model, CodeEditorInterop.GetSelections(Editor)));
     }
 
@@ -1267,7 +1465,41 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             model.IsDirty,
             model.IsReadOnly,
             model.RemoteCopy is not null,
-            selections);
+            selections,
+            model.RemoteCopy?.MachineId,
+            model.RemoteCopy?.RemotePath);
+    }
+
+    private void AttachEditorContextMenu()
+    {
+        MenuFactory.Attach(Editor,
+        [
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToDefinition),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionRevealDefinition))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToDeclaration),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionRevealDeclaration))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToImplementation),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionGoToImplementation))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToTypeDefinition),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionGoToTypeDefinition))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorFindReferences),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionGoToReferences)),
+                SeparatorBefore: true),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorPeekDefinition),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionPeekDefinition))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorPeekImplementation),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionPeekImplementation))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorRenameSymbol),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionRename)),
+                SeparatorBefore: true),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorQuickFix),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionQuickFix))),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorFormatDocument),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionFormatDocument)),
+                SeparatorBefore: true),
+            new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorFormatSelection),
+                new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionFormatSelection))),
+        ]);
     }
 
     private static PluginTextEditorMetadata EmptyMetadata() =>

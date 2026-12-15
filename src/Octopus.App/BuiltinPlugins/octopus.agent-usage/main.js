@@ -7,7 +7,7 @@ import { agents, app, commands, config, env, indicators, notifications, permissi
 import * as adapters from './adapters.js';
 import { API_TAB, renderPopover } from './popover.js';
 import { PROVIDERS, providerById } from './providers.js';
-import { HistoryView, budgetSpendSummary, ensureScanned, onChange as onHistoryChange } from './history.js';
+import { HistoryView, budgetSpendSummary, ensureScanned, hasActiveBudget, hasOpenHistoryView, onChange as onHistoryChange } from './history.js';
 
 const AGENTS = ['claude', 'codex', 'agy', 'copilot', 'grok', 'cursor', 'opencode', 'devin'];
 const CODEX_INTERVAL = 5 * 60_000;
@@ -151,7 +151,7 @@ export async function activate(ctx) {
   // The indicator follows the agent of the active tab.
   ctx.subscriptions.push(workspace.onDidChangeActiveItem(() => updateIndicator()));
   // Countdowns pass their reset time: a minute tick drops stale windows and fires "reset" notes.
-  ctx.subscriptions.push(scheduler.every(60_000, () => { checkResets(); updateIndicator(); }));
+  ctx.subscriptions.push(scheduler.every(60_000, () => { checkResets(); updateIndicator(); }, { whenVisible: true }));
 
   // Settings → Plugins edits the thresholds, the hidden agents and Claude's source: show the change at once.
   ctx.subscriptions.push(config.onDidChange(key => {
@@ -169,9 +169,26 @@ export async function activate(ctx) {
       // Host may not support reportSpend in older builds; ignore quietly.
     }
   };
+  const syncHistoryIfNeeded = () => {
+    if (!hasActiveBudget() && !hasOpenHistoryView()) return;
+    ensureScanned();
+    publishBudgetSpend();
+  };
   ctx.subscriptions.push(onHistoryChange(publishBudgetSpend));
-  setTimeout(() => { ensureScanned(); publishBudgetSpend(); }, 2_000);
-  ctx.subscriptions.push(scheduler.every(2 * 60_000, () => { ensureScanned(); publishBudgetSpend(); }));
+  try {
+    const budgetSub = agents.onDidChangeBudget?.(() => {
+      if (hasActiveBudget()) {
+        ensureScanned();
+        publishBudgetSpend();
+      }
+    });
+    if (budgetSub) ctx.subscriptions.push(budgetSub);
+  } catch {
+    // Host may not support onDidChangeBudget in older builds; ignore quietly.
+  }
+  const historyStartTimer = setTimeout(syncHistoryIfNeeded, 2_000);
+  ctx.subscriptions.push({ dispose: () => clearTimeout(historyStartTimer) });
+  ctx.subscriptions.push(scheduler.every(2 * 60_000, syncHistoryIfNeeded, { whenVisible: true }));
 
   updateIndicator();
 }

@@ -65,7 +65,7 @@ public sealed class MarkdownImageCacheService : IDisposable
             ? null
             : Path.Combine(paths.CacheDirectory, "remote");
 
-        _remoteFetcher = new DesktopRemoteImageFetcher(remoteAccess, () => EnforceDiskLimitIfNeededAsync());
+        _remoteFetcher = new DesktopRemoteImageFetcher(remoteAccess, bytes => EnforceDiskLimitIfNeededAsync(bytes));
         var policy = ImagePolicy.Default with
         {
             AutoLoad = true,
@@ -233,6 +233,8 @@ public sealed class MarkdownImageCacheService : IDisposable
         var nextBytes = clamped * 1024L * 1024;
         Volatile.Write(ref _maxDiskBytes, nextBytes);
         _settings.Update(s => s.Cache.ImageCacheMaxMb = clamped);
+        Interlocked.Exchange(ref _bytesWrittenSinceTrim, 0);
+        Volatile.Write(ref _lastDiskTrimTick, Environment.TickCount64);
         await TrimDiskToLimitAsync(nextBytes, cancellationToken).ConfigureAwait(false);
     }
 
@@ -246,6 +248,7 @@ public sealed class MarkdownImageCacheService : IDisposable
     public async Task ClearCacheAsync(CancellationToken cancellationToken = default)
     {
         Images.Memory.Clear();
+        Interlocked.Exchange(ref _bytesWrittenSinceTrim, 0);
         if (Images.Disk is { } disk)
         {
             await disk.ClearAsync().ConfigureAwait(false);
@@ -255,15 +258,23 @@ public sealed class MarkdownImageCacheService : IDisposable
 
     public void Dispose() => Images.Dispose();
 
+    private long _bytesWrittenSinceTrim;
     private long _lastDiskTrimTick;
     private int _diskTrimRunning;
     private const long DiskTrimCooldownMs = 30_000;
+    private const long MinTrimWriteThresholdBytes = 512L * 1024;
+    private const long MaxTrimWriteThresholdBytes = 16L * 1024 * 1024;
 
-    private async Task EnforceDiskLimitIfNeededAsync()
+    private async Task EnforceDiskLimitIfNeededAsync(long writtenBytes)
     {
-        if (DiskCacheDirectory is null || Images.Disk is null) return;
+        if (writtenBytes <= 0 || DiskCacheDirectory is null || Images.Disk is null) return;
         var limit = MaxDiskBytes;
         if (limit >= Images.Disk.MaxBytes) return;
+
+        // Avoid rescanning the whole cache directory on every 30s trickle of tiny images; wait until enough new bytes accumulate.
+        var pending = Interlocked.Add(ref _bytesWrittenSinceTrim, writtenBytes);
+        var threshold = Math.Clamp(limit / 16, MinTrimWriteThresholdBytes, MaxTrimWriteThresholdBytes);
+        if (pending < threshold) return;
 
         var now = Environment.TickCount64;
         var last = Volatile.Read(ref _lastDiskTrimTick);
@@ -272,6 +283,7 @@ public sealed class MarkdownImageCacheService : IDisposable
         try
         {
             Volatile.Write(ref _lastDiskTrimTick, now);
+            Interlocked.Exchange(ref _bytesWrittenSinceTrim, 0);
             await TrimDiskToLimitAsync(limit, CancellationToken.None).ConfigureAwait(false);
         }
         finally
@@ -327,7 +339,7 @@ public sealed class MarkdownImageCacheService : IDisposable
 
     private sealed class DesktopRemoteImageFetcher(
         RemoteProjectAccess? remoteAccess,
-        Func<Task> onRemoteWrite) : IImageFetcher
+        Func<long, Task> onRemoteWrite) : IImageFetcher
     {
         private readonly ConcurrentDictionary<string, IRemoteFileTree> _treesByHostKey = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, string> _machineIdsByHostKey = new(StringComparer.Ordinal);
@@ -373,7 +385,7 @@ public sealed class MarkdownImageCacheService : IDisposable
                     ETag = etag,
                     MustRevalidate = false,
                 };
-                _ = onRemoteWrite();
+                _ = onRemoteWrite(data.Length);
                 return ImageFetchResult.Ok(data, contentType, headers);
             }
             catch (OperationCanceledException)

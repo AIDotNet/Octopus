@@ -1423,16 +1423,31 @@ internal sealed class CountdownComponent : IUiComponent
     }
 }
 
-/// <summary>"3 minutes ago", refreshed by the host every 30 seconds.</summary>
+/// <summary>"3 minutes ago", refreshed by a single shared 30-second clock while any instance is attached.</summary>
 internal sealed class RelativeTimeComponent : IUiComponent
 {
+    private static DispatcherTimer? s_clock;
+    private static Action? s_tick;
+    private static int s_subscribers;
+
     public Control Create(NodeState state, UiRenderer renderer)
     {
         var text = new TextBlock();
-        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
-        timer.Tick += (_, _) => Refresh(text, state);
-        text.AttachedToVisualTree += (_, _) => timer.Start();
-        text.DetachedFromVisualTree += (_, _) => timer.Stop();
+        var onTick = () => Refresh(text, state);
+        var subscribed = false;
+        text.AttachedToVisualTree += (_, _) =>
+        {
+            if (subscribed) return;
+            subscribed = true;
+            Subscribe(onTick);
+            Refresh(text, state);
+        };
+        text.DetachedFromVisualTree += (_, _) =>
+        {
+            if (!subscribed) return;
+            subscribed = false;
+            Unsubscribe(onTick);
+        };
         return text;
     }
 
@@ -1440,6 +1455,32 @@ internal sealed class RelativeTimeComponent : IUiComponent
     {
         UiRenderer.BindToken(state, control, TextBlock.ForegroundProperty, ArcDesignTokenKind.TextSecondary);
         Refresh((TextBlock)control, state);
+    }
+
+    private static void Subscribe(Action handler)
+    {
+        s_tick += handler;
+        if (++s_subscribers == 1)
+        {
+            s_clock ??= CreateClock();
+            s_clock.Start();
+        }
+    }
+
+    private static void Unsubscribe(Action handler)
+    {
+        s_tick -= handler;
+        if (s_subscribers > 0 && --s_subscribers == 0)
+        {
+            s_clock?.Stop();
+        }
+    }
+
+    private static DispatcherTimer CreateClock()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
+        timer.Tick += static (_, _) => s_tick?.Invoke();
+        return timer;
     }
 
     private static void Refresh(TextBlock text, NodeState state)

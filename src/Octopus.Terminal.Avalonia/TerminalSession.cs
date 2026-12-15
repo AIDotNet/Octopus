@@ -169,7 +169,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private static readonly TimeSpan MinFrameInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan MaxRenderHold = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan HistoryIdleRetention = TimeSpan.FromSeconds(60);
-    private const long SearchRefreshIntervalMs = 200;
+    private const long SearchRefreshIntervalMs = 250;
     private long _clipboardWriteSeq;
 
     private readonly Lock _timerGate = new();
@@ -178,12 +178,14 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private TerminalPalette _initialPalette;
     // A mirror's last request to its connection; its own grid follows the terminal it mirrors.
     private TerminalSize _requested;
-    private object? _sizeOwner;
+    private volatile object? _sizeOwner;
     // The views on other devices that claimed the size, the latest last: when the one that has the say leaves, it goes
     // back to the one before it, and to this app's own view when none is left.
     private readonly List<object> _claims = [];
     private TerminalCore? _core;
     private TerminalSize _size;
+    private long _packedSize;
+    private long _packedCellSize;
     private volatile Link? _link;
     private volatile bool _isRunning;
     private long _generation;
@@ -194,17 +196,20 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     private int _uiGateWaiters;
     private long _lastScrollbarOffset;
     private long _lastSearchUpdateTick;
+    private int _searchDirty;
     private int _titlePostPending;
+    private int _bellPostPending;
     private volatile bool _visible;
     private int _flushPending;
     private long _lastFlushTick;
     private Timer? _coalesceTimer;
+    private Timer? _searchRefreshTimer;
     private Timer? _renderHoldTimer;
     private Timer? _historyIdleTimer;
     private volatile bool _renderHeld;
     private volatile bool _dirtyDuringHold;
     private volatile bool _dirtyWhileHidden;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     /// <param name="spec">What to run.</param>
     /// <param name="factory">Starts the pty.</param>
@@ -232,7 +237,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         _launchFactory = launchFactory;
         _spec = initialSpec;
         _factory = factory;
-        _size = size;
+        SetSizeLocked(size);
         _initialPalette = palette;
         _initialScheme = scheme;
         _scrollbackLines = scrollbackLines;
@@ -667,6 +672,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             if (!core.IsParserGround) return;
             core.Clear(ClearTarget.All);
             ClearResetStateLocked();
+            Volatile.Write(ref _searchDirty, 1);
         });
     }
 
@@ -747,6 +753,8 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             if (search.Needle == needle) return;
             search.Needle = needle;
             search.Update();
+            _lastSearchUpdateTick = Environment.TickCount64;
+            Volatile.Write(ref _searchDirty, 0);
             if (search.TotalMatches > 0 && search.SelectedIndex is null) search.Next();
         });
     }
@@ -1088,33 +1096,42 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     {
         if (size.Columns < 1 || size.Rows < 1) return false;
         Link? link;
-        lock (_gate)
+        Interlocked.Increment(ref _uiGateWaiters);
+        try
         {
-            if (_core is null) return false;
-            if (IsMirror)
+            lock (_gate)
             {
-                if (size == _requested && !NeedsConnectionResize(_link, size)) return true;
-                _requested = size;
-            }
-            else
-            {
-                if (!ReferenceEquals(owner, _sizeOwner)) return false;
-                if (size == _size)
+                if (_core is null) return false;
+                if (IsMirror)
                 {
-                    // The grid is already right; the process may not be (its resize failed, or it started with an older
-                    // size): then it is told again, or it keeps drawing for a screen this one does not have.
-                    if (!NeedsConnectionResize(_link, size)) return true;
+                    if (size == _requested && !NeedsConnectionResize(_link, size)) return true;
+                    _requested = size;
                 }
                 else
                 {
-                    _size = size;
-                    _core.Resize(size);
-                    _history?.AppendResize(_head, size);
-                    foreach (var tap in _taps) tap.OnResize(_head, size);
-                    _head++;
+                    if (!ReferenceEquals(owner, _sizeOwner)) return false;
+                    if (size == _size)
+                    {
+                        // The grid is already right; the process may not be (its resize failed, or it started with an older
+                        // size): then it is told again, or it keeps drawing for a screen this one does not have.
+                        if (!NeedsConnectionResize(_link, size)) return true;
+                    }
+                    else
+                    {
+                        SetSizeLocked(size);
+                        _core.Resize(size);
+                        Volatile.Write(ref _searchDirty, 1);
+                        _history?.AppendResize(_head, size);
+                        foreach (var tap in _taps) tap.OnResize(_head, size);
+                        _head++;
+                    }
                 }
+                link = _link;
             }
-            link = _link;
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _uiGateWaiters);
         }
         if (link is not null) ResizeConnection(link, size);
         RequestFlush();
@@ -1165,15 +1182,28 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
     /// view somewhere else (design/12-远程操作.md §6.5). The view that was last given the say keeps it until another
     /// claims it.
     /// </summary>
-    public object? SizeOwner
-    {
-        get { lock (_gate) return _sizeOwner; }
-    }
+    public object? SizeOwner => _sizeOwner;
 
-    /// <summary>The terminal's current grid.</summary>
+    /// <summary>The terminal's current grid. Readable lock-free from any thread.</summary>
     public TerminalSize Size
     {
-        get { lock (_gate) return _size; }
+        get
+        {
+            var packed = Volatile.Read(ref _packedSize);
+            var cellPacked = Volatile.Read(ref _packedCellSize);
+            return new TerminalSize(
+                (int)(packed >> 32),
+                (int)(uint)packed,
+                (int)(cellPacked >> 32),
+                (int)(uint)cellPacked);
+        }
+    }
+
+    private void SetSizeLocked(TerminalSize size)
+    {
+        _size = size;
+        Volatile.Write(ref _packedCellSize, ((long)size.CellWidth << 32) | (uint)size.CellHeight);
+        Volatile.Write(ref _packedSize, ((long)size.Columns << 32) | (uint)size.Rows);
     }
 
     /// <summary>Another view decides the size from now on, or the one that did let go. Raised on the thread that caused it.</summary>
@@ -1240,27 +1270,30 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             switch (change.Kind)
             {
                 case TerminalMirrorEventKind.Resize when change.Columns > 0 && change.Rows > 0:
-                    _size = new TerminalSize(change.Columns, change.Rows, _size.CellWidth, _size.CellHeight);
+                    SetSizeLocked(new TerminalSize(change.Columns, change.Rows, _size.CellWidth, _size.CellHeight));
                     _core.Resize(_size);
+                    Volatile.Write(ref _searchDirty, 1);
                     break;
                 case TerminalMirrorEventKind.Reset:
                     _core.Reset();
                     _core.SetDefaultColors(_initialPalette, _initialScheme);
                     _cachedInputModes = _core.ReadInputModes();
                     ClearResetStateLocked();
+                    Volatile.Write(ref _searchDirty, 1);
                     break;
                 case TerminalMirrorEventKind.Snapshot when change.Snapshot is { } snapshot:
                     // The whole terminal as the owning side has it, in place of this one; the colors stay this side's.
                     var restored = TerminalCore.Restore(snapshot, Options(_size), this);
                     _core.Dispose();
                     _core = restored;
-                    _size = restored.Size;
+                    SetSizeLocked(restored.Size);
                     _core.SetDefaultColors(_initialPalette, _initialScheme);
                     _cachedInputModes = _core.ReadInputModes();
                     // The snapshot does preserve the owning side's rows and scrollbar state, but the row anchors
                     // gathered against the replaced local core cannot be proven to belong to this buffer (the
                     // resync happened exactly because the two diverged), so dropping them is the safe choice.
                     ClearResetStateLocked();
+                    Volatile.Write(ref _searchDirty, 1);
                     // The offset is the restored core's own, not 0: sync it now, not at the next frame, so the
                     // first semantic prompt or inline image after the resync anchors to the right row.
                     if (_core.CaptureFrame(force: true) is { } restoredFrame)
@@ -1300,24 +1333,28 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             _disposed = true;
             Interlocked.Increment(ref _lifecycleEpoch);
             Timer? coalesce;
+            Timer? searchRefresh;
             lock (_timerGate)
             {
                 coalesce = _coalesceTimer;
                 _coalesceTimer = null;
+                searchRefresh = _searchRefreshTimer;
+                _searchRefreshTimer = null;
             }
             var hold = _renderHoldTimer;
             _renderHoldTimer = null;
             var historyIdle = _historyIdleTimer;
             _historyIdleTimer = null;
-            disposeTask = DisposeCoreAsync(coalesce, hold, historyIdle);
+            disposeTask = DisposeCoreAsync(coalesce, searchRefresh, hold, historyIdle);
             _disposeTask = disposeTask;
         }
         return new ValueTask(disposeTask);
     }
 
-    private async Task DisposeCoreAsync(Timer? coalesce, Timer? hold, Timer? historyIdle)
+    private async Task DisposeCoreAsync(Timer? coalesce, Timer? searchRefresh, Timer? hold, Timer? historyIdle)
     {
         coalesce?.Dispose();
+        searchRefresh?.Dispose();
         hold?.Dispose();
         historyIdle?.Dispose();
         await _lifecycleGate.WaitAsync().ConfigureAwait(false);
@@ -1335,6 +1372,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 _inlineImageParser.Reset();
             }
             _inlineImages.Clear();
+            _commandBlocks.Clear();
         }
         finally
         {
@@ -1581,6 +1619,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                         {
                             Volatile.Write(ref _inputModesDirty, 1);
                         }
+                        Volatile.Write(ref _searchDirty, 1);
                         _history?.AppendOutput(_head, chunk.Span);
                         foreach (var tap in _taps) tap.OnOutput(_head, chunk.Span);
                         _head += (ulong)chunk.Length;
@@ -1590,7 +1629,11 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 // Cooperatively yield if the UI thread (Flush/Resize/Input) is waiting on _gate during output floods.
                 if (Volatile.Read(ref _uiGateWaiters) > 0)
                 {
-                    Thread.Yield();
+                    await Task.Yield();
+                    if (Volatile.Read(ref _uiGateWaiters) > 0)
+                    {
+                        await Task.Delay(1, link.Cancel.Token).ConfigureAwait(false);
+                    }
                 }
             }
         }
@@ -1710,6 +1753,7 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
             return;
         }
         FrameSnapshot? frame;
+        var deferSearchRefreshMs = 0L;
         Interlocked.Increment(ref _uiGateWaiters);
         try
         {
@@ -1723,12 +1767,23 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
                 {
                     _cachedInputModes = _core.ReadInputModes();
                 }
-                if (_core.ActiveSearch is { } activeSearch && now - _lastSearchUpdateTick >= SearchRefreshIntervalMs)
+                var searchUpdated = false;
+                if (_core.ActiveSearch is { } activeSearch && Volatile.Read(ref _searchDirty) != 0)
                 {
-                    _lastSearchUpdateTick = now;
-                    activeSearch.Update(); // throttle live search refresh during high-throughput streaming
+                    var sinceSearch = now - _lastSearchUpdateTick;
+                    if (sinceSearch >= SearchRefreshIntervalMs)
+                    {
+                        _lastSearchUpdateTick = now;
+                        Volatile.Write(ref _searchDirty, 0);
+                        activeSearch.Update(); // throttle live search refresh during high-throughput streaming
+                        searchUpdated = true;
+                    }
+                    else
+                    {
+                        deferSearchRefreshMs = Math.Max(1, SearchRefreshIntervalMs - sinceSearch);
+                    }
                 }
-                frame = _core.CaptureFrame(force: _dirtyWhileHidden);
+                frame = _core.CaptureFrame(force: _dirtyWhileHidden || searchUpdated);
                 _dirtyWhileHidden = false;
                 if (frame is not null)
                 {
@@ -1745,7 +1800,22 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         {
             Interlocked.Decrement(ref _uiGateWaiters);
         }
+        if (deferSearchRefreshMs > 0)
+        {
+            ScheduleDeferredSearchRefresh(deferSearchRefreshMs);
+        }
         if (frame is not null) FrameReady?.Invoke(frame);
+    }
+
+    private void ScheduleDeferredSearchRefresh(long delayMs)
+    {
+        if (_disposed || !_visible) return;
+        lock (_timerGate)
+        {
+            if (_disposed) return;
+            _searchRefreshTimer ??= new Timer(static s => ((TerminalSession)s!).RequestFlush(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            _searchRefreshTimer.Change(TimeSpan.FromMilliseconds(delayMs), Timeout.InfiniteTimeSpan);
+        }
     }
 
     private void ReleaseRenderHold()
@@ -1803,7 +1873,18 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
         }
     }
 
-    void ITerminalEffects.Bell() => Dispatcher.UIThread.Post(() => Bell?.Invoke());
+    void ITerminalEffects.Bell()
+    {
+        if (_disposed) return;
+        if (Interlocked.Exchange(ref _bellPostPending, 1) == 0)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                Volatile.Write(ref _bellPostPending, 0);
+                if (!_disposed) Bell?.Invoke();
+            });
+        }
+    }
 
     ClipboardWriteResult ITerminalEffects.ClipboardWrite(ClipboardTarget target, string mimeType, ReadOnlySpan<byte> data)
     {

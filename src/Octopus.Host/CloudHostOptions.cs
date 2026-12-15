@@ -12,6 +12,10 @@ internal sealed class CloudHostOptions
     public string? DeviceName { get; init; }
     public string? MachineId { get; init; }
     public string? DataDirectory { get; init; }
+    /// <summary>Ephemeral container-layer state directory (logs, cache, runtime releases); defaults to <c>/var/lib/octopus</c> in cloud containers.</summary>
+    public string? StateDirectory { get; init; }
+    /// <summary>Optional override for remote identity directory (<c>device.key</c>, <c>relay.session</c>, <c>access-password</c>).</summary>
+    public string? IdentityDirectory { get; init; }
     public string? AccessPassword { get; init; }
     public bool TrustAccountDevices { get; init; } = true;
     public bool LanEnabled { get; init; }
@@ -34,6 +38,8 @@ internal sealed class CloudHostOptions
             DeviceName = NonEmpty("OCTOPUS_DEVICE_NAME"),
             MachineId = NonEmpty("OCTOPUS_MACHINE_ID"),
             DataDirectory = NonEmpty("OCTOPUS_DATA_DIR"),
+            StateDirectory = NonEmpty("OCTOPUS_STATE_DIR"),
+            IdentityDirectory = NonEmpty("OCTOPUS_IDENTITY_DIR"),
             AccessPassword = NonEmpty("OCTOPUS_ACCESS_PASSWORD"),
             TrustAccountDevices = !teamMode && Flag("OCTOPUS_CLOUD_TRUST_ACCOUNT", defaultValue: true),
             LanEnabled = Flag("OCTOPUS_LAN_ENABLED", defaultValue: false),
@@ -59,10 +65,17 @@ internal sealed class CloudHostOptions
     }
 }
 
-/// <summary>Redirects Octopus data and cache folders into a mounted cloud volume (e.g. <c>/home/octo/.octopus</c>).</summary>
-internal sealed class CloudAppPaths(string dataDirectory) : IAppPaths
+/// <summary>
+/// Redirects Octopus persistent user data (<c>bots.json</c>, <c>projects.json</c>, <c>secrets.json</c>, …) onto the
+/// mounted cloud home volume while keeping ephemeral cache on the container layer and scoping device identity per machine.
+/// </summary>
+internal sealed class CloudAppPaths(string dataDirectory, string? cacheDirectory = null, string? remoteDirectory = null) : IAppPaths
 {
     private readonly string _data = Path.GetFullPath(dataDirectory);
+    private readonly string _cache = Path.GetFullPath(cacheDirectory ?? Path.Combine(dataDirectory, "cache"));
+    private readonly string _remote = Path.GetFullPath(remoteDirectory ?? Path.Combine(dataDirectory, "remote"));
+
     public string DataDirectory => UnixFile.EnsurePrivateDirectory(_data);
-    public string CacheDirectory => Directory.CreateDirectory(Path.Combine(_data, "cache")).FullName;
+    public string CacheDirectory => Directory.CreateDirectory(_cache).FullName;
+    public string RemoteDirectory => UnixFile.EnsurePrivateDirectory(_remote);
 }

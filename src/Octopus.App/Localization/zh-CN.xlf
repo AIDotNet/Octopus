@@ -103,12 +103,15 @@
     <unit id="SettingsSshFieldPort"><segment><source>Port</source><target state="translated">端口</target></segment></unit>
     <unit id="SettingsSshFieldIdentityFile"><segment><source>Identity file</source><target state="translated">密钥文件</target></segment></unit>
     <unit id="SettingsSshFieldProxyJump"><segment><source>Jump host</source><target state="translated">跳板机</target></segment></unit>
+    <unit id="SettingsSshFieldTestCommand"><segment><source>Test command (optional)</source><target state="translated">测试命令（可选）</target></segment></unit>
+    <unit id="SettingsSshFieldTestCommandHint"><segment><source>Remote command run by "Test connection" (default: exit 0). Useful for restricted accounts with forced commands.</source><target state="translated">“测试连接”时在远端执行的探测命令（默认 exit 0），用于兼容受限强制命令账号。</target></segment></unit>
     <unit id="SettingsSshProblemRequired"><segment><source>Required.</source><target state="translated">必须填写。</target></segment></unit>
     <unit id="SettingsSshProblemAliasFormat"><segment><source>Start with a letter or digit (any language); then letters, digits, dots, underscores and dashes.</source><target state="translated">以字母或数字（任何语言）开头，之后可以有字母、数字、点、下划线和短横线。</target></segment></unit>
     <unit id="SettingsSshProblemAliasExists"><segment><source>The file already has a host with this alias.</source><target state="translated">配置文件里已经有这个别名。</target></segment></unit>
     <unit id="SettingsSshProblemWord"><segment><source>No spaces, quotes, #, = or a leading dash.</source><target state="translated">不能含空格、引号、# 或 =，也不能以 - 开头。</target></segment></unit>
     <unit id="SettingsSshProblemPort"><segment><source>The port must be a number from 1 to 65535.</source><target state="translated">端口需为 1 到 65535 之间的数字。</target></segment></unit>
     <unit id="SettingsSshProblemKeyPath"><segment><source>The path cannot have quotes or line breaks.</source><target state="translated">路径里不能有引号或换行。</target></segment></unit>
+    <unit id="SettingsSshProblemTestCommand"><segment><source>Cannot contain line breaks or control characters.</source><target state="translated">不能包含换行或控制字符。</target></segment></unit>
     <unit id="SettingsSshWriteFailed"><segment><source>The config file could not be written: {0}</source><target state="translated">无法写入配置文件：{0}</target></segment></unit>
     <unit id="SettingsSshFieldProtocol"><segment><source>Protocol</source><target state="translated">连接协议</target></segment></unit>
     <unit id="SettingsSshProtocolHintSsh"><segment><source>The standard encrypted connection. Terminals, files and port forwards all work.</source><target state="translated">标准的加密连接。终端、文件和端口转发都可以使用。</target></segment></unit>
@@ -119,6 +122,7 @@
     <unit id="SettingsSshTestOk"><segment><source>Connected.</source><target state="translated">连接成功。</target></segment></unit>
     <unit id="SettingsSshTestAuth"><segment><source>The host answered, but it needs a password or another key. The terminal will ask for it.</source><target state="translated">主机有响应，但需要密码或其他密钥，打开终端时会询问。</target></segment></unit>
     <unit id="SettingsSshTestMoshMissing"><segment><source>Connected, but the host has no mosh-server program.</source><target state="translated">能连上，但主机上没有 mosh-server 程序。</target></segment></unit>
+    <unit id="SettingsSshTestCommandRejected"><segment><source>SSH connected, but the test command failed or was rejected: {0}</source><target state="translated">SSH 已连接并认证通过，但探测命令被拒绝或执行失败：{0}</target></segment></unit>
     <unit id="SettingsSshTestFailed"><segment><source>Could not connect: {0}</source><target state="translated">连接失败：{0}</target></segment></unit>
     <unit id="SettingsSshEdit"><segment><source>Edit</source><target state="translated">编辑</target></segment></unit>
     <unit id="SettingsSshEditTitle"><segment><source>Edit host</source><target state="translated">编辑主机</target></segment></unit>
@@ -161,6 +165,18 @@
     <unit id="SettingsInstallAgentInstalling"><segment><source>Installing…</source><target state="translated">安装中…</target></segment></unit>
     <unit id="SettingsInstallAgentFailed"><segment><source>Install failed: {0}</source><target state="translated">安装失败：{0}</target></segment></unit>
     <unit id="SettingsInstallAgentNotFound"><segment><source>The install finished, but the agent was not found on PATH. Restart Octopus or rescan.</source><target state="translated">安装已完成，但未在 PATH 中找到该智能体。请重启 Octopus 或重新扫描。</target></segment></unit>
+    <unit id="SettingsUpdateAgent"><segment><source>Update</source><target state="translated">更新</target></segment></unit>
+    <unit id="SettingsUpdateAsAdmin"><segment><source>Update as administrator</source><target state="translated">以管理员身份更新</target></segment></unit>
+    <unit id="SettingsUpdateAgentTitle"><segment><source>Update {0}?</source><target state="translated">更新 {0}？</target></segment></unit>
+    <unit id="SettingsUpdateAgentUpdating"><segment><source>Updating…</source><target state="translated">更新中…</target></segment></unit>
+    <unit id="SettingsUpdateAgentFailed"><segment><source>Update failed: {0}</source><target state="translated">更新失败：{0}</target></segment></unit>
+    <unit id="SettingsUpdateTerminalTitle"><segment><source>Updating {0}</source><target state="translated">正在更新 {0}</target></segment></unit>
+    <unit id="SettingsUpdateAvailableBadge"><segment><source>Update to {0}</source><target state="translated">可更新到 {0}</target></segment></unit>
+    <unit id="SettingsUpdateCommandTip"><segment><source>Run: {0}</source><target state="translated">执行：{0}</target></segment></unit>
+    <unit id="SettingsUpdateSessionsNote"><segment><source>Running sessions and terminals will not be interrupted. The updated version will take effect in new sessions.</source><target state="translated">不会强制结束正在运行的会话或终端，新版本将在新会话中生效。</target></segment></unit>
+    <unit id="SettingsUpdateSessionsAndAdapterNote"><segment><source>Running sessions and terminals will not be interrupted. Cached ACP adapter files will also be cleared so new GUI sessions fetch the latest compatible adapter.</source><target state="translated">不会强制结束正在运行的会话或终端；更新完成后将同时清理已缓存的 ACP 适配器，下次新建 GUI 会话时自动拉取匹配的最新版本。</target></segment></unit>
+    <unit id="SettingsUpdateSucceeded"><segment><source>Updated ({0}). Running sessions are untouched; new sessions will use the updated version.</source><target state="translated">更新成功（{0}）。正在运行的会话不受影响，新版本将在新会话中生效。</target></segment></unit>
+    <unit id="SettingsUpdateSucceededWithAdapter"><segment><source>Updated ({0}) and refreshed ACP adapter cache. Start a new session to use the updated version.</source><target state="translated">更新成功（{0}），并已刷新 ACP 适配器缓存；新建会话即可生效。</target></segment></unit>
     <unit id="SettingsInstallAsAdmin"><segment><source>Install as administrator</source><target state="translated">以管理员身份安装</target></segment></unit>
     <unit id="SettingsInstallNeedsAdmin"><segment><source>Needs administrator rights. Click &quot;Install as administrator&quot; to try again.</source><target state="translated">需要管理员权限，请点击「以管理员身份安装」重试。</target></segment></unit>
     <unit id="SettingsInstallRunWithSudo"><segment><source>Needs administrator rights. Run this in a terminal: {0}</source><target state="translated">需要管理员权限，请在终端中运行：{0}</target></segment></unit>
@@ -400,6 +416,32 @@
     <unit id="ExplorerNoProject"><segment><source>No project yet</source><target state="translated">还没有项目</target></segment></unit>
     <unit id="ExplorerNoProjectHint"><segment><source>Add a project to browse its files here.</source><target state="translated">添加一个项目后，这里会显示它的文件。</target></segment></unit>
     <unit id="ExplorerCollapseAll"><segment><source>Collapse all</source><target state="translated">全部折叠</target></segment></unit>
+    <unit id="ExplorerLocateActiveFile"><segment><source>Locate active file</source><target state="translated">定位当前文件</target></segment></unit>
+    <unit id="ExplorerSolutionTab"><segment><source>Solution</source><target state="translated">解决方案</target></segment></unit>
+    <unit id="SolutionEmptyHint"><segment><source>No .sln or .slnx solution found in this project.</source><target state="translated">当前项目中未找到 .sln 或 .slnx 解决方案。</target></segment></unit>
+    <unit id="SolutionBuild"><segment><source>Build</source><target state="translated">生成</target></segment></unit>
+    <unit id="SolutionRebuild"><segment><source>Rebuild</source><target state="translated">重新生成</target></segment></unit>
+    <unit id="SolutionClean"><segment><source>Clean</source><target state="translated">清理</target></segment></unit>
+    <unit id="SolutionRestore"><segment><source>Restore</source><target state="translated">还原</target></segment></unit>
+    <unit id="SolutionPublish"><segment><source>Publish</source><target state="translated">发布</target></segment></unit>
+    <unit id="SolutionDebug"><segment><source>Debug</source><target state="translated">调试</target></segment></unit>
+    <unit id="SolutionEditProjectFile"><segment><source>Edit project file</source><target state="translated">编辑项目文件</target></segment></unit>
+    <unit id="SolutionManageNuGet"><segment><source>Manage NuGet packages…</source><target state="translated">管理 NuGet 包…</target></segment></unit>
+    <unit id="SolutionNuGetSearchPlaceholder"><segment><source>Search NuGet packages…</source><target state="translated">搜索 NuGet 包…</target></segment></unit>
+    <unit id="SolutionNuGetInstall"><segment><source>Install</source><target state="translated">安装</target></segment></unit>
+    <unit id="SolutionNuGetUpdate"><segment><source>Update</source><target state="translated">更新</target></segment></unit>
+    <unit id="SolutionNuGetRemove"><segment><source>Remove</source><target state="translated">卸载</target></segment></unit>
+    <unit id="EditorGoToDefinition"><segment><source>Go to Definition</source><target state="translated">转到定义</target></segment></unit>
+    <unit id="EditorGoToDeclaration"><segment><source>Go to Declaration</source><target state="translated">转到声明</target></segment></unit>
+    <unit id="EditorGoToImplementation"><segment><source>Go to Implementation</source><target state="translated">转到实现</target></segment></unit>
+    <unit id="EditorGoToTypeDefinition"><segment><source>Go to Type Definition</source><target state="translated">转到类型定义</target></segment></unit>
+    <unit id="EditorFindReferences"><segment><source>Find All References</source><target state="translated">查找所有引用</target></segment></unit>
+    <unit id="EditorPeekDefinition"><segment><source>Peek Definition</source><target state="translated">速览定义</target></segment></unit>
+    <unit id="EditorPeekImplementation"><segment><source>Peek Implementation</source><target state="translated">速览实现</target></segment></unit>
+    <unit id="EditorRenameSymbol"><segment><source>Rename Symbol</source><target state="translated">重命名符号</target></segment></unit>
+    <unit id="EditorQuickFix"><segment><source>Quick Fix…</source><target state="translated">快速修复…</target></segment></unit>
+    <unit id="EditorFormatDocument"><segment><source>Format Document</source><target state="translated">格式化文档</target></segment></unit>
+    <unit id="EditorFormatSelection"><segment><source>Format Selection</source><target state="translated">格式化选中代码</target></segment></unit>
     <unit id="ExplorerRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
     <unit id="ExplorerMore"><segment><source>More</source><target state="translated">更多</target></segment></unit>
     <unit id="ExplorerShowHidden"><segment><source>Show hidden files</source><target state="translated">显示隐藏文件</target></segment></unit>
@@ -599,6 +641,10 @@
     <unit id="SettingsUpdateChannelPreview"><segment><source>Previews</source><target state="translated">预览版</target></segment></unit>
     <unit id="SettingsUpdateDefer"><segment><source>Update delay</source><target state="translated">延迟更新</target></segment></unit>
     <unit id="SettingsUpdateDeferHint"><segment><source>Reduce how often automatic updates check and prompt. Manual checks always run immediately.</source><target state="translated">拉长自动检查与更新的间隔，避免更新过于频繁。仍可随时手动检查更新。</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemote"><segment><source>Allow remote updates from web console</source><target state="translated">允许网页控制台下发远程更新</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteHint"><segment><source>Disabled by default. When enabled, you can trigger a signed update check and download for this device from the octoterm.si Devices page.</source><target state="translated">默认关闭。开启后，可在 octoterm.si 控制台设备页触发本机检查并下载已签名的官方更新包。</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteRestart"><segment><source>Allow automatic restart after remote update</source><target state="translated">远程更新就绪后允许自动重启</target></segment></unit>
+    <unit id="SettingsUpdateAllowRemoteRestartHint"><segment><source>Disabled by default. When enabled, a remote "install" command restarts Octopus automatically once the verified package is ready.</source><target state="translated">默认关闭。开启后，远程下发“更新并重启”指令将在安装包校验完成后自动重启应用。</target></segment></unit>
     <unit id="SettingsUpdateDeferImmediate"><segment><source>Immediately</source><target state="translated">立即更新（不延迟）</target></segment></unit>
     <unit id="SettingsUpdateDefer3Days"><segment><source>Every 3 days</source><target state="translated">每 3 天</target></segment></unit>
     <unit id="SettingsUpdateDefer7Days"><segment><source>Every 7 days</source><target state="translated">每 7 天</target></segment></unit>
@@ -3037,6 +3083,7 @@
     <unit id="BotSettingsAutoCompact"><segment><source>Auto-compact context</source><target state="translated">自动压缩上下文</target></segment></unit>
     <unit id="BotSettingsAutoCompactThreshold"><segment><source>Auto-compact threshold</source><target state="translated">自动压缩阈值</target></segment></unit>
     <unit id="ExplorerOpenExternal"><segment><source>Open with default app</source><target state="translated">使用外部程序打开</target></segment></unit>
+    <unit id="ExplorerOpenWebPreview"><segment><source>Open in Web Preview</source><target state="translated">在内置预览中打开</target></segment></unit>
     <unit id="SettingsTerminalLineHeight"><segment><source>Line height</source><target state="translated">行间距</target></segment></unit>
     <unit id="SettingsTerminalLineHeightHint"><segment><source>Cell height multiplier relative to font size (0.8–2.5).</source><target state="translated">终端单元格高度相对于字号的倍数（0.8–2.5）。</target></segment></unit>
     <unit id="SettingsNotificationsGroup"><segment><source>Notifications</source><target state="translated">通知</target></segment></unit>
@@ -3150,5 +3197,30 @@
     <unit id="ExternalImportConfirmWithCount"><segment><source>Import ({0})</source><target state="translated">一键导入 ({0})</target></segment></unit>
     <unit id="ExternalImportCompletedSummary"><segment><source>Imported from {0}: {1} project(s), {2} worktree(s), {3} session(s), {4} bot(s).</source><target state="translated">已从 {0} 导入：{1} 个项目、{2} 个 Worktree、{3} 个会话、{4} 个 Bot。</target></segment></unit>
     <unit id="OnboardingProjectImportFromTools"><segment><source>One-click import from {0}</source><target state="translated">从 {0} 一键导入项目</target></segment></unit>
+    <unit id="SettingsStreamRevealGroup"><segment><source>Streaming text</source><target state="translated">流式文字入场</target></segment></unit>
+    <unit id="SettingsStreamRevealEffect"><segment><source>Entrance effect</source><target state="translated">出现效果</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectHint"><segment><source>Visual transition applied to newly streamed text in agent replies.</source><target state="translated">智能体流式回复末尾文字的入场视觉效果。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectNone"><segment><source>None</source><target state="translated">无动画</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectFade"><segment><source>Fade</source><target state="translated">渐显</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectSoftEdge"><segment><source>Soft edge</source><target state="translated">柔边渐色</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectDecode"><segment><source>Decode</source><target state="translated">解码闪烁</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectPixelTrail"><segment><source>Pixel trail</source><target state="translated">像素拖尾</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectBlurIn"><segment><source>Blur in</source><target state="translated">柔和聚焦</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectRise"><segment><source>Rise</source><target state="translated">微升浮现</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectNoneDesc"><segment><source>New text appears immediately with no transition.</source><target state="translated">新文字到达即完整显示，无过渡动画。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectFadeDesc"><segment><source>New text fades smoothly into full opacity.</source><target state="translated">新文字以柔和透明度渐显进入。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectSoftEdgeDesc"><segment><source>A soft colour gradient runs ahead of newly arrived text.</source><target state="translated">前沿带一抹彩色柔边渐变，自然过渡回正文色。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectDecodeDesc"><segment><source>Trailing letters flicker through faint coloured stand-ins before locking in.</source><target state="translated">末尾字符先以淡彩占位字形闪烁解码，再锁定为真字。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectPixelTrailDesc"><segment><source>New letters arrive as light pixels, shed a few particles, then sharpen.</source><target state="translated">新字符以浅色像素块浮现、飘散少量粒子后再锐化清晰。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectBlurInDesc"><segment><source>Each unit comes into focus where it lands. A quiet default.</source><target state="translated">每个新入场片段在原地从轻度模糊逐渐清晰聚焦。</target></segment></unit>
+    <unit id="SettingsStreamRevealEffectRiseDesc"><segment><source>Each unit rises gently into place with a light blur. Best with phrase granularity.</source><target state="translated">在轻度模糊淡入的同时向上微升落位，搭配逐句效果最佳。</target></segment></unit>
+    <unit id="SettingsStreamRevealUnit"><segment><source>Pacing granularity</source><target state="translated">入场粒度</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitHint"><segment><source>Controls whether streamed replies reveal letter by letter, by word, or by phrase.</source><target state="translated">控制流式回复按逐字、逐词还是逐句放出，用于平衡模型输出快慢与阅读节奏。</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitCharacter"><segment><source>Letter</source><target state="translated">逐字</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitWord"><segment><source>Word</source><target state="translated">逐词</target></segment></unit>
+    <unit id="SettingsStreamRevealUnitPhrase"><segment><source>Phrase</source><target state="translated">逐句</target></segment></unit>
+    <unit id="SettingsStreamRevealPreview"><segment><source>Live preview</source><target state="translated">实时预览</target></segment></unit>
+    <unit id="SettingsStreamRevealReplay"><segment><source>Replay</source><target state="translated">重播</target></segment></unit>
+    <unit id="SettingsStreamRevealSampleText"><segment><source>The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. Tonight, far out, a light answered.</source><target state="translated">灯塔已经四十年没有点亮了，但每晚九点守塔人都会走上楼梯。今晚，在远处，一盏灯回应了。</target></segment></unit>
   </file>
 </xliff>

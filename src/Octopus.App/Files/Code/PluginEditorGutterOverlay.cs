@@ -167,10 +167,18 @@ public sealed class PluginEditorRenderSnapshot
 /// </summary>
 public sealed class PluginEditorGutterOverlay : Control
 {
+    private const double SquiggleStep = 3.0;
+    private const double SquiggleAmp = 1.4;
+    private const double SquiggleTileWidth = 1200.0;
+
+    private static StreamGeometry? s_unitTriangle;
+    private static StreamGeometry? s_unitDiamond;
+    private static StreamGeometry? s_squiggleTile;
+
     private CodeEditor? _editor;
     private PluginEditorRenderSnapshot _snapshot = PluginEditorRenderSnapshot.Empty;
     private bool _hasDebugBreakpointColumn;
-    private double? _scrollTop;
+    private double _scrollTop;
 
     public PluginEditorGutterOverlay()
     {
@@ -300,10 +308,12 @@ public sealed class PluginEditorGutterOverlay : Control
 
     private (int First, int Last) EstimateVisibleLines(CodeEditor editor, int lineCount, double viewHeight)
     {
-        if (lineCount <= 64 || _scrollTop is not { } scrollTop)
+        if (lineCount <= 64)
         {
             return (1, lineCount);
         }
+
+        var scrollTop = _scrollTop;
 
         // Binary search monotonic GetTopForLineNumber to bound visible model lines in O(log lineCount).
         var lo = 1;
@@ -387,9 +397,17 @@ public sealed class PluginEditorGutterOverlay : Control
             var toLine = Math.Min(lineCount, Math.Min(entry.EndLine, lastVisible));
             for (var line = fromLine; line <= toLine; line++)
             {
-                var lineLen = CodeEditorInterop.GetModelLineContent(_editor!, line).Length;
                 var startCol = line == entry.StartLine && entry.StartColumn is >= 1 ? entry.StartColumn.Value : 1;
-                var endCol = line == entry.EndLine && entry.EndColumn is >= 1 ? entry.EndColumn.Value : Math.Max(startCol + 1, lineLen + 1);
+                int endCol;
+                if (line == entry.EndLine && entry.EndColumn is >= 1)
+                {
+                    endCol = entry.EndColumn.Value;
+                }
+                else
+                {
+                    var lineLen = CodeEditorInterop.GetModelLineLength(_editor!, line);
+                    endCol = Math.Max(startCol + 1, lineLen + 1);
+                }
                 if (endCol <= startCol) endCol = startCol + 1;
 
                 if (CodeEditorInterop.GetScrolledLinePosition(_editor!, line, startCol) is not { } startPos) continue;
@@ -448,7 +466,7 @@ public sealed class PluginEditorGutterOverlay : Control
             var line = Math.Clamp(entry.StartLine, 1, lineCount);
             var col = style.IsBefore
                 ? Math.Max(1, entry.StartColumn ?? 1)
-                : Math.Max(1, entry.EndColumn ?? (CodeEditorInterop.GetModelLineContent(_editor, line).Length + 1));
+                : Math.Max(1, entry.EndColumn ?? (CodeEditorInterop.GetModelLineLength(_editor, line) + 1));
 
             if (CodeEditorInterop.GetScrolledLinePosition(_editor, line, col) is not { } pos) continue;
             var top = origin.Y + pos.Top;
@@ -541,15 +559,10 @@ public sealed class PluginEditorGutterOverlay : Control
                 {
                     var size = Math.Clamp(g.Width, 4, 8);
                     var x = flushRightEdge ? colX + colWidth - size - 0.5 : centerX - (size / 2.0);
-                    var geom = new StreamGeometry();
-                    using (var ctx = geom.Open())
+                    using (context.PushTransform(Matrix.CreateScale(size, size) * Matrix.CreateTranslation(x, anchorY)))
                     {
-                        ctx.BeginFigure(new Point(x, anchorY - (size * 0.55)), isFilled: true);
-                        ctx.LineTo(new Point(x + size, anchorY));
-                        ctx.LineTo(new Point(x, anchorY + (size * 0.55)));
-                        ctx.EndFigure(isClosed: true);
+                        context.DrawGeometry(g.Brush, null, GetUnitTriangle());
                     }
-                    context.DrawGeometry(g.Brush, null, geom);
                     break;
                 }
                 case PluginGutterShape.Dot:
@@ -574,16 +587,10 @@ public sealed class PluginEditorGutterOverlay : Control
                 {
                     // Lightweight fallback diamond glyph for icon markers in narrow gutter columns.
                     var r = Math.Clamp(g.Width / 3.0, 2.5, 4.5);
-                    var geom = new StreamGeometry();
-                    using (var ctx = geom.Open())
+                    using (context.PushTransform(Matrix.CreateScale(r, r) * Matrix.CreateTranslation(centerX, anchorY)))
                     {
-                        ctx.BeginFigure(new Point(centerX, anchorY - r), isFilled: true);
-                        ctx.LineTo(new Point(centerX + r, anchorY));
-                        ctx.LineTo(new Point(centerX, anchorY + r));
-                        ctx.LineTo(new Point(centerX - r, anchorY));
-                        ctx.EndFigure(isClosed: true);
+                        context.DrawGeometry(g.Brush, null, GetUnitDiamond());
                     }
-                    context.DrawGeometry(g.Brush, null, geom);
                     break;
                 }
             }
@@ -668,23 +675,73 @@ public sealed class PluginEditorGutterOverlay : Control
         return bottom > top;
     }
 
-    private static void DrawSquiggle(DrawingContext context, IPen pen, double x1, double x2, double y)
+    private static StreamGeometry GetUnitTriangle()
     {
-        const double step = 3.0;
-        const double amp = 1.4;
+        if (s_unitTriangle is not null) return s_unitTriangle;
         var geom = new StreamGeometry();
         using (var ctx = geom.Open())
         {
-            ctx.BeginFigure(new Point(x1, y), isFilled: false);
+            ctx.BeginFigure(new Point(0, -0.55), isFilled: true);
+            ctx.LineTo(new Point(1, 0));
+            ctx.LineTo(new Point(0, 0.55));
+            ctx.EndFigure(isClosed: true);
+        }
+        s_unitTriangle = geom;
+        return geom;
+    }
+
+    private static StreamGeometry GetUnitDiamond()
+    {
+        if (s_unitDiamond is not null) return s_unitDiamond;
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            ctx.BeginFigure(new Point(0, -1), isFilled: true);
+            ctx.LineTo(new Point(1, 0));
+            ctx.LineTo(new Point(0, 1));
+            ctx.LineTo(new Point(-1, 0));
+            ctx.EndFigure(isClosed: true);
+        }
+        s_unitDiamond = geom;
+        return geom;
+    }
+
+    private static StreamGeometry GetSquiggleTile()
+    {
+        if (s_squiggleTile is not null) return s_squiggleTile;
+        var geom = new StreamGeometry();
+        using (var ctx = geom.Open())
+        {
+            ctx.BeginFigure(new Point(0, 0), isFilled: false);
             var up = true;
-            for (var x = x1 + step; x <= x2; x += step)
+            for (var x = SquiggleStep; x < SquiggleTileWidth; x += SquiggleStep)
             {
-                ctx.LineTo(new Point(x, up ? y - amp : y + amp));
+                ctx.LineTo(new Point(x, up ? -SquiggleAmp : SquiggleAmp));
                 up = !up;
             }
+            ctx.LineTo(new Point(SquiggleTileWidth, 0));
             ctx.EndFigure(isClosed: false);
         }
-        context.DrawGeometry(null, pen, geom);
+        s_squiggleTile = geom;
+        return geom;
+    }
+
+    private static void DrawSquiggle(DrawingContext context, IPen pen, double x1, double x2, double y)
+    {
+        var width = x2 - x1;
+        if (width <= 0) return;
+        var tile = GetSquiggleTile();
+        var pad = SquiggleAmp + Math.Max(1.0, pen.Thickness);
+        using (context.PushClip(new Rect(x1, y - pad, width, pad * 2.0)))
+        {
+            for (var offset = x1; offset < x2; offset += SquiggleTileWidth)
+            {
+                using (context.PushTransform(Matrix.CreateTranslation(offset, y)))
+                {
+                    context.DrawGeometry(null, pen, tile);
+                }
+            }
+        }
     }
 
     private static int LowerBoundByMaxEnd(int[] prefixMaxEnd, int targetLine)

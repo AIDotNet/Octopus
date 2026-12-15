@@ -326,6 +326,7 @@ public static class HostRpcAccessPolicy
         "GetCommitFilesAsync",
         "GetCommitFileDiffAsync",
         "GetWorktreesAsync",
+        "ReadObjectTextAsync",
     };
 
     public static bool CanSendTerminalInput(TeamConnectionPrincipal? principal) =>
@@ -478,6 +479,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.FsWatch
                 or RemoteMethods.FsUnwatch
                 or RemoteMethods.FsBrowse
+                or RemoteMethods.LspStart
+                or RemoteMethods.LspStop
                 => principal.HasLevel(LevelViewer) && principal.HasPermission("cloud.machine.files_read")
                     ? (true, null)
                     : (false, "file_read_denied"),
@@ -516,6 +519,10 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotItemUpdate
                 or RemoteMethods.BotItemDelete
                 or RemoteMethods.BotItemResolve
+                or RemoteMethods.BotChatContinueInTerminal
+                or RemoteMethods.AcpFork
+                or RemoteMethods.AcpSessionList
+                or RemoteMethods.AcpSessionLoad
                 or RemoteMethods.BotGroupSend
                 or RemoteMethods.BotGroupStop
                 or RemoteMethods.BotGroupContinueHandoff
@@ -599,6 +606,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotDelete
                 or RemoteMethods.BotConnectorConfigure
                 or RemoteMethods.BotConnectorToggle
+                or RemoteMethods.BotConnectorRemove
+                or RemoteMethods.BotConnectorProbe
                 or RemoteMethods.BotGroupCreate
                 or RemoteMethods.BotGroupUpdate
                 or RemoteMethods.BotGroupDelete

@@ -18,6 +18,7 @@ internal static class UpdateLifecycle
             var updates = AppHost.Get<IUpdateService>();
             updates.Start();
             AppHost.Get<UpdateNotesPresenter>().Start();
+            AppHost.Get<RemoteUpdateCoordinator>().Start();
             if (updates.JustUpdatedTo is { } version && AppHost.Get<IWindowAccessor>().Window is { } window)
             {
                 var notes = UpdateEndpoints.ReleasePage(version);

@@ -127,6 +127,12 @@ public interface IDialogService
     /// <summary>Shows the "Add to &lt;BotName&gt;" connector catalog dialog.</summary>
     Task ShowConnectorCatalogAsync(Octopus.Core.Bots.BotDefinition bot, Octopus.App.Bots.IBotService bots);
 
+    Task ShowConnectorCatalogAsync(
+        Octopus.Core.Bots.BotDefinition bot,
+        Octopus.App.Bots.IBotService bots,
+        Octopus.App.Bots.RemoteConnectorCatalogOperations? remoteOps) =>
+        ShowConnectorCatalogAsync(bot, bots);
+
     /// <summary>Shows the 3-step messaging channel onboarding wizard (+ post-setup pairing screen).</summary>
     Task ShowChannelSetupAsync(
         Octopus.Core.Bots.BotDefinition bot,
