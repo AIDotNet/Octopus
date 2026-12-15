@@ -33,7 +33,10 @@ public sealed class CustomAgentPromptTracker
         if (content is null) return null;
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
         if (applied is not null && string.Equals(selectedId, applied.Id, StringComparison.OrdinalIgnoreCase)
-            && sourcePath == applied.Path && hash == applied.Hash) return null;
+            && sourcePath == applied.Path && hash == applied.Hash)
+        {
+            return null;
+        }
 
         var name = string.IsNullOrWhiteSpace(displayName) ? selectedId : displayName;
         var activation = BuildActivation(name, content);
