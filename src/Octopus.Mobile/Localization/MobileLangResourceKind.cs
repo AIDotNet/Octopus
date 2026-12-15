@@ -704,6 +704,8 @@ public enum MobileLangResourceKind
     SettingsSuspendStreamHint,
     SettingsSnapshotResync,
     SettingsSnapshotResyncHint,
+    SettingsPreferLan,
+    SettingsPreferLanHint,
     SettingsProbeNow,
     SettingsProbeNowHint,
     SettingsProbeDone,

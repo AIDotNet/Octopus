@@ -12,7 +12,6 @@ public partial class RemoteHostConnections
 {
     private static readonly TimeSpan LanProbeLimit = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan LanDialLimit = TimeSpan.FromSeconds(1);
-    private static readonly IPNetwork MeshRange = IPNetwork.Parse("100.64.0.0/10");
     private static readonly IPNetwork[] PrivateRanges =
         [IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.168.0.0/16")];
     private volatile WifiLink? _wifi;
@@ -20,6 +19,8 @@ public partial class RemoteHostConnections
     private sealed record WifiLink(IPAddress Address, int PrefixLength, long NetworkHandle, Func<Task<bool>>? EnsureAccessAsync)
     {
         public Task<bool> CanUseAsync() => EnsureAccessAsync?.Invoke() ?? Task.FromResult(true);
+
+        public bool IsLocalEndpoint(Uri? address) => address is not null && IPAddress.TryParse(address.Host, out var ip) && Contains(ip);
 
         public bool Contains(IPAddress candidate)
         {
@@ -48,7 +49,9 @@ public partial class RemoteHostConnections
             active = [];
             foreach (var (hostId, link) in _links)
             {
-                if (link.Client is { } client && !link.IsEphemeralTeam && (link.UsingLearnedLan || link.MeshEndpoint is not null))
+                if (link.Client is not { } client || link.IsEphemeralTeam) continue;
+                if (link.UsingLearnedLan || (wifi is not null && !wifi.IsLocalEndpoint(link.ActiveEndpoint)
+                    && client.SupportsSystemMetrics && client.SupportsHostSettings && GetLanPreference(hostId) == true))
                 {
                     active.Add((hostId, client));
                 }
@@ -57,39 +60,52 @@ public partial class RemoteHostConnections
         await Task.WhenAll(active.Select(item => ProbeOneAsync(item.HostId, item.Client, LanProbeLimit))).ConfigureAwait(false);
     }
 
-    private static bool IsMesh(Uri? route) =>
-        route is { Scheme: "ws", AbsolutePath: "/" or WebSocketTransport.Path, UserInfo: "", Query: "", Fragment: "" }
-        && IPAddress.TryParse(route.Host, out var ip) && MeshRange.Contains(ip);
+    private static bool IsStandardEndpoint(Uri? route) =>
+        route is { Scheme: "ws", IsLoopback: false, Port: > 0, AbsolutePath: "/" or WebSocketTransport.Path, UserInfo: "", Query: "", Fragment: "" };
+
+    private static bool? LanPreference(PairedPeer? peer)
+    {
+        if (peer is not { Kind: DeviceKind.Desktop, Via: not PairedVia.Account }) return null;
+        return peer.PreferLan ?? (peer.Via != PairedVia.Password && peer.Addresses.All(text => IsStandardEndpoint(ParseAddress(text))));
+    }
+
+    public bool? GetLanPreference(string hostId) => LanPreference(Hosts.Find(hostId));
+
+    public async Task SetLanPreferenceAsync(string hostId, bool enabled)
+    {
+        if (GetLanPreference(hostId) is null) return;
+        Hosts.SetPreferLan(hostId, enabled);
+        if (enabled && ClientOf(hostId) is { } client) await PreferLanAsync(hostId, client).ConfigureAwait(false);
+    }
 
     private static Uri? CachedLanRoute(PairedPeer peer, WifiLink? wifi)
     {
-        if (wifi is null || peer.Kind != DeviceKind.Desktop || peer.Via == PairedVia.Account
-            || !IPAddress.TryParse(peer.LastLanIp, out var ip) || !wifi.Contains(ip))
+        if (wifi is null || LanPreference(peer) != true
+            || !Uri.TryCreate(peer.LastLanAddress, UriKind.Absolute, out var route)
+            || !IsStandardEndpoint(route) || !wifi.IsLocalEndpoint(route))
         {
             return null;
         }
-        var mesh = peer.Addresses.Select(ParseAddress).FirstOrDefault(IsMesh);
-        return mesh is null ? null : new UriBuilder("ws", ip.ToString(), mesh.Port).Uri;
+        return route;
     }
 
     private async Task PreferLanAsync(string hostId, RemoteHostClient current)
     {
-        if (_wifi is not { } wifi || !current.SupportsSystemMetrics || current.HostDescription.Kind != DeviceKind.Desktop
-            || Hosts.Find(hostId) is not { Kind: DeviceKind.Desktop, Via: not PairedVia.Account })
+        if (_wifi is not { } wifi || !current.SupportsSystemMetrics || !current.SupportsHostSettings
+            || current.HostDescription.Kind != DeviceKind.Desktop || GetLanPreference(hostId) != true)
         {
             return;
         }
         Link link;
-        Uri mesh;
         lock (_gate)
         {
             if (_disposed || _retriesPaused || !_links.TryGetValue(hostId, out var active) || !ReferenceEquals(active.Client, current)
-                || active.IsEphemeralTeam || active.MeshEndpoint is not { } endpoint || ReferenceEquals(active.ProbingWifi, wifi))
+                || active.IsEphemeralTeam || active.UsingLearnedLan || wifi.IsLocalEndpoint(active.ActiveEndpoint)
+                || !ReferenceEquals(_wifi, wifi) || ReferenceEquals(active.ProbingWifi, wifi))
             {
                 return;
             }
             link = active;
-            mesh = endpoint;
             link.ProbingWifi = wifi;
         }
         try
@@ -106,16 +122,17 @@ public partial class RemoteHostConnections
             if (snapshot.Network is null) return;
             var candidates = snapshot.Network.Select(adapter => IPAddress.TryParse(adapter.Ipv4, out var ip) ? ip : null)
                 .OfType<IPAddress>().Where(wifi.Contains).Distinct().Take(2).ToArray();
-            if (candidates.Length == 0 || !ReferenceEquals(_wifi, wifi) || current.Completion.IsCompleted
-                || !await wifi.CanUseAsync().ConfigureAwait(false))
+            if (candidates.Length == 0 || !StillEligible() || !await wifi.CanUseAsync().ConfigureAwait(false) || !StillEligible())
             {
                 return;
             }
+            var port = await GetListenerPortAsync().ConfigureAwait(false);
+            if (port is <= 0 or > 65535) return;
             using var budget = new CancellationTokenSource(LanProbeLimit);
             foreach (var ip in candidates)
             {
-                if (!ReferenceEquals(_wifi, wifi) || current.Completion.IsCompleted || budget.IsCancellationRequested) return;
-                var route = new UriBuilder("ws", ip.ToString(), mesh.Port).Uri;
+                if (!StillEligible() || budget.IsCancellationRequested) return;
+                var route = new UriBuilder("ws", ip.ToString(), port).Uri;
                 RemoteHostClient next;
                 try
                 {
@@ -134,16 +151,16 @@ public partial class RemoteHostConnections
                 {
                     await Task.Delay(TimeSpan.FromMilliseconds(50)).ConfigureAwait(false);
                 }
-                if (!ReferenceEquals(_wifi, wifi) || !ReferenceEquals(ClientOf(hostId), current) || next.Completion.IsCompleted)
+                if (!StillEligible() || next.Completion.IsCompleted)
                 {
                     await next.DisposeAsync().ConfigureAwait(false);
                     return;
                 }
-                if (Adopt(hostId, link, next, replacing: current, wifi: wifi))
+                if (Adopt(hostId, link, next, endpoint: route, replacing: current, wifi: wifi))
                 {
                     await current.DisposeAsync().ConfigureAwait(false);
                 }
-                Hosts.Touch(hostId, verifiedLanIp: ip.ToString());
+                Hosts.Touch(hostId, verifiedLanAddress: route.AbsoluteUri);
                 return;
             }
         }
@@ -156,6 +173,31 @@ public partial class RemoteHostConnections
             lock (_gate)
             {
                 if (ReferenceEquals(link.ProbingWifi, wifi) && ReferenceEquals(link.Client, current)) link.ProbingWifi = null;
+            }
+        }
+
+        async Task<int> GetListenerPortAsync()
+        {
+            lock (_gate)
+            {
+                if (link.LanPort is { } known && ReferenceEquals(link.Client, current)) return known;
+            }
+            using var limit = new CancellationTokenSource(LanProbeLimit);
+            var settings = await current.GetHostSettingsAsync(limit.Token).ConfigureAwait(false);
+            if (!settings.LanEnabled) return 0;
+            lock (_gate)
+            {
+                if (ReferenceEquals(link.Client, current)) link.LanPort = settings.LanPort;
+            }
+            return settings.LanPort;
+        }
+
+        bool StillEligible()
+        {
+            lock (_gate)
+            {
+                return !_disposed && !_retriesPaused && ReferenceEquals(_wifi, wifi) && !current.Completion.IsCompleted
+                    && ReferenceEquals(link.Client, current) && GetLanPreference(hostId) == true;
             }
         }
     }

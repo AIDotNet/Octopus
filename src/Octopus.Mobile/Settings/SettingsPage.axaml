@@ -324,6 +324,23 @@
 
         <!-- 5. Background & Connection Recovery -->
         <arcm:ListGroup Header="{l:MobileLangResource SettingsSectionPerformance}">
+            <arcm:ListCell Name="PreferLanRow" IsVisible="{Binding HasLanHosts}">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="{l:MobileLangResource SettingsPreferLan}" TextWrapping="Wrap" />
+                    <TextBlock Classes="secondary" Text="{l:MobileLangResource SettingsPreferLanHint}" TextWrapping="Wrap" TextTrimming="None" />
+                    <ItemsControl ItemsSource="{Binding LanHosts}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:LanPreferenceViewModel">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" MinHeight="44">
+                                    <TextBlock Text="{Binding HostName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                    <arcm:Switch Grid.Column="1" AutomationProperties.Name="{Binding HostName}"
+                                                 IsChecked="{Binding PreferLan, Mode=TwoWay}" VerticalAlignment="Center" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </arcm:ListCell>
             <arcm:ListCell Name="BackgroundAntiFreezeRow">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2">

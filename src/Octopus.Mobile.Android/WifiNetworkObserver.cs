@@ -19,7 +19,9 @@ internal sealed class WifiNetworkObserver(MobileRemote remote, Func<Task<bool>> 
             using var builder = new NetworkRequest.Builder();
             builder.AddTransportType(TransportType.Wifi);
             using var request = builder.Build();
-            if (request is not null) manager.RegisterNetworkCallback(request, new WifiNetworkObserver(remote, ensureAccessAsync));
+            if (request is null) return;
+            manager.RegisterNetworkCallback(request, new WifiNetworkObserver(remote, ensureAccessAsync));
+            remote.SupportsLanRoaming = true;
         }
         catch (Java.Lang.RuntimeException error)
         {

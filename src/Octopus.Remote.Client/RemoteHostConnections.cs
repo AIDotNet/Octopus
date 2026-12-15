@@ -59,7 +59,8 @@ public partial class RemoteHostConnections : IDisposable
         public bool Wanted;
         public bool Retrying;
         public bool ThroughRelay;
-        public Uri? MeshEndpoint;
+        public Uri? ActiveEndpoint;
+        public int? LanPort;
         public bool UsingLearnedLan;
         public WifiLink? ProbingWifi;
         /// <summary>The person disconnected: a connection still being made is closed when it arrives rather than kept.</summary>
@@ -569,7 +570,7 @@ public partial class RemoteHostConnections : IDisposable
                 if (!_links.TryGetValue(peer.Id, out var existing)) _links[peer.Id] = hostLink = new Link();
                 else hostLink = existing;
             }
-            Adopt(peer.Id, hostLink, client, address.Scheme == RelayScheme, IsMesh(address) ? address : null);
+            Adopt(peer.Id, hostLink, client, address.Scheme == RelayScheme, address);
             return peer;
         }
     }
@@ -952,11 +953,13 @@ public partial class RemoteHostConnections : IDisposable
             // Every way to the host: the addresses it was reached at before, then the relay when this computer uses one.
             // They are tried side by side, each a little after the one before it, and the first to answer is taken: a
             // laptop away from home does not sit out a dead local address before the relay gets its turn.
-            var ways = host.Addresses.ToList().Select(text => (Text: (string?)text, Address: ParseAddress(text))).Where(way => way.Address is { Scheme: not RelayScheme }).ToList();
-            var cachedWifi = _wifi;
-            var cachedLan = CachedLanRoute(host, cachedWifi);
-            if (cachedLan is not null) ways.Insert(0, (null, cachedLan));
+            var ways = host.Addresses.ToList().Select(text => (Text: (string?)text, Address: ParseAddress(text)))
+                .Where(way => way.Address is { Scheme: not RelayScheme }).ToList();
             if (_relay is not null && await _relay.IsUsableAsync().ConfigureAwait(false)) ways.Add((null, RelayAddress(hostId)));
+            var cachedWifi = _wifi;
+            var cachedLan = ways.Count > 0 ? CachedLanRoute(host, cachedWifi) : null;
+            if (cachedLan is not null && ways.Any(way => way.Address == cachedLan)) cachedLan = null;
+            if (cachedLan is not null) ways.Insert(0, (null, cachedLan));
             var attempts = ways.Select((way, index) => AttemptAsync(way.Address!, way.Text, index)).ToList();
             Exception? last = null;
             while (attempts.Count > 0)
@@ -970,7 +973,7 @@ public partial class RemoteHostConnections : IDisposable
                 }
                 var (client, text, address) = done.Result;
                 var learned = ReferenceEquals(address, cachedLan);
-                if (learned && !ReferenceEquals(cachedWifi, _wifi))
+                if (learned && (!ReferenceEquals(cachedWifi, _wifi) || GetLanPreference(hostId) != true))
                 {
                     await client.DisposeAsync().ConfigureAwait(false);
                     continue;
@@ -986,9 +989,7 @@ public partial class RemoteHostConnections : IDisposable
                     }, TaskScheduler.Default);
                 }
                 Hosts.Touch(hostId, client.HostDescription.Name, text);
-                var throughRelay = address.Scheme == RelayScheme;
-                var mesh = throughRelay ? ways.Select(way => way.Address).FirstOrDefault(IsMesh) : IsMesh(address) ? address : null;
-                Adopt(hostId, link, client, throughRelay, mesh, wifi: learned ? cachedWifi : null);
+                Adopt(hostId, link, client, address.Scheme == RelayScheme, address, wifi: learned ? cachedWifi : null);
                 return client;
             }
             throw new IOException(last switch
@@ -1005,13 +1006,14 @@ public partial class RemoteHostConnections : IDisposable
                     if (index > 0)
                     {
                         // Cap relay stagger at one Stagger interval so multiple stale LAN IPs never delay off-LAN relay dials by seconds.
-                        var delay = address.Scheme == RelayScheme ? Stagger : cachedLan is not null ? Stagger / 2 * index : Stagger * index;
+                        var originalIndex = cachedLan is null ? index : index - 1;
+                        var delay = originalIndex == 0 ? Stagger / 2 : address.Scheme == RelayScheme ? Stagger : Stagger * originalIndex;
                         await Task.Delay(delay, all.Token).ConfigureAwait(false);
                     }
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(all.Token);
                     var learned = ReferenceEquals(address, cachedLan);
                     if (learned && (cachedWifi is null || !await cachedWifi.CanUseAsync().WaitAsync(all.Token).ConfigureAwait(false)
-                        || !ReferenceEquals(cachedWifi, _wifi)))
+                        || !ReferenceEquals(cachedWifi, _wifi) || GetLanPreference(hostId) != true))
                     {
                         throw new IOException("Local network access is unavailable.");
                     }
@@ -1055,7 +1057,7 @@ public partial class RemoteHostConnections : IDisposable
     }
 
     // A live client for a host: remembered, listened to, and replaced when it ends.
-    private bool Adopt(string hostId, Link link, RemoteHostClient client, bool throughRelay = false, Uri? meshEndpoint = null,
+    private bool Adopt(string hostId, Link link, RemoteHostClient client, bool throughRelay = false, Uri? endpoint = null,
         RemoteHostClient? replacing = null, WifiLink? wifi = null)
     {
         long initialGeneration;
@@ -1064,14 +1066,16 @@ public partial class RemoteHostConnections : IDisposable
         {
             // The person disconnected while it was being made: it is closed rather than kept.
             if (link.Closed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link)
-                || (replacing is not null && (_retriesPaused || !ReferenceEquals(link.Client, replacing) || !ReferenceEquals(wifi, _wifi)
+                || (replacing is not null && (_retriesPaused || GetLanPreference(hostId) != true
+                    || !ReferenceEquals(link.Client, replacing) || !ReferenceEquals(wifi, _wifi)
                     || !replacing.CanChangeRoute || client.Completion.IsCompleted)))
             {
                 _ = client.DisposeAsync().AsTask();
                 return false;
             }
             link.Client = client;
-            link.MeshEndpoint = meshEndpoint;
+            link.ActiveEndpoint = endpoint;
+            link.LanPort = null;
             link.UsingLearnedLan = wifi is not null;
             link.ProbingWifi = null;
             link.Agents = [];

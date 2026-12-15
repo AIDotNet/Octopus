@@ -80,6 +80,12 @@ public sealed class MobileRemote : IDisposable
 
     public IAccountSession Account { get; }
     public IRemoteWorkspace Workspace => _workspace;
+    public bool SupportsLanRoaming
+    {
+        get => _workspace.SupportsLanRoaming;
+        set => _workspace.SupportsLanRoaming = value;
+    }
+
     public Task SetWifiNetworkAsync(System.Net.IPAddress? address, int prefixLength, long networkHandle = 0,
         Func<Task<bool>>? ensureAccessAsync = null) =>
         _connections.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync);
