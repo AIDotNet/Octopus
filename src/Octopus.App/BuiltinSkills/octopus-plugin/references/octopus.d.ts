@@ -200,7 +200,7 @@ declare module 'octopus' {
     markdown(source: string, props?: CommonUiProps): UiNode;
     code(source: string, props?: CommonUiProps & { language?: string }): UiNode;
     icon(ref: string, props?: CommonUiProps & { size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string }): UiNode;
-    avatar(props?: CommonUiProps & { text?: string; color?: string; icon?: string }): UiNode;
+    avatar(props?: CommonUiProps & { name?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string; icon?: string }): UiNode;
     image(src: string, props?: CommonUiProps): UiNode;
     qrCode(value: string, props?: CommonUiProps & { size?: number }): UiNode;
     badge(text: string, props?: CommonUiProps & { color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' }): UiNode;

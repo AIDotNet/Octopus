@@ -1599,6 +1599,20 @@
         <!-- Compact Floating Dynamic Agent-Driven Composer -->
         <Border Grid.Row="3" Padding="{DynamicResource OctopusAgentGuiComposerMargin}" Background="{arc:ArcDesignTokenResource Background}">
             <StackPanel HorizontalAlignment="Stretch" Spacing="0">
+                <ScrollViewer MaxHeight="84" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding BackgroundActivities}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="gui:BackgroundActivity">
+                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" Margin="6,3">
+                                    <lucide:LucideIcon Kind="Radio" Size="13" VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Label}" />
+                                    <TextBlock Grid.Column="2" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
+                                               arc:Tooltip.Tip="{Binding Detail}" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
                 <!-- Channel outbound delivery receipt strip -->
                 <Border IsVisible="{Binding HasChannelReceipt}" Margin="4,0,4,4">
                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">

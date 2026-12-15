@@ -3172,5 +3172,13 @@
     <unit id="SettingsStreamRevealPreview"><segment><source>Live preview</source><target state="translated">实时预览</target></segment></unit>
     <unit id="SettingsStreamRevealReplay"><segment><source>Replay</source><target state="translated">重播</target></segment></unit>
     <unit id="SettingsStreamRevealSampleText"><segment><source>The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. He wiped the glass, checked the brass, and watched the dark sea for a ship that never came. Tonight, far out, a light answered.</source><target state="translated">灯塔已经四十年没有点亮了，但每晚九点守塔人都会走上楼梯。他擦亮玻璃，检查铜器，凝望着漆黑的大海，等待一艘从未归来的船。今晚，在远处，一盏灯回应了。</target></segment></unit>
+    <unit id="AgentGuiClaudeScheduleWakeup"><segment><source>Schedule wakeup</source><target state="translated">安排唤醒</target></segment></unit>
+    <unit id="AgentGuiClaudeWorkflow"><segment><source>Run workflow</source><target state="translated">运行工作流</target></segment></unit>
+    <unit id="AgentGuiClaudeMonitor"><segment><source>Monitor</source><target state="translated">监控</target></segment></unit>
+    <unit id="AgentGuiClaudeCronCreate"><segment><source>Schedule task</source><target state="translated">创建定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronDelete"><segment><source>Cancel schedule</source><target state="translated">取消定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronList"><segment><source>List schedules</source><target state="translated">查看定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncTask"><segment><source>Background task</source><target state="translated">后台任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
   </file>
 </xliff>

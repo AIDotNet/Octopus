@@ -3227,4 +3227,12 @@ public enum AppLangResourceKind
     SettingsStreamRevealPreview,
     SettingsStreamRevealReplay,
     SettingsStreamRevealSampleText,
+    AgentGuiClaudeScheduleWakeup,
+    AgentGuiClaudeWorkflow,
+    AgentGuiClaudeMonitor,
+    AgentGuiClaudeCronCreate,
+    AgentGuiClaudeCronDelete,
+    AgentGuiClaudeCronList,
+    AgentGuiClaudeAsyncTask,
+    AgentGuiClaudeAsyncStopped,
 }

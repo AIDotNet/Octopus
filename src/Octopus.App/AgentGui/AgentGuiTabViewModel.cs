@@ -987,6 +987,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <summary>SubAgents dispatched during this session (Docked Activity Tray, Slide-Over Drawer & Sidebar).</summary>
     public ObservableCollection<SubagentRunViewModel> Subagents { get; } = [];
     /// <summary>Persistent background Bash shells running or recently exited across turns.</summary>
+    public ObservableCollection<BackgroundActivity> BackgroundActivities { get; } = [];
+
     public ObservableCollection<BackgroundBashViewModel> BackgroundShells { get; } = [];
     /// <summary>Advertised ACP auth methods surfaced when authentication is required.</summary>
     public ObservableCollection<AuthMethodActionViewModel> AuthMethods { get; } = [];
@@ -7919,6 +7921,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 HandleSessionMessage(msgEvt.Message, msgEvt.SessionId);
                 return false;
 
+            case AcpAsyncTaskEvent taskUpdate:
+                BackgroundActivity.Apply(BackgroundActivities, taskUpdate);
+                return false;
+
             case AcpToolCallEvent tc:
                 var routedToSubagent = HandleToolCallUpdate(tc.Update, tc.SessionId);
                 if (tc.IsTerminalOutput || routedToSubagent) return true;
@@ -8056,6 +8062,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return false;
 
             case AcpClosedEvent closed:
+                BackgroundActivities.Clear();
                 Volatile.Write(ref _readySessionGeneration, 0);
                 ClearPromptSuggestion();
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
@@ -9543,6 +9550,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _agyBufferedMessages.Clear();
         _agyParentTranscriptPath = null;
         _agyParentTranscriptOffset = 0;
+        BackgroundActivities.Clear();
         BackgroundShells.Clear();
         _shellsById.Clear();
         _shellsByTaskId.Clear();

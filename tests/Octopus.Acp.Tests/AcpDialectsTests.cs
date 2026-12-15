@@ -10,6 +10,28 @@ public class AcpDialectsTests
     private readonly AcpDialectRegistry _registry = new();
 
     [Fact]
+    public void Claude_ScheduledWakeup_UsesTimeAndReason()
+    {
+        using var json = JsonDocument.Parse("""
+            {"toolCallId":"w","title":"ScheduleWakeup","kind":"other","rawInput":{"delaySeconds":60,"reason":"Check build"}}
+            """);
+        var tool = AcpProtocolParser.ParseToolCallUpdate(json.RootElement, new ClaudeAdapterDialect());
+        Assert.Equal("ScheduleWakeup", tool.Kind);
+        Assert.Equal("+60s · Check build", tool.Title);
+    }
+
+    [Fact]
+    public void Claude_AutonomousTurn_ParsesHiddenSpawnAndRejectsMissingId()
+    {
+        using var json = JsonDocument.Parse("""
+            {"asyncTaskId":"turn-1","name":"Claude","description":"Wakeup fired","showInTranscript":false}
+            """);
+        Assert.Equal("Wakeup fired", AcpAsyncTaskEvent.Parse(json.RootElement)?.Description);
+        using var invalid = JsonDocument.Parse("{}");
+        Assert.Null(AcpAsyncTaskEvent.Parse(invalid.RootElement));
+    }
+
+    [Fact]
     public void Resolves_all_known_dialects_and_falls_back_to_generic()
     {
         string[] expected =

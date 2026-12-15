@@ -2546,7 +2546,13 @@ public sealed partial class WorkStepViewModel : ObservableObject
             ? LucideIconKind.ChevronDown
             : CanExpand
                 ? LucideIconKind.ChevronRight
-                : LucideIconKind.Dot;
+                : Tool?.Kind switch
+                {
+                    "ScheduleWakeup" or "CronCreate" or "CronDelete" or "CronList" => LucideIconKind.Clock,
+                    "Workflow" => LucideIconKind.GitBranch,
+                    "Monitor" => LucideIconKind.Radio,
+                    _ => LucideIconKind.Dot,
+                };
 
     public string Verb => StepKind switch
     {
@@ -2963,6 +2969,12 @@ public sealed partial class WorkStepViewModel : ObservableObject
 
     private static string ResolveToolVerb(string? kind, bool active, bool done) => (kind, active, done) switch
     {
+        ("ScheduleWakeup", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeScheduleWakeup),
+        ("Workflow", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeWorkflow),
+        ("Monitor", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeMonitor),
+        ("CronCreate", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronCreate),
+        ("CronDelete", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronDelete),
+        ("CronList", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronList),
         ("read", true, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbReadActive),
         ("read", false, true) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbReadDone),
         ("read", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbRead),
