@@ -5,7 +5,6 @@ using Octopus.App.Bots;
 using Octopus.App.Common;
 using Octopus.App.Files;
 using Octopus.Core.Bots;
-using Octopus.Core.Common;
 using Octopus.Core.Projects;
 using TKCode.Arc;
 
@@ -93,7 +92,7 @@ public sealed class BotDockController : IDisposable
         {
             PaneOf(item, deferContent: true);
         }
-        if (_backing.DockLayout is { Length: > 0 } json)
+        if (_backing.DockLayout is { Length: > 0 } json && DockLayoutRestore.CanRestore(json))
         {
             Layout.LoadLayout(json);
         }
@@ -479,8 +478,6 @@ public sealed class BotDockController : IDisposable
     public void SplitRight()
     {
         if (Layout.ActivePane is not { Group: { } group } active) return;
-        var groupCount = Layout.Workspace.AllPanes().Select(p => p.Group).OfType<DockGroup>().Distinct().Count();
-        if (!SplitPanePolicy.CanAddPane(groupCount, screenCount: 1)) return;
         if (group.Panes.Count > 1)
         {
             Layout.Move(active, DockTarget.Split(group, DockPosition.Right));

@@ -204,7 +204,7 @@ public class WorkspaceTests
     }
 
     [AvaloniaFact]
-    public void Repeated_splits_stop_at_four_groups_on_one_screen()
+    public void Repeated_splits_can_create_more_than_four_groups()
     {
         Open();
         AddProject();
@@ -222,7 +222,7 @@ public class WorkspaceTests
 
         var layout = (DockLayout)AppHost.Get<WorkspaceViewModel>().CurrentLayout!;
         var groups = layout.Workspace.AllPanes().Select(p => p.Group).OfType<DockGroup>().Distinct().Count();
-        Assert.Equal(Octopus.Core.Common.SplitPanePolicy.MaxPanesPerScreen, groups);
+        Assert.Equal(7, groups);
     }
 
     [AvaloniaFact]
