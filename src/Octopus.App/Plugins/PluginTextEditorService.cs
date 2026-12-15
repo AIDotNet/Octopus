@@ -1236,10 +1236,10 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             var radius = Math.Clamp(ReadDouble(g, "radius") ?? (shape is PluginGutterShape.Bar or PluginGutterShape.Pill ? 1.5 : 0), 0, 8.0);
             var clickable = g["clickable"] is JsonValue cv && cv.TryGetValue<bool>(out var c) && c;
             var reserveColumn = g["reserveColumn"] is JsonValue rv && rv.TryGetValue<bool>(out var r) && r;
-            var strokePen = shape switch
+            IPen? strokePen = shape switch
             {
-                PluginGutterShape.Ring => new Pen(brush, 1.5),
-                PluginGutterShape.Arrow => new Pen(new SolidColorBrush(Color.FromArgb(0xA0, 0x00, 0x00, 0x00)), 0.7),
+                PluginGutterShape.Ring => new ImmutablePen(brush.ToImmutable(), 1.5),
+                PluginGutterShape.Arrow => new ImmutablePen(new ImmutableSolidColorBrush(Color.FromArgb(0xA0, 0x00, 0x00, 0x00)), 0.7),
                 _ => null,
             };
             gutter = new CompiledGutterStyle(position, order, shape, placement, brush, strokePen, width, radius, ReadString(g, "icon"), clickable, reserveColumn);
@@ -1251,7 +1251,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         if (TryResolveOptionalBrush(ReadString(options, "border")) is { } borderBrush)
         {
             var thickness = Math.Clamp(ReadDouble(options, "borderThickness") ?? 1.0, 0.5, 4.0);
-            borderPen = new Pen(borderBrush, thickness);
+            borderPen = new ImmutablePen(borderBrush.ToImmutable(), thickness);
         }
 
         var underlineKind = PluginUnderlineKind.None;
@@ -1268,11 +1268,11 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
             var uBrush = ResolveBrush(ReadString(u, "color"), Color.FromRgb(0xEF, 0x44, 0x44));
             var dashStyle = underlineKind switch
             {
-                PluginUnderlineKind.Dotted => DashStyle.Dot,
-                PluginUnderlineKind.Dashed => DashStyle.Dash,
+                PluginUnderlineKind.Dotted => DashStyle.Dot as ImmutableDashStyle ?? new ImmutableDashStyle([1, 2], 0),
+                PluginUnderlineKind.Dashed => DashStyle.Dash as ImmutableDashStyle ?? new ImmutableDashStyle([4, 2], 0),
                 _ => null,
             };
-            underlinePen = new Pen(uBrush, 1.25, dashStyle);
+            underlinePen = new ImmutablePen(uBrush.ToImmutable(), 1.25, dashStyle);
         }
 
         IBrush? overviewBrush = null;

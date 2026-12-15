@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
 using Octopus.App.Composition;
 using Octopus.App.Plugins;
 using Octopus.App.Tests.Files;
@@ -90,10 +91,12 @@ public sealed class Engine28PrimitivesTests
         // Initially hidden until plugin sets its context key to true.
         Assert.False(PluginPanels.MatchesContext(panel.Contribution, hasProject: true, isGitRepo: false, "local", ctxService));
 
+        // Drain any pending startup panel updates before testing context-key filtering.
+        Dispatcher.UIThread.RunJobs();
         var beforeCount = changedCount;
         // Unrelated host context keys must not wake ExplorerPanel sync when no panel watches them.
         ctxService.SetHost("editor.isDirty", JsonValue.Create(true));
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Dispatcher.UIThread.RunJobs();
         Assert.Equal(beforeCount, changedCount);
 
         await manager.ExecuteCommandAsync("acme.conditional.toggle", new JsonArray(JsonValue.Create(true)));
@@ -173,7 +176,7 @@ public sealed class Engine28PrimitivesTests
         await manager.StartAsync();
         await manager.EnsureActiveAsync("acme.gutter", waitForActivation: true);
 
-        using var h = await FileTabHarness.OpenAsync("Program.cs", "line1\nline2\nline3\n");
+        using var h = await FileTabHarness.OpenAsync("line1\nline2\nline3\n", "Program.cs");
         var editorId = h.Code.EditorInstanceId;
 
         // Reserved before-line-numbers column is active even with 0 decoration entries.

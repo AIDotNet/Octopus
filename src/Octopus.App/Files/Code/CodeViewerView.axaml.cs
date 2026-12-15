@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -134,7 +135,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private void OnInlineAiDiffRealized(object? sender, EventArgs e)
     {
-        _inlineAiDiff = InlineAiDiffSlot.Content?.FindControl<DiffEditor>("InlineAiDiff");
+        _inlineAiDiff = FindInlineAiDiff(InlineAiDiffSlot.Content);
         if (_inlineAiDiff is not null)
         {
             ApplyFontToInlineAiDiff(_model?.MonoFontFamily);
@@ -150,12 +151,19 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     {
         if (_inlineAiDiff is not null) return _inlineAiDiff;
         var content = InlineAiDiffSlot.Realize();
-        _inlineAiDiff = content?.FindControl<DiffEditor>("InlineAiDiff");
+        _inlineAiDiff = FindInlineAiDiff(content);
         if (_inlineAiDiff is not null)
         {
             ApplyFontToInlineAiDiff(_model?.MonoFontFamily);
         }
         return _inlineAiDiff;
+    }
+
+    private static DiffEditor? FindInlineAiDiff(Control? root)
+    {
+        if (root is null) return null;
+        if (root.FindControl<DiffEditor>("InlineAiDiff") is { } named) return named;
+        return root.GetLogicalDescendants().OfType<DiffEditor>().FirstOrDefault(d => string.Equals(d.Name, "InlineAiDiff", StringComparison.Ordinal));
     }
 
     public bool OpenFind() => RunEditorAction(CodeEditorInterop.ActionStartFind);
