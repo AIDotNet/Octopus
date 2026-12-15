@@ -432,29 +432,29 @@
                 </Grid>
 
                 <!-- Pure-text command preview (1 line for large scripts, wrapped up to 76px for short commands) -->
-                <TextBlock IsVisible="{Binding IsLargeCommand}"
-                           Text="{Binding SingleLineCommandPreview, StringFormat='$ {0}'}"
-                           FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                           FontSize="11.5"
-                           MaxLines="1"
-                           TextTrimming="CharacterEllipsis"
-                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                <gui:TimelineSelectableTextBlock IsVisible="{Binding IsLargeCommand}"
+                                                 Text="{Binding SingleLineCommandPreview, StringFormat='$ {0}'}"
+                                                 FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                 FontSize="11.5"
+                                                 MaxLines="1"
+                                                 TextTrimming="CharacterEllipsis"
+                                                 Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                 <arc:ScrollArea IsVisible="{Binding IsCompactCommand}" MaxHeight="76" Orientation="Vertical" FadeLength="0">
-                    <SelectableTextBlock Text="{Binding CommandText, StringFormat='$ {0}'}"
-                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                         FontSize="11.5"
-                                         TextWrapping="Wrap"
-                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding CommandText, StringFormat='$ {0}'}"
+                                                     FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                     FontSize="11.5"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                 </arc:ScrollArea>
 
                 <arc:ScrollArea MaxHeight="220" Orientation="Vertical" FadeLength="0">
                     <StackPanel Spacing="3">
-                        <SelectableTextBlock IsVisible="{Binding HasInputSummary}"
-                                             Text="{Binding InputSummary}"
-                                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                             FontSize="11.5"
-                                             TextWrapping="Wrap"
-                                             Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                        <gui:TimelineSelectableTextBlock IsVisible="{Binding HasInputSummary}"
+                                                         Text="{Binding InputSummary}"
+                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                         FontSize="11.5"
+                                                         TextWrapping="Wrap"
+                                                         Foreground="{arc:ArcDesignTokenResource TextMuted}" />
 
                         <StackPanel IsVisible="{Binding IsRunningWithoutOutput}"
                                     Orientation="Horizontal" Spacing="6">
@@ -468,31 +468,31 @@
                                     <Border Classes="diffLine" Classes.add="{Binding IsAdd}" Classes.remove="{Binding IsRemove}">
                                         <Grid ColumnDefinitions="14,*">
                                             <TextBlock Classes="diffText" Text="{Binding Prefix}" Opacity="0.7" />
-                                            <SelectableTextBlock Grid.Column="1" Classes="diffText" Text="{Binding Text}" TextWrapping="Wrap" />
+                                            <gui:TimelineSelectableTextBlock Grid.Column="1" Classes="diffText" Text="{Binding Text}" TextWrapping="Wrap" />
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
 
-                        <SelectableTextBlock IsVisible="{Binding HasStdout}"
-                                             Text="{Binding Stdout}"
-                                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                             FontSize="11.5"
-                                             TextWrapping="Wrap"
-                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                        <SelectableTextBlock IsVisible="{Binding HasStderr}"
-                                             Text="{Binding Stderr}"
-                                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                             FontSize="11.5"
-                                             TextWrapping="Wrap"
-                                             Foreground="{arc:ArcDesignTokenResource Danger}" />
-                        <SelectableTextBlock IsVisible="{Binding HasOutputText}"
-                                             Text="{Binding OutputText}"
-                                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                             FontSize="11.5"
-                                             TextWrapping="Wrap"
-                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <gui:TimelineSelectableTextBlock IsVisible="{Binding HasStdout}"
+                                                         Text="{Binding Stdout}"
+                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                         FontSize="11.5"
+                                                         TextWrapping="Wrap"
+                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <gui:TimelineSelectableTextBlock IsVisible="{Binding HasStderr}"
+                                                         Text="{Binding Stderr}"
+                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                         FontSize="11.5"
+                                                         TextWrapping="Wrap"
+                                                         Foreground="{arc:ArcDesignTokenResource Danger}" />
+                        <gui:TimelineSelectableTextBlock IsVisible="{Binding HasOutputText}"
+                                                         Text="{Binding OutputText}"
+                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                         FontSize="11.5"
+                                                         TextWrapping="Wrap"
+                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                     </StackPanel>
                 </arc:ScrollArea>
             </StackPanel>
@@ -576,11 +576,11 @@
                                                     MaxHeight="220"
                                                     Orientation="Vertical"
                                                     FadeLength="0">
-                                        <SelectableTextBlock Text="{Binding ThoughtText}"
-                                                             TextWrapping="Wrap"
-                                                             FontSize="12"
-                                                             LineHeight="18"
-                                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                        <gui:TimelineSelectableTextBlock Text="{Binding ThoughtText}"
+                                                                         TextWrapping="Wrap"
+                                                                         FontSize="12"
+                                                                         LineHeight="18"
+                                                                         Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                     </arc:ScrollArea>
 
                                     <!-- Intermediate text step (folded into work area) -->
@@ -624,8 +624,8 @@
                                                         <lucide:LucideIcon Kind="{Binding Icon}" Size="11"
                                                                            Foreground="{arc:ArcDesignTokenResource TextMuted}"
                                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
-                                                        <TextBlock Grid.Column="1" Text="{Binding Content}" FontSize="12"
-                                                                   TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                                                        <gui:TimelineSelectableTextBlock Grid.Column="1" Text="{Binding Content}" FontSize="12"
+                                                                                         TextWrapping="Wrap" Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                                                     </Grid>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
@@ -1175,10 +1175,10 @@
                         BorderBrush="{arc:ArcDesignTokenResource Warning}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <SelectableTextBlock Text="{Binding LiveNoticeText}"
-                                         FontSize="12"
-                                         TextWrapping="Wrap"
-                                         Foreground="{arc:ArcDesignTokenResource Warning}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding LiveNoticeText}"
+                                                     FontSize="12"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Warning}" />
                 </Border>
 
                 <!-- Reassuring live loading status & rotating i18n whimsical phrases at the bottom while working -->
@@ -1209,37 +1209,37 @@
                         BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <TextBlock Text="{Binding CompactionNotice}"
-                               FontSize="11.5"
-                               TextWrapping="Wrap"
-                               Foreground="{arc:ArcDesignTokenResource TextMuted}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding CompactionNotice}"
+                                                     FontSize="11.5"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource TextMuted}" />
                 </Border>
                 <Border IsVisible="{Binding HasSessionWarningNotice}"
                         BorderBrush="{arc:ArcDesignTokenResource Warning}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <SelectableTextBlock Text="{Binding SessionNotice}"
-                                         FontSize="12"
-                                         TextWrapping="Wrap"
-                                         Foreground="{arc:ArcDesignTokenResource Warning}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding SessionNotice}"
+                                                     FontSize="12"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Warning}" />
                 </Border>
                 <Border IsVisible="{Binding HasSessionErrorNotice}"
                         BorderBrush="{arc:ArcDesignTokenResource Danger}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <SelectableTextBlock Text="{Binding SessionNotice}"
-                                         FontSize="12.5"
-                                         TextWrapping="Wrap"
-                                         Foreground="{arc:ArcDesignTokenResource Danger}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding SessionNotice}"
+                                                     FontSize="12.5"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Danger}" />
                 </Border>
                 <Border IsVisible="{Binding HasStopReasonNotice}"
                         BorderBrush="{arc:ArcDesignTokenResource Warning}"
                         BorderThickness="2,0,0,0"
                         Padding="10,2,0,2">
-                    <TextBlock Text="{Binding StopReasonNotice}"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               Foreground="{arc:ArcDesignTokenResource Warning}" />
+                    <gui:TimelineSelectableTextBlock Text="{Binding StopReasonNotice}"
+                                                     FontSize="12"
+                                                     TextWrapping="Wrap"
+                                                     Foreground="{arc:ArcDesignTokenResource Warning}" />
                 </Border>
 
                 <!-- Lightweight pure-text error notice -->
@@ -1270,11 +1270,11 @@
                         <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="{arc:ArcDesignTokenResource TypeSM}"
                                    MaxLines="2" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" />
                         <arc:ScrollArea IsVisible="{Binding HasActionDetail}" MaxHeight="84" Orientation="Vertical" FadeLength="0">
-                            <SelectableTextBlock Text="{Binding ActionDetail}"
-                                                 FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                 FontSize="11.5"
-                                                 TextWrapping="Wrap"
-                                                 Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                            <gui:TimelineSelectableTextBlock Text="{Binding ActionDetail}"
+                                                             FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                             FontSize="11.5"
+                                                             TextWrapping="Wrap"
+                                                             Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
                         </arc:ScrollArea>
                         <TextBlock IsVisible="{Binding HasWarning}"
                                    Text="{Binding WarningMessage}"
@@ -1565,11 +1565,11 @@
                             <DataTemplate x:DataType="gui:UrlElicitationCardItem">
                                 <StackPanel Margin="0,6,0,0" Spacing="6">
                                     <TextBlock Classes="body" Text="{Binding Message}" TextWrapping="Wrap" />
-                                    <SelectableTextBlock Text="{Binding Url}"
-                                                         FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
-                                                         FontSize="11.5"
-                                                         TextWrapping="Wrap"
-                                                         Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
+                                    <gui:TimelineSelectableTextBlock Text="{Binding Url}"
+                                                                     FontFamily="{arc:ArcDesignTokenResource MonoFontFamily}"
+                                                                     FontSize="11.5"
+                                                                     TextWrapping="Wrap"
+                                                                     Foreground="{arc:ArcDesignTokenResource AccentStrong}" />
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <arc:Button Size="Small" Variant="Primary"
                                                     Content="{l:AppLangResource AgentGuiUrlElicitationOpen}"
