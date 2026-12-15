@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -227,13 +228,19 @@ public sealed class AgentCustomizationService
     private static bool IsCopilotFolder(string folder) =>
         folder.Replace('\\', '/').Split('/').Any(part => part is ".github" or ".copilot");
 
-    /// <summary>Syncs the enabled locations of <paramref name="settings"/> into its <see cref="AgentCustomizationSettings.SyncTargets"/>.</summary>
-    public CustomizationSyncResult Sync(AgentCustomizationSettings settings, CancellationToken cancellationToken = default) =>
-        Sync(
-            [.. settings.SkillLocations.Where(l => l.Enabled).Select(l => l.Path)],
-            [.. settings.AgentFileLocations.Where(l => l.Enabled).Select(l => l.Path)],
-            [.. settings.SyncTargets],
-            cancellationToken);
+    private readonly Lock _syncLock = new();
+
+    public sealed record SyncPlan(ImmutableArray<string> Skills,
+        ImmutableArray<string> Agents, ImmutableArray<string> Targets);
+
+    // Capture values on the settings owner thread, before dispatching any disk work.
+    public static SyncPlan Snapshot(AgentCustomizationSettings settings) => new(
+        [.. settings.SkillLocations.Where(l => l.Enabled).Select(l => l.Path)],
+        [.. settings.AgentFileLocations.Where(l => l.Enabled).Select(l => l.Path)],
+        [.. settings.SyncTargets]);
+
+    public CustomizationSyncResult Sync(SyncPlan plan, CancellationToken cancellationToken = default) =>
+        Sync(plan.Skills, plan.Agents, plan.Targets, cancellationToken);
 
     /// <summary>
     /// Copies the items of user-wide locations into the user folders of <paramref name="targetIds"/>, and removes copies
@@ -246,33 +253,37 @@ public sealed class AgentCustomizationService
         IReadOnlyCollection<string> targetIds,
         CancellationToken cancellationToken = default)
     {
-        var skills = Discover(CustomizationKind.Skill, enabledSkillLocations, projectRoot: null);
-        var agentFiles = Discover(CustomizationKind.AgentFile, enabledAgentFileLocations, projectRoot: null);
-        var entries = new List<CustomizationSyncEntry>();
-        foreach (var target in SyncTargets)
+        lock (_syncLock)
         {
-            var selected = targetIds.Contains(target.Id, StringComparer.OrdinalIgnoreCase);
-            SyncFolder(
-                target,
-                CustomizationKind.Skill,
-                Path.Combine(_userHome, target.SkillsDirectory),
-                selected ? skills : [],
-                static (item, _) => item.Name,
-                entries,
-                cancellationToken);
-            if (target.AgentsDirectory is not null)
+            cancellationToken.ThrowIfCancellationRequested();
+            var skills = Discover(CustomizationKind.Skill, enabledSkillLocations, projectRoot: null);
+            var agentFiles = Discover(CustomizationKind.AgentFile, enabledAgentFileLocations, projectRoot: null);
+            var entries = new List<CustomizationSyncEntry>();
+            foreach (var target in SyncTargets)
             {
+                var selected = targetIds.Contains(target.Id, StringComparer.OrdinalIgnoreCase);
                 SyncFolder(
                     target,
-                    CustomizationKind.AgentFile,
-                    Path.Combine(_userHome, target.AgentsDirectory),
-                    selected ? agentFiles : [],
-                    static (item, t) => item.Name + t.AgentFileSuffix,
+                    CustomizationKind.Skill,
+                    Path.Combine(_userHome, target.SkillsDirectory),
+                    selected ? skills : [],
+                    static (item, _) => item.Name,
                     entries,
                     cancellationToken);
+                if (target.AgentsDirectory is not null)
+                {
+                    SyncFolder(
+                        target,
+                        CustomizationKind.AgentFile,
+                        Path.Combine(_userHome, target.AgentsDirectory),
+                        selected ? agentFiles : [],
+                        static (item, t) => item.Name + t.AgentFileSuffix,
+                        entries,
+                        cancellationToken);
+                }
             }
+            return new CustomizationSyncResult(entries);
         }
-        return new CustomizationSyncResult(entries);
     }
 
     private static void SyncFolder(
@@ -290,60 +301,66 @@ public sealed class AgentCustomizationService
         {
             // Items that already live in this agent's own folder need no copy.
             if (IsSamePath(item.LocationRoot, folder)) continue;
+            if (kind == CustomizationKind.AgentFile && new FileInfo(item.SourcePath).LinkTarget is not null) continue;
             desired.TryAdd(entryName(item, target), item.SourcePath);
         }
         if (desired.Count == 0 && manifest.Count == 0) return;
 
-        var next = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (name, source) in manifest)
+        // Cancellation must retain both completed copies and old entries we have not visited yet.
+        var next = new Dictionary<string, string>(manifest, StringComparer.OrdinalIgnoreCase);
+        try
         {
-            if (desired.ContainsKey(name)) continue;
-            cancellationToken.ThrowIfCancellationRequested();
-            var dest = Path.Combine(folder, name);
-            try
+            foreach (var name in manifest.Keys)
             {
-                DeleteEntry(dest);
-                output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Removed));
+                if (desired.ContainsKey(name)) continue;
+                cancellationToken.ThrowIfCancellationRequested();
+                var dest = Path.Combine(folder, name);
+                try
+                {
+                    DeleteEntry(dest);
+                    next.Remove(name);
+                    output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Removed));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // Keep tracking it so the next sync retries the removal.
+                    output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Failed, e.Message));
+                }
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+
+            foreach (var (name, source) in desired)
             {
-                // Keep tracking it so the next sync retries the removal.
-                next[name] = source;
-                output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Failed, e.Message));
+                cancellationToken.ThrowIfCancellationRequested();
+                var dest = Path.Combine(folder, name);
+                if (!manifest.ContainsKey(name) && (Directory.Exists(dest) || File.Exists(dest)))
+                {
+                    output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.AlreadyPresent));
+                    continue;
+                }
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    if (kind == CustomizationKind.Skill)
+                    {
+                        CopyDirectoryReplacing(source, dest);
+                    }
+                    else
+                    {
+                        CopyFileReplacing(source, dest);
+                    }
+                    next[name] = source;
+                    output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Copied));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Failed, e.Message));
+                }
             }
         }
-
-        foreach (var (name, source) in desired)
+        finally
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var dest = Path.Combine(folder, name);
-            if (!manifest.ContainsKey(name) && (Directory.Exists(dest) || File.Exists(dest)))
-            {
-                output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.AlreadyPresent));
-                continue;
-            }
-            try
-            {
-                Directory.CreateDirectory(folder);
-                if (kind == CustomizationKind.Skill)
-                {
-                    CopyDirectoryReplacing(source, dest);
-                }
-                else
-                {
-                    CopyFileReplacing(source, dest);
-                }
-                next[name] = source;
-                output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Copied));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                if (manifest.ContainsKey(name)) next[name] = source;
-                output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.Failed, e.Message));
-            }
+            WriteManifest(folder, next);
         }
-
-        WriteManifest(folder, next);
     }
 
     private IEnumerable<DiscoveredCustomization> ScanLocation(CustomizationKind kind, string root, SkillInstallScope scope)
@@ -403,7 +420,7 @@ public sealed class AgentCustomizationService
         }
     }
 
-    private static string? ReadBounded(string path)
+    public static string? ReadBounded(string path)
     {
         try
         {
@@ -475,6 +492,7 @@ public sealed class AgentCustomizationService
         Directory.CreateDirectory(dest);
         foreach (var file in Directory.GetFiles(source))
         {
+            if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0) continue;
             File.Copy(file, Path.Combine(dest, Path.GetFileName(file)), overwrite: true);
         }
         foreach (var dir in new DirectoryInfo(source).GetDirectories())
@@ -518,5 +536,14 @@ public sealed class AgentCustomizationService
 
     // Case-insensitive on every OS: a false match only skips copying into a folder whose name differs just by case.
     private static bool IsSamePath(string a, string b) =>
-        string.Equals(TrimSeparators(Path.GetFullPath(a)), TrimSeparators(Path.GetFullPath(b)), StringComparison.OrdinalIgnoreCase);
+        string.Equals(ResolveDirectory(a), ResolveDirectory(b), StringComparison.OrdinalIgnoreCase);
+
+    private static string ResolveDirectory(string path)
+    {
+        var directory = new DirectoryInfo(path);
+        if (directory.Parent is not { } parent) return directory.FullName;
+        var resolved = new DirectoryInfo(Path.Combine(ResolveDirectory(parent.FullName), directory.Name));
+        if (resolved.LinkTarget is null) return resolved.FullName;
+        return TrimSeparators(resolved.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? resolved.FullName);
+    }
 }

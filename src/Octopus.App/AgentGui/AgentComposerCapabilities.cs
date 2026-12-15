@@ -386,10 +386,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     [ObservableProperty] public partial string? SelectedCustomAgentId { get; private set; }
     public bool HasCustomAgents => CustomAgentChoices.Count > 0;
-    public bool ShowAgentPicker => ShowModeSelector || HasCustomAgents;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAgentPicker), nameof(ShowFooterModeSelector))]
+    public partial bool SupportsCustomAgents { get; internal set; }
 
-    /// <summary>The engine popover's own mode pill, which gives way to the composer chip once custom agents exist.</summary>
-    public bool ShowFooterModeSelector => ShowModeSelector && !HasCustomAgents;
+    public bool ShowAgentPicker => SupportsCustomAgents || ShowModeSelector || HasCustomAgents;
+
+    /// <summary>Keep the footer mode pill for sessions without a local agent picker.</summary>
+    public bool ShowFooterModeSelector => ShowModeSelector && !SupportsCustomAgents && !HasCustomAgents;
     public DiscoveredCustomization? SelectedCustomAgent =>
         SelectedCustomAgentId is { } id && _customAgents.TryGetValue(id, out var agent) ? agent : null;
 

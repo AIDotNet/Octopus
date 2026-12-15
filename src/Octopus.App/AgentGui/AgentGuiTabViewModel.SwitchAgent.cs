@@ -131,9 +131,8 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>True when either Agent switcher or Model selector should render inside the unified engine capsule.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
 
-    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
-    // With custom agents the picker leaves the engine popover footer and sits on the composer as a chip, as in VS Code.
-    public bool ShowStandaloneModeSelector => Composer.ShowAgentPicker && (!ShowEngineCapsule || Composer.HasCustomAgents);
+    // The local picker also owns create/configure, even before the first agent or ACP mode exists.
+    public bool ShowStandaloneModeSelector => Composer.ShowAgentPicker;
     public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
     public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
     public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;

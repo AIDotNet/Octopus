@@ -28,6 +28,75 @@ public sealed class AgentCustomizationServiceTests : IDisposable
     }
 
     [Fact]
+    public void Prompt_RetriesUnwrittenChangesAndDetectsEditsAndOverrides()
+    {
+        var tracker = new CustomAgentPromptTracker();
+        var body = "old";
+        string Read(string _) => body;
+        var first = tracker.Prepare("a", "A", "user", Read);
+        Assert.NotNull(first);
+        var retry = tracker.Prepare("a", "A", "user", Read);
+        Assert.NotNull(retry);
+        retry.ConfirmWritten();
+        Assert.Null(tracker.Prepare("A", "A", "user", Read));
+        body = "new";
+        var edited = tracker.Prepare("a", "A", "user", Read);
+        Assert.NotNull(edited);
+        Assert.Contains("new", edited.Text);
+        edited.ConfirmWritten();
+        Assert.NotNull(tracker.Prepare("a", "A", "project", Read));
+        Assert.NotNull(tracker.Prepare(null, null, null, Read));
+        Assert.NotNull(tracker.Prepare(null, null, null, Read));
+        tracker.Reset();
+        first.ConfirmWritten();
+        Assert.NotNull(tracker.Prepare("a", "A", "user", Read));
+    }
+
+    [Fact]
+    public void Snapshot_DetachesLocationsAndTargetsFromLaterUpdates()
+    {
+        var settings = new Octopus.Core.Settings.AgentCustomizationSettings { SyncTargets = ["claude"] };
+        var plan = AgentCustomizationService.Snapshot(settings);
+        settings.SkillLocations.Clear();
+        settings.AgentFileLocations[0].Enabled = false;
+        settings.SyncTargets.Clear();
+        Assert.Equal(DefaultSkillLocations, plan.Skills);
+        Assert.Equal(DefaultAgentFileLocations, plan.Agents);
+        Assert.Equal("claude", Assert.Single(plan.Targets));
+    }
+
+    [Fact]
+    public void Sync_SkipsLinkedFilesAndRecognizesLinkedLocationRoots()
+    {
+        var service = new AgentCustomizationService(_home);
+        var target = Path.Combine(_home, ".claude", "skills");
+        var skill = Path.Combine(_home, "dev", "skills", "example");
+        WriteSkill(skill, "example");
+        WriteSkill(Path.Combine(target, "native"), "native");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_home, "alias"), target);
+            File.CreateSymbolicLink(Path.Combine(skill, "linked"), Path.Combine(skill, "SKILL.md"));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return;
+        }
+        var result = service.Sync(["~/alias", "~/dev/skills"], [], ["claude"], TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(result.Entries, e => e.Name == "native");
+        Assert.True(File.Exists(Path.Combine(target, "example", "SKILL.md")));
+        Assert.False(File.Exists(Path.Combine(target, "example", "linked")));
+    }
+
+    [Fact]
+    public void PromptRead_RejectsOversizedFileAfterDiscovery()
+    {
+        var path = Path.Combine(_home, "agent.md");
+        WriteFile(path, new string('x', 256 * 1024 + 1));
+        Assert.Null(AgentCustomizationService.ReadBounded(path));
+    }
+
+    [Fact]
     public void Discover_FindsSkillsAndAgentFiles_ResolvingTildeAndProjectPaths()
     {
         WriteSkill(Path.Combine(_home, ".agents", "skills", "alpha"), "alpha", "from agents");
@@ -172,29 +241,36 @@ public sealed class AgentCustomizationServiceTests : IDisposable
         var tracker = new CustomAgentPromptTracker();
         string? Read(string path) => files.GetValueOrDefault(path);
 
-        Assert.Null(tracker.NextPreamble(null, null, null, Read));
+        string? Send(string? id, string? name, string? path)
+        {
+            var pending = tracker.Prepare(id, name, path, Read);
+            pending?.ConfirmWritten();
+            return pending?.Text;
+        }
 
-        var first = tracker.NextPreamble("a", "架构师", "a.md", Read);
+        Assert.Null(Send(null, null, null));
+
+        var first = Send("a", "架构师", "a.md");
         Assert.NotNull(first);
         Assert.Contains("custom agent \"架构师\"", first);
         Assert.Contains("Design before coding.", first);
         Assert.DoesNotContain("name: 架构师", first);
-        Assert.Null(tracker.NextPreamble("a", "架构师", "a.md", Read));
+        Assert.Null(Send("a", "架构师", "a.md"));
 
-        Assert.Contains("custom agent \"reviewer\"", tracker.NextPreamble("b", "reviewer", "b.md", Read));
+        Assert.Contains("custom agent \"reviewer\"", Send("b", "reviewer", "b.md"));
 
         // An empty or unreadable file changes nothing, and is retried on the next prompt.
-        Assert.Null(tracker.NextPreamble("empty", "empty", "empty.md", Read));
-        Assert.Null(tracker.NextPreamble("gone", "gone", "gone.md", Read));
+        Assert.Null(Send("empty", "empty", "empty.md"));
+        Assert.Null(Send("gone", "gone", "gone.md"));
 
-        var ended = tracker.NextPreamble(null, null, null, Read);
+        var ended = Send(null, null, null);
         Assert.Contains("<custom-agent-ended name=\"reviewer\">", ended);
-        Assert.Null(tracker.NextPreamble(null, null, null, Read));
+        Assert.Null(Send(null, null, null));
 
         // A new session starts with no instructions, so the same agent is sent again.
-        tracker.NextPreamble("a", "架构师", "a.md", Read);
+        Send("a", "架构师", "a.md");
         tracker.Reset();
-        Assert.NotNull(tracker.NextPreamble("a", "架构师", "a.md", Read));
+        Assert.NotNull(Send("a", "架构师", "a.md"));
     }
 
     [Fact]

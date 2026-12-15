@@ -70,6 +70,13 @@ internal static class SettingsNormalizer
         if (!Octopus.Core.Updates.UpdateSettingValues.IsKnownChannel(settings.Updates.Channel))
             settings.Updates.Channel = null;
         settings.Updates.DeferDays = Octopus.Core.Updates.UpdateSettingValues.NormalizeDeferDays(settings.Updates.DeferDays);
+        var customizations = settings.Agents.Customizations ??= new();
+        customizations.SkillLocations ??= [];
+        customizations.SkillLocations.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Path));
+        customizations.AgentFileLocations ??= [];
+        customizations.AgentFileLocations.RemoveAll(l => l is null || string.IsNullOrWhiteSpace(l.Path));
+        customizations.SyncTargets ??= [];
+        customizations.SyncTargets.RemoveAll(string.IsNullOrWhiteSpace);
         settings.Agents.Profiles ??= [];
         settings.Agents.ExpansionStates ??= [];
         settings.Agents.AcpMcpServers ??= [];

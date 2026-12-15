@@ -256,7 +256,7 @@ public class App : Application
             // changed while Octopus was closed. Nothing runs until the user picks a sync target.
             if (settingsStore.Current.Agents.Customizations.SyncTargets.Count > 0)
             {
-                var customizations = settingsStore.Current.Agents.Customizations;
+                var customizations = Octopus.Plugins.Customizations.AgentCustomizationService.Snapshot(settingsStore.Current.Agents.Customizations);
                 _ = Task.Run(() =>
                 {
                     try

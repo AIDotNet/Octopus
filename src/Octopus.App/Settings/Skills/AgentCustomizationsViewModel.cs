@@ -241,7 +241,7 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
             do
             {
                 _syncQueued = false;
-                var settings = Current;
+                var settings = AgentCustomizationService.Snapshot(Current);
                 var result = await Task.Run(() => _service.Sync(settings));
                 SyncStatus = DescribeSyncResult(result);
             }

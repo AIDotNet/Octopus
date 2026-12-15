@@ -37,6 +37,21 @@ public class AgentComposerCustomAgentTests
         CustomizationKind.AgentFile, name, displayName, "", $"/agents/{name}.md", "/agents", SkillInstallScope.UserGlobal);
 
     [Fact]
+    public void Local_picker_exposes_first_use_actions_without_modes_or_agent_files()
+    {
+        var composer = new AgentComposerCapabilities(
+            new AgentDefinition { Id = "agent", Name = "Agent" }, GenericAcpDialect.Instance, PermissionModes.Default, null, null, null)
+        {
+            SupportsCustomAgents = true,
+        };
+        Assert.True(composer.ShowAgentPicker);
+        Assert.False(composer.HasCustomAgents);
+        var withModes = CreateWithModes();
+        withModes.SupportsCustomAgents = true;
+        Assert.False(withModes.ShowFooterModeSelector);
+    }
+
+    [Fact]
     public void Custom_agents_join_the_picker_and_take_the_check_mark_from_the_mode()
     {
         var composer = CreateWithModes();

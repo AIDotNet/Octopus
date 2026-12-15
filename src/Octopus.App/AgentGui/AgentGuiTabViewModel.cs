@@ -898,6 +898,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         SetUi(() =>
         {
             if (_disposed) return;
+            QueueRefreshCustomAgents();
             _promptSuggestionsEnabled = _settings.Current.Agents.IsPromptSuggestionsEnabled(_definition.Id);
             if (!_promptSuggestionsEnabled)
             {
@@ -4406,17 +4407,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
                 }
                 var customAgent = Composer.SelectedCustomAgent;
-                if (_customAgentPrompt.NextPreamble(customAgent?.Name, customAgent?.DisplayName, customAgent?.SourcePath, ReadCustomAgentFile)
-                    is { } customAgentPreamble)
+                var pendingAgent = _customAgentPrompt.Prepare(
+                    customAgent?.Name, customAgent?.DisplayName, customAgent?.SourcePath, AgentCustomizationService.ReadBounded);
+                if (pendingAgent is not null)
                 {
-                    promptToSend = customAgentPreamble + "\n\n" + promptToSend;
+                    promptToSend = pendingAgent.Text + "\n\n" + promptToSend;
                 }
                 if (_pluginPromptSuffixes.Count > 0)
                 {
                     promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
                 }
 
-                Action? promptWritten = null;
+                Action? promptWritten = pendingAgent?.ConfirmWritten;
                 if (_collab is not null
                     && independentJudgeWriteAuthority is { } writeAuthority
                     && collabTurn is { HasIdentity: true } submissionTurn)
@@ -4425,7 +4427,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     // validation; manual steering inheriting collab ids never does. The callback runs synchronously in
                     // the transport write loop: eligibility capture there is bounded lock work, while the durable
                     // transaction it schedules never blocks shared transport progress.
-                    promptWritten = () =>
+                    promptWritten += () =>
                         _collab.ConfirmIndependentJudgePromptWritten(_item.Id, submissionTurn.TaskId, submissionTurn.ThreadId, submissionTurn.DeliveryId, writeAuthority);
                 }
                 Volatile.Write(ref _promptSuggestionTurnPhase, PromptSuggestionTurnPhaseSubmitted);
@@ -7201,18 +7203,6 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             .Select(l => l.Path)
             .ToList();
 
-    private static string? ReadCustomAgentFile(string path)
-    {
-        try
-        {
-            return File.ReadAllText(path);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
-
     partial void OnComposerChanged(AgentComposerCapabilities oldValue, AgentComposerCapabilities newValue)
     {
         if (oldValue is not null)
@@ -7225,6 +7215,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         newValue.PropertyChanged += OnComposerCapabilitiesPropertyChanged;
         newValue.AllCommands.CollectionChanged += OnComposerCommandsChanged;
+        newValue.SupportsCustomAgents = true;
         newValue.CustomAgentFileRequested += OnCustomAgentFileRequested;
         OnPropertyChanged(nameof(ShowEngineCapsule));
         OnPropertyChanged(nameof(IsEngineCapsuleOpen));

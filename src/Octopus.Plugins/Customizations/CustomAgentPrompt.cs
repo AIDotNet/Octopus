@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Octopus.Plugins.Skills;
 
 namespace Octopus.Plugins.Customizations;
@@ -9,39 +11,36 @@ namespace Octopus.Plugins.Customizations;
 /// </summary>
 public sealed class CustomAgentPromptTracker
 {
-    private string? _appliedId;
-    private string? _appliedName;
+    private sealed record Applied(string Id, string Name, string Path, string Hash);
+    private sealed record State(Applied? Agent);
+    private State _state = new(null);
 
-    /// <summary>The session is new (or restarted): it has no custom agent instructions yet.</summary>
-    public void Reset()
-    {
-        _appliedId = null;
-        _appliedName = null;
-    }
+    public sealed record PendingPrompt(string Text, Action ConfirmWritten);
 
-    /// <summary>
-    /// The text to prepend to the next prompt, or null when nothing changed. A file that cannot be read yields null
-    /// without recording the agent as applied, so the next prompt tries again.
-    /// </summary>
-    /// <param name="readFile">Reads an agent file; returns null when it cannot.</param>
-    public string? NextPreamble(string? selectedId, string? displayName, string? sourcePath, Func<string, string?> readFile)
+    public void Reset() => Volatile.Write(ref _state, new State(null));
+
+    // Only the transport knows when the prompt reached the session. Late callbacks cannot affect a restarted session.
+    public PendingPrompt? Prepare(string? selectedId, string? displayName, string? sourcePath, Func<string, string?> readFile)
     {
+        var before = Volatile.Read(ref _state);
+        var applied = before.Agent;
         if (selectedId is null || sourcePath is null)
         {
-            if (_appliedName is null) return null;
-            var ended = BuildDeactivation(_appliedName);
-            Reset();
-            return ended;
+            return applied is null ? null : Pending(BuildDeactivation(applied.Name), null);
         }
-        if (string.Equals(selectedId, _appliedId, StringComparison.Ordinal)) return null;
+
+        var content = readFile(sourcePath);
+        if (content is null) return null;
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+        if (applied is not null && string.Equals(selectedId, applied.Id, StringComparison.OrdinalIgnoreCase)
+            && sourcePath == applied.Path && hash == applied.Hash) return null;
 
         var name = string.IsNullOrWhiteSpace(displayName) ? selectedId : displayName;
-        var content = readFile(sourcePath);
-        var activation = content is null ? null : BuildActivation(name, content);
-        if (activation is null) return null;
-        _appliedId = selectedId;
-        _appliedName = name;
-        return activation;
+        var activation = BuildActivation(name, content);
+        return activation is null ? null : Pending(activation, new Applied(selectedId, name, sourcePath, hash));
+
+        PendingPrompt Pending(string text, Applied? agent) =>
+            new(text, () => Interlocked.CompareExchange(ref _state, new State(agent), before));
     }
 
     /// <summary>The agent file's instructions (front matter removed), or null when it has none.</summary>
