@@ -5,12 +5,17 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Services;
+using Octopus.Core.Common;
+using Octopus.Platform;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Rendering;
 using StreamMark.Avalonia.Selection;
@@ -1172,6 +1177,20 @@ public partial class AgentTimelineView
         }
     }
 
+    private async Task CopyPathSafeAsync(string path)
+    {
+        try
+        {
+            if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+            {
+                await clipboard.SetTextAsync(path);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+        }
+    }
+
     private void OnTimelineContextRequested(object? sender, ContextRequestedEventArgs e)
     {
         if (e.Handled) return;
@@ -1235,6 +1254,45 @@ public partial class AgentTimelineView
                     if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                     {
                         _ = WriteClipboardSafeAsync(clipboard, copyPayload, plainTextOnly: true);
+                    }
+                }),
+            });
+        }
+
+        // A bare file path in the message is not an Arc markdown link. Offer the same quick actions the file explorer
+        // has: copy the exact path, reveal it in the file manager, and open it (at :line when present).
+        var path = string.IsNullOrWhiteSpace(RemoteHostId)
+            ? FilePathDetector.FindFirst(copyPayload?.PlainText, WorkingDirectory)
+            : null;
+        if (path is not null && (File.Exists(path.Path) || Directory.Exists(path.Path)))
+        {
+            var isDirectory = Directory.Exists(path.Path);
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                Icon = ArcIcons.Copy,
+                HasSeparatorBefore = surface.Items.Count > 0,
+                Command = new RelayCommand(() => _ = CopyPathSafeAsync(path.Path)),
+            });
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                Icon = ArcIcons.FolderOpen,
+                Command = new RelayCommand(() => AppHost.Get<IFileOpener>().Reveal(path.Path)),
+            });
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal),
+                Icon = ArcIcons.FileText,
+                Command = new RelayCommand(() =>
+                {
+                    if (isDirectory)
+                    {
+                        AppHost.Get<IFileOpener>().Open(path.Path);
+                    }
+                    else
+                    {
+                        AppHost.Get<IItemOpener>().OpenFile(path.Path, path.Line);
                     }
                 }),
             });

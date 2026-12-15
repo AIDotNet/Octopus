@@ -1,0 +1,71 @@
+namespace Octopus.Core.Common;
+
+/// <summary>A file path found in plain message text, with an optional 1-based line number.</summary>
+public sealed record FilePathReference(string Token, string Path, int? Line = null);
+
+/// <summary>
+/// Recognizes file paths in plain text without relying on the UI or the file system. A bare path is not a markdown
+/// link, so this is the shared first step for turning one into quick actions (copy, reveal, open).
+/// </summary>
+public static class FilePathDetector
+{
+    private static readonly char[] Delimiters = [' ', '\t', '\r', '\n', '"', '\'', '`', '<', '>', '(', ')', '[', ']'];
+    private static readonly char[] TrailingPunctuation = ['.', ',', ';', '!', '?', ')', ']', '}'];
+
+    /// <summary>Finds the first path-like token in <paramref name="text"/> and resolves it against a working directory.</summary>
+    public static FilePathReference? FindFirst(string? text, string? workingDirectory)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var index = 0;
+        while (index < text.Length)
+        {
+            while (index < text.Length && Array.IndexOf(Delimiters, text[index]) >= 0) index++;
+            var start = index;
+            while (index < text.Length && Array.IndexOf(Delimiters, text[index]) < 0) index++;
+            if (index > start)
+            {
+                var token = text[start..index].TrimEnd(TrailingPunctuation);
+                if (LooksLikePath(token) && TryResolve(token, workingDirectory, out var path, out var line))
+                {
+                    return new FilePathReference(token, path, line);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static bool LooksLikePath(string token)
+    {
+        if (token.Length == 0 || token.Contains("://", StringComparison.Ordinal)) return false;
+        if (token.Contains('/') || token.Contains('\\')) return true;
+        return token.Length > 2 && token[1] == ':' && char.IsAsciiLetter(token[0]);
+    }
+
+    private static bool TryResolve(string token, string? workingDirectory, out string path, out int? line)
+    {
+        path = "";
+        line = null;
+        var end = token.Length;
+        var colon = token.LastIndexOf(':');
+        if (colon > 1 && colon + 1 < token.Length && token[(colon + 1)..].All(char.IsAsciiDigit))
+        {
+            if (!int.TryParse(token[(colon + 1)..], out var parsed) || parsed <= 0) return false;
+            line = parsed;
+            end = colon;
+        }
+        var raw = token[..end];
+        if (raw.Length == 0) return false;
+
+        try
+        {
+            path = Path.IsPathRooted(raw)
+                ? Path.GetFullPath(raw)
+                : Path.GetFullPath(Path.Combine(string.IsNullOrWhiteSpace(workingDirectory) ? "." : workingDirectory, raw));
+            return true;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+}
