@@ -1312,7 +1312,7 @@ public partial class AgentTimelineView
 
         // A bare file path in the message is not an Arc markdown link. Offer the same quick actions the file explorer
         // has: copy the exact path, reveal it in the file manager, and open it (at :line when present).
-        var path = string.IsNullOrWhiteSpace(RemoteHostId)
+        var path = LocalPathActionsEnabled && string.IsNullOrWhiteSpace(RemoteHostId)
             ? FilePathDetector.FindFirst(copyPayload?.PlainText, WorkingDirectory, Path.Exists)
             : null;
         if (path is not null)

@@ -1,3 +1,7 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Octopus.App.AgentGui;
+using Octopus.App.Bots.Remote;
 using Octopus.Core.Common;
 using Xunit;
 
@@ -98,6 +102,29 @@ public sealed class FilePathDetectorTests
 
         Assert.Null(FilePathDetector.FindFirst(root, Path.GetTempPath(), _ => true));
         Assert.Null(FilePathDetector.FindFirst(climb, Path.GetTempPath(), _ => true));
+    }
+
+    [Fact]
+    public void Without_a_working_directory_only_absolute_paths_are_resolved()
+    {
+        var absolute = Path.Combine(Path.GetTempPath(), "repo", "App.cs");
+
+        Assert.Null(FilePathDetector.FindFirst("see usr/bin and src/App.cs", null, _ => true));
+        Assert.Null(FilePathDetector.FindFirst("see src/App.cs", "  ", _ => true));
+        var found = FilePathDetector.FindFirst($"see src/App.cs or {absolute}", null, _ => true);
+        Assert.NotNull(found);
+        Assert.Equal(Path.GetFullPath(absolute), found.Path);
+    }
+
+    [AvaloniaFact]
+    public void Conversations_on_another_device_do_not_check_message_paths_on_this_machine()
+    {
+        Assert.True(new AgentTimelineView().LocalPathActionsEnabled);
+
+        var bot = new RemoteBotConversationView();
+        Assert.False(bot.FindControl<AgentTimelineView>("TimelineView")?.LocalPathActionsEnabled ?? true);
+        var remoteTab = new RemoteAgentGuiTabView();
+        Assert.False(remoteTab.FindControl<AgentTimelineView>("TimelineView")?.LocalPathActionsEnabled ?? true);
     }
 
     [Fact]

@@ -66,9 +66,20 @@ public static class FilePathDetector
 
         try
         {
-            path = Path.IsPathRooted(raw)
-                ? Path.GetFullPath(raw)
-                : Path.GetFullPath(Path.Combine(string.IsNullOrWhiteSpace(workingDirectory) ? "." : workingDirectory, raw));
+            if (Path.IsPathRooted(raw))
+            {
+                path = Path.GetFullPath(raw);
+            }
+            else if (string.IsNullOrWhiteSpace(workingDirectory))
+            {
+                // Nothing to resolve a relative path against: the process's current directory ("/" when launched from
+                // Finder) would turn "usr/bin" into "/usr/bin".
+                return false;
+            }
+            else
+            {
+                path = Path.GetFullPath(Path.Combine(workingDirectory, raw));
+            }
             // A filesystem root ("/", "C:\") is never the file a message points at, and it always exists.
             return !IsRoot(path);
         }
