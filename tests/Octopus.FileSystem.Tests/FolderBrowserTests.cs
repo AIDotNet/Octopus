@@ -84,6 +84,8 @@ public class FolderBrowserTests
     public async Task Windows_drive_enumerator_does_not_block_on_hung_drive_and_reuses_inflight_probe()
     {
         using var gate = new ManualResetEventSlim(false);
+        using var healthyDone = new CountdownEvent(2);
+        var clock = new ManualTimeProvider();
         var probeCounts = new ConcurrentDictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         WindowsDriveCandidate[] candidates =
         [
@@ -98,19 +100,33 @@ public class FolderBrowserTests
             candidate =>
             {
                 probeCounts.AddOrUpdate(candidate.RootPath, 1, static (_, c) => c + 1);
-                return candidate.RootPath switch
+                switch (candidate.RootPath)
                 {
-                    @"C:\" => new WindowsDriveProbeResult(true, "Windows"),
-                    @"D:\" => new WindowsDriveProbeResult(false, null),
-                    _ => WaitThenUnready(gate),
-                };
+                    case @"C:\":
+                        healthyDone.Signal();
+                        return new WindowsDriveProbeResult(true, "Windows");
+                    case @"D:\":
+                        healthyDone.Signal();
+                        return new WindowsDriveProbeResult(false, null);
+                    default:
+                        return WaitThenUnready(gate);
+                }
             },
-            probeTimeout: TimeSpan.FromMilliseconds(50),
-            cacheTtl: TimeSpan.FromSeconds(15));
+            probeTimeout: TimeSpan.FromSeconds(5),
+            cacheTtl: TimeSpan.FromSeconds(15),
+            timeProvider: clock);
 
         try
         {
-            var first = await enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
+            var enumTask = enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
+            // Wait until both fast probes have completed and the timeout timer is armed before advancing the fake clock,
+            // so slow CI thread-pool scheduling can never cause C:\ or D:\ to miss the deadline.
+            Assert.True(healthyDone.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+            await clock.WaitForTimerAsync(TestContext.Current.CancellationToken);
+            await clock.WaitForTimestampCallsAsync(2, TestContext.Current.CancellationToken);
+            clock.Advance(TimeSpan.FromSeconds(5));
+
+            var first = await enumTask;
             Assert.Equal([("C: (Windows)", @"C:\"), ("Z:", @"Z:\")], first.Select(e => (e.Name, e.Path)).ToArray());
 
             // Subsequent navigation while Z:\ is still hung must return immediately without spawning duplicate probes.
@@ -132,6 +148,7 @@ public class FolderBrowserTests
     [Fact]
     public async Task Windows_drive_enumerator_isolates_security_and_unexpected_probe_exceptions()
     {
+        var clock = new ManualTimeProvider();
         WindowsDriveCandidate[] candidates =
         [
             new(@"C:\", DriveType.Fixed),
@@ -147,8 +164,9 @@ public class FolderBrowserTests
                 @"X:\" => throw new SecurityException("Access denied by policy."),
                 _ => throw new InvalidOperationException("Driver fault."),
             },
-            probeTimeout: TimeSpan.FromMilliseconds(200),
-            cacheTtl: TimeSpan.FromSeconds(15));
+            probeTimeout: TimeSpan.FromSeconds(5),
+            cacheTtl: TimeSpan.FromSeconds(15),
+            timeProvider: clock);
 
         var roots = await enumerator.EnumerateAsync(TestContext.Current.CancellationToken);
         var only = Assert.Single(roots);
@@ -160,5 +178,97 @@ public class FolderBrowserTests
     {
         gate.Wait(TimeSpan.FromSeconds(10));
         return new WindowsDriveProbeResult(false, null);
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private readonly Lock _gate = new();
+        private readonly List<ManualTimer> _timers = [];
+        private readonly TaskCompletionSource _timerCreated = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private long _timestamp = 1_000_000;
+        private int _timestampCalls;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            Interlocked.Increment(ref _timestampCalls);
+            return Volatile.Read(ref _timestamp);
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var dueAt = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : Volatile.Read(ref _timestamp) + dueTime.Ticks;
+            var timer = new ManualTimer(this, callback, state, dueAt);
+            lock (_gate)
+            {
+                if (dueTime != Timeout.InfiniteTimeSpan)
+                {
+                    _timers.Add(timer);
+                    _timerCreated.TrySetResult();
+                }
+            }
+            return timer;
+        }
+
+        public async Task WaitForTimerAsync(CancellationToken ct)
+        {
+            await _timerCreated.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        }
+
+        public async Task WaitForTimestampCallsAsync(int count, CancellationToken ct)
+        {
+            var deadline = Stopwatch.StartNew();
+            while (Volatile.Read(ref _timestampCalls) < count && deadline.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                await Task.Delay(1, ct);
+            }
+        }
+
+        public void Advance(TimeSpan delta)
+        {
+            var now = Interlocked.Add(ref _timestamp, delta.Ticks);
+            List<ManualTimer> due = [];
+            lock (_gate)
+            {
+                for (var i = _timers.Count - 1; i >= 0; i--)
+                {
+                    if (_timers[i].DueAt <= now)
+                    {
+                        due.Add(_timers[i]);
+                        _timers.RemoveAt(i);
+                    }
+                }
+            }
+            foreach (var timer in due)
+            {
+                timer.Fire();
+            }
+        }
+
+        private void Remove(ManualTimer timer)
+        {
+            lock (_gate) _timers.Remove(timer);
+        }
+
+        private sealed class ManualTimer(ManualTimeProvider owner, TimerCallback callback, object? state, long dueAt) : ITimer
+        {
+            public long DueAt { get; private set; } = dueAt;
+
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                DueAt = dueTime == Timeout.InfiniteTimeSpan ? long.MaxValue : Volatile.Read(ref owner._timestamp) + dueTime.Ticks;
+                return true;
+            }
+
+            public void Dispose() => owner.Remove(this);
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }

@@ -307,6 +307,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         {
             DetachVerticalScrollBar();
             Editor.Text = "";
+            CodeEditorInterop.SetModelUri(Editor, new Uri("inmemory://model/detached"));
             Editor.ClearValue(FontFamilyProperty);
             if (_inlineAiDiff is not null)
             {
@@ -863,6 +864,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
 
         model.BeginEditorLoad();
+        if (ResolveDocumentUri(model) is { } docUri)
+        {
+            CodeEditorInterop.SetModelUri(Editor, docUri);
+        }
         // Set LanguageId BEFORE Text so Monaco tokenizes immediately under the real grammar instead of flashing plaintext.
         if (!string.Equals(Editor.LanguageId, model.EditorLanguageId, StringComparison.Ordinal))
         {
@@ -903,6 +908,23 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
         ApplyScroll();
         Dispatcher.UIThread.Post(ApplyScroll, DispatcherPriority.Loaded);
+    }
+
+    private static Uri? ResolveDocumentUri(CodeViewerModel model)
+    {
+        if (model.RemoteCopy is { RemotePath: { Length: > 0 } remotePath })
+        {
+            return LanguageServerManager.BuildRemoteFileUri(remotePath);
+        }
+        if (string.IsNullOrWhiteSpace(model.Path)) return null;
+        try
+        {
+            return new Uri(Path.GetFullPath(model.Path));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 
     private void SyncLanguageServer()

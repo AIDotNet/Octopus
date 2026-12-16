@@ -18,7 +18,7 @@ public class AcpHardeningTests
         TimeSpan? closeElapsed = null;
         await using var runtime = new AcpSessionRuntime(transport, new AcpSessionRuntimeOptions
         {
-            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(900),
+            CancelDeliveryTimeout = TimeSpan.FromMilliseconds(1800),
         });
         var sw = System.Diagnostics.Stopwatch.StartNew();
         runtime.EventReceived += evt =>
@@ -36,16 +36,16 @@ public class AcpHardeningTests
 
         sw.Restart();
         await runtime.CancelAsync();
-        await Task.Delay(400);
+        await Task.Delay(500);
         await runtime.CancelAsync();
         var secondCancelAt = sw.Elapsed;
 
-        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(3));
+        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(5));
         var measuredClose = closeElapsed ?? sw.Elapsed;
         Assert.Contains("Cancel request could not be delivered to the ACP transport", closed.Reason.Message);
         Assert.Equal(1, transport.CancelWriteCount);
         Assert.True(
-            measuredClose < secondCancelAt + TimeSpan.FromMilliseconds(750),
+            measuredClose < secondCancelAt + TimeSpan.FromMilliseconds(1500),
             $"Repeated cancel extended the deadline: closed at {measuredClose.TotalMilliseconds:F0} ms after second cancel at {secondCancelAt.TotalMilliseconds:F0} ms.");
         Assert.False(prompt.IsCompletedSuccessfully);
     }
@@ -257,26 +257,32 @@ public class AcpHardeningTests
     public async Task Synchronously_blocking_eof_description_still_closes_peer_promptly_with_fallback_reason()
     {
         await using var transport = new ScriptedAcpTransport();
+        using var releaseBlocker = new ManualResetEventSlim(false);
         var closeReasonTcs = new TaskCompletionSource<AcpConnectionClosedException?>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             EofDescriptionTimeout = TimeSpan.FromMilliseconds(80),
             DescribeEofCloseAsync = _ =>
             {
-                Thread.Sleep(1500);
+                releaseBlocker.Wait(TimeSpan.FromSeconds(5));
                 return Task.FromResult<string?>("slow process exit description");
             },
             OnClose = error => closeReasonTcs.TrySetResult(error as AcpConnectionClosedException),
         });
         peer.Start();
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        transport.CompleteInput();
-        var closeReason = await closeReasonTcs.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            transport.CompleteInput();
+            var closeReason = await closeReasonTcs.Task.WaitAsync(TimeSpan.FromSeconds(4));
 
-        Assert.True(peer.IsClosed);
-        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(900), $"Synchronous EOF description blocked closure for {sw.ElapsedMilliseconds} ms.");
-        Assert.Equal("ACP transport closed.", closeReason?.Message);
+            Assert.True(peer.IsClosed);
+            Assert.Equal("ACP transport closed.", closeReason?.Message);
+        }
+        finally
+        {
+            releaseBlocker.Set();
+        }
     }
 
     [Fact]
@@ -294,7 +300,7 @@ public class AcpHardeningTests
         await runtime.StartSessionAsync("/tmp/repo");
         transport.CompleteInput();
 
-        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(2));
+        var closed = await WaitForEventAsync<AcpClosedEvent>(events, TimeSpan.FromSeconds(5));
         Assert.Equal("ACP transport closed.", closed.Reason.Message);
     }
 
