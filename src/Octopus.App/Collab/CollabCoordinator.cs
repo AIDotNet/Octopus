@@ -2361,8 +2361,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         }
     }
 
+    // TabClosed is not checked: a closed tab leaves its session running in the background, ListPeers still offers it in
+    // the @ picker, and a relay to it worked before mentions could cross projects. A removed session is gone from the
+    // index, so FindItem already rejects it.
     private bool CanMentionSession(string id) =>
-        _index.FindItem(id) is { TabClosed: false, Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal }
+        _index.FindItem(id) is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal }
         && _index.FindProjectOf(id) is { } owner && !IsBotProject(owner)
         && (ProjectLocation.IsOnThisComputer(owner) || VisibleRemoteProjects().Contains(owner));
 

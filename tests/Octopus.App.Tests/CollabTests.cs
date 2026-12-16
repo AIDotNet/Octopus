@@ -2902,6 +2902,54 @@ public sealed class CollabTests
     }
 
     [AvaloniaFact, FreshApp]
+    public async Task Sessions_whose_tab_is_closed_still_take_user_relays_and_mentions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-relay-closed-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-relay-closed-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var sibling = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Background", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, sibling, activate: false);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var distant = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, distant, activate: false);
+            // A closed tab leaves the session running in the background, and the @ picker still lists it.
+            projects.CloseItemTab(sibling.Id);
+            projects.CloseItemTab(distant.Id);
+            Assert.True(sibling.TabClosed && distant.TabClosed);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            var siblingBridge = new FakeGuiBridge(sibling.Id, "codex", sibling.Title, dirA);
+            var distantBridge = new FakeGuiBridge(distant.Id, "codex", distant.Title, dirB);
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            coordinator.RegisterGuiSession(siblingBridge);
+            coordinator.RegisterGuiSession(distantBridge);
+            Assert.Contains(coordinator.ListPeers(me.Id, "global"), p => p.ItemId == sibling.Id);
+
+            Assert.NotNull(await coordinator.SendUserDirectMessageAsync(me.Id, sibling.Id, "Same project, tab closed.", ct));
+            Assert.Contains("Same project, tab closed.", Assert.Single(siblingBridge.DeliveredPrompts), StringComparison.Ordinal);
+            Assert.NotNull(await coordinator.SendUserDirectMessageAsync(me.Id, distant.Id, "Other project, tab closed.", ct));
+            Assert.Contains("Other project, tab closed.", Assert.Single(distantBridge.DeliveredPrompts), StringComparison.Ordinal);
+
+            // An inline mention grants the closed-tab session to the caller's collaboration tools as well.
+            coordinator.LinkMentionedSessions(me.Id, [new CollabMentionReference(CollabMentionKinds.Session, distant.Id, "@Other project")]);
+            var read = await coordinator.CallToolAsync(me.Id, "read_session", new JsonObject { ["target_session_id"] = distant.Id }, ct);
+            Assert.NotEqual(true, read["isError"]?.GetValue<bool>());
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(dirB, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
     public async Task Composer_mention_in_direct_relay_opens_cross_project_peer_in_both_directions()
     {
         var ct = TestContext.Current.CancellationToken;
