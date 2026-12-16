@@ -538,12 +538,19 @@ public sealed class AgentCustomizationService
     private static bool IsSamePath(string a, string b) =>
         string.Equals(ResolveDirectory(a), ResolveDirectory(b), StringComparison.OrdinalIgnoreCase);
 
-    private static string ResolveDirectory(string path)
+    // Same bound as the common SYMLOOP_MAX: deeper than this is a loop, not a real layout.
+    private const int MaxLinkHops = 40;
+
+    private static string ResolveDirectory(string path, int hops = 0)
     {
         var directory = new DirectoryInfo(path);
         if (directory.Parent is not { } parent) return directory.FullName;
-        var resolved = new DirectoryInfo(Path.Combine(ResolveDirectory(parent.FullName), directory.Name));
+        var resolved = new DirectoryInfo(Path.Combine(ResolveDirectory(parent.FullName, hops), directory.Name));
         if (resolved.LinkTarget is null) return resolved.FullName;
-        return TrimSeparators(resolved.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? resolved.FullName);
+        var target = resolved.ResolveLinkTarget(returnFinalTarget: true)?.FullName;
+        if (target is null || hops >= MaxLinkHops) return TrimSeparators(target ?? resolved.FullName);
+        // The final target is the path the link stores, so its own parents may still be links: on macOS a link into
+        // the temp folder names "/var/…", while the other side resolves to "/private/var/…".
+        return ResolveDirectory(TrimSeparators(target), hops + 1);
     }
 }

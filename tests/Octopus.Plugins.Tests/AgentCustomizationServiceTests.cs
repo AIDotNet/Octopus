@@ -89,6 +89,28 @@ public sealed class AgentCustomizationServiceTests : IDisposable
     }
 
     [Fact]
+    public void Sync_RecognizesALocationLinkWhoseTargetPassesThroughAnotherLink()
+    {
+        // ~/.claude is itself a link, and ~/alias stores a target under it: the link's target has to be resolved through
+        // its parents too, or the location is not recognized as the sync target and its skills are copied onto themselves.
+        var service = new AgentCustomizationService(_home);
+        var realClaude = Path.Combine(_home, "real-claude");
+        WriteSkill(Path.Combine(realClaude, "skills", "native"), "native");
+        try
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_home, ".claude"), realClaude);
+            Directory.CreateSymbolicLink(Path.Combine(_home, "alias"), Path.Combine(_home, ".claude", "skills"));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return;
+        }
+        var result = service.Sync(["~/alias"], [], ["claude"], TestContext.Current.CancellationToken);
+        Assert.DoesNotContain(result.Entries, e => e.Name == "native");
+        Assert.True(File.Exists(Path.Combine(realClaude, "skills", "native", "SKILL.md")));
+    }
+
+    [Fact]
     public void PromptRead_RejectsOversizedFileAfterDiscovery()
     {
         var path = Path.Combine(_home, "agent.md");
