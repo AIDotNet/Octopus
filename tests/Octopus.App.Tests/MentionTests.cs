@@ -174,6 +174,61 @@ public sealed class MentionTests
         Assert.Equal("@Claude Code", turn.Attachments[1].Attachment.DisplayName);
     }
 
+    [Fact]
+    public void Sent_turn_highlights_mentions_written_in_the_body_instead_of_repeating_them_as_chips()
+    {
+        var turn = new UserTurnItem(Sentence,
+        [
+            new() { Kind = "session", Path = "item-codex", DisplayName = Codex.Text, MimeType = "codex" },
+            new() { Kind = "agent", Path = "gemini", DisplayName = "@Gemini" },
+            new() { Kind = "file", Path = "/tmp/a.txt", DisplayName = "a.txt" },
+        ]);
+
+        Assert.True(turn.Attachments[0].IsInlineMention);
+        Assert.False(turn.Attachments[1].IsInlineMention); // not written in the body: its chip is the only trace
+        Assert.False(turn.Attachments[2].IsInlineMention);
+        Assert.True(turn.HasVisibleAttachments);
+        var span = Assert.Single(turn.VisibleMentionSpans);
+        Assert.Equal(Sentence.IndexOf(Codex.Text, StringComparison.Ordinal), span.Start);
+        Assert.Equal(Codex.Text.Length, span.Length);
+
+        var onlyMention = new UserTurnItem(Sentence, [new() { Kind = "session", Path = "item-codex", DisplayName = Codex.Text }]);
+        Assert.False(onlyMention.HasVisibleAttachments);
+    }
+
+    [AvaloniaFact]
+    public void Highlighted_user_text_keeps_its_plain_text_for_timeline_selection()
+    {
+        var turn = new UserTurnItem(Sentence + """
+
+            <octopus-mentions>
+              <session order="1" id="item-codex" label="@Codex（重构登录）" agent="codex" surface="gui" status="idle" />
+            </octopus-mentions>
+            """);
+        Assert.False(turn.HasVisibleAttachments);
+
+        var block = new TimelineSelectableTextBlock { SourceText = turn.VisibleText, MentionSpans = turn.VisibleMentionSpans };
+        var window = new Window { Content = block, Width = 400, Height = 200 };
+        window.Show();
+        window.UpdateLayout();
+        try
+        {
+            Assert.Equal(Sentence, block.Text);
+            Assert.NotNull(block.Inlines);
+            Assert.Equal(Sentence, block.Inlines.Text);
+            Assert.Equal(3, block.Inlines.Count);
+
+            block.MentionSpans = [];
+            window.UpdateLayout();
+            Assert.Equal(Sentence, block.Text);
+            Assert.Empty(block.Inlines!);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
     [AvaloniaFact]
     public void Composer_shows_inline_tokens_and_repairs_soft_keyboard_deletes()
     {

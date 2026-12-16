@@ -134,6 +134,17 @@ public sealed class AttachmentChipViewModel : ObservableObject, IDisposable
         _ => LucideIconKind.FileText,
     };
     public bool IsCollabMention => Octopus.Core.Agents.CollabMentionKinds.IsCollab(Attachment.Kind);
+
+    /// <summary>
+    /// A sent collab mention whose <c>@label</c> already sits highlighted in the message body: the bubble hides the chip so
+    /// the same target is not shown twice.
+    /// </summary>
+    public bool IsInlineMention
+    {
+        get;
+        internal set => SetProperty(ref field, value);
+    }
+
     public bool CanRemove { get; }
     public IRelayCommand? RemoveChipCommand { get; }
 

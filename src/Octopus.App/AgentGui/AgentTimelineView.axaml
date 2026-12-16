@@ -751,7 +751,7 @@
                                                Foreground="{arc:ArcDesignTokenResource Warning}" />
                                 </Border>
                             </StackPanel>
-                            <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasAttachments}">
+                            <ItemsControl ItemsSource="{Binding Attachments}" IsVisible="{Binding HasVisibleAttachments}">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <WrapPanel Orientation="Horizontal" />
@@ -759,7 +759,8 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="gui:AttachmentChipViewModel">
-                                        <Panel>
+                                        <!-- A collab mention already highlighted in the body is not repeated as a chip. -->
+                                        <Panel IsVisible="{Binding !IsInlineMention}">
                                             <gui:AttachmentThumbnailCard />
                                             <Border IsVisible="{Binding ShowPlainChip}" Margin="0,0,4,2" Padding="5,1" CornerRadius="5"
                                                     Background="{arc:ArcDesignTokenResource Surface}"
@@ -829,7 +830,8 @@
                                                    IsExpanded="{Binding IsExpanded, Mode=TwoWay}"
                                                    MoreLabel="{l:AppLangResource AgentGuiUserTurnExpand}"
                                                    LessLabel="{l:AppLangResource AgentGuiUserTurnCollapse}">
-                                <gui:TimelineSelectableTextBlock Text="{Binding VisibleText}"
+                                <gui:TimelineSelectableTextBlock SourceText="{Binding VisibleText}"
+                                                                 MentionSpans="{Binding VisibleMentionSpans}"
                                                                  TextWrapping="Wrap"
                                                                  Cursor="IBeam"
                                                                  SelectionBrush="{arc:ArcDesignTokenResource AccentSubtle}"
