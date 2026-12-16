@@ -4418,7 +4418,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     promptToSend += "\n\n" + string.Join("\n\n", _pluginPromptSuffixes);
                 }
 
-                Action? promptWritten = pendingAgent?.ConfirmWritten;
+                var promptWritten = pendingAgent?.ConfirmWritten;
                 if (_collab is not null
                     && independentJudgeWriteAuthority is { } writeAuthority
                     && collabTurn is { HasIdentity: true } submissionTurn)
