@@ -470,6 +470,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private const int PromptSuggestionTurnPhasePreparing = 1;
     private const int PromptSuggestionTurnPhaseSubmitted = 2;
     private bool _isTurnActive;
+    // Async task ids of turns the agent started with no prompt open (taskType "turn"); UI thread only.
+    private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private int _queuedPromptCount;
     private long _promptSuggestionEpoch;
     private int _promptSuggestionTurnPhase;
@@ -4318,6 +4320,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 CollabCorrelation = correlation,
                 BeforeTurnCursorId = _latestSessionCursorId,
             };
+            // Output the agent sent with no prompt open (#400) opened a turn no prompt result closes; settle it before
+            // this prompt's turn replaces it, or its live timer keeps counting.
+            CloseLingeringTurn(stopKind: null);
             var assistantTurn = CreateAssistantTurnItem();
             assistantTurn.CollabCorrelation = correlation;
             _activeTurn = assistantTurn;
@@ -7923,6 +7928,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpAsyncTaskEvent taskUpdate:
                 BackgroundActivity.Apply(BackgroundActivities, taskUpdate);
+                SettleAutonomousTurn(taskUpdate);
                 return false;
 
             case AcpToolCallEvent tc:
@@ -8063,6 +8069,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpClosedEvent closed:
                 BackgroundActivities.Clear();
+                _autonomousTurnTaskIds.Clear();
                 Volatile.Write(ref _readySessionGeneration, 0);
                 ClearPromptSuggestion();
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
@@ -8449,6 +8456,41 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         OnPropertyChanged(nameof(ShowEmptyState));
         OnPropertyChanged(nameof(HasTimeline));
         return turn;
+    }
+
+    /// <summary>
+    /// Ends the turn that output with no prompt open opened (<see cref="EnsureActiveTurn"/>) when the agent reports the
+    /// end of its own turn: claude-agent-acp publishes such a turn as an async task of type <c>turn</c> (#400).
+    /// </summary>
+    private void SettleAutonomousTurn(AcpAsyncTaskEvent update)
+    {
+        if (update.TaskType == "turn") _autonomousTurnTaskIds.Add(update.Id);
+        if (update.State is not ("completed" or "failed" or "stopped") || !_autonomousTurnTaskIds.Remove(update.Id)) return;
+        // A prompt sent meanwhile owns _activeTurn now; its own result closes it.
+        if (_uiActiveTurnEpoch != 0 || Volatile.Read(ref _isTurnActive)) return;
+        CloseLingeringTurn(update.State switch
+        {
+            "completed" => AcpStopKinds.EndTurn,
+            "stopped" => AcpStopKinds.Cancelled,
+            _ => AcpStopKinds.Error,
+        });
+    }
+
+    private void CloseLingeringTurn(string? stopKind)
+    {
+        if (_activeTurn is not { } turn) return;
+        _activeTurn = null;
+        if (turn.IsStreaming) turn.Complete(stopKind: stopKind);
+        var hasContent = turn.WorkStepCount > 0
+            || turn.HasMarkdown
+            || turn.HasGeneratedImages
+            || turn.HasCompactionNotice
+            || turn.HasError
+            || turn.HasStopReasonNotice;
+        if (!hasContent && Timeline.Remove(turn))
+        {
+            turn.Dispose();
+        }
     }
 
     private bool IsChildSession(string sessionId)
@@ -9551,6 +9593,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _agyParentTranscriptPath = null;
         _agyParentTranscriptOffset = 0;
         BackgroundActivities.Clear();
+        _autonomousTurnTaskIds.Clear();
         BackgroundShells.Clear();
         _shellsById.Clear();
         _shellsByTaskId.Clear();

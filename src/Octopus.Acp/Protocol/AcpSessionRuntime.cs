@@ -31,12 +31,22 @@ public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEven
 }
 public sealed record AcpAsyncTaskEvent(string Id, string? Name, string? Description, string? State, string? Summary) : AcpRuntimeEvent
 {
+    /// <summary>
+    /// Sent only on <c>async_task_spawned</c>. <c>turn</c> marks a model turn the agent started with no prompt open
+    /// (claude-agent-acp: a reply to a background task notification or a scheduled wakeup); its terminal state is the
+    /// only end signal such a turn has.
+    /// </summary>
+    public string? TaskType { get; init; }
+
     internal static AcpAsyncTaskEvent? Parse(JsonElement update)
     {
         var id = AcpProtocolParser.TryStr(update, "asyncTaskId");
         if (string.IsNullOrWhiteSpace(id)) return null;
         return new(id, AcpProtocolParser.TryStr(update, "name"), AcpProtocolParser.TryStr(update, "description"),
-            AcpProtocolParser.TryStr(update, "state"), AcpProtocolParser.TryStr(update, "summary"));
+            AcpProtocolParser.TryStr(update, "state"), AcpProtocolParser.TryStr(update, "summary"))
+        {
+            TaskType = AcpProtocolParser.TryStr(update, "taskType"),
+        };
     }
 }
 public sealed record AcpPlanEvent(IReadOnlyList<AcpPlanEntry> Entries, string? Markdown = null) : AcpRuntimeEvent;

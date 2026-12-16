@@ -32,6 +32,21 @@ public class AcpDialectsTests
     }
 
     [Fact]
+    public void Claude_AutonomousTurn_SpawnCarriesTurnTaskType_AndStateUpdateDoesNot()
+    {
+        using var spawn = JsonDocument.Parse("""
+            {"sessionUpdate":"async_task_spawned","asyncTaskId":"autonomous-turn-1","name":"Claude is working","taskType":"turn","showInTranscript":false}
+            """);
+        Assert.Equal("turn", AcpAsyncTaskEvent.Parse(spawn.RootElement)?.TaskType);
+        using var end = JsonDocument.Parse("""
+            {"sessionUpdate":"async_task_state_update","asyncTaskId":"autonomous-turn-1","state":"failed"}
+            """);
+        var ended = AcpAsyncTaskEvent.Parse(end.RootElement);
+        Assert.Equal("failed", ended?.State);
+        Assert.Null(ended?.TaskType);
+    }
+
+    [Fact]
     public void Resolves_all_known_dialects_and_falls_back_to_generic()
     {
         string[] expected =
