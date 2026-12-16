@@ -168,6 +168,40 @@ public sealed class BotDefaultModelTests
     }
 
     [AvaloniaFact]
+    public async Task RemoteBotModel_QualifiesLabelsWithVendorTag()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var aggregator = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Id = "vendor-aggregator",
+            Name = "My Aggregator",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://gateway.example.com/anthropic",
+            Enabled = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "agg/claude-sonnet-custom", DisplayName = "Agg Sonnet", Enabled = true },
+            ],
+        }, newApiKey: "sk-test", cancellationToken: ct);
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.Profiles["claude"] = new AgentProfile
+        {
+            DefaultBackend = AgentBackendRefs.Provider(aggregator.Id),
+        });
+
+        var bots = AppHost.Get<IBotService>();
+        var workspace = AppHost.Get<Octopus.App.Remote.HostWorkspace>();
+        var bot = bots.CreateBot(new NewBotRequest("Vendor labels", "claude", "#5b5bd6", "blank", null));
+        var options = await workspace.ListBotDefaultModelsAsync(
+            new Octopus.Remote.Protocol.BotDefaultModelsRequest { BotId = bot.Id, AgentId = bot.AgentId }, ct);
+
+        // Remote clients receive a flat id/label list with no group metadata, so the vendor must be part of the label (#389).
+        var choice = Assert.Single(options.Models, m => m.Id == "agg/claude-sonnet-custom");
+        Assert.Contains("My Aggregator", choice.Label, StringComparison.Ordinal);
+        Assert.Contains("Agg Sonnet", choice.Label, StringComparison.Ordinal);
+    }
+
+    [AvaloniaFact]
     public void UpdateBotSettings_ExplicitModelWithSameIdOnNewHarness_IsNotCleared()
     {
         var bots = AppHost.Get<IBotService>();
