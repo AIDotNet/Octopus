@@ -128,6 +128,58 @@ public sealed class HeadlessRuntimeHostTests
     }
 
     [Fact]
+    public async Task HeadlessHost_PassiveLookupAfterClose_DoesNotResurrectClosedBotChat()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-close-no-reopen-").FullName;
+        try
+        {
+            var services = new ServiceCollection();
+            if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+            else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+            else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+            services.AddOctopusHeadlessRuntime();
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(new FixedAppPaths(Path.Combine(tempDir, "data"))));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new FileSecretStore(sp.GetRequiredService<IAppPaths>())));
+            var sp = services.BuildServiceProvider();
+            await using (sp)
+            {
+                sp.GetRequiredService<ISettingsStore>().Load();
+                sp.GetRequiredService<IPluginStateStore>().Load();
+                var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
+                await workspace.InitializeAsync(deferAgentScan: true);
+
+                var bot = await workspace.CreateBotAsync(new CreateBotMessage { Name = "Closer", AgentId = "claude" });
+                var chat = await workspace.CreateBotChatAsync(new CreateBotChatMessage { BotId = bot.Id, Title = "Disposable" });
+
+                await workspace.CloseBotChatAsync(bot.Id, chat.Id);
+                var afterClose = await workspace.ListBotsAsync();
+                var closedChat = afterClose.Single(b => b.Id == bot.Id).Chats.Single(c => c.Id == chat.Id);
+                Assert.False(closedChat.IsOpen);
+
+                // A passive attach racing after the close must fail instead of resurrecting the chat (#391).
+                await Assert.ThrowsAsync<RemoteException>(() => workspace.AttachConversationAsync(
+                    chat.Id,
+                    update => { },
+                    tunnelProvider: null,
+                    reconnect: false));
+
+                var afterAttach = await workspace.ListBotsAsync();
+                var stillClosed = afterAttach.Single(b => b.Id == bot.Id).Chats.Single(c => c.Id == chat.Id);
+                Assert.False(stillClosed.IsOpen);
+
+                // Explicit open is the sanctioned way back and still works.
+                var reopened = await workspace.OpenBotChatAsync(bot.Id, chat.Id);
+                Assert.True(reopened.IsOpen);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void HeadlessHostHello_HasFullNonUiCapabilityParityWithDesktop()
     {
         var uiOnlyCapabilities = new HashSet<string>(StringComparer.Ordinal)

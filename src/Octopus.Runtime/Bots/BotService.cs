@@ -588,6 +588,9 @@ public sealed class BotService : IBotService
                     if (FindBot(botId) is null)
                     {
                         _backingProjects.Remove(botId);
+                        // Drop the Octopus-owned manifest mirror so host orphan recovery cannot resurrect the bot;
+                        // user files in the home folder stay on disk as the delete confirmation promises.
+                        Home.DeleteManifest(removed);
                         foreach (var chat in removed.Chats)
                         {
                             _groupMemberItems.Remove(chat.Id);
