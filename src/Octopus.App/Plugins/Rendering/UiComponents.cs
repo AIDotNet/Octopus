@@ -20,6 +20,7 @@ using StreamMark.Avalonia.Images;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
 using TKCode.Arc.Icons.Lucide;
+using TKCode.Arc.Motion;
 using static Octopus.App.Plugins.Rendering.UiProps;
 using ArcTabItem = TKCode.Arc.TabItem;
 using ArcTreeView = TKCode.Arc.TreeView;
@@ -1807,9 +1808,16 @@ internal sealed class MultiSeriesBarPlot : Control
     private double? _yMax;
     private int _hoveredCategory = -1;
     private readonly List<RenderedBarSegment> _renderedSegments = [];
+    private readonly MotionValue<Point> _hoverCardPosition;
+    private bool _updatingHoverCardTarget;
 
     public MultiSeriesBarPlot()
     {
+        _hoverCardPosition = new MotionValue<Point>(this, default, MotionVectors.Point);
+        _hoverCardPosition.Changed += _ =>
+        {
+            if (!_updatingHoverCardTarget) InvalidateVisual();
+        };
         ClipToBounds = true;
         ActualThemeVariantChanged += (_, _) => InvalidateVisual();
     }
@@ -1817,6 +1825,7 @@ internal sealed class MultiSeriesBarPlot : Control
     public MultiSeriesBarMode Mode { get; private set; } = MultiSeriesBarMode.Stacked;
     public int HoveredCategoryIndex => _hoveredCategory;
     public IReadOnlyList<RenderedBarSegment> RenderedSegments => _renderedSegments;
+    internal Rect? HoverCardBounds { get; private set; }
     public event Action<int>? HoveredCategoryChanged;
 
     public void BindTokens(NodeState state)
@@ -1850,7 +1859,7 @@ internal sealed class MultiSeriesBarPlot : Control
         _averageLabel = averageLabel;
         _totalLabel = totalLabel;
         _yMax = yMax;
-        if (_hoveredCategory >= _categories.Count) _hoveredCategory = -1;
+        if (_hoveredCategory >= _categories.Count || _series.Count == 0) SetHovered(-1);
         RebuildSegments(Bounds.Size);
         if (heightChanged) InvalidateMeasure();
         InvalidateVisual();
@@ -1880,7 +1889,7 @@ internal sealed class MultiSeriesBarPlot : Control
         base.OnPointerMoved(e);
         var pos = e.GetPosition(this);
         var plotW = Math.Max(1, Bounds.Width - GutterWidth);
-        if (_categories.Count == 0 || pos.X < 0 || pos.X > plotW || pos.Y < 0 || pos.Y > Bounds.Height - AxisHeight)
+        if (_categories.Count == 0 || _series.Count == 0 || pos.X < 0 || pos.X > plotW || pos.Y < 0 || pos.Y > Bounds.Height - AxisHeight)
         {
             SetHovered(-1);
             return;
@@ -1895,10 +1904,21 @@ internal sealed class MultiSeriesBarPlot : Control
         SetHovered(-1);
     }
 
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        SetHovered(-1);
+        base.OnDetachedFromVisualTree(e);
+    }
+
     private void SetHovered(int index)
     {
         if (_hoveredCategory == index) return;
         _hoveredCategory = index;
+        if (index < 0)
+        {
+            _hoverCardPosition.Stop();
+            HoverCardBounds = null;
+        }
         HoveredCategoryChanged?.Invoke(index);
         InvalidateVisual();
     }
@@ -2033,6 +2053,8 @@ internal sealed class MultiSeriesBarPlot : Control
         if (_categories.Count == 0 || _series.Count == 0) return;
 
         var size = Bounds.Size;
+        // Scrubbing across the gaps between bars must not end the hover session.
+        context.FillRectangle(Brushes.Transparent, new Rect(size));
         if (_renderedSegments.Count == 0) RebuildSegments(size);
 
         var plotW = Math.Max(10, size.Width - GutterWidth);
@@ -2154,7 +2176,7 @@ internal sealed class MultiSeriesBarPlot : Control
             context.DrawText(ft, new Point(cx, baselineY + 6));
         }
 
-        // Instant in-canvas floating tooltip card when hovering a day
+        // Keep the selected day and values immediate; only the card position follows with motion.
         if (_hoveredCategory >= 0 && _hoveredCategory < _categories.Count)
         {
             DrawHoverCard(context, _hoveredCategory, slotW, plotW, plotH, typeface, boldTypeface, fgColor, mutedColor, borderColor, surfaceRaisedColor);
@@ -2230,9 +2252,15 @@ internal sealed class MultiSeriesBarPlot : Control
         var cardX = placeRight
             ? slotCenterX + Math.Min(26, slotW * 0.35) + 8
             : slotCenterX - Math.Min(26, slotW * 0.35) - 8 - cardW;
-        cardX = Math.Clamp(cardX, 4, Math.Max(4, plotW - cardW - 4));
-        var cardY = Math.Clamp(TopPadding + 4, 4, Math.Max(4, TopPadding + plotH - cardH - 4));
-        var cardRect = new Rect(cardX, cardY, cardW, cardH);
+        var maxX = Math.Max(4, plotW - cardW - 4);
+        var maxY = Math.Max(4, TopPadding + plotH - cardH - 4);
+        var target = new Point(Math.Clamp(cardX, 4, maxX), Math.Clamp(TopPadding + 4, 4, maxY));
+        UpdateHoverCardTarget(target);
+
+        // The new day's card can be wider or taller, so keep its moving bounds inside the plot too.
+        var position = _hoverCardPosition.Value;
+        var cardRect = new Rect(Math.Clamp(position.X, 4, maxX), Math.Clamp(position.Y, 4, maxY), cardW, cardH);
+        HoverCardBounds = cardRect;
 
         // Soft drop shadow + raised surface card
         var shadowBrush = new SolidColorBrush(Color.FromArgb(26, 0, 0, 0));
@@ -2263,6 +2291,27 @@ internal sealed class MultiSeriesBarPlot : Control
                 context.DrawText(valFt, new Point(cardRect.Right - padX - valFt.Width, y));
                 y += rowH + rowGap;
             }
+        }
+    }
+
+    private void UpdateHoverCardTarget(Point target)
+    {
+        // A synchronous jump is already reflected in this draw; only later animation frames need to invalidate.
+        _updatingHoverCardTarget = true;
+        try
+        {
+            if (HoverCardBounds is null || PluginThemes.IsReduceMotionEnabled || !ArcMotion.IsFull(this))
+            {
+                if (_hoverCardPosition.Value != target || _hoverCardPosition.IsAnimating) _hoverCardPosition.Jump(target);
+            }
+            else if (_hoverCardPosition.Target != target)
+            {
+                _ = _hoverCardPosition.AnimateTo(target, MotionSpec.Spring(ArcSpring.Snappy));
+            }
+        }
+        finally
+        {
+            _updatingHoverCardTarget = false;
         }
     }
 

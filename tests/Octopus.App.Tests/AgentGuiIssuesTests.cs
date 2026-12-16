@@ -1335,4 +1335,68 @@ public sealed class AgentGuiIssuesTests
             try { Directory.Delete(tempDir, true); } catch (IOException) { }
         }
     }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Issue400_output_with_no_prompt_open_stops_its_timer_when_the_agent_turn_ends_or_a_prompt_starts()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-issue400-").FullName;
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+        var project = AppHost.Get<IProjectService>().AddProject(tempDir);
+        FakeAcpSession? session = null;
+        fakeFactory.ConfigureNext = s =>
+        {
+            session = s;
+            s.PromptHandler = (fake, prompt, _, _) =>
+            {
+                fake.Emit(new AcpTextDeltaEvent("assistant", $"Reply to: {prompt}", null));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+        };
+
+        var item = AppHost.Get<IItemOpener>().OpenAgent("opencode")!;
+        var view = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            vm.EnsureStarted();
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && session is not null);
+            vm.InputText = "Check the sensor tree";
+            await vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().All(t => !t.IsStreaming));
+
+            // claude-agent-acp answers a background task notification on its own: it opens a "turn" async task,
+            // streams the reply with no prompt open, then ends the task.
+            session!.Emit(new AcpAsyncTaskEvent("autonomous-turn-1", "Claude is working", "A background task finished.", null, null) { TaskType = "turn" });
+            session.Emit(new AcpTextDeltaEvent("assistant", "The background check is done too.", null));
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().Count() == 2);
+            var autonomous = vm.Timeline.OfType<AssistantTurnItem>().Last();
+            Assert.True(autonomous.IsStreaming);
+            session.Emit(new AcpAsyncTaskEvent("autonomous-turn-1", null, null, "failed", null));
+            await WaitUntilAsync(() => !autonomous.IsStreaming);
+
+            // Without an end signal (an agent that sends no turn task), the next prompt settles the leftover turn
+            // instead of replacing it while its timer still counts.
+            session.Emit(new AcpTextDeltaEvent("assistant", "Unprompted note.", null));
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().Count() == 3);
+            var leftover = vm.Timeline.OfType<AssistantTurnItem>().Last();
+            Assert.True(leftover.IsStreaming);
+            vm.InputText = "Next";
+            await vm.SendPromptAsync();
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().Count() == 4);
+            await WaitUntilAsync(() => vm.Timeline.OfType<AssistantTurnItem>().All(t => !t.IsStreaming));
+            Assert.Contains("Unprompted note.", leftover.MarkdownText, StringComparison.Ordinal);
+            Assert.Contains("Reply to: Next", vm.Timeline.OfType<AssistantTurnItem>().Last().MarkdownText, StringComparison.Ordinal);
+        }
+        finally
+        {
+            await vm.CloseAsync();
+            vm.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            try { Directory.Delete(tempDir, true); } catch (IOException) { }
+        }
+    }
 }

@@ -128,7 +128,7 @@ public sealed class CloudDataMigrationTests
 
             var store = new InMemoryBotStore(new BotsDocument { Bots = [existingBot] });
 
-            var recovered = CloudDataMigration.RecoverOrphanedBotHomes(store, manager);
+            var recovered = CloudDataMigration.RecoverOrphanedBotHomes(store, manager, registryFileExisted: false);
 
             Assert.Equal(1, recovered);
             Assert.Equal(2, store.Current.Bots.Count);
@@ -140,7 +140,68 @@ public sealed class CloudDataMigrationTests
             Assert.Equal("#10B981", restored.Color);
 
             // Second run is idempotent.
-            Assert.Equal(0, CloudDataMigration.RecoverOrphanedBotHomes(store, manager));
+            Assert.Equal(0, CloudDataMigration.RecoverOrphanedBotHomes(store, manager, registryFileExisted: false));
+        }
+        finally
+        {
+            tempHome.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void RecoverOrphanedBotHomes_skips_recovery_when_registry_file_exists()
+    {
+        var tempHome = Directory.CreateTempSubdirectory("octopus-bot-recover-gate-");
+        try
+        {
+            var manager = new BotHomeManager(new BotRootOptions(tempHome.FullName));
+            var deletedBot = new BotDefinition
+            {
+                Id = "bot-deleted",
+                Name = "Deleted Bot",
+                Slug = "deleted-bot",
+                AgentId = "claude",
+                Color = "#2563EB",
+            };
+            manager.EnsureHome(deletedBot);
+
+            var store = new InMemoryBotStore(new BotsDocument());
+
+            // The registry file survives: a missing entry is a deliberate user deletion, not a lost registry (#394).
+            Assert.Equal(0, CloudDataMigration.RecoverOrphanedBotHomes(store, manager, registryFileExisted: true));
+            Assert.Empty(store.Current.Bots);
+        }
+        finally
+        {
+            tempHome.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Deleted_bot_without_manifest_is_not_resurrected_even_when_registry_is_lost()
+    {
+        var tempHome = Directory.CreateTempSubdirectory("octopus-bot-recover-tombstone-");
+        try
+        {
+            var manager = new BotHomeManager(new BotRootOptions(tempHome.FullName));
+            var deletedBot = new BotDefinition
+            {
+                Id = "bot-deleted",
+                Name = "Deleted Bot",
+                Slug = "deleted-bot",
+                AgentId = "claude",
+                Color = "#2563EB",
+            };
+            manager.EnsureHome(deletedBot);
+            Assert.True(File.Exists(manager.GetManifestPath(deletedBot)));
+
+            manager.DeleteManifest(deletedBot);
+            Assert.False(File.Exists(manager.GetManifestPath(deletedBot)));
+
+            // Even a genuine registry loss must not resurrect the bot: its manifest mirror was removed at deletion.
+            var store = new InMemoryBotStore(new BotsDocument());
+            Assert.Equal(0, CloudDataMigration.RecoverOrphanedBotHomes(store, manager, registryFileExisted: false));
+            Assert.Empty(store.Current.Bots);
         }
         finally
         {

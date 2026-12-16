@@ -1522,6 +1522,14 @@ public sealed partial class HermesAcpDialect : IAcpDialect
 public sealed class ClaudeAdapterDialect : IAcpDialect
 {
     public string Id => "claude-acp";
+    public IReadOnlyDictionary<string, JsonNode> ExtraClientCapabilitiesMeta { get; } = new Dictionary<string, JsonNode>
+    {
+        ["jetbrains"] = new JsonObject
+        {
+            ["air"] = new JsonObject { ["version"] = 1, ["capabilities"] = new JsonArray("asyncTasks") },
+        },
+    };
+
     public bool AdvertiseFormElicitation => true;
     public bool AdvertisePromptSuggestions => true;
     public bool ReactiveWakeups => true;
@@ -1563,6 +1571,34 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
         {
             update.ParentToolCallId = DialectJsonHelpers.Str(ccMeta, "parentToolUseId")
                 ?? DialectJsonHelpers.Str(ccMeta, "parent_tool_use_id");
+        }
+
+        var name = update.Name ?? update.Title;
+        if (name is "ScheduleWakeup" or "Workflow" or "Monitor" or "CronCreate" or "CronDelete" or "CronList")
+        {
+            update.Kind = name;
+            var input = update.RawInput;
+            string? Field(string key) => DialectJsonHelpers.Str(input, key);
+            var when = Field("wake_at") ?? Field("wakeAt") ?? Field("timestamp") ?? Field("time") ?? Field("at");
+            if (when is null && input is { ValueKind: JsonValueKind.Object } obj)
+            {
+                foreach (var key in new[] { "delaySeconds", "delay_seconds", "seconds" })
+                {
+                    if (obj.TryGetProperty(key, out var delay) && delay.ValueKind == JsonValueKind.Number)
+                    {
+                        when = $"+{delay}s";
+                        break;
+                    }
+                }
+            }
+            var detail = name switch
+            {
+                "ScheduleWakeup" => string.Join(" · ", new[] { when, Field("reason") ?? Field("prompt") }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                "CronCreate" => string.Join(" · ", new[] { Field("cron"), Field("prompt") }.Where(s => !string.IsNullOrWhiteSpace(s))),
+                "CronDelete" => Field("id"),
+                _ => Field("description") ?? Field("name") ?? Field("command") ?? Field("prompt"),
+            };
+            if (!string.IsNullOrWhiteSpace(detail)) update.Title = detail;
         }
 
         // claude-agent-acp sometimes puts rawOutput as { content: "...", is_error: bool } or { stdout, stderr, interrupted }.

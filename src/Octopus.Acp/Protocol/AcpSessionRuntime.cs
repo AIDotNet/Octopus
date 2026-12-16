@@ -29,6 +29,26 @@ public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEven
 {
     public bool IsTerminalOutput { get; init; }
 }
+public sealed record AcpAsyncTaskEvent(string Id, string? Name, string? Description, string? State, string? Summary) : AcpRuntimeEvent
+{
+    /// <summary>
+    /// Sent only on <c>async_task_spawned</c>. <c>turn</c> marks a model turn the agent started with no prompt open
+    /// (claude-agent-acp: a reply to a background task notification or a scheduled wakeup); its terminal state is the
+    /// only end signal such a turn has.
+    /// </summary>
+    public string? TaskType { get; init; }
+
+    internal static AcpAsyncTaskEvent? Parse(JsonElement update)
+    {
+        var id = AcpProtocolParser.TryStr(update, "asyncTaskId");
+        if (string.IsNullOrWhiteSpace(id)) return null;
+        return new(id, AcpProtocolParser.TryStr(update, "name"), AcpProtocolParser.TryStr(update, "description"),
+            AcpProtocolParser.TryStr(update, "state"), AcpProtocolParser.TryStr(update, "summary"))
+        {
+            TaskType = AcpProtocolParser.TryStr(update, "taskType"),
+        };
+    }
+}
 public sealed record AcpPlanEvent(IReadOnlyList<AcpPlanEntry> Entries, string? Markdown = null) : AcpRuntimeEvent;
 public sealed record AcpPlanRemovedEvent() : AcpRuntimeEvent;
 public sealed record AcpUsageEvent(AcpContextUsage Usage) : AcpRuntimeEvent;
@@ -2099,6 +2119,14 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
 
         switch (kind)
         {
+            case "async_task_spawned":
+            case "async_task_progress":
+            case "async_task_state_update":
+                if (!isReplay && AcpAsyncTaskEvent.Parse(upd) is { } taskUpdate)
+                {
+                    Emit(taskUpdate with { SessionId = sessionId });
+                }
+                break;
             case "state_update":
             {
                 if (isChildSession && !string.IsNullOrEmpty(sessionId))

@@ -60,6 +60,7 @@ public partial class AccountLoginTerminalView : UserControl
 
         OpenLinkButton.Click += (_, _) => OpenDetectedAuthUrl();
         CopyLinkButton.Click += (_, _) => _ = CopyDetectedAuthUrlAsync();
+        PasteTerminalButton.Click += (_, _) => _ = PasteTerminalAsync();
         RestartButton.Click += (_, _) => _ = RestartAsync();
         RetryButton.Click += (_, _) => _ = RestartAsync();
 
@@ -245,6 +246,17 @@ public partial class AccountLoginTerminalView : UserControl
         {
             _openUrl(_authUrl);
         }
+    }
+
+    private async Task PasteTerminalAsync()
+    {
+        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+        var text = await clipboard.TryGetTextAsync();
+        if (!string.IsNullOrEmpty(text))
+        {
+            Terminal.PasteText(text);
+        }
+        Terminal.FocusTerminal();
     }
 
     private async Task CopyDetectedAuthUrlAsync()

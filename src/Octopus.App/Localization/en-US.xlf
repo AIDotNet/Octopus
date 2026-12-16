@@ -986,6 +986,7 @@
     <unit id="AccountLoginOpenLink"><segment><source>Open sign-in link</source></segment></unit>
     <unit id="AccountLoginCopyLink"><segment><source>Copy sign-in link</source></segment></unit>
     <unit id="AccountLoginCopiedLink"><segment><source>Link copied</source></segment></unit>
+    <unit id="AccountLoginPasteTerminal"><segment><source>Paste into terminal</source></segment></unit>
     <unit id="AccountLoginRestart"><segment><source>Restart login command</source></segment></unit>
     <unit id="AccountLoginRetry"><segment><source>Retry</source></segment></unit>
     <unit id="AccountLoginTerminalHint"><segment><source>{0}-click links to open · Type or paste directly in the terminal</source></segment></unit>
@@ -3171,5 +3172,13 @@
     <unit id="SettingsStreamRevealPreview"><segment><source>Live preview</source></segment></unit>
     <unit id="SettingsStreamRevealReplay"><segment><source>Replay</source></segment></unit>
     <unit id="SettingsStreamRevealSampleText"><segment><source>The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. He wiped the glass, checked the brass, and watched the dark sea for a ship that never came. Tonight, far out, a light answered.</source></segment></unit>
+    <unit id="AgentGuiClaudeScheduleWakeup"><segment><source>Schedule wakeup</source></segment></unit>
+    <unit id="AgentGuiClaudeWorkflow"><segment><source>Run workflow</source></segment></unit>
+    <unit id="AgentGuiClaudeMonitor"><segment><source>Monitor</source></segment></unit>
+    <unit id="AgentGuiClaudeCronCreate"><segment><source>Schedule task</source></segment></unit>
+    <unit id="AgentGuiClaudeCronDelete"><segment><source>Cancel schedule</source></segment></unit>
+    <unit id="AgentGuiClaudeCronList"><segment><source>List schedules</source></segment></unit>
+    <unit id="AgentGuiClaudeAsyncTask"><segment><source>Background task</source></segment></unit>
+    <unit id="AgentGuiClaudeAsyncStopped"><segment><source>Stopped</source></segment></unit>
   </file>
 </xliff>

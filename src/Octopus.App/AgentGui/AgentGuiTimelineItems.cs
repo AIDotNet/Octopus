@@ -64,6 +64,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
                 Attachments.Add(AttachmentChipViewModel.ForSentMessage(att, trustLocalAttachmentFiles));
             }
         }
+        RefreshInlineMentions();
     }
 
     private const int CollapsedPreviewMaxChars = 1600;
@@ -133,7 +134,49 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         if (_collapsedPreview is not null)
         {
             OnPropertyChanged(nameof(VisibleText));
+            _visibleMentionSpans = ScanMentions(VisibleText);
+            OnPropertyChanged(nameof(VisibleMentionSpans));
         }
+    }
+
+    private IReadOnlyList<MentionSpan> _visibleMentionSpans = [];
+
+    /// <summary>Where the <c>@session</c> / <c>@agent</c> tokens sit in <see cref="VisibleText"/>, so the bubble can highlight them.</summary>
+    public IReadOnlyList<MentionSpan> VisibleMentionSpans => _visibleMentionSpans;
+
+    /// <summary>True when an attachment chip is left to show once mentions already written in the body are hidden.</summary>
+    public bool HasVisibleAttachments => Attachments.Any(static c => !c.IsInlineMention);
+
+    /// <summary>
+    /// A collab mention is written verbatim in the prompt (<c>@Codex（重构登录）</c>), so its chip above the body only repeats it.
+    /// Hides such chips and highlights the tokens inside the body instead; a mention missing from the body keeps its chip.
+    /// </summary>
+    private void RefreshInlineMentions()
+    {
+        var bodySpans = ScanMentions(_bodySource);
+        foreach (var chip in Attachments)
+        {
+            chip.IsInlineMention = chip.IsCollabMention
+                && bodySpans.Any(s => string.Equals(s.Token.Kind, chip.Attachment.Kind, StringComparison.Ordinal)
+                    && string.Equals(s.Token.TargetId, chip.Attachment.Path, StringComparison.Ordinal));
+        }
+        _visibleMentionSpans = ScanMentions(VisibleText);
+        OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(HasVisibleAttachments));
+        OnPropertyChanged(nameof(VisibleMentionSpans));
+    }
+
+    private IReadOnlyList<MentionSpan> ScanMentions(string text)
+    {
+        if (IsCollabMessage || text.Length == 0) return [];
+        List<MentionToken>? tokens = null;
+        foreach (var chip in Attachments)
+        {
+            var label = chip.Attachment.DisplayName;
+            if (!chip.IsCollabMention || string.IsNullOrEmpty(label) || string.IsNullOrEmpty(chip.Attachment.Path)) continue;
+            (tokens ??= []).Add(new MentionToken(chip.Attachment.Kind, chip.Attachment.Path, label, chip.Attachment.MimeType));
+        }
+        return tokens is null ? [] : MentionText.Scan(text, tokens);
     }
 
     /// <summary>Message id from a replayed <c>user_message_chunk</c>, used to stitch chunks together.</summary>
@@ -171,6 +214,7 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
         OnPropertyChanged(nameof(PromptText));
         OnPropertyChanged(nameof(CanReuse));
         OnPropertyChanged(nameof(CanFork));
+        RefreshInlineMentions();
     }
 
     public ObservableCollection<AttachmentChipViewModel> Attachments { get; } = [];
@@ -400,8 +444,8 @@ public sealed partial class UserTurnItem : AgentTimelineItem, IDisposable
                     DisplayName = name,
                 }));
             }
-            OnPropertyChanged(nameof(HasAttachments));
         }
+        RefreshInlineMentions();
     }
 
     public void Dispose()
@@ -2546,7 +2590,13 @@ public sealed partial class WorkStepViewModel : ObservableObject
             ? LucideIconKind.ChevronDown
             : CanExpand
                 ? LucideIconKind.ChevronRight
-                : LucideIconKind.Dot;
+                : Tool?.Kind switch
+                {
+                    "ScheduleWakeup" or "CronCreate" or "CronDelete" or "CronList" => LucideIconKind.Clock,
+                    "Workflow" => LucideIconKind.GitBranch,
+                    "Monitor" => LucideIconKind.Radio,
+                    _ => LucideIconKind.Dot,
+                };
 
     public string Verb => StepKind switch
     {
@@ -2963,6 +3013,12 @@ public sealed partial class WorkStepViewModel : ObservableObject
 
     private static string ResolveToolVerb(string? kind, bool active, bool done) => (kind, active, done) switch
     {
+        ("ScheduleWakeup", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeScheduleWakeup),
+        ("Workflow", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeWorkflow),
+        ("Monitor", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeMonitor),
+        ("CronCreate", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronCreate),
+        ("CronDelete", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronDelete),
+        ("CronList", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiClaudeCronList),
         ("read", true, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbReadActive),
         ("read", false, true) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbReadDone),
         ("read", _, _) => AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbRead),

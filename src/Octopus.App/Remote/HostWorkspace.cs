@@ -940,7 +940,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
 
     public Task<ISessionAttachment> AttachAsync(string itemId, int columns, int rows, bool nativeSnapshot, bool claimSize, ISessionSink sink, ulong? resumeFrom, bool supportsClipboardWrite, LlmTunnelProviderMessage? tunnelProvider) => OnUi<ISessionAttachment>(() =>
     {
-        var (project, item) = FindItem(itemId, reopenClosedBotChat: true, requireGui: false);
+        var (project, item) = FindItem(itemId, reopenClosedBotChat: false, requireGui: false);
         ApplyTunnelProvider(item, tunnelProvider);
         ApplyEnforcedAgentLaunchPolicy(project, item);
         var size = new TerminalSize(columns, rows, 0, 0);
@@ -1000,7 +1000,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
 
     public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated, LlmTunnelProviderMessage? tunnelProvider, bool reconnect) => OnUi(() =>
     {
-        var (project, item) = FindConversation(itemId, reopenClosedBotChat: true);
+        // Passive attaches never resurrect a deliberately closed chat; opening is an explicit RPC the clients send first (#391).
+        var (project, item) = FindConversation(itemId, reopenClosedBotChat: false);
         var workingDirectory = item.WorkingDirectory ?? project.Path;
         var tunnelUpdated = ApplyTunnelProvider(item, tunnelProvider);
         ApplyEnforcedAgentLaunchPolicy(project, item);
@@ -2375,10 +2376,18 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
 
         var options = NewBotDialogViewModel.BuildModelSelectOptions(
             snapshot.definition, snapshot.profile, found, snapshot.currentModel, snapshot.providers);
+        // The desktop picker shows the vendor as a group badge on each option; remote clients only receive
+        // a flat id/label list, so qualify the label with the vendor tag or same-name models are indistinguishable (#389).
         return new BotDefaultModelsMessage
         {
             Models = [.. options.Where(o => o.Value is string { Length: > 0 })
-                .Select(o => new AgentChoiceMessage { Id = (string)o.Value!, Label = o.Label })],
+                .Select(o => new AgentChoiceMessage
+                {
+                    Id = (string)o.Value!,
+                    Label = string.IsNullOrWhiteSpace(o.Group) || string.Equals(o.Group, o.Label, StringComparison.Ordinal)
+                        ? o.Label
+                        : $"{o.Group} · {o.Label}",
+                })],
         };
     }
 

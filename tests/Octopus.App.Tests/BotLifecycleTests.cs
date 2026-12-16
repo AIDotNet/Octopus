@@ -141,7 +141,7 @@ public sealed class BotLifecycleTests
     }
 
     [AvaloniaFact, FreshApp]
-    public async Task HostWorkspace_OnlyValidatedActiveOperations_ReopenClosedBotChat()
+    public async Task HostWorkspace_AttachesStayPassive_ExplicitOpenAndPromptReopenClosedBotChat()
     {
         var bots = AppHost.Get<IBotService>();
         var settings = AppHost.Get<ISettingsStore>();
@@ -193,13 +193,27 @@ public sealed class BotLifecycleTests
         Assert.Equal(RemoteMethods.NotAllowed, badAttach.Code);
         AssertClosed(bots, bot.Id, guiChat.Id);
 
-        // Validated active operations DO reopen and attach/deliver cleanly.
+        // Attaches are passive operations: they must NOT reopen a deliberately closed chat, because reconnects and
+        // remounts attach without user intent. Opening is an explicit RPC the clients send before attaching (#391).
+        var termAttachEx = await Assert.ThrowsAsync<RemoteException>(() =>
+            host.AttachAsync(termChat.Id, 80, 24, nativeSnapshot: false, claimSize: false, new NullSessionSink()));
+        Assert.Equal(RemoteMethods.NotFound, termAttachEx.Code);
+        AssertClosed(bots, bot.Id, termChat.Id);
+
+        var guiAttachEx = await Assert.ThrowsAsync<RemoteException>(() =>
+            host.AttachConversationAsync(guiChat.Id, _ => { }));
+        Assert.Equal(RemoteMethods.NotFound, guiAttachEx.Code);
+        AssertClosed(bots, bot.Id, guiChat.Id);
+
+        // The explicit open RPC reopens, and afterwards attaches succeed.
+        await host.OpenBotChatAsync(bot.Id, termChat.Id);
+        AssertOpen(bots, bot.Id, termChat.Id);
         using (var termAttachment = await host.AttachAsync(termChat.Id, 80, 24, nativeSnapshot: false, claimSize: false, new NullSessionSink()))
         {
-            AssertOpen(bots, bot.Id, termChat.Id);
             Assert.NotNull(sessions.Find(termChat.Id));
         }
 
+        await host.OpenBotChatAsync(bot.Id, guiChat.Id);
         using (var guiAttachment = await host.AttachConversationAsync(guiChat.Id, _ => { }))
         {
             AssertOpen(bots, bot.Id, guiChat.Id);
@@ -211,15 +225,10 @@ public sealed class BotLifecycleTests
         await host.CloseBotChatAsync(bot.Id, guiChat.Id);
         AssertClosed(bots, bot.Id, guiChat.Id);
 
-        // Ensure ACP connects before sending prompt by attaching or letting PromptAsync connect.
-        using (var _ = await host.AttachConversationAsync(guiChat.Id, _ => { }))
-        {
-            Assert.True(Frames.Until(() => acpFactory.Created.Count >= 2, milliseconds: 5000));
-            var vm = Assert.IsType<AgentGuiTabViewModel>(Assert.IsType<AgentGuiTabView>(tabs.Find(guiChat.Id)).DataContext);
-            Assert.True(Frames.Until(() => vm.State == AgentGuiState.Ready, milliseconds: 5000));
-        }
-
+        // Prompting a closed chat is unmistakable user intent: it reopens and connects.
         await host.PromptAsync(new AcpPromptMessage { ItemId = guiChat.Id, Text = "remote hello" });
+        AssertOpen(bots, bot.Id, guiChat.Id);
+        Assert.True(Frames.Until(() => acpFactory.Created.Count >= 2, milliseconds: 5000));
         Assert.True(Frames.Until(() => prompts.Contains("remote hello"), milliseconds: 5000));
 
         await tabs.ReleaseAllAsync();
@@ -378,7 +387,9 @@ public sealed class BotLifecycleTests
             Assert.True(Frames.Until(() => slowConn.DisposeStarted, milliseconds: 5000));
             Assert.False(closeTask.IsCompleted);
 
-            // Reopen while old connection is still blocked in DisposeAsync.
+            // Reopen while old connection is still blocked in DisposeAsync. Reopening is explicit user intent:
+            // the open RPC first, then the attach, matching what the clients do (#391).
+            await host.OpenBotChatAsync(bot2.Id, chat2);
             using (var _ = await host.AttachAsync(chat2, 80, 24, nativeSnapshot: false, claimSize: false, new NullSessionSink()))
             {
             }
@@ -420,6 +431,23 @@ public sealed class BotLifecycleTests
             await tabs.ReleaseAllAsync();
             try { Directory.Delete(tempHomeRoot, recursive: true); } catch { }
         }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task DeleteBot_removes_manifest_so_host_orphan_recovery_cannot_resurrect_it()
+    {
+        var bots = AppHost.Get<IBotService>();
+        var bot = bots.CreateBot(new NewBotRequest("DoomedBot", "claude", "#2f9e63", "blank", null));
+        var manifestPath = bots.Home.GetManifestPath(bot);
+        Assert.True(File.Exists(manifestPath));
+
+        bots.DeleteBot(bot.Id);
+        await AppHost.Get<ITabContentRegistry>().ReleaseAllAsync();
+
+        Assert.DoesNotContain(bots.Bots, b => b.Id == bot.Id);
+        Assert.False(File.Exists(manifestPath));
+        // User files in the bot home stay on disk, matching the delete confirmation copy.
+        Assert.True(Directory.Exists(bots.Home.GetHomePath(bot)));
     }
 
     [AvaloniaFact, FreshApp]

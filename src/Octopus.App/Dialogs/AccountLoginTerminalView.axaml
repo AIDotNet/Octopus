@@ -59,6 +59,11 @@
                                         <TextBlock Text="{l:AppLangResource AccountLoginOpenLink}" VerticalAlignment="Center" />
                                     </StackPanel>
                                 </arc:Button>
+                                <arc:Button x:Name="PasteTerminalButton"
+                                            Variant="Secondary"
+                                            Size="Small"
+                                            VerticalAlignment="Center"
+                                            Content="{l:AppLangResource AccountLoginPasteTerminal}" />
                                 <arc:Button x:Name="CopyLinkButton"
                                             Classes="icon"
                                             Variant="Ghost"
