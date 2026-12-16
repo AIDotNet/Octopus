@@ -1,10 +1,13 @@
 using System.Text.Json.Nodes;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 using Octopus.App.Plugins.Rendering;
 using TKCode.Arc;
+using TKCode.Arc.Motion;
 using Xunit;
 
 namespace Octopus.App.Tests.Plugins;
@@ -116,6 +119,57 @@ public sealed class UiChartComponentTests
             var groupedDay0 = host.MultiChart.Plot.RenderedSegments.Where(s => s.CategoryIndex == 0).ToList();
             Assert.Equal(2, groupedDay0.Count); // series 1 still hidden until unhidden
             Assert.True(groupedDay0[1].Rect.X > groupedDay0[0].Rect.X);
+        }
+        finally
+        {
+            window.Close();
+            Frames.Pump();
+        }
+    }
+
+    [AvaloniaFact]
+    public void BarChart_HoverCardGlidesToTheLatestDayUnlessMotionIsReduced()
+    {
+        var plot = new MultiSeriesBarPlot();
+        plot.UpdateData(
+            ["A", "B", "C", "D", "E", "F"],
+            [new ChartSeriesEntry("Agent", [10, 10, 10, 10, 10, 10], Colors.Blue, 60)],
+            new HashSet<int>(), MultiSeriesBarMode.Stacked, 180, false, true, "", "Avg", "Total");
+        var window = new Window { Width = 660, Height = 220, Content = plot };
+        ArcMotion.SetLevel(window, ArcMotionLevel.Full);
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var first = plot.RenderedSegments[0].Rect.Center;
+            var second = plot.RenderedSegments[1].Rect.Center;
+            var third = plot.RenderedSegments[2].Rect.Center;
+            window.MouseMove(first);
+            Frames.Pump();
+            var firstCard = Assert.IsType<Rect>(plot.HoverCardBounds);
+            var secondX = firstCard.X + (second.X - first.X);
+            var thirdX = firstCard.X + (third.X - first.X);
+
+            window.MouseMove(new Point(plot.RenderedSegments[0].Rect.Right + 1, first.Y));
+            Frames.Pump();
+            Assert.Equal(firstCard, plot.HoverCardBounds);
+
+            window.MouseMove(second);
+            Assert.Equal(1, plot.HoveredCategoryIndex);
+            Assert.True(Frames.Until(() => plot.HoverCardBounds is { } card && card.X > firstCard.X && card.X < secondX));
+
+            window.MouseMove(third);
+            Assert.Equal(2, plot.HoveredCategoryIndex);
+            Assert.True(Frames.Until(() => plot.HoverCardBounds is { } card && Math.Abs(card.X - thirdX) < 0.1));
+
+            ArcMotion.SetLevel(window, ArcMotionLevel.Reduced);
+            window.MouseMove(first);
+            Frames.Pump();
+            Assert.Equal(firstCard, plot.HoverCardBounds);
+
+            window.MouseMove(new Point(plot.Bounds.Width - 2, first.Y));
+            Frames.Pump();
+            Assert.Null(plot.HoverCardBounds);
         }
         finally
         {

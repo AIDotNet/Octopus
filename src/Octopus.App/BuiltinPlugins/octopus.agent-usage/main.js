@@ -964,7 +964,7 @@ function syncBudgetContext() {
   } catch {
     tripped = false;
   }
-  safeSetContext('agentUsage.budgetTripped', tripped);
+  safeSetContext('octopus.agent-usage.budgetTripped', tripped);
 }
 
 function computeHighestPercent() {
@@ -1031,7 +1031,7 @@ function getProjectSpend(projectPath) {
 function updateIndicator() {
   if (!indicator) return;
   const hide = hidden();
-  safeSetContext('agentUsage.highestPercent', computeHighestPercent());
+  safeSetContext('octopus.agent-usage.highestPercent', computeHighestPercent());
   // The active tab's agent first; otherwise the most used window of any agent.
   const order = activeAgentId && AGENTS.includes(activeAgentId) ? [activeAgentId, ...AGENTS.filter(a => a !== activeAgentId)] : AGENTS;
   let shown;

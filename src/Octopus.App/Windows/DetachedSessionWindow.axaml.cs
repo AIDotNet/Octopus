@@ -106,6 +106,7 @@ public partial class DetachedSessionWindow : ArcWindow
         PluginThemes.ActiveEffectsChanged += OnThemeEffectsChanged;
 
         AddHandler(KeyDownEvent, OnWindowKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        LinuxResizeGrip.Attach(this);
 
         Opened += (_, _) =>
         {

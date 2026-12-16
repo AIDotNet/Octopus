@@ -39,6 +39,26 @@ public sealed class BotHomeManager(
 
     public string GetManifestPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), "bot.json");
 
+    /// <summary>
+    /// Removes the Octopus-owned <c>bot.json</c> mirror when a bot is deleted so orphan-recovery scans cannot
+    /// resurrect it. User files in the home folder stay on disk, matching the delete confirmation copy.
+    /// </summary>
+    public void DeleteManifest(BotDefinition bot)
+    {
+        try
+        {
+            var manifestPath = GetManifestPath(bot);
+            if (File.Exists(manifestPath))
+            {
+                File.Delete(manifestPath);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A leftover manifest must not block the deletion itself.
+        }
+    }
+
     public string GetMcpConfigPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), ".mcp.json");
 
     public string GetClaudeSettingsPath(BotDefinition bot) => Path.Combine(GetHomePath(bot), ".claude", "settings.json");

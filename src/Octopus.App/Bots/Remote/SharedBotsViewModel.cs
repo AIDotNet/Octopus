@@ -534,6 +534,12 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
             }
             SelectedBot = current;
             SelectedChat = currentChat;
+            // Clicking a closed chat is explicit user intent to reopen it. Hosts no longer resurrect closed chats
+            // from passive attaches, so terminal-surface chats (which have no conversation open flow) need this (#391).
+            if (!currentChat.Message.IsOpen)
+            {
+                _ = ReopenClosedChatAsync(current, currentChat);
+            }
         },
         chat => ManageChatAsync(bot, chat, RenameChatAsync),
         chat => ManageChatAsync(bot, chat, CloseChatAsync),
@@ -656,6 +662,23 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         HidePanelFile();
         Conversation.Clear();
         if (value is not null) _ = OpenChatAsync(value);
+    }
+
+    private async Task ReopenClosedChatAsync(SharedBotRowViewModel bot, SharedBotChatRowViewModel chat)
+    {
+        try
+        {
+            var client = _runtime.ClientOf(bot.HostId);
+            if (client is null) return;
+            var opened = await client.OpenBotChatAsync(bot.Id, chat.Id, _lifetime.Token);
+            if (_disposed) return;
+            chat.Message.IsOpen = opened.IsOpen;
+            chat.Message.Surface = opened.Surface;
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The next snapshot refresh reflects the truth; a failed explicit open must not error the shell.
+        }
     }
 
     [RelayCommand]

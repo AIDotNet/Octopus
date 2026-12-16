@@ -6,27 +6,39 @@ namespace Octopus.App.Common;
 /// </summary>
 public static class RealPath
 {
+    // Same bound as the kernel's ELOOP limit, so a link cycle ends instead of recursing forever.
+    private const int MaxLinkHops = 40;
+
     public static string Resolve(string path)
     {
         try
         {
-            var full = Path.GetFullPath(path);
-            var root = Path.GetPathRoot(full) ?? "";
-            var current = root;
-            foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
-            {
-                current = Path.Combine(current, part);
-                if (new DirectoryInfo(current).ResolveLinkTarget(true) is { } target)
-                {
-                    current = target.FullName;
-                }
-            }
-            return current.Length > root.Length ? current.TrimEnd(Path.DirectorySeparatorChar) : current;
+            var hops = 0;
+            return ResolveFull(Path.GetFullPath(path), ref hops);
         }
         catch (Exception)
         {
             return path;
         }
+    }
+
+    private static string ResolveFull(string full, ref int hops)
+    {
+        var root = Path.GetPathRoot(full) ?? "";
+        var current = root;
+        foreach (var part in full[root.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            if (new DirectoryInfo(current).LinkTarget is { } link)
+            {
+                if (++hops > MaxLinkHops) throw new IOException("Too many levels of symbolic links: " + full);
+                // A link stores its target as written, and that target may itself pass through linked folders
+                // (on macOS a link into /var/... really points into /private/var/...), so resolve it again from its root.
+                var target = Path.GetFullPath(link, Path.GetDirectoryName(current) ?? root);
+                current = ResolveFull(target, ref hops);
+            }
+        }
+        return current.Length > root.Length ? current.TrimEnd(Path.DirectorySeparatorChar) : current;
     }
 
     /// <summary><paramref name="path"/> relative to <paramref name="root"/> with forward slashes; null when it lies outside.</summary>

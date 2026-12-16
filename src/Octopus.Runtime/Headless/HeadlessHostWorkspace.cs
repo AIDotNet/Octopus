@@ -13,6 +13,7 @@ using Octopus.App.Remote;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 using Octopus.Core.Terminals;
@@ -1167,6 +1168,14 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
     {
         _ = sender;
+        // Sending a prompt is unmistakable user intent: reopen the chat first, mirroring the desktop host.
+        // Passive operations (attach, cancel, respond, options) never resurrect closed chats (#391).
+        if (_bots?.FindBotByChatId(prompt.ItemId) is { } promptBot
+            && promptBot.Chats.FirstOrDefault(c => c.Id == prompt.ItemId) is { } promptChat
+            && (!promptChat.IsOpen || promptChat.Status == BotChatStatus.Closed))
+        {
+            _bots.OpenChat(promptBot.Id, promptChat.Id);
+        }
         // Inline @session / @agent mentions become a context block for the model; the visible user turn keeps the text
         // the person wrote. The desktop host does the same in HostConversations.PromptAsync.
         var context = BuildMentionContext(prompt);

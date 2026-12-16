@@ -154,14 +154,11 @@ function hintRow(unavailable, t) {
 
 // ───────────────────────── a window ─────────────────────────
 
+// Plain text on purpose: ui.countdown renders the large days/hours/minutes clock, which does not fit the
+// 68/92 px reset column and was clipped to "00 Days :" (#396).
 function resetDisplay(w, s, t) {
   if (w.stale) {
     return ui.text(t('已重置', 'Reset'), { variant: 'caption', color: 'muted', width: s.resetWidth, align: 'end', truncate: true });
-  }
-  if (typeof w.resetsAt === 'number' && Number.isFinite(w.resetsAt) && w.resetsAt > Date.now()) {
-    return ui.row({ justify: 'end', align: 'center', width: s.resetWidth }, [
-      ui.countdown({ to: w.resetsAt, tooltip: untilText(w.resetsAt, s, t) }),
-    ]);
   }
   return ui.text(w.resetsAt ? untilText(w.resetsAt, s, t) : '', { variant: 'caption', color: 'muted', width: s.resetWidth, align: 'end', truncate: true });
 }
