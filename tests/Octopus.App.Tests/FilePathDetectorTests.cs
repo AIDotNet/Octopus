@@ -69,6 +69,37 @@ public sealed class FilePathDetectorTests
         Assert.Equal("src/App.cs", found.Token);
     }
 
+    [Theory]
+    [InlineData("A / B")]
+    [InlineData("// comment in a code block")]
+    [InlineData("go up with ../ or stay in ./")]
+    [InlineData("\\\\ and \\")]
+    public void Separators_and_roots_are_not_paths_even_though_they_exist(string message)
+    {
+        // A root and the working directory always exist, so the existence check cannot filter them out.
+        Assert.Null(FilePathDetector.FindFirst(message, Path.GetTempPath(), _ => true));
+    }
+
+    [Fact]
+    public void A_comment_marker_does_not_hide_the_path_after_it()
+    {
+        var found = FilePathDetector.FindFirst("// see src/App.cs", Path.GetTempPath(), _ => true);
+
+        Assert.NotNull(found);
+        Assert.Equal("src/App.cs", found.Token);
+    }
+
+    [Fact]
+    public void A_path_that_resolves_to_the_root_is_rejected()
+    {
+        var root = Path.GetPathRoot(Path.GetTempPath());
+        Assert.NotNull(root);
+        var climb = string.Concat(Enumerable.Repeat("../", 64)) + "x/../";
+
+        Assert.Null(FilePathDetector.FindFirst(root, Path.GetTempPath(), _ => true));
+        Assert.Null(FilePathDetector.FindFirst(climb, Path.GetTempPath(), _ => true));
+    }
+
     [Fact]
     public void Urls_and_plain_text_are_not_paths()
     {

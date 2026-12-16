@@ -42,6 +42,9 @@ public static class FilePathDetector
     private static bool LooksLikePath(string token)
     {
         if (token.Length == 0 || token.Contains("://", StringComparison.Ordinal)) return false;
+        // "/", "//", "../", "./" are prose ("A / B") or comment markers ("// note"), not paths; they would resolve to a
+        // root or the working directory, which always exist.
+        if (token.All(static c => c is '/' or '\\' or '.')) return false;
         if (token.Contains('/') || token.Contains('\\')) return true;
         return token.Length > 2 && token[1] == ':' && char.IsAsciiLetter(token[0]);
     }
@@ -66,11 +69,19 @@ public static class FilePathDetector
             path = Path.IsPathRooted(raw)
                 ? Path.GetFullPath(raw)
                 : Path.GetFullPath(Path.Combine(string.IsNullOrWhiteSpace(workingDirectory) ? "." : workingDirectory, raw));
-            return true;
+            // A filesystem root ("/", "C:\") is never the file a message points at, and it always exists.
+            return !IsRoot(path);
         }
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
         {
             return false;
         }
+    }
+
+    private static bool IsRoot(string fullPath)
+    {
+        var root = Path.GetPathRoot(fullPath);
+        return !string.IsNullOrEmpty(root)
+            && string.Equals(Path.TrimEndingDirectorySeparator(fullPath), Path.TrimEndingDirectorySeparator(root), StringComparison.OrdinalIgnoreCase);
     }
 }
