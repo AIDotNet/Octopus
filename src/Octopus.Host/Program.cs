@@ -186,10 +186,14 @@ internal static class Program
         // Fast-path init: load projects, bots, bot groups, and cached agent scan without blocking on CLI --version probes,
         // provision a default ~/workspace project on brand-new cloud machines, and start local signal/MCP listeners so
         // Relay connects immediately while full agent scanning & plugin activation run concurrently in the background.
+        // Capture the bots registry existence before initialization: orphan recovery must only run when the registry
+        // itself was lost, otherwise bots the user deliberately deleted would resurrect on every host restart.
+        var botsRegistryExisted = File.Exists(Path.Combine(paths.DataDirectory, "bots.json"));
         await workspace.InitializeAsync(deferAgentScan: true, cancellationToken).ConfigureAwait(false);
         var recoveredBots = CloudDataMigration.RecoverOrphanedBotHomes(
             services.GetRequiredService<IBotStore>(),
-            services.GetRequiredService<Octopus.App.Bots.BotHomeManager>());
+            services.GetRequiredService<Octopus.App.Bots.BotHomeManager>(),
+            botsRegistryExisted);
         if (recoveredBots > 0)
         {
             Console.WriteLine($"[octopus-host] recovered {recoveredBots} orphaned bot definition(s) from ~/.octopus/bots/");

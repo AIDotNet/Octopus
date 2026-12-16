@@ -205,9 +205,16 @@ internal static class CloudDataMigration
     /// <summary>
     /// Scans <c>~/.octopus/bots/*/bot.json</c> and re-registers any valid bot home directory whose record is missing
     /// from <see cref="IBotStore"/> (for example after a prior container rebuild wiped an ephemeral <c>bots.json</c>).
+    /// Recovery only runs when the registry itself was lost: when <paramref name="registryFileExisted"/> is true the
+    /// bots document survived, so any missing entries are deliberate user deletions and must stay deleted.
     /// </summary>
-    public static int RecoverOrphanedBotHomes(IBotStore store, BotHomeManager homeManager)
+    public static int RecoverOrphanedBotHomes(IBotStore store, BotHomeManager homeManager, bool registryFileExisted)
     {
+        if (registryFileExisted)
+        {
+            return 0;
+        }
+
         var botsRoot = homeManager.BotsRootDirectory;
         if (!Directory.Exists(botsRoot))
         {
