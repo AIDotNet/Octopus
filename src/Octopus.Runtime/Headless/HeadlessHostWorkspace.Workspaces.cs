@@ -606,9 +606,12 @@ public sealed partial class HeadlessHostWorkspace
                 foreach (var item in visibleProject.Items)
                 {
                     if (item.Id == currentItem.Id || item.TabClosed) continue;
-                    if (item.Kind is not (ProjectItemKind.Agent or ProjectItemKind.Terminal)) continue;
+                    // Agent sessions only: a headless terminal has no collaboration bridge
+                    // (HeadlessSessionHost.GetOrCreateConversationTarget returns null for it), so a mentioned terminal
+                    // could never receive the send_message the mention asks the model to make.
+                    if (item.Kind != ProjectItemKind.Agent) continue;
                     var def = item.AgentId is not null ? _catalog.Find(item.AgentId) : null;
-                    var name = item.AgentId is null ? "Terminal" : def?.Name ?? item.AgentId;
+                    var name = def?.Name ?? item.AgentId ?? "Agent";
                     var title = item.DisplayTitle;
                     var aliases = CollabAgentAliases.For(item.AgentId);
                     if (query.Length > 0

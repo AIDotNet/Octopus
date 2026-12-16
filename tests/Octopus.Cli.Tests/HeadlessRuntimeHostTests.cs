@@ -314,7 +314,8 @@ public sealed class HeadlessRuntimeHostTests
             });
             Assert.Contains(mentions.Targets, t => t.TargetId == peer.Id);
 
-            // Terminals are mentionable peers too, and agent aliases travel to remote clients.
+            // A headless terminal cannot receive collaboration messages, so it is not offered as a mention target.
+            // Agent aliases still travel to remote clients.
             var terminal = await workspace.CreateItemAsync(new CreateItemMessage
             {
                 ProjectId = project.Id,
@@ -326,7 +327,7 @@ public sealed class HeadlessRuntimeHostTests
                 ItemId = item.Id,
                 Query = "Shell",
             });
-            Assert.Contains(terminalTargets.Targets, t => t.Kind == "session" && t.TargetId == terminal.Id && t.Name == "Terminal");
+            Assert.DoesNotContain(terminalTargets.Targets, t => t.TargetId == terminal.Id);
 
             var aliasTargets = await workspace.ListMentionTargetsAsync(new AcpMentionTargetsRequestMessage
             {

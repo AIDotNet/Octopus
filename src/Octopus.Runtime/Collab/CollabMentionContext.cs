@@ -73,7 +73,9 @@ public static class CollabMentionContext
         {
             sb.AppendLine("  <!-- The user addressed these participants inline (each label appears verbatim in the message). Give each the part the sentence assigns to it, dispatch them in parallel, then await_events for their results. -->");
         }
-        sb.AppendLine("  <!-- Use octopus-collab MCP tools: send_message(target_session_id, ...) or read_session(target_session_id) for <session>, and delegate_task(target, goal) for <agent> (omit model/effort unless the user explicitly asked for an override so the target agent uses its configured default model). -->");
+        // Tool names only, no parameter names: the desktop and headless hosts name their arguments differently
+        // (target_session_id/goal vs item_id/prompt), and each host's tool schema already tells the model which to use.
+        sb.AppendLine("  <!-- Use the octopus-collab MCP tools: send_message or read_session with a <session>'s id, and delegate_task with an <agent>'s id (omit model/effort unless the user explicitly asked for an override so the target agent uses its configured default model). -->");
         if (hasDeviceAgent)
         {
             sb.AppendLine("  <!-- For <device-agent>, call delegate_task(target=<agent>, device=<device_id>, goal): it runs on that computer in a new git worktree of this project. -->");
