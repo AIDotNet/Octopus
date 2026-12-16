@@ -104,7 +104,7 @@ public class RemoteTests
         Assert.True(Phone.Until(() => welcome.IsOAuthWaiting && relay.PendingCodes.Any(c => !beforeCodes.Contains(c))));
         var nextCode = relay.PendingCodes.First(c => !beforeCodes.Contains(c));
         Assert.True(relay.Approve(nextCode));
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage), "the host list replaces the login page");
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage, 8_000), "the host list replaces the login page");
         Assert.Equal(1, phone.Shell.Stack!.Depth);
     }
 

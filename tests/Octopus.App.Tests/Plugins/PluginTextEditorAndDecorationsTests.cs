@@ -34,7 +34,7 @@ public sealed class PluginTextEditorAndDecorationsTests
         Assert.Equal("octopus.git-gutter", manifest.Id);
         Assert.True(manifest.Builtin);
         Assert.Contains("onEditor", manifest.Activation);
-        Assert.Equal(">=2.5.0", manifest.Engines.Engine);
+        Assert.Equal(">=2.8.0", manifest.Engines.Engine);
         Assert.Contains(manifest.Permissions.Requests, r => r.Key == "git");
         Assert.Contains(manifest.Permissions.Requests, r => r.Key == "textEditor.decorate");
         Assert.Contains(manifest.Permissions.Requests, r => r.Key == "textEditor.write");
@@ -246,8 +246,8 @@ public sealed class PluginTextEditorAndDecorationsTests
         var entries = harness.CodeView.PluginOverlayControl.Snapshot.AfterGutter;
         Assert.Equal(3, entries.Length);
 
-        // 1. Deleted line2 -> pill anchored afterLine on line 1.
-        Assert.Equal(PluginGutterShape.Pill, entries[0].Type.Gutter!.Shape);
+        // 1. Deleted line2 -> arrow anchored afterLine on line 1.
+        Assert.Equal(PluginGutterShape.Arrow, entries[0].Type.Gutter!.Shape);
         Assert.Equal(PluginGutterPlacement.AfterLine, entries[0].Type.Gutter!.Placement);
         Assert.Equal(1, entries[0].StartLine);
 

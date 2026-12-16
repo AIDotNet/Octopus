@@ -742,6 +742,26 @@ internal static class CodeEditorInterop
         }
     }
 
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Model")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")]
+    private static extern object GetEditorModelCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Uri>k__BackingField")]
+    private static extern ref Uri GetTextModelUriFieldCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model);
+
+    internal static Uri GetModelUri(CodeEditor editor)
+    {
+        var model = GetEditorModelCore(editor);
+        return GetTextModelUriFieldCore(model);
+    }
+
+    internal static void SetModelUri(CodeEditor editor, Uri uri)
+    {
+        var model = GetEditorModelCore(editor);
+        GetTextModelUriFieldCore(model) = uri;
+    }
+
     // ---- ActionHost bridge (cross-file Go to Definition / Peek / WorkspaceEdit / CodeLens commands) ----
 
     internal readonly record struct WorkspaceTextEditEntry(Uri Resource, TextRange Range, string Text);

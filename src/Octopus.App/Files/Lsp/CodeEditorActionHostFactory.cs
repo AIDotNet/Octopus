@@ -39,7 +39,7 @@ internal static class CodeEditorActionHostFactory
 
         if (currentModel?.RemoteCopy is { MachineId: { Length: > 0 } hostId })
         {
-            var remotePath = ExtractPathFromUri(resource);
+            var remotePath = ExtractRemotePathFromUri(resource);
             if (string.IsNullOrWhiteSpace(remotePath)) return false;
             return await Dispatcher.UIThread.InvokeAsync(async () =>
             {
@@ -209,5 +209,15 @@ internal static class CodeEditorActionHostFactory
     {
         if (uri.IsFile) return uri.LocalPath;
         return Uri.UnescapeDataString(uri.AbsolutePath);
+    }
+
+    internal static string? ExtractRemotePathFromUri(Uri uri)
+    {
+        var path = Uri.UnescapeDataString(uri.AbsolutePath);
+        if (uri.IsFile && path.Length >= 3 && path[0] == '/' && char.IsLetter(path[1]) && path[2] == ':')
+        {
+            return path[1..];
+        }
+        return path;
     }
 }
