@@ -20,10 +20,13 @@ public sealed class AssistantSegmentVirtualizationTests
 
     private static void Pump(Window window)
     {
-        window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-        window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
+        for (var i = 0; i < 4; i++)
+        {
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
+        }
         window.UpdateLayout();
     }
 
