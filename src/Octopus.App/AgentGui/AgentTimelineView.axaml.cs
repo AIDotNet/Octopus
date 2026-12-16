@@ -112,6 +112,9 @@ public partial class AgentTimelineView : UserControl
     public static readonly StyledProperty<string?> RemoteHostIdProperty =
         AvaloniaProperty.Register<AgentTimelineView, string?>(nameof(RemoteHostId));
 
+    public static readonly StyledProperty<bool> LocalPathActionsEnabledProperty =
+        AvaloniaProperty.Register<AgentTimelineView, bool>(nameof(LocalPathActionsEnabled), defaultValue: true);
+
     public static readonly StyledProperty<ICommand?> OpenPlanPreviewCommandProperty =
         AvaloniaProperty.Register<AgentTimelineView, ICommand?>(nameof(OpenPlanPreviewCommand));
 
@@ -996,6 +999,16 @@ public partial class AgentTimelineView : UserControl
     {
         get => GetValue(RemoteHostIdProperty);
         set => SetValue(RemoteHostIdProperty, value);
+    }
+
+    /// <summary>
+    /// Whether paths in messages may be checked against and opened on this machine. Views of a conversation that runs on
+    /// another device turn it off: their paths name that device's files, and a local file at the same path is a stranger.
+    /// </summary>
+    public bool LocalPathActionsEnabled
+    {
+        get => GetValue(LocalPathActionsEnabledProperty);
+        set => SetValue(LocalPathActionsEnabledProperty, value);
     }
 
     private void SyncMarkdownImageBase()

@@ -279,6 +279,7 @@
                                    ItemsSource="{Binding Timeline}"
                                    StreamPadding="{DynamicResource OctopusAgentGuiStreamMargin}"
                                    WorkingDirectory="{Binding WorkingDirectory}"
+                                   LocalPathActionsEnabled="False"
                                    IsPinnedToBottom="{Binding IsPinnedToBottom, Mode=TwoWay}"
                                    ShowJumpToBottom="{Binding ShowJumpToBottom}"
                                    JumpToBottomCommand="{Binding JumpToBottomCommand}"
