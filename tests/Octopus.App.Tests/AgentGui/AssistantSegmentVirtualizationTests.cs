@@ -309,8 +309,13 @@ public sealed class AssistantSegmentVirtualizationTests
             Pump(window);
             Assert.NotEmpty(VisibleText());
             Assert.False(timeline.IsPinnedToBottom);
-            scroller.ScrollToEnd();
-            Pump(window);
+            // Narrowing from 760 to 400 grows the unrealized tail estimate as SEGMENT-LONG wraps;
+            // re-issue ScrollToEnd once extent stabilizes after realization.
+            for (var pass = 0; pass < 3; pass++)
+            {
+                scroller.ScrollToEnd();
+                Pump(window);
+            }
             Assert.Contains(VisibleText(), text => text.StartsWith("SEGMENT-END", StringComparison.Ordinal));
 
             string[] VisibleText() => timeline.GetVisualDescendants().OfType<BoundMarkdown>()
