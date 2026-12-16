@@ -50,7 +50,13 @@ internal static class Program
         try
         {
             Console.WriteLine("[octopus-host] booting pure headless runtime...");
-            services = BuildHostServices(options);
+            using var bootValidation = CloudHostBootValidation.Load(
+                Environment.GetEnvironmentVariable("OCTOPUS_RUNTIME_DIR") ?? "/var/lib/octopus/runtime",
+                Environment.GetEnvironmentVariable("OCTOPUS_BAKED_HOST_DIR") ?? "/opt/octopus-host",
+                CloudHostUpdater.ResolveCurrentVersion(), resolvedPaths.RemoteDirectory, options.DataDirectory);
+            // Exit 75 also works on already deployed supervisors, which cannot be replaced by a host-only update.
+            bootValidation.Start(() => Environment.Exit(CloudHostUpdater.HotReloadExitCode));
+            services = BuildHostServices(options, resolvedPaths with { RemoteDirectory = bootValidation.RemoteDirectory });
 
             using var deviceTrust = new AccountDeviceTrust(services.GetRequiredService<RelayAccess>());
             var hotReloadRequested = 0;
@@ -62,6 +68,7 @@ internal static class Program
                     services,
                     options,
                     deviceTrust,
+                    bootValidation,
                     () =>
                     {
                         Interlocked.Exchange(ref hotReloadRequested, 1);
@@ -93,7 +100,7 @@ internal static class Program
         }
     }
 
-    private static ServiceProvider BuildHostServices(CloudHostOptions options)
+    private static ServiceProvider BuildHostServices(CloudHostOptions options, CloudDataMigration.ResolvedCloudPaths resolvedPaths)
     {
         var services = new ServiceCollection();
         AddCurrentPlatform(services);
@@ -104,7 +111,7 @@ internal static class Program
                 .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
         });
         services.Replace(ServiceDescriptor.Singleton<IPluginRuntimeFactory, JauntPluginRuntimeFactory>());
-        ConfigureCloudOverrides(services, options);
+        ConfigureCloudOverrides(services, options, resolvedPaths);
         var provider = services.BuildServiceProvider();
         provider.GetRequiredService<ISettingsStore>().Load();
         provider.GetRequiredService<IPluginStateStore>().Load();
@@ -135,14 +142,15 @@ internal static class Program
 #endif
     }
 
-    internal static void ConfigureCloudOverrides(IServiceCollection services, CloudHostOptions options)
+    internal static void ConfigureCloudOverrides(
+        IServiceCollection services, CloudHostOptions options, CloudDataMigration.ResolvedCloudPaths? resolvedPaths = null)
     {
         if (!string.IsNullOrWhiteSpace(options.DataDirectory)
             || !string.IsNullOrWhiteSpace(options.StateDirectory)
             || !string.IsNullOrWhiteSpace(options.IdentityDirectory)
             || !string.IsNullOrWhiteSpace(options.MachineId))
         {
-            var resolved = CloudDataMigration.ResolvePaths(options);
+            var resolved = resolvedPaths ?? CloudDataMigration.ResolvePaths(options);
             var migrated = CloudDataMigration.MigrateLegacyDataIfNeeded(resolved);
             if (migrated > 0)
             {
@@ -161,6 +169,7 @@ internal static class Program
         IServiceProvider services,
         CloudHostOptions options,
         AccountDeviceTrust deviceTrust,
+        CloudHostBootValidation bootValidation,
         Action requestHotReload,
         CancellationToken cancellationToken)
     {
@@ -228,14 +237,20 @@ internal static class Program
             Console.WriteLine($"[octopus-host] idle hibernation warning: {seconds}s remaining");
         };
 
-        hostRuntime.Changed += () =>
+        void ConfirmRelayConnection()
         {
-            Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
-            if (hostRuntime.RelayState == RelayLinkState.Online)
+            if (hostRuntime.RelayState == RelayLinkState.Online && bootValidation.ConfirmOnline(hostRuntime.Service?.Identity.Id))
             {
                 updater.MarkBootHealthy();
             }
+        }
+
+        hostRuntime.Changed += () =>
+        {
+            Console.WriteLine($"[octopus-host] relay state={hostRuntime.RelayState?.ToString() ?? "off"} error={hostRuntime.RelayError ?? "none"}");
+            ConfirmRelayConnection();
         };
+        ConfirmRelayConnection();
 
         hostRuntime.RelayHostUpdateRequested += request =>
         {
@@ -261,7 +276,7 @@ internal static class Program
 
         await relay.LoadAsync().ConfigureAwait(false);
         var usable = await EnsureSessionUsableAsync(relay, options, cancellationToken).ConfigureAwait(false);
-        if (!usable && !string.IsNullOrWhiteSpace(options.EnrollToken))
+        if (!usable && !bootValidation.IsPending && !string.IsNullOrWhiteSpace(options.EnrollToken))
         {
             await EnrollWithRetryAsync(relay, options, cancellationToken).ConfigureAwait(false);
         }
