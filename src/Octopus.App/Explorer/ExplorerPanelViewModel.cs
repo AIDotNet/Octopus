@@ -31,8 +31,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 {
     private const int GitCacheCapacity = 12;
 
+    private sealed record WatchedGitDirectory(string RepositoryRoot, GitDirectories Directories);
+
     private sealed record CachedLocalGitState(
-        IReadOnlyList<GitDirectories> GitDirs,
+        IReadOnlyList<WatchedGitDirectory> GitDirs,
         IReadOnlyList<GitRepositorySnapshot> Repositories);
 
     private sealed class GitDirectoryWatches(IReadOnlyList<IDisposable> watches) : IDisposable
@@ -68,11 +70,12 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private (string? Path, string? Name, string? SshHost, string? RemoteHost, string? RootPath, string? WorkspaceBranch)? _pendingProject;
     /// <summary>The local folder's watches were stopped while the panel was closed: on opening, they restart and the panel catches up.</summary>
     private bool _paused;
-    private IReadOnlyList<GitDirectories> _gitDirectories = [];
+    private IReadOnlyList<WatchedGitDirectory> _gitDirectories = [];
     /// <summary>Cached resolved path of <see cref="ProjectPath"/> so git status ticks avoid repeating symlink walks.</summary>
     private string? _projectRealPath;
     /// <summary>The git lookup of the current folder finished (whether or not it is in a repository).</summary>
     private bool _gitLookedUp;
+    private int _suppressGitChangesUpdate;
     private readonly Dictionary<string, LinkedListNode<(string Key, CachedLocalGitState Value)>> _gitCache =
         new(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<(string Key, CachedLocalGitState Value)> _gitCacheOrder = new();
@@ -977,7 +980,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         var watchTask = WatchLocalAsync(folder, version);
         var filesTask = Files.ReloadAsync();
         await Task.WhenAll(watchTask, filesTask);
-        if (version == Volatile.Read(ref _version)) await RefreshGitPanelsAsync(includeLog: IsGitTab);
+        if (IsGitRepository && version == Volatile.Read(ref _version)) await RefreshGitPanelsAsync(includeLog: IsGitTab);
     }
 
     /// <summary>
@@ -1082,6 +1085,14 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                 ChangeCount = 0;
                 Git.SetRepository(null);
             }
+            else if (cached.Repositories.Count == 0)
+            {
+                _gitDirectories = cached.GitDirs;
+                _gitLookedUp = true;
+                IsGitRepository = false;
+                ChangeCount = 0;
+                Git.SetRepository(null);
+            }
             else
             {
                 _gitDirectories = cached.GitDirs;
@@ -1116,7 +1127,9 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         var initialTreeWatchTask = StartTreeWatchAsync(folder, version);
         var gitTask = cached is null
             ? LoadLocalRepositoriesAsync(folder, version)
-            : Task.WhenAll(StartGitWatchesAsync(folder, _gitDirectories, version), RefreshGitPanelsAsync(includeLog: IsGitTab));
+            : cached.Repositories.Count == 0
+                ? Task.CompletedTask
+                : Task.WhenAll(StartGitWatchesAsync(folder, _gitDirectories, version), RefreshGitPanelsAsync(includeLog: IsGitTab));
         await Task.WhenAll(initialFilesTask, initialTreeWatchTask, gitTask);
     }
 
@@ -1127,12 +1140,19 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             () => version != Volatile.Read(ref _version), _pathComparer));
         if (version != Volatile.Read(ref _version)) return;
 
-        var directories = new List<GitDirectories>();
+        var directories = new List<WatchedGitDirectory>();
         foreach (var batch in repositories.Chunk(4))
         {
-            var results = await Task.WhenAll(batch.Select(repository => _git.GetGitDirectoriesAsync(repository.Path)));
+            var results = await Task.WhenAll(batch.Select(async repository =>
+                (repository.Path, Dirs: await _git.GetGitDirectoriesAsync(repository.Path))));
             if (version != Volatile.Read(ref _version)) return;
-            directories.AddRange(results.OfType<GitDirectories>());
+            foreach (var (repoPath, dirs) in results)
+            {
+                if (dirs is not null)
+                {
+                    directories.Add(new WatchedGitDirectory(repoPath, dirs));
+                }
+            }
         }
 
         var root = repositories.FirstOrDefault()?.Path;
@@ -1160,7 +1180,11 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         GitRepositories = groups.Count > 1 ? groups : [];
         IsGitRepository = root is not null;
         UpdateGitChanges();
-        if (root is null) return;
+        if (root is null)
+        {
+            PutCachedGit(folder, new CachedLocalGitState([], []));
+            return;
+        }
 
         await Task.WhenAll(StartGitWatchesAsync(folder, _gitDirectories, version), RefreshGitPanelsAsync(includeLog: IsGitTab));
     }
@@ -1189,18 +1213,38 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     private bool AnyGitLogStale() => GitPanels().Any(panel => !panel.IsLogFresh(GitTabRefreshGrace));
 
-    private async Task RefreshGitPanelsAsync(bool includeLog, bool onlyStale = false, bool markDirty = false)
+    private async Task RefreshGitPanelsAsync(
+        bool includeLog,
+        bool onlyStale = false,
+        bool markDirty = false,
+        IReadOnlySet<GitPanelViewModel>? targets = null)
     {
         var version = Volatile.Read(ref _version);
-        // A workspace may contain many repos, and a single full refresh runs several git processes per repo.
-        foreach (var batch in GitPanels().Where(panel => !onlyStale || !panel.IsLogFresh(GitTabRefreshGrace)).Chunk(4))
+        var refreshedAny = false;
+        _suppressGitChangesUpdate++;
+        try
         {
-            if (version != Volatile.Read(ref _version)) return;
-            if (markDirty)
+            // A workspace may contain many repos, and a single full refresh runs several git processes per repo.
+            foreach (var batch in GitPanels()
+                .Where(panel => (targets is null || targets.Contains(panel)) && (!onlyStale || !panel.IsLogFresh(GitTabRefreshGrace)))
+                .Chunk(4))
             {
-                foreach (var panel in batch) panel.MarkDirty();
+                if (version != Volatile.Read(ref _version)) return;
+                if (markDirty)
+                {
+                    foreach (var panel in batch) panel.MarkDirty();
+                }
+                refreshedAny = true;
+                await Task.WhenAll(batch.Select(panel => panel.RefreshAsync(includeLog)));
             }
-            await Task.WhenAll(batch.Select(panel => panel.RefreshAsync(includeLog)));
+        }
+        finally
+        {
+            _suppressGitChangesUpdate--;
+        }
+        if (refreshedAny && version == Volatile.Read(ref _version))
+        {
+            UpdateGitChanges();
         }
     }
 
@@ -1267,7 +1311,11 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void SaveCurrentLocalGitState()
     {
         if (ProjectPath is not { } current || IsSshProject || IsHostProject || !_gitLookedUp) return;
-        if (!IsGitRepository) return;
+        if (!IsGitRepository)
+        {
+            PutCachedGit(current, new CachedLocalGitState([], []));
+            return;
+        }
         var snapshots = GitPanels().Select(panel => panel.CaptureSnapshot()).OfType<GitRepositorySnapshot>().ToArray();
         if (snapshots.Length > 0) PutCachedGit(current, new CachedLocalGitState(_gitDirectories, snapshots));
     }
@@ -1379,25 +1427,27 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (previous is not null) EnqueueWatchDispose(previous, null, null);
     }
 
-    private async Task StartGitWatchesAsync(string folder, IReadOnlyList<GitDirectories> directories, int version)
+    private async Task StartGitWatchesAsync(string folder, IReadOnlyList<WatchedGitDirectory> directories, int version)
     {
         var delay = GitRefreshDelay;
         var (changeWatch, gitWatch) = await Task.Run<(IDisposable?, IDisposable?)>(() =>
         {
             if (Volatile.Read(ref _version) != version) return (null, null);
             // Any change in the folder (a file saved, `git add`, `git commit`, `git checkout` in a terminal) may change the status.
-            var cw = _tree.WatchChanges(folder, changed => OnFolderChange(changed, version), delay);
+            var cw = _tree.WatchChanges(folder, (paths, changed) => OnFolderChange(paths, changed, version), delay);
             var metadataWatches = new List<IDisposable>();
             // The repository may be above the project folder (or the folder is a worktree, whose .git is a file): the real
             // git directory is then outside the watch above and is watched for HEAD, index and refs on its own. Inside the
             // folder it is not watched twice: each git command would otherwise be read twice.
-            foreach (var directory in directories)
+            foreach (var watched in directories)
             {
                 if (Volatile.Read(ref _version) != version) break;
+                var directory = watched.Directories;
                 if (IsOutside(folder, directory.GitDirectory) || IsOutside(folder, directory.CommonDirectory))
                 {
+                    var repoRoot = watched.RepositoryRoot;
                     metadataWatches.Add(_tree.WatchGitDirectory(directory.GitDirectory, directory.CommonDirectory,
-                        () => OnFolderChange(gitMetadataChanged: true, version), delay));
+                        () => OnFolderChange([repoRoot], gitMetadataChanged: true, version: version), delay));
                 }
             }
             var gw = metadataWatches.Count == 0 ? null : new GitDirectoryWatches(metadataWatches);
@@ -1471,14 +1521,77 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         });
     }
 
-    private void OnFolderChange(bool gitMetadataChanged, int version)
+    private void OnFolderChange(IReadOnlyList<string> changedPaths, bool gitMetadataChanged, int version)
     {
         // Plain file writes and `git add` only affect `git status`; commits/branches/stashes change only when refs/HEAD move.
         _ui.Post(() =>
         {
             if (version != Volatile.Read(ref _version) || !IsGitRepository) return;
-            _ = RefreshGitPanelsAsync(includeLog: gitMetadataChanged && IsGitTab, markDirty: true);
+            var targets = ResolveAffectedGitPanels(changedPaths, gitMetadataChanged);
+            if (targets is { Count: 0 }) return;
+            _ = RefreshGitPanelsAsync(includeLog: gitMetadataChanged && IsGitTab, markDirty: true, targets: targets);
         });
+    }
+
+    private HashSet<GitPanelViewModel>? ResolveAffectedGitPanels(IReadOnlyList<string> changedPaths, bool gitMetadataChanged)
+    {
+        if (changedPaths.Count == 0 || GitRepositories.Count <= 1) return null;
+
+        var comparer = (IEqualityComparer<string>?)_pathComparer ?? StringComparer.Ordinal;
+        var matched = new HashSet<GitPanelViewModel>();
+        foreach (var rawPath in changedPaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rawPath));
+            var best = FindOwningPanel(full, comparer);
+            if (best is null)
+            {
+                var parent = Path.GetDirectoryName(full);
+                var resolved = parent is null
+                    ? ResolveRealPathCached(full)
+                    : Path.Combine(ResolveRealPathCached(parent), Path.GetFileName(full));
+                if (!comparer.Equals(resolved, full))
+                {
+                    best = FindOwningPanel(resolved, comparer);
+                }
+            }
+            if (best is not null)
+            {
+                matched.Add(best);
+            }
+            else if (gitMetadataChanged)
+            {
+                // A .git folder or external metadata change we couldn't map cleanly falls back to refreshing all panels.
+                return null;
+            }
+        }
+        return matched;
+    }
+
+    private GitPanelViewModel? FindOwningPanel(string candidatePath, IEqualityComparer<string> comparer)
+    {
+        GitPanelViewModel? best = null;
+        var bestLength = -1;
+        foreach (var panel in GitRepositories)
+        {
+            if (panel.RepositoryRoot is not { Length: > 0 } root) continue;
+            var normalizedRoot = Path.TrimEndingDirectorySeparator(root);
+            if (IsPathInsideOrEqual(candidatePath, normalizedRoot, comparer) && normalizedRoot.Length > bestLength)
+            {
+                best = panel;
+                bestLength = normalizedRoot.Length;
+            }
+        }
+        return best;
+    }
+
+    private static bool IsPathInsideOrEqual(string path, string root, IEqualityComparer<string> comparer)
+    {
+        if (comparer.Equals(path, root)) return true;
+        if (path.Length <= root.Length) return false;
+        var sep = path[root.Length];
+        return (sep == Path.DirectorySeparatorChar || sep == Path.AltDirectorySeparatorChar)
+            && comparer.Equals(path[..root.Length], root);
     }
 
     /// <summary>
@@ -1548,7 +1661,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         if (repository is null) return;
         Git.SetRepository(repository, git, isHost ? RemoteHostName : null);
         IsGitRepository = true;
-        _changeWatch = tree.WatchChanges(root, () => OnFolderChange(gitMetadataChanged: true, version), GitRefreshDelay);
+        _changeWatch = tree.WatchChanges(root, () => OnFolderChange([], gitMetadataChanged: true, version: version), GitRefreshDelay);
         await Git.RefreshAsync(includeLog: IsGitTab);
     }
 
@@ -1679,7 +1792,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     private void OnGitStatusChanged(object? sender, GitStatus? status)
     {
-        UpdateGitChanges();
+        if (_suppressGitChangesUpdate == 0) UpdateGitChanges();
         var repoRoot = (sender as GitPanelViewModel)?.RepositoryRoot;
         var gitModule = repoRoot is { Length: > 0 }
             ? Composition.AppHost.Services.GetService(typeof(Octopus.Plugins.Runtime.Modules.GitModule)) as Octopus.Plugins.Runtime.Modules.GitModule

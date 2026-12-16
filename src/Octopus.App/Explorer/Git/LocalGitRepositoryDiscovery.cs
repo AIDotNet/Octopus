@@ -7,7 +7,8 @@ public static class LocalGitRepositoryDiscovery
     private const int MaxDirectories = 20000;
     private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", "node_modules", ".next", ".venv", "venv", "bin", "obj", "dist", "build"
+        ".git", "node_modules", ".next", ".venv", "venv", "bin", "obj", "dist", "build",
+        "target", "Pods", ".gradle", "__pycache__", ".cache", ".worktrees", ".claude"
     };
 
     /// <param name="pathComparer">

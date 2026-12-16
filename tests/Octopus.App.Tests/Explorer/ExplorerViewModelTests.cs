@@ -431,6 +431,69 @@ public class ExplorerViewModelTests
     }
 
     [AvaloniaFact]
+    public async Task Switching_back_to_a_non_git_folder_reuses_its_cached_lookup()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.Write("notes.txt", "plain");
+        using var panel = AppHost.Get<ExplorerPanelViewModel>();
+
+        await panel.SetProjectAsync(project.Root, "Plain");
+        Assert.False(panel.IsGitRepository);
+
+        await panel.SetProjectAsync(null, null);
+        // Dropping a repository after leaving must not trigger a rescan when returning from cache.
+        project.Write("sub/a.txt", "a");
+        project.Git("-C", "sub", "init", "-q");
+
+        await panel.SetProjectAsync(project.Root, "Plain");
+        Assert.False(panel.IsGitRepository);
+        Assert.Empty(panel.GitRepositories);
+    }
+
+    [AvaloniaFact]
+    public async Task File_change_in_one_repository_refreshes_only_that_repository()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.Write("first/a.txt", "one");
+        project.Write("second/b.txt", "two");
+        project.Git("-C", "first", "init", "-q");
+        project.Git("-C", "second", "init", "-q");
+
+        using var panel = AppHost.Get<ExplorerPanelViewModel>();
+        panel.GitRefreshDelay = TimeSpan.FromMilliseconds(80);
+        await panel.SetProjectAsync(project.Root, "Workspace");
+        await Task.Delay(500);
+
+        var first = panel.GitRepositories[0];
+        var second = panel.GitRepositories[1];
+        var firstRefreshes = 0;
+        var secondRefreshes = 0;
+        first.StatusChanged += (_, _) => firstRefreshes++;
+        second.StatusChanged += (_, _) => secondRefreshes++;
+
+        project.Write("second/c.txt", "three");
+        await WaitUntil(() => secondRefreshes > 0 && panel.ChangeCount == 3);
+        Assert.Equal(0, firstRefreshes);
+    }
+
+    [Fact]
+    public void Discovery_skips_nested_worktree_and_build_directories()
+    {
+        using var project = new ExplorerFixture();
+        Directory.CreateDirectory(Path.Combine(project.Root, ".git"));
+        Directory.CreateDirectory(Path.Combine(project.Root, ".worktrees", "wt1"));
+        File.WriteAllText(Path.Combine(project.Root, ".worktrees", "wt1", ".git"), "gitdir: ../../.git/worktrees/wt1");
+        Directory.CreateDirectory(Path.Combine(project.Root, ".claude", "worktrees", "wt2"));
+        File.WriteAllText(Path.Combine(project.Root, ".claude", "worktrees", "wt2", ".git"), "gitdir: ../../../.git/worktrees/wt2");
+        Directory.CreateDirectory(Path.Combine(project.Root, "packages", "sub", ".git"));
+
+        var repos = LocalGitRepositoryDiscovery.Find(project.Root, project.Root);
+        Assert.Equal([".", "packages/sub"], repos.Select(r => r.Name).ToArray());
+    }
+
+    [AvaloniaFact]
     public async Task Failed_status_read_keeps_the_last_changes_until_a_successful_refresh()
     {
         if (ExplorerFixture.FindGit() is null) return;
