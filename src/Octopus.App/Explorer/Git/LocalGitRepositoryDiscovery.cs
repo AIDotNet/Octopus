@@ -10,12 +10,23 @@ public static class LocalGitRepositoryDiscovery
         ".git", "node_modules", ".next", ".venv", "venv", "bin", "obj", "dist", "build"
     };
 
-    public static IReadOnlyList<GitRepositoryChoice> Find(string folder, string? enclosingRoot, Func<bool>? isCancelled = null)
+    /// <param name="pathComparer">
+    /// The platform's <see cref="PathComparer"/>. Git reports the enclosing root in its on-disk case while the walk starts
+    /// from the folder as the user opened it, so on a case-insensitive file system the same repository can arrive spelled
+    /// twice ("~/Code/Proj" and "~/code/Proj"); only a comparer that ignores case there keeps it one entry.
+    /// </param>
+    public static IReadOnlyList<GitRepositoryChoice> Find(
+        string folder,
+        string? enclosingRoot,
+        Func<bool>? isCancelled = null,
+        IEqualityComparer<string>? pathComparer = null)
     {
         // Descendants of the resolved folder are already canonical: the walk skips links.
         folder = RealPath.Resolve(folder);
         enclosingRoot = enclosingRoot is null ? null : RealPath.Resolve(enclosingRoot);
-        var roots = new HashSet<string>(StringComparer.Ordinal);
+        var comparer = pathComparer ?? StringComparer.Ordinal;
+        // Added first, so git's on-disk spelling is the one kept when the walk finds the same root again.
+        var roots = new HashSet<string>(comparer);
         if (enclosingRoot is not null) roots.Add(enclosingRoot);
 
         var pending = new Stack<string>();
@@ -43,7 +54,7 @@ public static class LocalGitRepositoryDiscovery
             }
         }
 
-        return roots.OrderBy(root => root == enclosingRoot ? 0 : 1)
+        return roots.OrderBy(root => enclosingRoot is not null && comparer.Equals(root, enclosingRoot) ? 0 : 1)
             .ThenBy(root => root, StringComparer.OrdinalIgnoreCase)
             .Select(root => new GitRepositoryChoice(
                 Path.GetRelativePath(folder, root).Replace('\\', '/'), root))

@@ -45,6 +45,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
 
     private readonly IFileTreeService _tree;
     private readonly IGitService _git;
+    private readonly PathComparer? _pathComparer;
     private readonly ISettingsStore _settings;
     private readonly RemoteFiles _remote;
     private readonly UiContext _ui = new();
@@ -110,8 +111,10 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         SubagentPanelViewModel? subagent = null,
         Services.Workspaces.IWorkspaceManager? workspaces = null,
         CollabDiagnosticsViewModel? collab = null,
-        SchedulesPanelViewModel? schedules = null)
+        SchedulesPanelViewModel? schedules = null,
+        PathComparer? pathComparer = null)
     {
+        _pathComparer = pathComparer;
         _remote = remote;
         _access = access;
         _pluginPanels = pluginPanels;
@@ -1121,7 +1124,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     {
         var enclosingRoot = await _git.FindRepositoryRootAsync(folder);
         var repositories = await Task.Run(() => LocalGitRepositoryDiscovery.Find(folder, enclosingRoot,
-            () => version != Volatile.Read(ref _version)));
+            () => version != Volatile.Read(ref _version), _pathComparer));
         if (version != Volatile.Read(ref _version)) return;
 
         var directories = new List<GitDirectories>();

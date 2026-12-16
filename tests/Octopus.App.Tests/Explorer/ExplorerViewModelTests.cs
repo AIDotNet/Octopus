@@ -357,6 +357,48 @@ public class ExplorerViewModelTests
     }
 
     [AvaloniaFact]
+    public void Discovery_keeps_one_entry_when_the_folder_and_git_spell_the_root_in_different_case()
+    {
+        using var project = new ExplorerFixture();
+        Directory.CreateDirectory(Path.Combine(project.Root, ".git"));
+        var otherCase = OtherCaseSpelling(project.Root);
+        if (otherCase is null) return; // case-sensitive file system: the second spelling names no folder
+
+        // The walk starts from the folder as typed; git reports the root as it is on disk.
+        var repository = Assert.Single(LocalGitRepositoryDiscovery.Find(
+            otherCase, RealPath.Resolve(project.Root), pathComparer: new PathComparer(ignoreCase: true)));
+        Assert.Equal(RealPath.Resolve(project.Root), repository.Path);
+        Assert.Equal(".", repository.Name);
+    }
+
+    [AvaloniaFact]
+    public async Task A_project_opened_with_different_letter_case_lists_its_repository_once()
+    {
+        if (ExplorerFixture.FindGit() is null) return;
+        using var project = new ExplorerFixture();
+        project.InitRepository();
+        var otherCase = OtherCaseSpelling(project.Root);
+        if (otherCase is null) return;
+        var panel = AppHost.Get<ExplorerPanelViewModel>();
+        await panel.SetProjectAsync(otherCase, "Workspace");
+
+        // One repository: no per-repository groups (GitRepositories stays empty), just the single Git panel.
+        Assert.True(panel.IsGitRepository);
+        Assert.False(panel.HasMultipleGitRepositories);
+        Assert.Empty(panel.GitRepositories);
+        panel.Dispose();
+    }
+
+    /// <summary>The folder with its last name upper-cased, when the file system finds it under that spelling too.</summary>
+    private static string? OtherCaseSpelling(string folder)
+    {
+        var parent = Path.GetDirectoryName(folder);
+        if (parent is null) return null;
+        var other = Path.Combine(parent, Path.GetFileName(folder).ToUpperInvariant());
+        return other != folder && Directory.Exists(other) ? other : null;
+    }
+
+    [AvaloniaFact]
     public async Task Switching_back_reuses_discovery_and_restores_each_repository_draft_and_expansion()
     {
         if (ExplorerFixture.FindGit() is null) return;
