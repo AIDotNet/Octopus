@@ -2375,10 +2375,18 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
 
         var options = NewBotDialogViewModel.BuildModelSelectOptions(
             snapshot.definition, snapshot.profile, found, snapshot.currentModel, snapshot.providers);
+        // The desktop picker shows the vendor as a group badge on each option; remote clients only receive
+        // a flat id/label list, so qualify the label with the vendor tag or same-name models are indistinguishable (#389).
         return new BotDefaultModelsMessage
         {
             Models = [.. options.Where(o => o.Value is string { Length: > 0 })
-                .Select(o => new AgentChoiceMessage { Id = (string)o.Value!, Label = o.Label })],
+                .Select(o => new AgentChoiceMessage
+                {
+                    Id = (string)o.Value!,
+                    Label = string.IsNullOrWhiteSpace(o.Group) || string.Equals(o.Group, o.Label, StringComparison.Ordinal)
+                        ? o.Label
+                        : $"{o.Group} · {o.Label}",
+                })],
         };
     }
 
