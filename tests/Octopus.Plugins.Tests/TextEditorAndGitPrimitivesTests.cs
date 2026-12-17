@@ -153,6 +153,68 @@ public sealed class TextEditorAndGitPrimitivesTests : IDisposable
         Assert.Equal(3, fakeGit.ReadObjectCalls);
     }
 
+    [Fact]
+    public async Task GitModule_DiffHunks_Supports_Remote_Buffers_Via_RemoteGitServiceResolver()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var remoteRepoRoot = "/srv/remote/app";
+        var remoteFilePath = "/srv/remote/app/src/Program.cs";
+
+        var builtinRoot = Path.Combine(_app.Root, "builtins-remote");
+        var manifest = Package.Manifest(
+            "acme.git-remote-test",
+            """
+            "main": "main.js",
+            "builtin": true,
+            "activation": ["onStartup"],
+            "permissions": { "git": "read" }
+            """);
+        Package.Write(Path.Combine(builtinRoot, "acme.git-remote-test"), manifest, ("main.js", "export function activate() {}"));
+
+        var remoteGit = new CountingFakeGitService(remoteRepoRoot, "line1\nline2\nline3\n");
+        var remoteResolver = new FixedRemoteGitResolver("host-1", remoteGit);
+        var localGit = new CountingFakeGitService(_repoDir, "");
+        var projectContext = new SingleProjectContext(new PluginProjectInfo("p1", "Demo", _repoDir, null));
+        var bufferProvider = new SingleBufferProvider(new PluginTextEditorBufferSnapshot(
+            "/local-cache/Program.cs",
+            Version: 3,
+            Text: "line1\nline2-remote-edit\nline3\nline4-added\n",
+            IsDirty: true,
+            IsRemote: true,
+            RemoteHostId: "host-1",
+            RemotePath: remoteFilePath));
+        var gitModule = new GitModule(localGit, projectContext, bufferProvider, remoteResolver);
+
+        var paths = new PluginPaths(_app);
+        var state = new MemoryPluginState();
+        var catalog = new PluginCatalog(paths, state, PluginHostInfo.Current(new SemanticVersion(1, 0, 0)), new PluginCatalogOptions { BuiltinRoots = [builtinRoot] });
+        catalog.Refresh();
+
+        var runtime = new HarnessRuntime();
+        await using var manager = new PluginManager(catalog, state, new FixedRuntimeFactory(runtime), [gitModule], paths);
+        await manager.StartAsync();
+
+        var diffReply = await runtime.RequestAsync("git.diffHunks", new JsonObject
+        {
+            ["path"] = remoteFilePath,
+            ["base"] = "HEAD",
+            ["editorId"] = "ed-1",
+            ["includeRemovedLines"] = true,
+        }.ToJsonString(), ct);
+
+        var payload = JsonNode.Parse(diffReply.Json)!.AsObject();
+        Assert.True(payload["tracked"]!.GetValue<bool>());
+        Assert.Equal(3, payload["version"]!.GetValue<int>());
+        var hunks = payload["hunks"]!.AsArray();
+        Assert.Equal(2, hunks.Count);
+        Assert.Equal("modified", hunks[0]!["kind"]!.GetValue<string>());
+        Assert.Equal(2, hunks[0]!["startLine"]!.GetValue<int>());
+        Assert.Equal("added", hunks[1]!["kind"]!.GetValue<string>());
+        Assert.Equal(4, hunks[1]!["startLine"]!.GetValue<int>());
+        Assert.Equal(1, remoteGit.ReadObjectCalls);
+        Assert.Equal(0, localGit.ReadObjectCalls);
+    }
+
     private sealed class SingleProjectContext(PluginProjectInfo current) : IPluginProjectContext
     {
         public PluginProjectInfo? Current => current;
@@ -165,6 +227,12 @@ public sealed class TextEditorAndGitPrimitivesTests : IDisposable
     {
         public PluginTextEditorBufferSnapshot? TryReadBuffer(string editorId) =>
             editorId == "ed-1" ? snapshot : null;
+    }
+
+    private sealed class FixedRemoteGitResolver(string hostId, IGitService service) : IRemoteGitServiceResolver
+    {
+        public IGitService? Resolve(string remoteHostId) =>
+            string.Equals(remoteHostId, hostId, StringComparison.Ordinal) ? service : null;
     }
 
     private sealed class FixedRuntimeFactory(HarnessRuntime runtime) : IPluginRuntimeFactory
