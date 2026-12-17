@@ -7,8 +7,13 @@ internal sealed class ExplorerFixture : IDisposable
 {
     public string Root { get; } = Directory.CreateTempSubdirectory("octopus-explorer-").FullName;
 
-    public static string? FindGit() =>
-        new Octopus.Platform.Unix.UnixExecutableLocator().FindAll("git", Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
+    public static string? FindGit()
+    {
+        IExecutableLocator locator = OperatingSystem.IsWindows()
+            ? new Octopus.Platform.Windows.WindowsExecutableLocator()
+            : new Octopus.Platform.Unix.UnixExecutableLocator();
+        return locator.FindAll("git", Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
+    }
 
     public string Write(string relative, string content = "")
     {
@@ -47,12 +52,29 @@ internal sealed class ExplorerFixture : IDisposable
     public void InitRepository()
     {
         Git("init", "-q");
+        Git("config", "core.autocrlf", "false");
         Git("config", "user.name", "Ada Lovelace");
         Git("config", "user.email", "ada@example.com");
     }
 
     public void Dispose()
     {
-        try { Directory.Delete(Root, true); } catch (IOException) { }
+        try
+        {
+            var directory = new DirectoryInfo(Root);
+            if (OperatingSystem.IsWindows())
+            {
+                // Git creates read-only object files; Windows refuses to delete them without clearing the attribute.
+                var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+                foreach (var file in directory.EnumerateFiles("*", options))
+                {
+                    if (file.IsReadOnly) file.IsReadOnly = false;
+                }
+            }
+            directory.Delete(recursive: true);
+        }
+        catch (IOException)
+        {
+        }
     }
 }
