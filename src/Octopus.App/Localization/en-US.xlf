@@ -3180,5 +3180,7 @@
     <unit id="AgentGuiClaudeCronList"><segment><source>List schedules</source></segment></unit>
     <unit id="AgentGuiClaudeAsyncTask"><segment><source>Background task</source></segment></unit>
     <unit id="AgentGuiClaudeAsyncStopped"><segment><source>Stopped</source></segment></unit>
+    <unit id="FileRefreshRemote"><segment><source>Refresh remote file</source></segment></unit>
+    <unit id="FileRefreshRemoteFailedTitle"><segment><source>Could not refresh remote file</source></segment></unit>
   </file>
 </xliff>

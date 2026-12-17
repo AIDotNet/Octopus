@@ -9,7 +9,8 @@
              x:DataType="vid:VideoViewerModel">
     <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,*">
         <files:FileHeaderBar Folder="{Binding Location.Folder}" FileName="{Binding Location.Label}"
-                             CopyText="{Binding Path}" RevealPath="{Binding Path}">
+                             CopyText="{Binding Path}" RevealPath="{Binding Path}"
+                             ShowRefresh="{Binding IsRemoteFile}" RefreshCommand="{Binding RefreshRemoteCommand}" IsRefreshing="{Binding IsRefreshing}">
             <files:FileHeaderBar.Trailing>
                 <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
                     <TextBlock Classes="headerMeta" Text="{Binding MetaText}" Margin="0,0,8,0" />

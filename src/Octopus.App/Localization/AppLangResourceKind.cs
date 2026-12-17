@@ -3236,4 +3236,6 @@ public enum AppLangResourceKind
     AgentGuiClaudeCronList,
     AgentGuiClaudeAsyncTask,
     AgentGuiClaudeAsyncStopped,
+    FileRefreshRemote,
+    FileRefreshRemoteFailedTitle,
 }

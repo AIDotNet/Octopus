@@ -21,6 +21,8 @@ public sealed partial class VideoViewerModel : FileViewerModel
     {
     }
 
+    protected override long MaxRemoteRefreshBytes => Octopus.App.Services.RemoteFiles.MaxVideoCopyBytes;
+
     /// <summary>The loaded source handed to <see cref="VideoPlayer"/>; null while missing, unreadable, or disposed.</summary>
     [ObservableProperty] public partial VideoSource? Source { get; private set; }
 

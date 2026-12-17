@@ -111,6 +111,29 @@ public class RemoteCopyTests
         Assert.Contains("Permission denied", result.Error);
     }
 
+    [Fact]
+    public async Task ReadLatest_downloads_current_host_content_and_AcceptSynced_updates_save_baseline()
+    {
+        var (copy, host, dialogs) = Open(hostContent: "old", lastSeen: "old");
+        host.Content = "updated on server";
+
+        var latest = await copy.ReadLatestAsync(RemoteFiles.MaxCopyBytes, TestContext.Current.CancellationToken);
+        Assert.Equal("updated on server", System.Text.Encoding.UTF8.GetString(latest));
+
+        // Before AcceptSynced, writing still prompts because _synced is still "old".
+        dialogs.Answer = false;
+        var blocked = await copy.WriteAsync("mine"u8.ToArray(), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(RemoteWriteOutcome.Declined, blocked.Outcome);
+        Assert.Equal(1, dialogs.Asked);
+
+        // After AcceptSynced, writing proceeds without prompting because host matches the accepted snapshot.
+        copy.AcceptSynced(latest);
+        var written = await copy.WriteAsync("mine"u8.ToArray(), cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(RemoteWriteOutcome.Written, written.Outcome);
+        Assert.Equal(1, dialogs.Asked);
+        Assert.Equal("mine", host.Content);
+    }
+
     /// <summary>The host exists and is unchanged, but it refuses the write.</summary>
     private sealed class FailingHost : IProcessRunner
     {

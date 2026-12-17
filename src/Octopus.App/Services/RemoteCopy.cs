@@ -22,6 +22,9 @@ public interface IRemoteFileCopy
     string RemotePath { get; }
     string? MachineId => null;
     Task<RemoteWriteResult> WriteAsync(byte[] bytes, CancellationToken cancellationToken = default);
+    Task<byte[]> ReadLatestAsync(long maxBytes, CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException();
+    void AcceptSynced(byte[] bytes) { }
 }
 
 /// <summary>
@@ -40,6 +43,13 @@ public sealed class RemoteCopy(Octopus.FileSystem.IRemoteFileTree tree, string r
 
     /// <summary>The path of the file on the host.</summary>
     public string RemotePath => remotePath;
+
+    /// <summary>Reads the latest bytes from the remote host up to <paramref name="maxBytes"/>.</summary>
+    public Task<byte[]> ReadLatestAsync(long maxBytes, CancellationToken cancellationToken = default) =>
+        tree.ReadAsync(remotePath, maxBytes, cancellationToken);
+
+    /// <summary>Records <paramref name="bytes"/> as the latest synced remote baseline after reloading cleanly.</summary>
+    public void AcceptSynced(byte[] bytes) => _synced = bytes;
 
     /// <summary>Writes the content to the host, after checking that the host still has what the app last saw there.</summary>
     public async Task<RemoteWriteResult> WriteAsync(byte[] bytes, CancellationToken cancellationToken = default)
