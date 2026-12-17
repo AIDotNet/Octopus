@@ -17,6 +17,12 @@
                 <plugins:PluginSlot x:Name="HeaderActionsSlot" SlotId="file.header.actions" Orientation="Horizontal"
                                     Spacing="4" VerticalAlignment="Center" Margin="0,0,6,0" />
                 <ContentPresenter x:Name="TrailingHost" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <arc:Button x:Name="RefreshButton" Classes="icon" Variant="Ghost"
+                            IsVisible="False"
+                            AutomationProperties.Name="{l:AppLangResource FileRefreshRemote}"
+                            arc:Tooltip.Tip="{l:AppLangResource FileRefreshRemote}">
+                    <lucide:LucideIcon Kind="RefreshCw" Size="14" />
+                </arc:Button>
                 <arc:Button x:Name="CopyButton" Classes="icon" Variant="Ghost" Click="OnCopyClick"
                             AutomationProperties.Name="{l:AppLangResource ExplorerCopyPath}"
                             arc:Tooltip.Tip="{l:AppLangResource ExplorerCopyPath}">

@@ -62,6 +62,23 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _fileOpener = fileOpener;
     }
 
+    internal GitPanelViewModel CreateSibling() =>
+        new(_local, _dialogs, _pullRequests, _prReviewStore, _projects, _workspaceManager, _itemOpener, _fileOpener);
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRepositoryGrouped), nameof(ShowRepositoryContent))]
+    public partial string? RepositoryGroupName { get; internal set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowRepositoryContent))]
+    public partial bool IsRepositoryExpanded { get; set; } = true;
+
+    public bool IsRepositoryGrouped => RepositoryGroupName is not null;
+    public bool ShowRepositoryContent => HasRepository && (!IsRepositoryGrouped || IsRepositoryExpanded);
+
+    [RelayCommand]
+    private void ToggleRepository() => IsRepositoryExpanded = !IsRepositoryExpanded;
+
     /// <summary>The change groups (staged, changed, untracked), each with its rows.</summary>
     [ObservableProperty] public partial IReadOnlyList<GitChangeGroupViewModel> Groups { get; private set; } = [];
 
@@ -363,7 +380,9 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _version++;
         _branchGraphVersion++;
         _branchGraphDirty = true;
-        _git = service ?? _local;
+        var git = service ?? _local;
+        if (_root != root || !ReferenceEquals(_git, git)) CommitMessage = "";
+        _git = git;
         RemoteHostName = service is not null && !ReferenceEquals(service, _local) ? remoteHostName : null;
         OnPropertyChanged(nameof(RemoteHostName));
         OnPropertyChanged(nameof(IsRemoteRepository));
@@ -400,6 +419,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         IsAmend = false;
         GitError = null;
         OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(RepositoryRoot));
+        OnPropertyChanged(nameof(ShowRepositoryContent));
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         OpenDiffCommand.NotifyCanExecuteChanged();
@@ -414,6 +435,11 @@ public sealed partial class GitPanelViewModel : ObservableObject
         return new GitRepositorySnapshot
         {
             Root = root,
+            CommitMessage = CommitMessage,
+            RepositoryGroupName = RepositoryGroupName,
+            IsRepositoryExpanded = IsRepositoryExpanded,
+            IsChangesExpanded = IsChangesExpanded,
+            IsCommitsExpanded = IsCommitsExpanded,
             Service = ReferenceEquals(_git, _local) ? null : _git,
             BranchName = BranchName,
             AheadBehind = AheadBehind,
@@ -439,7 +465,13 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _version++;
         _branchGraphVersion++;
         _branchGraphDirty = true;
-        _git = service ?? _local;
+        var git = service ?? _local;
+        CommitMessage = snapshot.CommitMessage;
+        RepositoryGroupName = snapshot.RepositoryGroupName;
+        IsRepositoryExpanded = snapshot.IsRepositoryExpanded;
+        IsChangesExpanded = snapshot.IsChangesExpanded;
+        IsCommitsExpanded = snapshot.IsCommitsExpanded;
+        _git = git;
         _root = root;
         _running = null;
         _queued = null;
@@ -472,6 +504,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
         _itemKeys = [];
         Rebuild();
         OnPropertyChanged(nameof(HasRepository));
+        OnPropertyChanged(nameof(RepositoryRoot));
+        OnPropertyChanged(nameof(ShowRepositoryContent));
         OnPropertyChanged(nameof(HasNoCommits));
         OnPropertyChanged(nameof(ShowBranchGraphEmpty));
         OnPropertyChanged(nameof(CommitButtonText));
@@ -556,6 +590,7 @@ public sealed partial class GitPanelViewModel : ObservableObject
             var branches = branchesTask is null ? null : await branchesTask;
             var stashes = stashTask is null ? (int?)null : await stashTask;
             if (version != _version) return;
+            var previousStatus = LastStatus;
             OperationState = opState;
             var branchesChanged = false;
             if (branches is not null && !branches.SequenceEqual(Branches))
@@ -571,10 +606,8 @@ public sealed partial class GitPanelViewModel : ObservableObject
                 hasMore = logRaw.Count > commitLimit;
                 log = hasMore.Value ? logRaw.Take(commitLimit).ToList() : logRaw;
             }
-            var previousStatus = LastStatus;
             if (status is not null)
             {
-                LastStatus = status;
                 _lastStatusRefreshAt = DateTimeOffset.UtcNow;
                 if (includeLog && logRaw is not null)
                 {
@@ -592,11 +625,16 @@ public sealed partial class GitPanelViewModel : ObservableObject
             {
                 refreshGraph = true;
             }
-            StatusChanged?.Invoke(this, status);
+            if (status is not null)
+            {
+                LastStatus = status;
+                StatusChanged?.Invoke(this, status);
+            }
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            if (version == _version) StatusChanged?.Invoke(this, null);
+            // A transient read failure should not clear the last successful tree decorations.
+            System.Diagnostics.Trace.TraceWarning("Git refresh failed: {0}", e.GetType().Name);
         }
         finally
         {
@@ -1283,6 +1321,11 @@ public sealed partial class GitCommitsFooterViewModel : ObservableObject
 /// <summary>Cached state of a repository so returning to it renders immediately while refreshing in the background.</summary>
 public sealed class GitRepositorySnapshot
 {
+    public string CommitMessage { get; init; } = "";
+    public string? RepositoryGroupName { get; init; }
+    public bool IsRepositoryExpanded { get; init; } = true;
+    public bool IsChangesExpanded { get; init; } = true;
+    public bool IsCommitsExpanded { get; init; } = true;
     public required string Root { get; init; }
     public IGitService? Service { get; init; }
     public required string BranchName { get; init; }

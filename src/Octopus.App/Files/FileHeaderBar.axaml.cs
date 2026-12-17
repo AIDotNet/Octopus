@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
@@ -15,6 +16,9 @@ public partial class FileHeaderBar : UserControl
     public static readonly StyledProperty<string> CopyTextProperty = AvaloniaProperty.Register<FileHeaderBar, string>(nameof(CopyText), "");
     public static readonly StyledProperty<string> RevealPathProperty = AvaloniaProperty.Register<FileHeaderBar, string>(nameof(RevealPath), "");
     public static readonly StyledProperty<Control?> TrailingProperty = AvaloniaProperty.Register<FileHeaderBar, Control?>(nameof(Trailing));
+    public static readonly StyledProperty<bool> ShowRefreshProperty = AvaloniaProperty.Register<FileHeaderBar, bool>(nameof(ShowRefresh));
+    public static readonly StyledProperty<ICommand?> RefreshCommandProperty = AvaloniaProperty.Register<FileHeaderBar, ICommand?>(nameof(RefreshCommand));
+    public static readonly StyledProperty<bool> IsRefreshingProperty = AvaloniaProperty.Register<FileHeaderBar, bool>(nameof(IsRefreshing));
 
     public FileHeaderBar() => InitializeComponent();
 
@@ -30,6 +34,10 @@ public partial class FileHeaderBar : UserControl
 
     /// <summary>Content at the right, before the common buttons: each viewer puts its quiet facts and its own buttons here (wrap, zoom, save, the view switch).</summary>
     public Control? Trailing { get => GetValue(TrailingProperty); set => SetValue(TrailingProperty, value); }
+
+    public bool ShowRefresh { get => GetValue(ShowRefreshProperty); set => SetValue(ShowRefreshProperty, value); }
+    public ICommand? RefreshCommand { get => GetValue(RefreshCommandProperty); set => SetValue(RefreshCommandProperty, value); }
+    public bool IsRefreshing { get => GetValue(IsRefreshingProperty); set => SetValue(IsRefreshingProperty, value); }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -52,6 +60,12 @@ public partial class FileHeaderBar : UserControl
             RevealButton.IsVisible = hasLocal;
             OpenExternalButton.IsVisible = hasLocal;
             HeaderActionsSlot.FilePath = hasLocal ? RevealPath : null;
+        }
+        else if (change.Property == ShowRefreshProperty || change.Property == RefreshCommandProperty || change.Property == IsRefreshingProperty)
+        {
+            RefreshButton.IsVisible = ShowRefresh && RefreshCommand is not null;
+            RefreshButton.Command = RefreshCommand;
+            RefreshButton.IsEnabled = !IsRefreshing;
         }
     }
 

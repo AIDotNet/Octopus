@@ -200,7 +200,7 @@ declare module 'octopus' {
     markdown(source: string, props?: CommonUiProps): UiNode;
     code(source: string, props?: CommonUiProps & { language?: string }): UiNode;
     icon(ref: string, props?: CommonUiProps & { size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string }): UiNode;
-    avatar(props?: CommonUiProps & { text?: string; color?: string; icon?: string }): UiNode;
+    avatar(props?: CommonUiProps & { name?: string; size?: 'xs' | 'sm' | 'md' | 'lg' | number; color?: string; icon?: string }): UiNode;
     image(src: string, props?: CommonUiProps): UiNode;
     qrCode(value: string, props?: CommonUiProps & { size?: number }): UiNode;
     badge(text: string, props?: CommonUiProps & { color?: 'default' | 'accent' | 'success' | 'warning' | 'danger' }): UiNode;
@@ -944,6 +944,35 @@ declare module 'octopus' {
     onDidChangeSelection: EventListener<TextEditorSelectionChangedEvent>;
     onDidClickGutter: EventListener<TextEditorGutterClickEvent>;
     onWillSave(listener: (ev: TextEditorWillSaveEvent) => TextEditorEdit[] | void | Promise<TextEditorEdit[] | void>): Disposable;
+    runAction(editorId: string | null | undefined, actionId: string): Promise<boolean>;
+  }>;
+
+  export interface LspLocation {
+    readonly path: string;
+    readonly line: number;
+    readonly column: number;
+    readonly length?: number;
+    readonly preview?: string;
+  }
+
+  export interface LspNavigationOptions {
+    editorId?: string;
+    line?: number;
+    column?: number;
+    includeDeclaration?: boolean;
+  }
+
+  export const lsp: Readonly<{
+    definition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    definition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    typeDefinition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    typeDefinition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    declaration(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    declaration(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    implementation(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    implementation(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    findReferences(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    findReferences(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
   }>;
 
   export const net: Readonly<Record<string, unknown>>;

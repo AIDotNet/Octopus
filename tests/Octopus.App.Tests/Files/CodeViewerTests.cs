@@ -267,4 +267,76 @@ public class CodeViewerTests
         Frames.Pump();
         Assert.True(h.CodeEditor.ShowMinimap);
     }
+
+    [AvaloniaFact]
+    public async Task Remote_file_refresh_reloads_latest_content_or_raises_conflict_banner_when_dirty()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-remote-refresh-").FullName;
+        var localCopy = Path.Combine(dir, "main.cs");
+        File.WriteAllText(localCopy, "v1\n");
+        var remoteCopy = new FakeRemoteFileCopy("/srv/main.cs", "v2\n"u8.ToArray());
+        var dialogs = new FakeDialogService();
+        var ctx = new FileViewerContext(
+            new FileLocation(localCopy, "/srv", "/srv/main.cs"),
+            MonoFontFamily: null,
+            FontSize: 13,
+            Dialogs: dialogs,
+            Remote: remoteCopy);
+        var model = new CodeViewerModel(ctx);
+        var view = new CodeViewerView { DataContext = model };
+        var window = new Avalonia.Controls.Window { Width = 760, Height = 480, Content = view };
+        window.Show();
+        try
+        {
+            await model.LoadAsync();
+            await FileTabHarness.WaitUntil(() => model.LoadId > 0);
+            Assert.True(model.IsRemoteFile);
+            Assert.Equal("v1\n", model.Text);
+
+            await model.RefreshRemoteCommand.ExecuteAsync(null);
+            Assert.Equal("v2\n", model.Text);
+            Assert.Equal("v2\n", Encoding.UTF8.GetString(remoteCopy.Accepted!));
+            Assert.Equal(0, dialogs.Asked);
+
+            // Unsaved edits must never be overwritten by manual refresh; show DiskChanged banner instead.
+            model.ReadEditor = () => "local edit\n";
+            model.EditorChanged();
+            Assert.True(model.HasUnsavedChanges);
+            remoteCopy.NextBytes = "v3\n"u8.ToArray();
+            remoteCopy.Accepted = null;
+            await model.RefreshRemoteCommand.ExecuteAsync(null);
+            Assert.Equal(CodeBanner.DiskChanged, model.Banner);
+            Assert.Null(remoteCopy.Accepted);
+
+            // Network/read error surfaces via dialog without discarding current content.
+            remoteCopy.Failure = new IOException("connection reset");
+            await model.RefreshRemoteCommand.ExecuteAsync(null);
+            Assert.Equal(1, dialogs.Asked);
+            Assert.Equal("v2\n", model.Text);
+        }
+        finally
+        {
+            window.Close();
+            model.Dispose();
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    private sealed class FakeRemoteFileCopy(string remotePath, byte[] nextBytes) : IRemoteFileCopy
+    {
+        public string RemotePath { get; } = remotePath;
+        public byte[] NextBytes { get; set; } = nextBytes;
+        public byte[]? Accepted { get; set; }
+        public Exception? Failure { get; set; }
+
+        public Task<RemoteWriteResult> WriteAsync(byte[] bytes, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new RemoteWriteResult(RemoteWriteOutcome.Written));
+
+        public Task<byte[]> ReadLatestAsync(long maxBytes, CancellationToken cancellationToken = default) =>
+            Failure is not null
+                ? Task.FromException<byte[]>(Failure)
+                : Task.FromResult(NextBytes);
+
+        public void AcceptSynced(byte[] bytes) => Accepted = bytes;
+    }
 }

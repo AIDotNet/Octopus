@@ -10,7 +10,11 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Services;
+using Octopus.Core.Common;
+using Octopus.Platform;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Rendering;
 using StreamMark.Avalonia.Selection;
@@ -1234,6 +1238,7 @@ public partial class AgentTimelineView
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            Trace.WriteLine($"Timeline clipboard write failed: {ex.GetType().Name}");
         }
     }
 
@@ -1300,6 +1305,51 @@ public partial class AgentTimelineView
                     if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
                     {
                         _ = WriteClipboardSafeAsync(clipboard, copyPayload, plainTextOnly: true);
+                    }
+                }),
+            });
+        }
+
+        // A bare file path in the message is not an Arc markdown link. Offer the same quick actions the file explorer
+        // has: copy the exact path, reveal it in the file manager, and open it (at :line when present).
+        var path = LocalPathActionsEnabled && string.IsNullOrWhiteSpace(RemoteHostId)
+            ? FilePathDetector.FindFirst(copyPayload?.PlainText, WorkingDirectory, Path.Exists)
+            : null;
+        if (path is not null)
+        {
+            var isDirectory = Directory.Exists(path.Path);
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                Icon = ArcIcons.Copy,
+                HasSeparatorBefore = surface.Items.Count > 0,
+                Command = new RelayCommand(() =>
+                {
+                    if (TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+                    {
+                        _ = WriteClipboardSafeAsync(clipboard, new RichTextPayload(path.Path, string.Empty), plainTextOnly: true);
+                    }
+                }),
+            });
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                Icon = ArcIcons.FolderOpen,
+                Command = new RelayCommand(() => AppHost.Get<IFileOpener>().Reveal(path.Path)),
+            });
+            surface.Items.Add(new MenuEntry
+            {
+                Header = AppLangResources.Get(AppLangResourceKind.ExplorerOpen),
+                Icon = ArcIcons.FileText,
+                Command = new RelayCommand(() =>
+                {
+                    if (isDirectory)
+                    {
+                        AppHost.Get<IFileOpener>().Open(path.Path);
+                    }
+                    else
+                    {
+                        AppHost.Get<IItemOpener>().OpenFile(path.Path, path.Line);
                     }
                 }),
             });

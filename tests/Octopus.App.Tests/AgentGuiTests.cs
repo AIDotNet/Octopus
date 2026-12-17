@@ -5182,6 +5182,107 @@ public class AgentGuiTests
     }
 
     [AvaloniaFact]
+    public async Task ClaudeTieredThirdPartyProvider_SelectsMatchingSlotAndSetsDefaultModelEnvWithoutFallingBackToOpus()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-claude-tiered-").FullName;
+        var providers = AppHost.Get<Octopus.Agents.Providers.IModelProviderService>();
+        var fakeFactory = AppHost.Get<FakeAcpSessionFactory>();
+        var settings = AppHost.Get<ISettingsStore>();
+        settings.Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+        var savedProvider = await providers.SaveAsync(new ModelProviderRecord
+        {
+            Name = "Routin.ai Tiered",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = "https://cn.routin.ai/anthropic",
+            IsolateConfigDir = true,
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-opus-5-5", Tier = ModelSlotTier.Flagship, Enabled = true },
+                new ManagedModelSpec { Id = "claude-sonnet-5-5", Tier = ModelSlotTier.Balanced, Enabled = true },
+                new ManagedModelSpec { Id = "claude-haiku-5-5", Tier = ModelSlotTier.Fast, Enabled = true },
+                new ManagedModelSpec { Id = "claude-custom-preview", Tier = ModelSlotTier.None, Enabled = true },
+            ],
+        }, "sk-routin-tiered");
+
+        var createdSessions = new List<FakeAcpSession>();
+        fakeFactory.ConfigureNext = session =>
+        {
+            createdSessions.Add(session);
+            session.RejectUnknownConfigValues = true;
+            session.EmitConfigOptionsOnSet = true;
+            session.MutableConfigOptions =
+            [
+                new AcpSessionConfigOption
+                {
+                    Id = "model",
+                    Name = "Model",
+                    Category = "model",
+                    CurrentValue = "opus",
+                    Options =
+                    [
+                        new AcpConfigSelectOption { Value = "default", Name = "Default (recommended)" },
+                        new AcpConfigSelectOption { Value = "opus", Name = "Opus" },
+                        new AcpConfigSelectOption { Value = "sonnet", Name = "Sonnet" },
+                        new AcpConfigSelectOption { Value = "haiku", Name = "Haiku" },
+                    ],
+                },
+            ];
+        };
+
+        var projects = AppHost.Get<IProjectService>();
+        var project = projects.AddProject(dir, "claude-tiered-provider");
+        var opener = AppHost.Get<IItemOpener>();
+        var tabs = AppHost.Get<ITabContentRegistry>();
+        var item = opener.OpenAgent("claude", new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Gui,
+            BackendRef = AgentBackendRefs.Provider(savedProvider.Id),
+            Model = "claude-sonnet-5-5",
+        })!;
+        var view = Assert.IsType<AgentGuiTabView>(tabs.GetOrCreate(project, item));
+        var vm = Assert.IsType<AgentGuiTabViewModel>(view.DataContext);
+        var window = new Window { Width = 960, Height = 640, Content = view };
+        window.Show();
+        try
+        {
+            await WaitUntilAsync(() => vm.State == AgentGuiState.Ready && createdSessions.Count == 1);
+            Assert.Equal("claude-sonnet-5-5", createdSessions[0].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Equal("claude-sonnet-5-5", createdSessions[0].Plan.Environment["ANTHROPIC_DEFAULT_MODEL"]);
+            Assert.Contains(createdSessions[0].SetConfigs, c => c.Id == "model" && c.Value == "sonnet");
+            Assert.DoesNotContain(createdSessions[0].SetConfigs, c => c.Id == "model" && c.Value == "default");
+            Assert.Equal("claude-sonnet-5-5", vm.Composer.SelectedModelId);
+
+            // Switching to Haiku reconnects with ANTHROPIC_DEFAULT_MODEL=claude-haiku-5-5 and selects the haiku slot.
+            var haikuChoice = vm.Composer.ModelChoices.Single(c => c.Id == "claude-haiku-5-5");
+            haikuChoice.SelectCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions.Count == 2 && vm.State == AgentGuiState.Ready);
+            Assert.Equal("claude-haiku-5-5", createdSessions[1].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Equal("claude-haiku-5-5", createdSessions[1].Plan.Environment["ANTHROPIC_DEFAULT_MODEL"]);
+            Assert.Contains(createdSessions[1].SetConfigs, c => c.Id == "model" && c.Value == "haiku");
+            Assert.DoesNotContain(createdSessions[1].SetConfigs, c => c.Id == "model" && c.Value == "default");
+            Assert.Equal("claude-haiku-5-5", vm.Composer.SelectedModelId);
+
+            // Switching to a non-tier custom model falls back to "default" while keeping ANTHROPIC_DEFAULT_MODEL aligned.
+            var customChoice = vm.Composer.ModelChoices.Single(c => c.Id == "claude-custom-preview");
+            customChoice.SelectCommand.Execute(null);
+            await WaitUntilAsync(() => createdSessions.Count == 3 && vm.State == AgentGuiState.Ready);
+            Assert.Equal("claude-custom-preview", createdSessions[2].Plan.Environment["ANTHROPIC_MODEL"]);
+            Assert.Equal("claude-custom-preview", createdSessions[2].Plan.Environment["ANTHROPIC_DEFAULT_MODEL"]);
+            Assert.Contains(createdSessions[2].SetConfigs, c => c.Id == "model" && c.Value == "default");
+            Assert.Equal("claude-custom-preview", vm.Composer.SelectedModelId);
+        }
+        finally
+        {
+            fakeFactory.ConfigureNext = null;
+            window.Close();
+            vm.Dispose();
+            await tabs.ReleaseAsync(item.Id);
+            await providers.RemoveAsync(savedProvider.Id);
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact]
     public async Task ClaudeCustomModel_CyclingEffortAndReconnectingPreservesModelAndEffort()
     {
         var dir = Directory.CreateTempSubdirectory("octopus-claude-effort-").FullName;

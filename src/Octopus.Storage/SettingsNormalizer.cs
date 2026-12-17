@@ -9,6 +9,8 @@ internal static class SettingsNormalizer
         settings ??= new AppSettingsModel();
         settings.Appearance ??= new();
         settings.Sidebar ??= new();
+        settings.RightPanel ??= new();
+        settings.RightPanel.PluginPanelOrder = NormalizeDistinctStringList(settings.RightPanel.PluginPanelOrder);
         settings.Terminal ??= new();
         settings.Terminal.LineHeight = TerminalSettings.NormalizeLineHeight(settings.Terminal.LineHeight);
         settings.Agents ??= new();
@@ -160,6 +162,20 @@ internal static class SettingsNormalizer
         {
             if (string.IsNullOrWhiteSpace(key)) continue;
             result[key] = value ?? "";
+        }
+        return result;
+    }
+
+    private static List<string> NormalizeDistinctStringList(List<string>? source)
+    {
+        List<string> result = [];
+        if (source is null) return result;
+        HashSet<string> seen = new(StringComparer.Ordinal);
+        foreach (var item in source)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var trimmed = item.Trim();
+            if (seen.Add(trimmed)) result.Add(trimmed);
         }
         return result;
     }

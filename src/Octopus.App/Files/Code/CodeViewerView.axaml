@@ -11,7 +11,8 @@
              x:DataType="code:CodeViewerModel">
     <Grid Background="{arc:ArcDesignTokenResource Background}" RowDefinitions="Auto,Auto,*">
         <files:FileHeaderBar Folder="{Binding Location.Folder}" FileName="{Binding Location.Label}"
-                             CopyText="{Binding Path}" RevealPath="{Binding Path}">
+                             CopyText="{Binding Path}" RevealPath="{Binding Path}"
+                             ShowRefresh="{Binding IsRemoteFile}" RefreshCommand="{Binding RefreshRemoteCommand}" IsRefreshing="{Binding IsRefreshing}">
             <files:FileHeaderBar.Trailing>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <TextBlock Classes="headerMeta" Text="{Binding CursorStatusText}" IsVisible="{Binding HasCursorStatus}" />

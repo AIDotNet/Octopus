@@ -403,4 +403,44 @@ public class RightPanelTests
         Assert.Equal(0, lead.Opacity);
         Assert.True(window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "LeftArea").Bounds.Width > 200);
     }
+
+    [AvaloniaFact]
+    public void Switching_projects_remembers_and_isolates_right_panel_tab_per_project()
+    {
+        var (window, panel) = Open();
+        try
+        {
+            OpenPanel(window, panel);
+            var projects = AppHost.Get<IProjectService>();
+            var a = projects.AddProject(Folder("a.txt"));
+            var b = projects.AddProject(Folder("b.txt"));
+
+            projects.SetCurrent(a.Id);
+            Dispatcher.UIThread.RunJobs();
+            panel.Model.ShowSessionsCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(panel.Model.IsSessionsTab);
+            Assert.Equal("sessions", a.RightPanelTab);
+
+            projects.SetCurrent(b.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Frames.Until(() => panel.Model.IsFilesTab));
+            Assert.NotEqual("sessions", b.RightPanelTab);
+
+            panel.Model.ShowCollabCommand.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(panel.Model.IsCollabTab);
+            Assert.Equal("collab", b.RightPanelTab);
+
+            projects.SetCurrent(a.Id);
+            Dispatcher.UIThread.RunJobs();
+            Assert.True(Frames.Until(() => panel.Model.IsSessionsTab));
+            Assert.Equal("sessions", a.RightPanelTab);
+            Assert.Equal("collab", b.RightPanelTab);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
 }

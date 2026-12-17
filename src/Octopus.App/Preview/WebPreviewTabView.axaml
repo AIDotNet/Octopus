@@ -170,7 +170,7 @@
 
             <!-- Platform backend unavailable fallback card (Windows / Linux Phase 1) -->
             <Border x:Name="UnavailableCard"
-                    IsVisible="{Binding IsBackendUnavailable}"
+                    IsVisible="{Binding ShowUnavailableCard}"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MaxWidth="480" Padding="24"
                     CornerRadius="{arc:ArcDesignTokenResource RadiusControl}"

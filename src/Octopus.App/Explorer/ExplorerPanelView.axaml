@@ -91,10 +91,20 @@
              for a folder on this computer, Tunnels for a project on an SSH host. The chosen one shows its name.
              They sit in the top row while their widest tab state fits left of the trailing inset, and on a row of their
              own below it otherwise (so switching tabs never makes the tab bar jump between rows). -->
-        <ex:ExplorerTabGroup x:Name="Tabs" Size="Small" Margin="8,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
-                             IsVisible="{Binding HasAnyTab}"
-                             SelectedValue="{Binding TabKey, Mode=TwoWay}"
-                             Label="{l:AppLangResource ExplorerTabs}" />
+        <StackPanel x:Name="TabStrip" Orientation="Horizontal" Spacing="4" Margin="8,0,0,0"
+                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                    IsVisible="{Binding HasAnyTab}">
+            <ex:ExplorerTabGroup x:Name="Tabs" Size="Small" VerticalAlignment="Center"
+                                 SelectedValue="{Binding TabKey, Mode=TwoWay}"
+                                 Label="{l:AppLangResource ExplorerTabs}" />
+            <arc:Button x:Name="PluginOverflowButton" Classes="ex-icon toggle" VerticalAlignment="Center"
+                        IsVisible="False"
+                        Click="OnPluginOverflowClick"
+                        AutomationProperties.Name="{l:AppLangResource ExplorerPluginOverflowTooltip}"
+                        arc:Tooltip.Tip="{l:AppLangResource ExplorerPluginOverflowTooltip}">
+                <lucide:LucideIcon Kind="Ellipsis" Size="14" />
+            </arc:Button>
+        </StackPanel>
 
         <!-- Shown above Files / Git when following a branch worktree or remote/Cloud device so the user never confuses remote vs local (design/29 §5.4). -->
         <StackPanel Grid.Row="2" Spacing="2">
@@ -167,7 +177,23 @@
             <Panel IsVisible="{Binding IsGitTab}">
                 <common:DeferredContent IsRealized="{Binding IsGitTabRealized}">
                     <DataTemplate x:DataType="ex:ExplorerPanelViewModel">
-                        <git:GitTabView DataContext="{Binding Git}" />
+                        <Panel>
+                            <Panel IsVisible="{Binding !HasMultipleGitRepositories}">
+                                <git:GitTabView DataContext="{Binding SingleGitPanel}" />
+                            </Panel>
+                            <arc:ScrollArea IsVisible="{Binding HasMultipleGitRepositories}" FadeLength="0"
+                                            HorizontalScrollBarVisibility="Disabled">
+                                <ItemsControl x:Name="GitRepositoriesList" ItemsSource="{Binding GitRepositories}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="git:GitPanelViewModel">
+                                            <Border BorderThickness="0,0,0,1" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
+                                                <git:GitTabView />
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </arc:ScrollArea>
+                        </Panel>
                     </DataTemplate>
                 </common:DeferredContent>
             </Panel>

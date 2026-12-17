@@ -248,8 +248,9 @@ public class FileUploadTests
                 client.WriteFileAsync(existing, cancelling, cancelling.Length, cancellationToken: cts.Token));
 
             // Give the host a brief moment to process StreamEnd(1) and run AbortWriteAsync.
-            var deadline = Environment.TickCount64 + 3000;
-            while (workspace.AbortCalls == 0 && Environment.TickCount64 < deadline)
+            var deadline = Environment.TickCount64 + 5000;
+            while ((workspace.AbortCalls == 0 || Directory.GetFiles(hostDir, "*.tmp").Length > 0)
+                && Environment.TickCount64 < deadline)
             {
                 await Task.Delay(15);
             }
@@ -788,14 +789,20 @@ public class FileUploadTests
 
         public async Task AbortWriteAsync(string path, string upload)
         {
-            Interlocked.Increment(ref AbortCalls);
-            var full = EnsureInside(path);
-            var tmp = full + ".octopus-" + upload + ".tmp";
-            if (_writes.TryRemove(tmp, out var stream))
+            try
             {
-                try { await stream.DisposeAsync(); } catch { }
+                var full = EnsureInside(path);
+                var tmp = full + ".octopus-" + upload + ".tmp";
+                if (_writes.TryRemove(tmp, out var stream))
+                {
+                    try { await stream.DisposeAsync(); } catch { }
+                }
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             }
-            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            finally
+            {
+                Interlocked.Increment(ref AbortCalls);
+            }
         }
 
         public Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync() => Task.FromResult<IReadOnlyList<ProjectMessage>>([]);

@@ -536,6 +536,7 @@ internal static class PermissionText
             "textEditor.decorate" => PluginText.Get("在代码编辑器侧边栏和行内添加状态标记与视图卡片", "Add gutter markers, line decorations, and inline views in code editors"),
             "textEditor.read" => PluginText.Get("读取已打开的代码编辑器内容与选区", "Read open code editor contents and selections"),
             "textEditor.write" => PluginText.Get("修改已打开的代码编辑器文本", "Edit text in open code editors"),
+            "lsp" => PluginText.Get("通过语言服务器查询符号定义与引用", "Query code definitions and references via language servers"),
             "webview" => PluginText.Get("在沙箱 WebView 中显示插件自带的 HTML 页面", "Render bundled HTML pages in a sandboxed WebView"),
             "net" => PluginText.Get($"访问网络：{List(details)}", $"Network: {List(details)}"),
             "shell.open" => PluginText.Get($"在浏览器中打开 {List(details)}", $"Open {List(details)} in the browser"),

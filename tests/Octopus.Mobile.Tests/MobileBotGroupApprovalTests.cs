@@ -82,12 +82,27 @@ public sealed class MobileBotGroupApprovalTests
             Phone.Pump();
         }
         Assert.True(scroll.Offset.Y > 0);
-        var target = HitTarget();
-        Assert.NotNull(target);
-        using var tap = phone.Window.TouchBegin(target.Value);
-        phone.Window.TouchEnd(tap, target.Value);
+        Point? target = null;
+        Point? previousTarget = null;
+        Assert.True(Phone.Until(() =>
+        {
+            var current = HitTarget();
+            if (current is null)
+            {
+                previousTarget = null;
+                return false;
+            }
 
-        Assert.True(Phone.Until(() => vm.PendingApprovals.Count == 1));
+            // Wait for any post-swipe scroll inertia to finish moving the target before tapping.
+            var settled = current == previousTarget;
+            previousTarget = target = current;
+            return settled;
+        }, 6_000));
+        using var tap = phone.Window.TouchBegin(target!.Value);
+        phone.Window.TouchEnd(tap, target.Value);
+        Phone.Pump();
+
+        Assert.True(Phone.Until(() => vm.PendingApprovals.Count == 1, 8_000));
         Assert.Equal((group.Id, "report", "allow"), Assert.Single(workspace.Responses));
         Assert.Equal("other", Assert.Single(vm.PendingApprovals).Approval.ApprovalId);
         Assert.True(vm.HasPendingApprovals);

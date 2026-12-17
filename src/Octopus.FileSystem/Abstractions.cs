@@ -36,6 +36,13 @@ public interface IFileTreeService
         WatchChanges(root, () => onChanged(true), debounce);
 
     /// <summary>
+    /// As <see cref="WatchChanges(string, Action{bool}, TimeSpan)"/>, also passing the changed paths collected during
+    /// the debounce window (empty when the watcher overflowed or could not enumerate individual paths).
+    /// </summary>
+    IDisposable WatchChanges(string root, Action<IReadOnlyList<string>, bool> onChanged, TimeSpan debounce) =>
+        WatchChanges(root, gitMeta => onChanged([], gitMeta), debounce);
+
+    /// <summary>
     /// Watches the directory a git repository keeps its state in (found with <c>git rev-parse</c>, so it also works
     /// when the project is a sub-folder of the repository or a linked worktree): <c>HEAD</c>, <c>index</c>,
     /// <c>packed-refs</c> and <c>refs/</c>. <paramref name="commonDirectory"/> is the shared one of a worktree (may be the same).

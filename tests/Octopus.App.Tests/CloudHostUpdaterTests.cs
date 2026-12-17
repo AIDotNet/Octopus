@@ -68,7 +68,8 @@ public class CloudHostUpdaterTests
                 httpClient: http,
                 currentVersionOverride: "1.0.3016",
                 hotUpdateSupportedOverride: true,
-                baseImageVersionOverride: "2026.12.04");
+                baseImageVersionOverride: "2026.12.04",
+                getOnlineDeviceId: () => "original-device");
 
             await updater.ApplyUpdateAsync(
                 new RelayHostUpdateRequest("1.0.3020", "https://octoterm.si/releases/download/v1.0.3020/Octopus-Host-1.0.3020-linux-x64.tar.gz", sha, archiveBytes.Length),
@@ -85,8 +86,10 @@ public class CloudHostUpdaterTests
             Assert.Equal("1.0.3020", File.ReadAllText(Path.Combine(currentLink, "version.txt")).Trim());
             Assert.True(File.Exists(Path.Combine(tempRoot, "pending-validation")));
 
-            // Confirming boot health clears pending-validation sentinel.
-            updater.MarkBootHealthy();
+            using var validation = CloudHostBootValidation.Load(tempRoot, tempRoot, "1.0.3020", tempRoot, null);
+            Assert.False(validation.ConfirmOnline("other-device"));
+            Assert.True(File.Exists(Path.Combine(tempRoot, "pending-validation")));
+            Assert.True(validation.ConfirmOnline("original-device"));
             Assert.False(File.Exists(Path.Combine(tempRoot, "pending-validation")));
         }
         finally

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -38,6 +39,48 @@ public sealed record PluginTextEditorMetadata(
 /// <summary>A single range replacement applied through <see cref="PluginTextEditorService.ApplyEditsAsync"/>.</summary>
 public readonly record struct PluginTextEdit(TextRange Range, string Text);
 
+/// <summary>Supported semantic navigation queries exposed to plugins via <c>octopus.lsp.*</c>.</summary>
+public enum PluginLspQueryKind
+{
+    Definition,
+    TypeDefinition,
+    Declaration,
+    Implementation,
+    References,
+}
+
+/// <summary>One target location returned by <c>octopus.lsp.*</c> navigation queries.</summary>
+public sealed record PluginLspLocation(
+    string Path,
+    int Line,
+    int Column,
+    int? Length = null,
+    string? Preview = null);
+
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSerializable(typeof(PluginLspLocation))]
+[JsonSerializable(typeof(IReadOnlyList<PluginLspLocation>))]
+[JsonSerializable(typeof(LspTextDocumentPositionParamsDto))]
+[JsonSerializable(typeof(LspReferenceParamsDto))]
+internal sealed partial class PluginsLspJsonContext : JsonSerializerContext;
+
+internal sealed record LspPositionDto(int Line, int Character);
+
+internal sealed record LspTextDocumentIdentifierDto(string Uri);
+
+internal sealed record LspTextDocumentPositionParamsDto(
+    LspTextDocumentIdentifierDto TextDocument,
+    LspPositionDto Position);
+
+internal sealed record LspReferenceContextDto(bool IncludeDeclaration);
+
+internal sealed record LspReferenceParamsDto(
+    LspTextDocumentIdentifierDto TextDocument,
+    LspPositionDto Position,
+    LspReferenceContextDto Context);
+
 /// <summary>
 /// UI-thread abstraction implemented by <see cref="CodeViewerView"/> (and test doubles) so
 /// <see cref="PluginTextEditorService"/> can inspect buffers, apply edits, push compiled decoration snapshots,
@@ -60,6 +103,13 @@ public interface IPluginTextEditorHost
     void RemovePluginViewZone(string zoneKey);
     void ClearPluginViewZones();
     Task<bool> SaveAsync() => Task.FromResult(false);
+    Task<IReadOnlyList<PluginLspLocation>> FindLspLocationsAsync(
+        PluginLspQueryKind kind,
+        int? line,
+        int? column,
+        bool includeDeclaration,
+        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<PluginLspLocation>>([]);
+    Task<bool> RunActionAsync(string actionId, CancellationToken cancellationToken) => Task.FromResult(false);
 }
 
 /// <summary>
@@ -586,6 +636,146 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         };
         if (reason is not null) reply["reason"] = reason;
         return reply;
+    }
+
+    public async Task<JsonNode> FindLspLocationsAsync(
+        PluginHost plugin,
+        PluginLspQueryKind kind,
+        string? editorId,
+        int? line,
+        int? column,
+        bool includeDeclaration,
+        CancellationToken cancellationToken)
+    {
+        plugin.Grants.Require("lsp");
+        var resolvedId = string.IsNullOrWhiteSpace(editorId) ? _activeEditorId : editorId.Trim();
+        if (string.IsNullOrWhiteSpace(resolvedId) || !_editors.TryGetValue(resolvedId, out var host))
+        {
+            throw new PluginApiException("NotFound", string.IsNullOrWhiteSpace(resolvedId)
+                ? "No active code editor is open."
+                : $"Editor \"{resolvedId}\" is not open.");
+        }
+        if (line is < 1)
+        {
+            throw PluginApiException.Invalid("\"line\" must be >= 1.");
+        }
+        if (column is < 1)
+        {
+            throw PluginApiException.Invalid("\"column\" must be >= 1.");
+        }
+        var locations = await host.FindLspLocationsAsync(kind, line, column, includeDeclaration, cancellationToken).ConfigureAwait(false);
+        return JsonSerializer.SerializeToNode(locations, PluginsLspJsonContext.Default.IReadOnlyListPluginLspLocation) ?? new JsonArray();
+    }
+
+    public async Task<bool> RunActionAsync(
+        PluginHost plugin,
+        string? editorId,
+        string actionId,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(actionId))
+        {
+            throw PluginApiException.Invalid("\"actionId\" is required.");
+        }
+        var normalized = actionId.Trim();
+        if (ReadEditorActions.Contains(normalized))
+        {
+            if (!plugin.Grants.Has("textEditor.read") && !plugin.Grants.Has("lsp"))
+            {
+                plugin.Grants.Require(LspEditorActions.Contains(normalized) ? "lsp" : "textEditor.read");
+            }
+        }
+        else if (WriteEditorActions.Contains(normalized))
+        {
+            plugin.Grants.Require("textEditor.write");
+        }
+        else
+        {
+            throw PluginApiException.Invalid($"Editor action \"{normalized}\" is not supported.");
+        }
+
+        var resolvedId = string.IsNullOrWhiteSpace(editorId) ? _activeEditorId : editorId.Trim();
+        if (string.IsNullOrWhiteSpace(resolvedId) || !_editors.TryGetValue(resolvedId, out var host))
+        {
+            throw new PluginApiException("NotFound", string.IsNullOrWhiteSpace(resolvedId)
+                ? "No active code editor is open."
+                : $"Editor \"{resolvedId}\" is not open.");
+        }
+        return await host.RunActionAsync(normalized, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static readonly HashSet<string> LspEditorActions = new(StringComparer.Ordinal)
+    {
+        CodeEditorInterop.ActionRevealDefinition,
+        CodeEditorInterop.ActionRevealDeclaration,
+        CodeEditorInterop.ActionGoToImplementation,
+        CodeEditorInterop.ActionGoToTypeDefinition,
+        CodeEditorInterop.ActionGoToReferences,
+        CodeEditorInterop.ActionPeekDefinition,
+        CodeEditorInterop.ActionPeekImplementation,
+    };
+
+    private static readonly HashSet<string> ReadEditorActions = new(StringComparer.Ordinal)
+    {
+        CodeEditorInterop.ActionRevealDefinition,
+        CodeEditorInterop.ActionRevealDeclaration,
+        CodeEditorInterop.ActionGoToImplementation,
+        CodeEditorInterop.ActionGoToTypeDefinition,
+        CodeEditorInterop.ActionGoToReferences,
+        CodeEditorInterop.ActionPeekDefinition,
+        CodeEditorInterop.ActionPeekImplementation,
+        CodeEditorInterop.ActionStartFind,
+        CodeEditorInterop.ActionStartFindReplace,
+        CodeEditorInterop.ActionAddSelectionToNextFindMatch,
+        CodeEditorInterop.ActionSelectAllOccurrences,
+    };
+
+    private static readonly HashSet<string> WriteEditorActions = new(StringComparer.Ordinal)
+    {
+        CodeEditorInterop.ActionRename,
+        CodeEditorInterop.ActionQuickFix,
+        CodeEditorInterop.ActionFormatDocument,
+        CodeEditorInterop.ActionFormatSelection,
+        CodeEditorInterop.ActionOrganizeImports,
+    };
+
+    public string? TryReadLinePreview(string path, int line1)
+    {
+        if (string.IsNullOrWhiteSpace(path) || line1 < 1) return null;
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        foreach (var (id, meta) in _metadata)
+        {
+            var candidatePath = meta.IsRemote ? meta.RemotePath : meta.Path;
+            if (!string.Equals(candidatePath, path, comparison)) continue;
+            if (_editors.TryGetValue(id, out var host) && host.TryReadCachedBuffer() is { } buf)
+            {
+                return ExtractTrimmedLine(buf.Text, line1);
+            }
+        }
+        return null;
+    }
+
+    private static string? ExtractTrimmedLine(string text, int line1)
+    {
+        if (string.IsNullOrEmpty(text) || line1 < 1) return null;
+        var currentLine = 1;
+        var start = 0;
+        for (var i = 0; i < text.Length && currentLine < line1; i++)
+        {
+            if (text[i] == '\n')
+            {
+                currentLine++;
+                start = i + 1;
+            }
+        }
+        if (currentLine != line1 || start > text.Length) return null;
+        var end = start;
+        while (end < text.Length && text[end] is not ('\r' or '\n'))
+        {
+            end++;
+        }
+        var lineText = text[start..end].Trim();
+        return lineText.Length > 240 ? lineText[..240] : lineText;
     }
 
     internal async Task<bool> TryApplyDirectEditsForPathAsync(string fullPath, IReadOnlyList<PluginTextEdit> edits)

@@ -364,6 +364,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         public QueuedUiEventKind Kind;
         public long SessionGeneration;
         public long TurnEpoch;
+        public bool IsTurnScoped;
         public string? Channel;
         public string? MessageId;
         public string? SessionId;
@@ -472,6 +473,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     private const int PromptSuggestionTurnPhasePreparing = 1;
     private const int PromptSuggestionTurnPhaseSubmitted = 2;
     private bool _isTurnActive;
+    // Async task ids of turns the agent started with no prompt open (taskType "turn"); UI thread only.
+    private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
+    // Tracks an unowned ACP v2 root-session turn opened by state_update(state="running") outside PromptAsync; UI thread only.
+    private bool _v2AutonomousTurnActive;
     private int _queuedPromptCount;
     private long _promptSuggestionEpoch;
     private int _promptSuggestionTurnPhase;
@@ -990,6 +995,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     /// <summary>SubAgents dispatched during this session (Docked Activity Tray, Slide-Over Drawer & Sidebar).</summary>
     public ObservableCollection<SubagentRunViewModel> Subagents { get; } = [];
     /// <summary>Persistent background Bash shells running or recently exited across turns.</summary>
+    public ObservableCollection<BackgroundActivity> BackgroundActivities { get; } = [];
+
     public ObservableCollection<BackgroundBashViewModel> BackgroundShells { get; } = [];
     /// <summary>Advertised ACP auth methods surfaced when authentication is required.</summary>
     public ObservableCollection<AuthMethodActionViewModel> AuthMethods { get; } = [];
@@ -3118,7 +3125,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     && HasEnvBackedLaunchModel(plan.Environment, desiredCustomModel);
                 if (hasCustomChoice || hasEnvBackedCustomModel)
                 {
-                    await TrySelectDefaultSlotForEnvModelAsync(session, ct).ConfigureAwait(false);
+                    await TrySelectDefaultSlotForEnvModelAsync(session, plan.Environment, desiredCustomModel, ct).ConfigureAwait(false);
                     var underlyingModelId = GetSessionReportedModelId(session);
                     await Dispatcher.UIThread.InvokeAsync(() =>
                     {
@@ -4321,6 +4328,10 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 CollabCorrelation = correlation,
                 BeforeTurnCursorId = _latestSessionCursorId,
             };
+            // Output the agent sent with no prompt open (#400) opened a turn no prompt result closes; settle it before
+            // this prompt's turn replaces it, or its live timer keeps counting.
+            _v2AutonomousTurnActive = false;
+            CloseLingeringTurn(stopKind: null);
             var assistantTurn = CreateAssistantTurnItem();
             assistantTurn.CollabCorrelation = correlation;
             _activeTurn = assistantTurn;
@@ -7590,17 +7601,17 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // eliminating the dual-queue race where Text(2) after Tool(A) could flush ahead of Tool(A).
         if (evt is AcpTextDeltaEvent textDelta)
         {
-            EnqueueTextDelta(textDelta, epoch, sessionGeneration);
+            EnqueueTextDelta(textDelta, epoch, sessionGeneration, turnScoped);
             return;
         }
 
         if (evt is AcpToolCallEvent toolCall && IsPureStdoutDeltaToolCall(toolCall))
         {
-            EnqueueToolStdoutDelta(toolCall, epoch, sessionGeneration);
+            EnqueueToolStdoutDelta(toolCall, epoch, sessionGeneration, turnScoped);
             return;
         }
 
-        EnqueueRuntimeEvent(evt, epoch, sessionGeneration);
+        EnqueueRuntimeEvent(evt, epoch, sessionGeneration, turnScoped);
     }
 
     private static bool IsPureStdoutDeltaToolCall(AcpToolCallEvent evt)
@@ -7672,7 +7683,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         UiContext.PostToUi(DrainEventQueue);
     }
 
-    private void EnqueueToolStdoutDelta(AcpToolCallEvent toolCall, long turnEpoch, long sessionGeneration)
+    private void EnqueueToolStdoutDelta(AcpToolCallEvent toolCall, long turnEpoch, long sessionGeneration, bool isTurnScoped)
     {
         var u = toolCall.Update;
         var delta = u.StdoutDelta;
@@ -7682,6 +7693,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.ToolStdoutDelta } last
                 && last.SessionGeneration == sessionGeneration
                 && last.TurnEpoch == turnEpoch
+                && last.IsTurnScoped == isTurnScoped
                 && last.IsTerminalOutput == toolCall.IsTerminalOutput
                 && string.Equals(last.ToolCallId, u.ToolCallId, StringComparison.Ordinal)
                 && string.Equals(last.SessionId ?? "", toolCall.SessionId ?? "", StringComparison.Ordinal))
@@ -7695,6 +7707,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     Kind = QueuedUiEventKind.ToolStdoutDelta,
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
+                    IsTurnScoped = isTurnScoped,
                     ToolCallId = u.ToolCallId,
                     SessionId = toolCall.SessionId,
                     IsTerminalOutput = toolCall.IsTerminalOutput,
@@ -7706,7 +7719,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch, long sessionGeneration)
+    private void EnqueueTextDelta(AcpTextDeltaEvent delta, long turnEpoch, long sessionGeneration, bool isTurnScoped)
     {
         if (string.IsNullOrEmpty(delta.Text)) return;
         lock (_streamGate)
@@ -7714,6 +7727,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (_eventQueue.Count > 0 && _eventQueue[^1] is { Kind: QueuedUiEventKind.TextDelta } last
                 && last.SessionGeneration == sessionGeneration
                 && last.TurnEpoch == turnEpoch
+                && last.IsTurnScoped == isTurnScoped
                 && last.Channel == delta.Channel
                 && string.Equals(last.SessionId ?? "", delta.SessionId ?? "", StringComparison.Ordinal)
                 && (string.IsNullOrEmpty(last.MessageId)
@@ -7733,6 +7747,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     Kind = QueuedUiEventKind.TextDelta,
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
+                    IsTurnScoped = isTurnScoped,
                     Channel = delta.Channel,
                     MessageId = delta.MessageId,
                     SessionId = delta.SessionId,
@@ -7744,7 +7759,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration)
+    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration, bool isTurnScoped = false)
     {
         var shouldPostImmediate = false;
         lock (_streamGate)
@@ -7754,6 +7769,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 Kind = QueuedUiEventKind.RuntimeEvent,
                 SessionGeneration = sessionGeneration,
                 TurnEpoch = turnEpoch,
+                IsTurnScoped = isTurnScoped,
                 RuntimeEvent = evt,
             });
             if (!_immediateFlushPosted)
@@ -7783,6 +7799,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             {
                 Kind = QueuedUiEventKind.BarrierAction,
                 TurnEpoch = epoch,
+                IsTurnScoped = turnScoped && epoch > 0,
                 BarrierAction = action,
             });
             if (!_immediateFlushPosted)
@@ -7833,9 +7850,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     continue;
                 }
 
-                var isTurnEpochItem = item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.ToolStdoutDelta or QueuedUiEventKind.BarrierAction
-                    || (item.RuntimeEvent is not null && IsTurnScopedEvent(item.RuntimeEvent));
-                if (isTurnEpochItem && item.TurnEpoch > 0)
+                if (item.IsTurnScoped && item.TurnEpoch > 0)
                 {
                     var cancelledEpoch = Volatile.Read(ref _cancelledTurnEpoch);
                     if (item.TurnEpoch == cancelledEpoch) continue;
@@ -7847,39 +7862,58 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 // (composer config options, tab title, context usage, or plan).
                 // Checked here on the UI thread so the FIFO order guarantees any subagent announcement
                 // or binding produced by earlier frames is already in place.
-                if (item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.RuntimeEvent)
+                var itemSessionId = item.Kind switch
                 {
-                    var itemSessionId = item.Kind == QueuedUiEventKind.TextDelta ? item.SessionId : item.RuntimeEvent?.SessionId;
-                    if (!string.IsNullOrEmpty(itemSessionId)
-                        && (IsChildSession(itemSessionId) || _subagentsByChildSession.ContainsKey(itemSessionId)))
+                    QueuedUiEventKind.TextDelta or QueuedUiEventKind.ToolStdoutDelta => item.SessionId,
+                    QueuedUiEventKind.RuntimeEvent => item.RuntimeEvent?.SessionId,
+                    _ => null,
+                };
+                var isChildSessionItem = !string.IsNullOrEmpty(itemSessionId)
+                    && (IsChildSession(itemSessionId) || _subagentsByChildSession.ContainsKey(itemSessionId));
+                if (isChildSessionItem && item.Kind is QueuedUiEventKind.TextDelta or QueuedUiEventKind.RuntimeEvent)
+                {
+                    if (item.Kind == QueuedUiEventKind.TextDelta)
                     {
-                        if (item.Kind == QueuedUiEventKind.TextDelta)
+                        HandleChildSessionTextDelta(itemSessionId!, item.Channel, item.TextBuffer?.ToString(), item.MessageId);
+                        continue;
+                    }
+                    if (item.RuntimeEvent is AcpConfigOptionsUpdatedEvent childConfig)
+                    {
+                        HandleChildSessionConfigOptions(itemSessionId!, childConfig.Options);
+                        continue;
+                    }
+                    if (item.RuntimeEvent is AcpTitleUpdatedEvent childTitle)
+                    {
+                        HandleChildSessionTitle(itemSessionId!, childTitle.Title);
+                        continue;
+                    }
+                    if (item.RuntimeEvent is AcpSessionInfoUpdatedEvent childInfo)
+                    {
+                        if (!string.IsNullOrWhiteSpace(childInfo.Info.Title))
                         {
-                            HandleChildSessionTextDelta(itemSessionId, item.Channel, item.TextBuffer?.ToString(), item.MessageId);
-                            continue;
+                            HandleChildSessionTitle(itemSessionId!, childInfo.Info.Title);
                         }
-                        if (item.RuntimeEvent is AcpConfigOptionsUpdatedEvent childConfig)
-                        {
-                            HandleChildSessionConfigOptions(itemSessionId, childConfig.Options);
-                            continue;
-                        }
-                        if (item.RuntimeEvent is AcpTitleUpdatedEvent childTitle)
-                        {
-                            HandleChildSessionTitle(itemSessionId, childTitle.Title);
-                            continue;
-                        }
-                        if (item.RuntimeEvent is AcpSessionInfoUpdatedEvent childInfo)
-                        {
-                            if (!string.IsNullOrWhiteSpace(childInfo.Info.Title))
-                            {
-                                HandleChildSessionTitle(itemSessionId, childInfo.Info.Title);
-                            }
-                            continue;
-                        }
-                        if (item.RuntimeEvent is not (AcpToolCallEvent or AcpSubagentUpdatedEvent or AcpSessionMessageEvent))
-                        {
-                            continue;
-                        }
+                        continue;
+                    }
+                    if (item.RuntimeEvent is not (AcpToolCallEvent or AcpSubagentUpdatedEvent or AcpSessionMessageEvent))
+                    {
+                        continue;
+                    }
+                }
+
+                // On ACP v2 (explicit running/idle state machine), root-session turn-scoped updates that arrive
+                // while idle (no active prompt, no unowned v2 running turn, and no autonomous "turn" task) are
+                // trailing notifications from a turn that already settled; drop them so they cannot spawn an
+                // orphan streaming turn (#404). On ACP v1, also drop trailing stdout deltas when no turn is open.
+                if (item.IsTurnScoped && !isChildSessionItem && item.TurnEpoch == 0 && !HasActiveRootTurnOnUi())
+                {
+                    if (_session?.Initialized?.ProtocolVersion >= 2)
+                    {
+                        continue;
+                    }
+                    if (item.Kind == QueuedUiEventKind.ToolStdoutDelta && _activeTurn is null)
+                    {
+                        continue;
                     }
                 }
 
@@ -7989,8 +8023,23 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 HandleSessionMessage(msgEvt.Message, msgEvt.SessionId);
                 return false;
 
+            case AcpAsyncTaskEvent taskUpdate:
+                BackgroundActivity.Apply(BackgroundActivities, taskUpdate);
+                SettleAutonomousTurn(taskUpdate);
+                return false;
+
+            case AcpSessionStateEvent stateEvt:
+                HandleSessionStateOnUi(stateEvt);
+                return false;
+
             case AcpToolCallEvent tc:
-                var routedToSubagent = HandleToolCallUpdate(tc.Update, tc.SessionId);
+                var suppressOrphanTurn = !HasActiveRootTurnOnUi()
+                    && _activeTurn is null
+                    && (tc.IsToolCallUpdate
+                        || tc.IsTerminalOutput
+                        || tc.Update.Status is "completed" or "failed");
+                var routedToSubagent = HandleToolCallUpdate(tc.Update, tc.SessionId, suppressOrphanTurn, out var dropped);
+                if (dropped) return false;
                 if (tc.IsTerminalOutput || routedToSubagent) return true;
                 if (State == AgentGuiState.Working && !string.IsNullOrEmpty(StatusDetail))
                 {
@@ -8126,6 +8175,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return false;
 
             case AcpClosedEvent closed:
+                BackgroundActivities.Clear();
+                _autonomousTurnTaskIds.Clear();
+                _v2AutonomousTurnActive = false;
                 Volatile.Write(ref _readySessionGeneration, 0);
                 ClearPromptSuggestion();
                 _activeTurn?.Complete(stopKind: AcpStopKinds.TransportLost);
@@ -8514,6 +8566,72 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return turn;
     }
 
+    /// <summary>
+    /// Ends the turn that output with no prompt open opened (<see cref="EnsureActiveTurn"/>) when the agent reports the
+    /// end of its own turn: claude-agent-acp publishes such a turn as an async task of type <c>turn</c> (#400).
+    /// </summary>
+    private void SettleAutonomousTurn(AcpAsyncTaskEvent update)
+    {
+        if (update.TaskType == "turn") _autonomousTurnTaskIds.Add(update.Id);
+        if (update.State is not ("completed" or "failed" or "stopped") || !_autonomousTurnTaskIds.Remove(update.Id)) return;
+        // A prompt sent meanwhile owns _activeTurn now; its own result closes it.
+        if (_uiActiveTurnEpoch != 0 || Volatile.Read(ref _isTurnActive)) return;
+        CloseLingeringTurn(update.State switch
+        {
+            "completed" => AcpStopKinds.EndTurn,
+            "stopped" => AcpStopKinds.Cancelled,
+            _ => AcpStopKinds.Error,
+        });
+    }
+
+    private bool HasActiveRootTurnOnUi() =>
+        _uiActiveTurnEpoch != 0
+        || _v2AutonomousTurnActive
+        || _autonomousTurnTaskIds.Count > 0;
+
+    private void HandleSessionStateOnUi(AcpSessionStateEvent stateEvt)
+    {
+        if (string.Equals(stateEvt.State, "running", StringComparison.Ordinal))
+        {
+            if (_uiActiveTurnEpoch == 0 && !Volatile.Read(ref _isTurnActive))
+            {
+                _v2AutonomousTurnActive = true;
+            }
+            return;
+        }
+
+        if (!string.Equals(stateEvt.State, "idle", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _v2AutonomousTurnActive = false;
+        if (_uiActiveTurnEpoch != 0 || Volatile.Read(ref _isTurnActive))
+        {
+            return;
+        }
+        CloseLingeringTurn(ClassifyStopKind(stateEvt.StopReason, manualStop: false));
+    }
+
+    private void CloseLingeringTurn(string? stopKind)
+    {
+        if (_activeTurn is not { } turn) return;
+        _activeTurn = null;
+        if (turn.IsStreaming) turn.Complete(stopKind: stopKind);
+        var hasContent = turn.WorkStepCount > 0
+            || turn.HasMarkdown
+            || turn.HasGeneratedImages
+            || turn.HasCompactionNotice
+            || turn.HasSessionNotice
+            || turn.HasError
+            || turn.HasStopReasonNotice;
+        if (!hasContent && Timeline.Remove(turn))
+        {
+            turn.Dispose();
+        }
+        EnsureLiveTickTimer();
+    }
+
     private bool IsChildSession(string sessionId)
     {
         var root = _session?.SessionId ?? _item.AcpSessionId;
@@ -8741,8 +8859,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
     }
 
-    private bool HandleToolCallUpdate(AcpToolCallUpdate update, string? eventSessionId = null)
+    private bool HandleToolCallUpdate(AcpToolCallUpdate update, string? eventSessionId, bool suppressOrphanTurn, out bool dropped)
     {
+        dropped = false;
         var now = DateTimeOffset.Now;
 
         // Tool calls reported on a subagent's own child session (Codex ACP v2 / OpenCode) belong to
@@ -8784,12 +8903,32 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
         }
 
+        var isTrackedSubagent = !string.IsNullOrWhiteSpace(update.ToolCallId) && _subagentsById.ContainsKey(update.ToolCallId);
+        if (suppressOrphanTurn
+            && !update.IsSubagentLaunch
+            && !isTrackedSubagent
+            && update.WorkflowAction is not (
+                "subagent_stop_all"
+                or "subagent_stop"
+                or "subagent_wait"
+                or "subagent_interact"
+                or "subagent_resume"
+                or "subagent_complete"
+                or "subagent_list"
+                or "background_output"
+                or "background_stop")
+            && (string.IsNullOrWhiteSpace(update.ParentToolCallId)
+                || FindTrackedSubagent(update.ParentToolCallId) is null))
+        {
+            dropped = true;
+            return false;
+        }
+
         // 1. SubAgent launch / update (Claude Code Agent / Task tool, Antigravity invoke_subagent, Codex spawnAgent / spawn_agent)
         OnStatsToolCallUpdate(update);
         // Follow-up frames often lose every classifying trait (OpenCode replaces the title with the
         // task description and drops rawInput on completion), so once a tool call id is tracked as a
         // subagent, keep routing its updates to the card no matter how the frame classifies.
-        var isTrackedSubagent = !string.IsNullOrWhiteSpace(update.ToolCallId) && _subagentsById.ContainsKey(update.ToolCallId);
         if (update.IsSubagentLaunch || isTrackedSubagent)
         {
             var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? $"sub-{Subagents.Count + 1}" : update.ToolCallId;
@@ -9613,6 +9752,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _agyBufferedMessages.Clear();
         _agyParentTranscriptPath = null;
         _agyParentTranscriptOffset = 0;
+        BackgroundActivities.Clear();
+        _autonomousTurnTaskIds.Clear();
+        _v2AutonomousTurnActive = false;
         BackgroundShells.Clear();
         _shellsById.Clear();
         _shellsByTaskId.Clear();
@@ -12344,28 +12486,81 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return false;
     }
 
-    private async Task TrySelectDefaultSlotForEnvModelAsync(IAcpSession session, CancellationToken ct)
+    private async Task TrySelectDefaultSlotForEnvModelAsync(
+        IAcpSession session,
+        IReadOnlyDictionary<string, string> env,
+        string desiredModelId,
+        CancellationToken ct)
     {
         var modelOpt = FindSessionModelConfigOption(session, Composer.ModelConfigId);
         if (modelOpt is not null)
         {
-            var defaultOpt = modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, "default", StringComparison.OrdinalIgnoreCase));
-            if (defaultOpt is not null && !string.Equals(modelOpt.CurrentValue, defaultOpt.Value, StringComparison.OrdinalIgnoreCase))
+            var targetSlot = ResolveTargetSlotForEnvModel(
+                env,
+                desiredModelId,
+                slot => modelOpt.Options.Any(o => string.Equals(o.Value, slot, StringComparison.OrdinalIgnoreCase)));
+            var targetOpt = modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, targetSlot, StringComparison.OrdinalIgnoreCase))
+                ?? modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, "default", StringComparison.OrdinalIgnoreCase));
+            if (targetOpt is not null && !string.Equals(modelOpt.CurrentValue, targetOpt.Value, StringComparison.OrdinalIgnoreCase))
             {
-                try { await session.SetConfigOptionAsync(modelOpt.Id, defaultOpt.Value, ct).ConfigureAwait(false); }
+                try { await session.SetConfigOptionAsync(modelOpt.Id, targetOpt.Value, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception) when (session.IsConnected) { }
             }
             return;
         }
-        if (session.Models is { AvailableModels.Count: > 0 } models
-            && models.AvailableModels.Any(m => string.Equals(m.ModelId, "default", StringComparison.OrdinalIgnoreCase))
-            && !string.Equals(models.CurrentModelId, "default", StringComparison.OrdinalIgnoreCase))
+        if (session.Models is { AvailableModels.Count: > 0 } models)
         {
-            try { await session.SetModelAsync("default", ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception) when (session.IsConnected) { }
+            var targetSlot = ResolveTargetSlotForEnvModel(
+                env,
+                desiredModelId,
+                slot => models.AvailableModels.Any(m => string.Equals(m.ModelId, slot, StringComparison.OrdinalIgnoreCase)));
+            var targetModel = models.AvailableModels.FirstOrDefault(m => string.Equals(m.ModelId, targetSlot, StringComparison.OrdinalIgnoreCase))
+                ?? models.AvailableModels.FirstOrDefault(m => string.Equals(m.ModelId, "default", StringComparison.OrdinalIgnoreCase));
+            if (targetModel is not null && !string.Equals(models.CurrentModelId, targetModel.ModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                try { await session.SetModelAsync(targetModel.ModelId, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) when (session.IsConnected) { }
+            }
         }
+    }
+
+    private static string ResolveTargetSlotForEnvModel(
+        IReadOnlyDictionary<string, string> env,
+        string modelId,
+        Func<string, bool> isAvailable)
+    {
+        env.TryGetValue("ANTHROPIC_DEFAULT_OPUS_MODEL", out var opusModel);
+        env.TryGetValue("ANTHROPIC_DEFAULT_SONNET_MODEL", out var sonnetModel);
+        env.TryGetValue("ANTHROPIC_DEFAULT_HAIKU_MODEL", out var haikuModel);
+        var trimmed = modelId.Trim();
+        var tierValues = new[] { opusModel?.Trim(), sonnetModel?.Trim(), haikuModel?.Trim() }
+            .Where(static v => !string.IsNullOrEmpty(v))
+            .ToArray();
+        var hasDistinctTiers = tierValues.Any(v => !string.Equals(v, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (hasDistinctTiers)
+        {
+            // Match the slot whose configured tier env equals the requested model (preferring the slot hinted by the
+            // model id first when Fast/Balanced share a fallback), so Claude runs the exact tier without /model default.
+            var orderedSlots = trimmed.Contains("haiku", StringComparison.OrdinalIgnoreCase)
+                ? new[] { ("haiku", haikuModel), ("sonnet", sonnetModel), ("opus", opusModel) }
+                : trimmed.Contains("sonnet", StringComparison.OrdinalIgnoreCase)
+                    ? new[] { ("sonnet", sonnetModel), ("haiku", haikuModel), ("opus", opusModel) }
+                    : trimmed.Contains("opus", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { ("opus", opusModel), ("sonnet", sonnetModel), ("haiku", haikuModel) }
+                        : new[] { ("sonnet", sonnetModel), ("haiku", haikuModel), ("opus", opusModel) };
+            foreach (var (slot, slotModel) in orderedSlots)
+            {
+                if (!string.IsNullOrWhiteSpace(slotModel)
+                    && string.Equals(slotModel.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)
+                    && isAvailable(slot))
+                {
+                    return slot;
+                }
+            }
+        }
+        return "default";
     }
 
     private async Task ApplyConfigBoolAsync(string configId, bool value)
@@ -12389,6 +12584,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (env.TryGetValue("ANTHROPIC_MODEL", out var anthropicModel)
             && string.Equals(anthropicModel?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (env.TryGetValue("ANTHROPIC_DEFAULT_MODEL", out var anthropicDefaultModel)
+            && string.Equals(anthropicDefaultModel?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

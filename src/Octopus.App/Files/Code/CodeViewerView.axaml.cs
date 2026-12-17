@@ -1,4 +1,6 @@
 using System.ComponentModel;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -15,11 +17,15 @@ using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Plugins;
+using Octopus.App.Plugins.Rendering;
 using Octopus.App.Preview;
 using Octopus.App.Services;
+using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime.Modules;
 using TKCode.Arc;
 using TKCode.Arc.Editor;
+using TKCode.Arc.Editor.Lsp;
+using TKCode.Arc.Icons.Lucide;
 
 namespace Octopus.App.Files.Code;
 
@@ -39,6 +45,9 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     private int _loadedId;
     private IDisposable? _lspAttachment;
     private CancellationTokenSource? _lspCts;
+    private Task? _lspAttachTask;
+    private PluginMenus? _pluginMenus;
+    private bool _didPluginMenusSubscribed;
     private CodeEditorInterop.GutterColumnHandle? _pluginBeforeGutter;
     private CodeEditorInterop.GutterColumnHandle? _pluginAfterGutter;
     private CodeEditorInterop.PluginViewZoneHost? _pluginViewZones;
@@ -253,11 +262,13 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
         SyncLanguageServer();
         SyncPluginEditorRegistration();
+        SubscribePluginMenus();
     }
 
     protected override void OnUnloaded(RoutedEventArgs e)
     {
         base.OnUnloaded(e);
+        UnsubscribePluginMenus();
         if (_didLayoutSubscribed)
         {
             CodeEditorInterop.UnsubscribeDidLayoutChange(Editor, OnEditorLayoutChanged);
@@ -307,6 +318,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         {
             DetachVerticalScrollBar();
             Editor.Text = "";
+            CodeEditorInterop.SetModelUri(Editor, new Uri("inmemory://model/detached"));
             Editor.ClearValue(FontFamilyProperty);
             if (_inlineAiDiff is not null)
             {
@@ -863,6 +875,10 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         }
 
         model.BeginEditorLoad();
+        if (ResolveDocumentUri(model) is { } docUri)
+        {
+            CodeEditorInterop.SetModelUri(Editor, docUri);
+        }
         // Set LanguageId BEFORE Text so Monaco tokenizes immediately under the real grammar instead of flashing plaintext.
         if (!string.Equals(Editor.LanguageId, model.EditorLanguageId, StringComparison.Ordinal))
         {
@@ -905,6 +921,40 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         Dispatcher.UIThread.Post(ApplyScroll, DispatcherPriority.Loaded);
     }
 
+    private static Uri? ResolveDocumentUri(CodeViewerModel model)
+    {
+        if (model.RemoteCopy is { RemotePath: { Length: > 0 } remotePath })
+        {
+            return LanguageServerManager.BuildRemoteFileUri(remotePath);
+        }
+        if (string.IsNullOrWhiteSpace(model.Path)) return null;
+        try
+        {
+            return new Uri(Path.GetFullPath(model.Path));
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    internal async Task EnsureLanguageServerAttachedAsync(CancellationToken cancellationToken = default)
+    {
+        if (_lspAttachment is not null)
+        {
+            return;
+        }
+        var attachTask = await Dispatcher.UIThread.InvokeAsync<Task?>(() =>
+        {
+            SyncLanguageServer();
+            return _lspAttachTask;
+        });
+        if (attachTask is not null)
+        {
+            await attachTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
     private void SyncLanguageServer()
     {
         if (_model is not { ShowCodeEditor: true, UseLanguageServer: true, LoadId: > 0 } model
@@ -918,7 +968,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
         var cts = new CancellationTokenSource();
         _lspCts = cts;
-        _ = AttachLanguageServerAsync(manager, model, cts);
+        _lspAttachTask = AttachLanguageServerAsync(manager, model, cts);
     }
 
     private async Task AttachLanguageServerAsync(ILanguageServerManager manager, CodeViewerModel model, CancellationTokenSource cts)
@@ -966,6 +1016,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
             if (ReferenceEquals(_lspCts, cts))
             {
                 _lspCts = null;
+                _lspAttachTask = null;
                 cts.Dispose();
             }
         }
@@ -976,6 +1027,7 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
         if (_lspCts is { } cts)
         {
             _lspCts = null;
+            _lspAttachTask = null;
             cts.Cancel();
             cts.Dispose();
         }
@@ -1247,6 +1299,246 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
     Task<bool> IPluginTextEditorHost.SaveAsync() =>
         _model?.SaveAsync() ?? Task.FromResult(false);
 
+    Task<bool> IPluginTextEditorHost.RunActionAsync(string actionId, CancellationToken cancellationToken) =>
+        Dispatcher.UIThread.InvokeAsync(() => RunEditorAction(actionId)).GetTask();
+
+    async Task<IReadOnlyList<PluginLspLocation>> IPluginTextEditorHost.FindLspLocationsAsync(
+        PluginLspQueryKind kind,
+        int? line,
+        int? column,
+        bool includeDeclaration,
+        CancellationToken cancellationToken)
+    {
+        await EnsureLanguageServerAttachedAsync(cancellationToken).ConfigureAwait(false);
+        var (client, documentUri, pos, isRemote, currentPath, currentText) = await Dispatcher.UIThread.InvokeAsync<(
+            LanguageClient? Client,
+            Uri? DocumentUri,
+            TextPosition Pos,
+            bool IsRemote,
+            string? Path,
+            string? Text)>(() =>
+        {
+            if (_model is not { ShowCodeEditor: true } model
+                || _lspAttachment is not LanguageServerManager.AttachmentHandle handle
+                || handle.Client is not { IsRunning: true } activeClient)
+            {
+                return (null, null, default, false, null, null);
+            }
+            var uri = handle.DocumentUri ?? CodeEditorInterop.GetModelUri(Editor);
+            var targetPos = line is >= 1
+                ? new TextPosition(line.Value, Math.Max(1, column ?? 1))
+                : Editor.GetPosition() ?? new TextPosition(1, 1);
+            return (
+                activeClient,
+                uri,
+                targetPos,
+                model.RemoteCopy is not null,
+                model.RemoteCopy?.RemotePath ?? model.Path,
+                Editor.Text);
+        });
+
+        if (client is null || documentUri is null)
+        {
+            return [];
+        }
+
+        var method = kind switch
+        {
+            PluginLspQueryKind.Definition => "textDocument/definition",
+            PluginLspQueryKind.TypeDefinition => "textDocument/typeDefinition",
+            PluginLspQueryKind.Declaration => "textDocument/declaration",
+            PluginLspQueryKind.Implementation => "textDocument/implementation",
+            PluginLspQueryKind.References => "textDocument/references",
+            _ => "textDocument/definition",
+        };
+        var docId = new LspTextDocumentIdentifierDto(documentUri.AbsoluteUri);
+        var lspPos = new LspPositionDto(Math.Max(0, pos.LineNumber - 1), Math.Max(0, pos.Column - 1));
+        JsonElement rawResponse;
+        try
+        {
+            rawResponse = kind == PluginLspQueryKind.References
+                ? await CodeEditorInterop.SendLspRequestAsync(
+                    client,
+                    method,
+                    new LspReferenceParamsDto(docId, lspPos, new LspReferenceContextDto(includeDeclaration)),
+                    PluginsLspJsonContext.Default.LspReferenceParamsDto,
+                    cancellationToken).ConfigureAwait(false)
+                : await CodeEditorInterop.SendLspRequestAsync(
+                    client,
+                    method,
+                    new LspTextDocumentPositionParamsDto(docId, lspPos),
+                    PluginsLspJsonContext.Default.LspTextDocumentPositionParamsDto,
+                    cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+
+        var rawLinks = ParseLspLocations(rawResponse);
+        if (rawLinks.Count == 0)
+        {
+            return [];
+        }
+
+        var editorService = TryGetPluginEditorService();
+        var results = new List<PluginLspLocation>(rawLinks.Count);
+        var seen = new HashSet<(string Path, int Line, int Column, int? Length)>();
+        foreach (var (targetUri, targetLine, targetColumn, length) in rawLinks)
+        {
+            var resolvedPath = isRemote
+                ? (CodeEditorActionHostFactory.ExtractRemotePathFromUri(targetUri)
+                    ?? CodeEditorActionHostFactory.ExtractPathFromUri(targetUri)
+                    ?? targetUri.ToString())
+                : (CodeEditorActionHostFactory.ExtractPathFromUri(targetUri) ?? targetUri.ToString());
+            if (!seen.Add((resolvedPath, targetLine, targetColumn, length)))
+            {
+                continue;
+            }
+            var preview = ResolveLocationPreview(resolvedPath, targetLine, currentPath, currentText, isRemote, editorService);
+            results.Add(new PluginLspLocation(resolvedPath, targetLine, targetColumn, length, preview));
+        }
+        return results;
+    }
+
+    private static List<(Uri TargetUri, int Line, int Column, int? Length)> ParseLspLocations(JsonElement root)
+    {
+        var results = new List<(Uri, int, int, int?)>();
+        if (root.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in root.EnumerateArray())
+            {
+                TryAddLspLocationItem(item, results);
+            }
+        }
+        else if (root.ValueKind == JsonValueKind.Object)
+        {
+            TryAddLspLocationItem(root, results);
+        }
+        return results;
+    }
+
+    private static void TryAddLspLocationItem(JsonElement item, List<(Uri, int, int, int?)> results)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return;
+
+        string? uriString = null;
+        JsonElement rangeElem = default;
+        if (item.TryGetProperty("targetUri", out var targetUriProp) && targetUriProp.ValueKind == JsonValueKind.String)
+        {
+            uriString = targetUriProp.GetString();
+            if (!item.TryGetProperty("targetSelectionRange", out rangeElem) || rangeElem.ValueKind != JsonValueKind.Object)
+            {
+                item.TryGetProperty("targetRange", out rangeElem);
+            }
+        }
+        else if (item.TryGetProperty("uri", out var uriProp) && uriProp.ValueKind == JsonValueKind.String)
+        {
+            uriString = uriProp.GetString();
+            item.TryGetProperty("range", out rangeElem);
+        }
+
+        if (string.IsNullOrWhiteSpace(uriString)
+            || !Uri.TryCreate(uriString, UriKind.Absolute, out var uri)
+            || rangeElem.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+        if (!TryReadLspPos(rangeElem, "start", out var startLine0, out var startCol0)) return;
+
+        int? length = null;
+        if (TryReadLspPos(rangeElem, "end", out var endLine0, out var endCol0)
+            && endLine0 == startLine0
+            && endCol0 > startCol0)
+        {
+            length = endCol0 - startCol0;
+        }
+        results.Add((uri, startLine0 + 1, startCol0 + 1, length));
+    }
+
+    private static bool TryReadLspPos(JsonElement range, string propName, out int line0, out int col0)
+    {
+        line0 = 0;
+        col0 = 0;
+        if (!range.TryGetProperty(propName, out var pos) || pos.ValueKind != JsonValueKind.Object) return false;
+        if (!pos.TryGetProperty("line", out var lineEl) || !lineEl.TryGetInt32(out line0)) return false;
+        if (!pos.TryGetProperty("character", out var colEl) || !colEl.TryGetInt32(out col0)) return false;
+        return line0 >= 0 && col0 >= 0;
+    }
+
+    private static string? ResolveLocationPreview(
+        string resolvedPath,
+        int line1,
+        string? currentPath,
+        string? currentText,
+        bool isRemote,
+        PluginTextEditorService? editorService)
+    {
+        if (line1 < 1 || string.IsNullOrWhiteSpace(resolvedPath))
+        {
+            return null;
+        }
+        var comparison = !isRemote && !OperatingSystem.IsLinux()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (!string.IsNullOrEmpty(currentText)
+            && !string.IsNullOrWhiteSpace(currentPath)
+            && string.Equals(resolvedPath, currentPath, comparison))
+        {
+            return ExtractPreviewLine(currentText, line1);
+        }
+        if (editorService?.TryReadLinePreview(resolvedPath, line1) is { } buffered)
+        {
+            return buffered;
+        }
+        if (!isRemote && File.Exists(resolvedPath))
+        {
+            try
+            {
+                using var reader = new StreamReader(resolvedPath);
+                for (var current = 1; reader.ReadLine() is { } lineText; current++)
+                {
+                    if (current == line1)
+                    {
+                        var trimmed = lineText.Trim();
+                        return trimmed.Length > 240 ? trimmed[..240] : trimmed;
+                    }
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    private static string? ExtractPreviewLine(string text, int line1)
+    {
+        var current = 1;
+        var start = 0;
+        for (var i = 0; i < text.Length && current < line1; i++)
+        {
+            if (text[i] == '\n')
+            {
+                current++;
+                start = i + 1;
+            }
+        }
+        if (current != line1 || start > text.Length) return null;
+        var end = start;
+        while (end < text.Length && text[end] is not ('\r' or '\n'))
+        {
+            end++;
+        }
+        var trimmed = text[start..end].Trim();
+        return trimmed.Length > 240 ? trimmed[..240] : trimmed;
+    }
+
     private void SyncPluginEditorRegistration(bool isContentSync = false, bool notifyContentChanged = false)
     {
         if (_model is not { ShowCodeEditor: true } model || string.IsNullOrWhiteSpace(model.Path))
@@ -1375,8 +1667,8 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
 
     private void AttachEditorContextMenu()
     {
-        MenuFactory.Attach(Editor,
-        [
+        var entries = new List<MenuFactory.Entry>
+        {
             new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToDefinition),
                 new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionRevealDefinition))),
             new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorGoToDeclaration),
@@ -1402,7 +1694,112 @@ public partial class CodeViewerView : UserControl, IFileViewerView, IPluginTextE
                 SeparatorBefore: true),
             new(Octopus.App.Localization.AppLangResources.Get(Octopus.App.Localization.AppLangResourceKind.EditorFormatSelection),
                 new CommunityToolkit.Mvvm.Input.RelayCommand(() => RunEditorAction(CodeEditorInterop.ActionFormatSelection))),
-        ]);
+        };
+
+        if (GetPluginMenus() is { } pluginMenus)
+        {
+            var firstPlugin = true;
+            foreach (var entry in pluginMenus.GetEntries(PluginMenus.EditorContext))
+            {
+                var captured = entry;
+                var iconKind = UiIcons.Parse(captured.Icon) ?? LucideIconKind.Puzzle;
+                entries.Add(new MenuFactory.Entry(
+                    captured.Title,
+                    new CommunityToolkit.Mvvm.Input.RelayCommand(() => ExecutePluginEditorContextMenu(pluginMenus, captured)),
+                    SeparatorBefore: firstPlugin && entries.Count > 0,
+                    Glyph: Lucide.Geometry(iconKind)));
+                firstPlugin = false;
+            }
+        }
+
+        MenuFactory.Attach(Editor, entries);
+    }
+
+    private PluginMenus? GetPluginMenus() =>
+        _pluginMenus ??= AppHost.Services.GetService(typeof(PluginMenus)) as PluginMenus;
+
+    private void SubscribePluginMenus()
+    {
+        if (_didPluginMenusSubscribed || GetPluginMenus() is not { } menus) return;
+        menus.Changed += OnPluginMenusChanged;
+        _didPluginMenusSubscribed = true;
+        AttachEditorContextMenu();
+    }
+
+    private void UnsubscribePluginMenus()
+    {
+        if (!_didPluginMenusSubscribed || _pluginMenus is null) return;
+        _pluginMenus.Changed -= OnPluginMenusChanged;
+        _didPluginMenusSubscribed = false;
+    }
+
+    private void OnPluginMenusChanged(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(AttachEditorContextMenu);
+
+    private void ExecutePluginEditorContextMenu(PluginMenus pluginMenus, PluginMenuEntry entry)
+    {
+        var projectService = AppHost.Services.GetService(typeof(IProjectService)) as IProjectService;
+        var project = projectService?.Current;
+        ProjectItem? item = null;
+        if (project is not null && _model is { } m)
+        {
+            item = project.Items.FirstOrDefault(i => i.Kind == ProjectItemKind.File
+                && (string.Equals(i.FilePath, m.Path, StringComparison.Ordinal)
+                    || (m.RemoteCopy is not null && string.Equals(i.RemotePath, m.RemoteCopy.RemotePath, StringComparison.Ordinal))));
+        }
+
+        JsonObject? extra = null;
+        if (_model is { ShowCodeEditor: true } model)
+        {
+            var pos = Editor.GetPosition() ?? new TextPosition(1, 1);
+            var selection = CodeEditorInterop.GetSelection(Editor);
+            var selectedText = ExtractSelectedText(selection);
+            extra = new JsonObject
+            {
+                ["editorId"] = model.EditorInstanceId,
+                ["path"] = model.RemoteCopy?.RemotePath ?? model.Path,
+                ["languageId"] = model.EditorLanguageId,
+                ["line"] = pos.LineNumber,
+                ["column"] = pos.Column,
+                ["isRemote"] = model.RemoteCopy is not null,
+            };
+            if (!string.IsNullOrEmpty(selectedText))
+            {
+                extra["selectedText"] = selectedText;
+            }
+            if (model.RemoteCopy is { } remoteCopy)
+            {
+                extra["remoteHostId"] = remoteCopy.MachineId;
+                extra["remotePath"] = remoteCopy.RemotePath;
+            }
+        }
+        pluginMenus.Execute(entry, project, item, extra);
+    }
+
+    private string? ExtractSelectedText(TextSelection? selection)
+    {
+        if (selection is not { } s) return null;
+        if (s.StartLineNumber == s.EndLineNumber && s.StartColumn == s.EndColumn) return null;
+        var text = Editor.Text;
+        if (string.IsNullOrEmpty(text)) return null;
+        var range = new TextRange(
+            Math.Min(s.StartLineNumber, s.EndLineNumber),
+            s.StartLineNumber < s.EndLineNumber ? s.StartColumn : s.StartLineNumber > s.EndLineNumber ? s.EndColumn : Math.Min(s.StartColumn, s.EndColumn),
+            Math.Max(s.StartLineNumber, s.EndLineNumber),
+            s.StartLineNumber < s.EndLineNumber ? s.EndColumn : s.StartLineNumber > s.EndLineNumber ? s.StartColumn : Math.Max(s.StartColumn, s.EndColumn));
+        var lines = text.Split('\n');
+        var startLine = Math.Clamp(range.StartLineNumber - 1, 0, lines.Length - 1);
+        var endLine = Math.Clamp(range.EndLineNumber - 1, startLine, lines.Length - 1);
+        var sb = new System.Text.StringBuilder();
+        for (var i = startLine; i <= endLine && sb.Length < 4096; i++)
+        {
+            var lineText = lines[i].TrimEnd('\r');
+            var fromCol = i == startLine ? Math.Clamp(range.StartColumn - 1, 0, lineText.Length) : 0;
+            var toCol = i == endLine ? Math.Clamp(range.EndColumn - 1, fromCol, lineText.Length) : lineText.Length;
+            if (i > startLine) sb.Append('\n');
+            sb.Append(lineText, fromCol, toCol - fromCol);
+        }
+        return sb.Length > 4096 ? sb.ToString(0, 4096) : sb.ToString();
     }
 
     private static PluginTextEditorMetadata EmptyMetadata() =>

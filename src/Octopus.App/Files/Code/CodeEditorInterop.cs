@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -740,6 +742,50 @@ internal static class CodeEditorInterop
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             registration.Dispose();
         }
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Model")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")]
+    private static extern object GetEditorModelCore(CodeEditor editor);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Connection")]
+    [return: UnsafeAccessorType("TKCode.Arc.Editor.Lsp.JsonRpc.JsonRpcConnection, TKCode.Arc.Editor.Lsp")]
+    private static extern object? GetLanguageClientConnectionCore(TKCode.Arc.Editor.Lsp.LanguageClient client);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "SendRequest")]
+    private static extern Task<JsonElement> SendLspRequestCore<T>(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Lsp.JsonRpc.JsonRpcConnection, TKCode.Arc.Editor.Lsp")] object connection,
+        string method,
+        T @params,
+        JsonTypeInfo<T> paramsTypeInfo,
+        CancellationToken cancellationToken);
+
+    internal static Task<JsonElement> SendLspRequestAsync<T>(
+        TKCode.Arc.Editor.Lsp.LanguageClient client,
+        string method,
+        T @params,
+        JsonTypeInfo<T> typeInfo,
+        CancellationToken cancellationToken)
+    {
+        var connection = GetLanguageClientConnectionCore(client)
+            ?? throw new InvalidOperationException("LanguageClient connection is unavailable.");
+        return SendLspRequestCore(connection, method, @params, typeInfo, cancellationToken);
+    }
+
+    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "<Uri>k__BackingField")]
+    private static extern ref Uri GetTextModelUriFieldCore(
+        [UnsafeAccessorType("TKCode.Arc.Editor.Model.TextModel, TKCode.Arc.Editor")] object model);
+
+    internal static Uri GetModelUri(CodeEditor editor)
+    {
+        var model = GetEditorModelCore(editor);
+        return GetTextModelUriFieldCore(model);
+    }
+
+    internal static void SetModelUri(CodeEditor editor, Uri uri)
+    {
+        var model = GetEditorModelCore(editor);
+        GetTextModelUriFieldCore(model) = uri;
     }
 
     // ---- ActionHost bridge (cross-file Go to Definition / Peek / WorkspaceEdit / CodeLens commands) ----

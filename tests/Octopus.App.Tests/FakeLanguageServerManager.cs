@@ -8,6 +8,7 @@ internal sealed class FakeLanguageServerManager : ILanguageServerManager
 {
     public List<DetectedLanguageServer> Installed { get; } = [];
     public List<(string FilePath, string LanguageId, string? WorkspaceRoot)> AttachCalls { get; } = [];
+    public Func<CodeEditor, string, string, string?, CancellationToken, Task<IDisposable?>>? CustomAttach { get; set; }
     public int StopAllCount { get; private set; }
     public int DetachedCount { get; private set; }
 
@@ -22,6 +23,10 @@ internal sealed class FakeLanguageServerManager : ILanguageServerManager
         CancellationToken cancellationToken = default)
     {
         AttachCalls.Add((filePath, languageId, workspaceRoot));
+        if (CustomAttach is { } custom)
+        {
+            return custom(editor, filePath, languageId, workspaceRoot, cancellationToken);
+        }
         return Task.FromResult<IDisposable?>(new DetachHandle(this));
     }
 

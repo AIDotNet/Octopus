@@ -986,6 +986,7 @@
     <unit id="AccountLoginOpenLink"><segment><source>Open sign-in link</source><target state="translated">打开授权链接</target></segment></unit>
     <unit id="AccountLoginCopyLink"><segment><source>Copy sign-in link</source><target state="translated">复制授权链接</target></segment></unit>
     <unit id="AccountLoginCopiedLink"><segment><source>Link copied</source><target state="translated">已复制链接</target></segment></unit>
+    <unit id="AccountLoginPasteTerminal"><segment><source>Paste into terminal</source><target state="translated">粘贴到终端</target></segment></unit>
     <unit id="AccountLoginRestart"><segment><source>Restart login command</source><target state="translated">重新运行登录命令</target></segment></unit>
     <unit id="AccountLoginRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="AccountLoginTerminalHint"><segment><source>{0}-click links to open · Type or paste directly in the terminal</source><target state="translated">按住 {0} 点击终端链接打开 · 可直接在终端中输入或粘贴</target></segment></unit>
@@ -2801,16 +2802,16 @@
     <unit id="WebPreviewForward"><segment><source>Forward</source><target state="translated">前进</target></segment></unit>
     <unit id="WebPreviewReload"><segment><source>Reload</source><target state="translated">刷新</target></segment></unit>
     <unit id="WebPreviewOpenExternal"><segment><source>Open in External Browser</source><target state="translated">在外部浏览器中打开</target></segment></unit>
-    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter localhost URL (e.g. http://localhost:3000)…</source><target state="translated">输入本地预览地址（如 http://localhost:3000）…</target></segment></unit>
+    <unit id="WebPreviewAddressPlaceholder"><segment><source>Enter URL (http://, https://, or file://)…</source><target state="translated">输入网页地址（http://、https:// 或 file://）…</target></segment></unit>
     <unit id="WebPreviewViewportDesktop"><segment><source>Desktop</source><target state="translated">桌面</target></segment></unit>
     <unit id="WebPreviewViewportTablet"><segment><source>Tablet (768×1024)</source><target state="translated">平板 (768×1024)</target></segment></unit>
     <unit id="WebPreviewViewportMobile"><segment><source>Mobile (390×844)</source><target state="translated">手机 (390×844)</target></segment></unit>
     <unit id="WebPreviewUnavailableTitle"><segment><source>Built-in Web Preview unavailable</source><target state="translated">内置网页预览暂不可用</target></segment></unit>
     <unit id="WebPreviewLoadFailedTitle"><segment><source>Unable to load preview</source><target state="translated">无法加载预览页面</target></segment></unit>
-    <unit id="WebPreviewLoadFailedHint"><segment><source>Make sure your local dev server is running and reachable.</source><target state="translated">请确认本地开发服务器正在运行且端口可访问。</target></segment></unit>
+    <unit id="WebPreviewLoadFailedHint"><segment><source>Check that the address is reachable or the local file exists, then edit the address or retry.</source><target state="translated">请确认地址可访问或本地文件存在且可读，也可修改地址后重试。</target></segment></unit>
     <unit id="WebPreviewRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="WebPreviewEmptyTitle"><segment><source>Preview local web apps</source><target state="translated">预览本地 Web 应用</target></segment></unit>
-    <unit id="WebPreviewEmptyHint"><segment><source>Enter a localhost URL above (e.g. http://localhost:5173) or click Preview on an HTML file.</source><target state="translated">在上方地址栏输入本地服务地址（如 http://localhost:5173），或在 HTML 文件中点击预览。</target></segment></unit>
+    <unit id="WebPreviewEmptyHint"><segment><source>Enter an http://, https://, or file:// address above, or click Preview on an HTML file.</source><target state="translated">在上方地址栏输入 http://、https:// 或 file:// 地址，或在 HTML 文件中点击预览。</target></segment></unit>
     <unit id="WebPreviewPolicyBlockedTitle"><segment><source>URL blocked by preview policy</source><target state="translated">预览安全策略已拦截该地址</target></segment></unit>
     <unit id="WebPreviewHtmlButton"><segment><source>Preview</source><target state="translated">预览</target></segment></unit>
     <unit id="WebPreviewHtmlButtonTip"><segment><source>Preview HTML in split pane</source><target state="translated">在右侧分屏预览 HTML</target></segment></unit>
@@ -3176,5 +3177,20 @@
     <unit id="SettingsStreamRevealPreview"><segment><source>Live preview</source><target state="translated">实时预览</target></segment></unit>
     <unit id="SettingsStreamRevealReplay"><segment><source>Replay</source><target state="translated">重播</target></segment></unit>
     <unit id="SettingsStreamRevealSampleText"><segment><source>The lighthouse had not been lit in forty years, yet every night at nine the keeper climbed the stairs. He wiped the glass, checked the brass, and watched the dark sea for a ship that never came. Tonight, far out, a light answered.</source><target state="translated">灯塔已经四十年没有点亮了，但每晚九点守塔人都会走上楼梯。他擦亮玻璃，检查铜器，凝望着漆黑的大海，等待一艘从未归来的船。今晚，在远处，一盏灯回应了。</target></segment></unit>
+    <unit id="AgentGuiClaudeScheduleWakeup"><segment><source>Schedule wakeup</source><target state="translated">安排唤醒</target></segment></unit>
+    <unit id="AgentGuiClaudeWorkflow"><segment><source>Run workflow</source><target state="translated">运行工作流</target></segment></unit>
+    <unit id="AgentGuiClaudeMonitor"><segment><source>Monitor</source><target state="translated">监控</target></segment></unit>
+    <unit id="AgentGuiClaudeCronCreate"><segment><source>Schedule task</source><target state="translated">创建定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronDelete"><segment><source>Cancel schedule</source><target state="translated">取消定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeCronList"><segment><source>List schedules</source><target state="translated">查看定时任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncTask"><segment><source>Background task</source><target state="translated">后台任务</target></segment></unit>
+    <unit id="AgentGuiClaudeAsyncStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
+    <unit id="FileRefreshRemote"><segment><source>Refresh remote file</source><target state="translated">刷新远程文件</target></segment></unit>
+    <unit id="FileRefreshRemoteFailedTitle"><segment><source>Could not refresh remote file</source><target state="translated">刷新远程文件失败</target></segment></unit>
+    <unit id="ExplorerPluginOverflowTooltip"><segment><source>More plugin panels</source><target state="translated">更多插件面板</target></segment></unit>
+    <unit id="PluginPanelMoveToFront"><segment><source>Move to Front</source><target state="translated">移到最前</target></segment></unit>
+    <unit id="PluginPanelMoveEarlier"><segment><source>Move Earlier</source><target state="translated">向前移动</target></segment></unit>
+    <unit id="PluginPanelMoveLater"><segment><source>Move Later</source><target state="translated">向后移动</target></segment></unit>
+    <unit id="PluginPanelResetOrder"><segment><source>Reset Panel Order</source><target state="translated">恢复默认顺序</target></segment></unit>
   </file>
 </xliff>

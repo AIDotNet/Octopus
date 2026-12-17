@@ -131,7 +131,7 @@ public partial class GitTabView : UserControl
             case nameof(GitPanelViewModel.IsAmend) or nameof(GitPanelViewModel.StashCount):
                 BuildMoreMenu();
                 break;
-            case nameof(GitPanelViewModel.IsChangesExpanded) or nameof(GitPanelViewModel.IsCommitsExpanded):
+            case nameof(GitPanelViewModel.IsChangesExpanded) or nameof(GitPanelViewModel.IsCommitsExpanded) or nameof(GitPanelViewModel.IsRepositoryGrouped):
                 UpdateSectionLayout();
                 break;
             case nameof(GitPanelViewModel.IsBranchGraphExpanded)
@@ -147,7 +147,13 @@ public partial class GitTabView : UserControl
     {
         if (_model is not { } model || SectionsGrid.RowDefinitions.Count < 2) return;
         var upperExpanded = model.IsChangesExpanded || model.IsCommitsExpanded;
-        if (!upperExpanded && model.IsBranchGraphExpanded)
+        if (model.IsRepositoryGrouped)
+        {
+            SectionsGrid.RowDefinitions[0].Height = GridLength.Auto;
+            SectionsGrid.RowDefinitions[1].Height = GridLength.Auto;
+            BranchGraphHost.MaxHeight = DefaultBranchGraphMaxHeight;
+        }
+        else if (!upperExpanded && model.IsBranchGraphExpanded)
         {
             SectionsGrid.RowDefinitions[0].Height = GridLength.Auto;
             SectionsGrid.RowDefinitions[1].Height = GridLength.Star;

@@ -419,4 +419,134 @@ public class ProjectServiceTests
         service.RemoveWorkspace(project, workspace.Id);
         Assert.Equal([], Assert.Single(context.All).WorkspacePaths!);
     }
+
+    [Fact]
+    public async Task Remote_project_remembers_active_tab_closed_tabs_layout_and_right_panel_tab_across_restarts()
+    {
+        var remoteAgent1 = new ProjectItem { Id = "r-a1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Agent 1" };
+        var remoteAgent2 = new ProjectItem { Id = "r-a2", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Agent 2" };
+        var localPlugin = new ProjectItem { Id = "r-p1", Kind = ProjectItemKind.Plugin, ViewId = "demo.settings", Title = "Plugin Settings" };
+        var document = new ProjectsDocument
+        {
+            Projects =
+            [
+                new Project
+                {
+                    Id = "p-remote",
+                    Name = "remote-proj",
+                    Path = "/srv/repo",
+                    RemoteHost = "host-1",
+                    RemoteId = "remote-1",
+                    Items = [localPlugin],
+                },
+            ],
+        };
+        var store = new InMemoryProjectStore(document);
+        var service = new ProjectService(store, new PathComparer(ignoreCase: false));
+        await service.LoadAsync();
+        var project = service.Projects[0];
+
+        service.AddItem(project, remoteAgent1, activate: true);
+        service.AddItem(project, remoteAgent2, activate: true);
+        service.CloseItemTab(remoteAgent1.Id);
+        service.SetDockLayout(project, "{\"split\":\"remote\"}");
+        service.SetRightPanelTab(project, "plugin:inspector.panel");
+        Assert.Equal(remoteAgent2.Id, project.ActiveItemId);
+
+        await service.FlushAsync();
+
+        var reloaded = new ProjectService(store, new PathComparer(ignoreCase: false));
+        await reloaded.LoadAsync();
+        var restored = reloaded.Projects[0];
+        // Remote mirror sessions are stripped on restart, while the non-transient plugin tab remains and client UI
+        // memory preserves which tab, closed tabs, dock layout, and right-panel tab the user left open.
+        Assert.Equal([localPlugin.Id], restored.Items.Select(i => i.Id));
+        Assert.Equal(remoteAgent2.Id, restored.RememberedActiveItemId);
+        Assert.Equal([remoteAgent1.Id], restored.RememberedClosedItemIds);
+        Assert.Equal("{\"split\":\"remote\"}", restored.RememberedDockLayout);
+        Assert.Equal("plugin:inspector.panel", restored.RightPanelTab);
+        Assert.True(reloaded.HasPendingRememberedActive(restored, "r-a1"));
+        Assert.False(reloaded.HasPendingRememberedActive(restored, "r-a2"));
+
+        // Reconnect rehydrates remote mirrors without stealing active focus before the remembered item arrives.
+        var layoutRestoredEvents = 0;
+        reloaded.Changed += (_, e) =>
+        {
+            if (e.Kind == ProjectChangeKind.LayoutRestored && e.Project == restored)
+            {
+                layoutRestoredEvents++;
+            }
+        };
+
+        var mirror1 = new ProjectItem
+        {
+            Id = "r-a1",
+            Kind = ProjectItemKind.Agent,
+            Title = "Agent 1",
+            TabClosed = restored.RememberedClosedItemIds.Contains("r-a1", StringComparer.Ordinal),
+        };
+        reloaded.AddItem(restored, mirror1, activate: restored.ActiveItemId is null && !mirror1.TabClosed && !reloaded.HasPendingRememberedActive(restored, mirror1.Id));
+        var mirror2 = new ProjectItem { Id = "r-a2", Kind = ProjectItemKind.Agent, Title = "Agent 2" };
+        reloaded.AddItem(restored, mirror2, activate: false);
+
+        reloaded.ReconcileRememberedRemoteState(restored, new HashSet<string>(["r-a1", "r-a2"], StringComparer.Ordinal));
+
+        Assert.Equal(1, layoutRestoredEvents);
+        Assert.Equal("{\"split\":\"remote\"}", restored.DockLayout);
+        Assert.Equal("r-a2", restored.ActiveItemId);
+        Assert.True(mirror1.TabClosed);
+        Assert.False(reloaded.HasPendingRememberedActive(restored));
+    }
+
+    [Fact]
+    public async Task User_activating_tab_before_remote_sync_overrides_pending_remembered_active_item()
+    {
+        var localFile = new ProjectItem { Id = "r-file", Kind = ProjectItemKind.File, Title = "README.md", FilePath = "/tmp/readme.md" };
+        var remoteProject = new Project
+        {
+            Id = "p-remote",
+            Name = "remote-proj",
+            Path = "/srv/repo",
+            RemoteHost = "host-1",
+            RemoteId = "remote-1",
+            Items = [localFile],
+            RememberedActiveItemId = "r-a2",
+        };
+        var store = new InMemoryProjectStore(new ProjectsDocument { Projects = [remoteProject] });
+        var service = new ProjectService(store, new PathComparer(ignoreCase: false));
+        await service.LoadAsync();
+        var restored = service.Projects[0];
+        Assert.True(service.HasPendingRememberedActive(restored));
+
+        // User clicks localFile before remote sync completes.
+        service.ActivateItem(localFile.Id);
+        Assert.False(service.HasPendingRememberedActive(restored));
+        Assert.Equal(localFile.Id, restored.RememberedActiveItemId);
+
+        var mirror2 = new ProjectItem { Id = "r-a2", Kind = ProjectItemKind.Agent, Title = "Agent 2" };
+        service.AddItem(restored, mirror2, activate: false);
+        service.ReconcileRememberedRemoteState(restored, new HashSet<string>(["r-a2"], StringComparer.Ordinal));
+
+        Assert.Equal(localFile.Id, restored.ActiveItemId);
+    }
+
+    [Fact]
+    public async Task Normalize_prefers_first_open_tab_when_active_item_was_dropped()
+    {
+        var closedAgent = new ProjectItem { Id = "a-closed", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Closed", TabClosed = true };
+        var openPlugin = new ProjectItem { Id = "p-open", Kind = ProjectItemKind.Plugin, ViewId = "v.settings", Title = "Plugin Settings" };
+        var project = new Project
+        {
+            Id = "p-local",
+            Name = "local-proj",
+            Path = "/tmp/local-proj",
+            ActiveItemId = "dropped-terminal",
+            Items = [closedAgent, openPlugin],
+        };
+        var store = new InMemoryProjectStore(new ProjectsDocument { Projects = [project] });
+        var service = new ProjectService(store, new PathComparer(ignoreCase: false));
+        await service.LoadAsync();
+
+        Assert.Equal(openPlugin.Id, service.Projects[0].ActiveItemId);
+    }
 }

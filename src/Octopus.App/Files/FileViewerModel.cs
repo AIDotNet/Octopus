@@ -1,5 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Localization;
 using Octopus.App.Services;
+using Octopus.Ssh;
 using Octopus.Storage;
 
 namespace Octopus.App.Files;
@@ -32,6 +35,16 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
 
     public FileLocation Location => Context.Location;
     public string Path => Context.Path;
+    public bool IsRemoteFile => Context.Remote is not null;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanRefreshRemote))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshRemoteCommand))]
+    public partial bool IsRefreshing { get; private set; }
+
+    public bool CanRefreshRemote => IsRemoteFile && !IsRefreshing;
+
+    protected virtual long MaxRemoteRefreshBytes => RemoteFiles.MaxCopyBytes;
 
     /// <summary>Updates the target file location after a project folder relocation while keeping in-memory edits intact.</summary>
     public virtual void Relocate(FileLocation location, string? projectRoot = null)
@@ -71,6 +84,68 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
 
     /// <summary>The file changed on disk: by default it is simply read again.</summary>
     public virtual Task OnFileChangedAsync() => LoadAsync();
+
+    /// <summary>Re-downloads the remote host's copy of this file and reloads the viewer without discarding unsaved edits.</summary>
+    [RelayCommand(CanExecute = nameof(CanRefreshRemote))]
+    public async Task RefreshRemoteAsync()
+    {
+        if (Disposed || Context.Remote is not { } remote || IsRefreshing) return;
+        IsRefreshing = true;
+        try
+        {
+            var maxBytes = MaxRemoteRefreshBytes;
+            byte[] bytes;
+            try
+            {
+                bytes = await remote.ReadLatestAsync(maxBytes);
+            }
+            catch (Exception e) when (e is SshCommandException or IOException)
+            {
+                if (Disposed) return;
+                var reason = e is SshFileTooLargeException or Octopus.FileSystem.RemoteFileTooLargeException
+                    ? AppLangResources.Format(AppLangResourceKind.RemoteFileTooLarge, maxBytes / (1024 * 1024))
+                    : e.Message;
+                await Context.Dialogs.ConfirmAsync(
+                    AppLangResources.Get(AppLangResourceKind.FileRefreshRemoteFailedTitle),
+                    reason,
+                    AppLangResources.Get(AppLangResourceKind.RemoteOpenFailedClose));
+                return;
+            }
+            if (Disposed || string.IsNullOrWhiteSpace(Path)) return;
+
+            var localPath = Path;
+            await Task.Run(() => WriteRemoteCacheFile(localPath, bytes));
+            if (Disposed) return;
+
+            await OnFileChangedAsync();
+            if (!HasUnsavedChanges)
+            {
+                remote.AcceptSynced(bytes);
+            }
+        }
+        finally
+        {
+            IsRefreshing = false;
+        }
+    }
+
+    private static void WriteRemoteCacheFile(string localPath, byte[] bytes)
+    {
+        var directory = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(localPath));
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+        if (File.Exists(localPath))
+        {
+            var attrs = File.GetAttributes(localPath);
+            if ((attrs & FileAttributes.ReadOnly) != 0)
+            {
+                File.SetAttributes(localPath, attrs & ~FileAttributes.ReadOnly);
+            }
+        }
+        AtomicFileWriter.WriteAllBytes(localPath, bytes);
+    }
 
     /// <summary>Scrolls and places the caret at a 1-based line (and optional column/length) when supported by the viewer.</summary>
     public virtual void NavigateToLine(int line, int? column = null, int? length = null) { }

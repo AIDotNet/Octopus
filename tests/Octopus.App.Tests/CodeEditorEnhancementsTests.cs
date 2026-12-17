@@ -1,10 +1,12 @@
 using System.Text.Json;
+using Avalonia.Headless.XUnit;
 using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Files.Code;
 using Octopus.App.Files.Lsp;
 using Octopus.App.Services;
+using Octopus.App.Tests.Files;
 using Octopus.FileSystem;
 using Octopus.Platform;
 using Octopus.Remote.Protocol;
@@ -105,6 +107,24 @@ public class CodeEditorEnhancementsTests
         Assert.NotNull(resBack);
         Assert.Equal("lsp-1", resBack!.SessionId);
         Assert.Equal("/usr/local/bin/csharp-ls", resBack.ExecutablePath);
+    }
+
+    [Theory]
+    [InlineData("file:///home/octo/repo/src/App.cs", "/home/octo/repo/src/App.cs")]
+    [InlineData("file:///home/octo/my%20repo/App.cs", "/home/octo/my repo/App.cs")]
+    [InlineData("file:///C:/Users/octo/repo/App.cs", "C:/Users/octo/repo/App.cs")]
+    public void ActionHost_ExtractRemotePathFromUri_preserves_posix_and_windows_remote_paths(string uriText, string expected)
+    {
+        var path = CodeEditorActionHostFactory.ExtractRemotePathFromUri(new Uri(uriText));
+        Assert.Equal(expected, path);
+    }
+
+    [AvaloniaFact]
+    public async Task CodeViewer_sets_editor_model_uri_to_loaded_file_path()
+    {
+        using var h = await FileTabHarness.OpenAsync("class Program { }\n", "Program.cs");
+        var modelUri = CodeEditorInterop.GetModelUri(h.CodeEditor);
+        Assert.Equal(new Uri(Path.GetFullPath(h.Path)), modelUri);
     }
 
     private sealed class FakeNestedFileTree : IFileTreeService

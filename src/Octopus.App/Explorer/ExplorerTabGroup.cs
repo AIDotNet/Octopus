@@ -87,6 +87,59 @@ public sealed class ExplorerTabGroup : ToggleGroup
     }
 
     /// <summary>
+    /// Measures the settled collapsed width and label expansion gain for each currently realized option so
+    /// <see cref="ExplorerPanelView"/> can decide how many trailing plugin tabs fit before overflowing (#393).
+    /// </summary>
+    public bool TryMeasureTabWidths(
+        int builtInCount,
+        out double outerChrome,
+        out double builtInCollapsedSum,
+        out double builtInMaxGain,
+        out Dictionary<string, (double Collapsed, double ExpandedGain)> measuredPlugins)
+    {
+        outerChrome = 0;
+        builtInCollapsedSum = 0;
+        builtInMaxGain = 0;
+        measuredPlugins = new Dictionary<string, (double Collapsed, double ExpandedGain)>(StringComparer.Ordinal);
+
+        var currentTotal = DesiredSize.Width;
+        if (currentTotal <= 0 || ItemCount == 0) return false;
+
+        var sumCurrent = 0.0;
+        var measuredAny = false;
+        for (var i = 0; i < ItemCount; i++)
+        {
+            var container = ContainerFromIndex(i);
+            if (container is null || !container.IsVisible) continue;
+            var currentWidth = container.DesiredSize.Width;
+            if (currentWidth <= 0) return false;
+            measuredAny = true;
+
+            var label = FindLabel(Items[i]);
+            var currentLabelWidth = label?.DesiredSize.Width ?? 0;
+            var expandedLabelWidth = label?.EnsureExpandedWidth() ?? 0;
+            var baseWidth = Math.Max(0, currentWidth - currentLabelWidth);
+            var collapsedWidth = Math.Max(container.MinWidth, baseWidth);
+            var expandedGain = Math.Max(0, Math.Max(container.MinWidth, baseWidth + expandedLabelWidth) - collapsedWidth);
+
+            sumCurrent += currentWidth;
+            if (i < builtInCount)
+            {
+                builtInCollapsedSum += collapsedWidth;
+                if (expandedGain > builtInMaxGain) builtInMaxGain = expandedGain;
+            }
+            else if (Items[i] is ToggleGroupOption { Value: string tabKey })
+            {
+                measuredPlugins[tabKey] = (collapsedWidth, expandedGain);
+            }
+        }
+
+        if (!measuredAny) return false;
+        outerChrome = Math.Max(0, currentTotal - sumCurrent);
+        return true;
+    }
+
+    /// <summary>
     /// Replaces the tab options (for example when switching projects or when git detection finishes) and snaps
     /// both the labels and the selection pill into place without playing a spurious transition.
     /// </summary>

@@ -239,6 +239,18 @@ public interface IProjectService
     void ActivateItem(string itemId);
     /// <summary>Stores the dock layout JSON of a project (saved after a pause).</summary>
     void SetDockLayout(Project project, string? layout);
+    /// <summary>Stores the active right-panel tab key remembered for this project.</summary>
+    void SetRightPanelTab(Project project, string? tabKey) { }
+    /// <summary>
+    /// Applies client-remembered remote tab state (active tab, closed tabs, dock layout) once the remote host's items
+    /// finish rehydrating into <paramref name="project"/>.
+    /// </summary>
+    void ReconcileRememberedRemoteState(Project project, IReadOnlySet<string> knownItemIds) { }
+    /// <summary>
+    /// Returns true if <paramref name="project"/> is currently waiting for its remembered active item to arrive from
+    /// remote sync before picking a fallback tab.
+    /// </summary>
+    bool HasPendingRememberedActive(Project project, string? incomingItemId = null) => false;
     /// <summary>Enables or revokes persistent, cursor-resumable agent lifecycle events for a project (Issue #367).</summary>
     void SetLifecycleEventsEnabled(string projectId, bool enabled) { }
 }

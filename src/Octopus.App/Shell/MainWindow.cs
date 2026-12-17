@@ -103,6 +103,7 @@ public class MainWindow : ArcWindow
         // Tunnel phase: the shortcuts work while a terminal has the focus.
         AddHandler(KeyDownEvent, OnKeyDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnAnyPointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Windows.LinuxResizeGrip.Attach(this);
         // A press in the top row that no tab, button or field took moves the window.
         AddHandler(PointerPressedEvent, OnTopRowPressed, Avalonia.Interactivity.RoutingStrategies.Bubble);
         Opened += (_, _) =>

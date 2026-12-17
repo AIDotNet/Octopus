@@ -265,7 +265,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
             running.Release();
             return null;
         }
-        return new AttachmentHandle(inner, running.Release);
+        return new AttachmentHandle(inner, running.Release, running.Client, uri);
     }
 
     private async Task<(LanguageServerSpec Spec, string ExecutablePath)?> ChooseLocalCandidateAsync(
@@ -403,7 +403,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
                 RootUri = rootUri,
                 ShutdownTimeout = TimeSpan.FromSeconds(2),
             });
-            await client.StartAsync(stream.Input, stream.Output, startTimeout.Token).ConfigureAwait(false);
+            await StartClientAsync(client, stream.Input, stream.Output, startTimeout.Token).ConfigureAwait(false);
             if (_disposed || !_settings.Current.Experiments.LanguageServer)
             {
                 DisposeRemoteServer(client, stream);
@@ -467,7 +467,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
                 ShutdownTimeout = TimeSpan.FromSeconds(2),
             });
             using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
-            await client.StartAsync(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, startTimeout.Token).ConfigureAwait(false);
+            await StartClientAsync(client, process.StandardOutput.BaseStream, process.StandardInput.BaseStream, startTimeout.Token).ConfigureAwait(false);
             if (_disposed || !_settings.Current.Experiments.LanguageServer)
             {
                 DisposeServer(client, process);
@@ -560,7 +560,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
             });
 
             using var startTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await client.StartAsync(process.StandardOutput.BaseStream, process.StandardInput.BaseStream, startTimeout.Token).ConfigureAwait(false);
+            await StartClientAsync(client, process.StandardOutput.BaseStream, process.StandardInput.BaseStream, startTimeout.Token).ConfigureAwait(false);
             if (_disposed || !_settings.Current.Experiments.LanguageServer)
             {
                 DisposeServer(client, process);
@@ -575,6 +575,18 @@ public sealed class LanguageServerManager : ILanguageServerManager
             DisposeServer(client, process);
             return null;
         }
+    }
+
+    private static Task StartClientAsync(LanguageClient client, Stream input, Stream output, CancellationToken cancellationToken)
+    {
+        // LanguageClient.StartAsync captures SynchronizationContext.Current for JsonRpcConnection callbacks
+        // (publishDiagnostics, semanticTokens/refresh, workspace/applyEdit, Closed). Starting from a ThreadPool
+        // thread leaves _context null so incoming server messages mutate TextModel / MarkerService off-thread.
+        if (SynchronizationContext.Current is null && Avalonia.Application.Current is not null)
+        {
+            return Dispatcher.UIThread.InvokeAsync(() => client.StartAsync(input, output, cancellationToken));
+        }
+        return client.StartAsync(input, output, cancellationToken);
     }
 
     private void EvictAndDispose((string HostKey, string ServerId, string Root) key, RunningServer server)
@@ -665,9 +677,16 @@ public sealed class LanguageServerManager : ILanguageServerManager
 
     private readonly record struct CachedExecutable(string? Path, long CachedAtTickMs);
 
-    internal sealed class AttachmentHandle(IDisposable inner, Action onDispose) : IDisposable
+    internal sealed class AttachmentHandle(
+        IDisposable inner,
+        Action onDispose,
+        LanguageClient? client = null,
+        Uri? documentUri = null) : IDisposable
     {
         private int _disposed;
+
+        public LanguageClient? Client { get; } = client;
+        public Uri? DocumentUri { get; } = documentUri;
 
         public void Dispose()
         {

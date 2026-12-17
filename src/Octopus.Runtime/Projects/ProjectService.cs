@@ -17,6 +17,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     private readonly object _saveGate = new();
     private ProjectsDocument _document = new();
     private readonly HashSet<string> _restored = [];
+    private readonly HashSet<string> _pendingRememberedActiveProjects = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pendingRememberedLayoutProjects = new(StringComparer.Ordinal);
     private CancellationTokenSource? _pending;
     private Task _lastSave = Task.CompletedTask;
 
@@ -35,6 +37,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
     {
         _document = await store.LoadAsync();
         _restored.Clear();
+        _pendingRememberedActiveProjects.Clear();
+        _pendingRememberedLayoutProjects.Clear();
         var dropped = DropRunnableItems();
         foreach (var project in _document.Projects)
         {
@@ -43,6 +47,17 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
                 _restored.Add(item.Id);
             }
             Normalize(project);
+            if (!string.IsNullOrEmpty(project.RememberedActiveItemId)
+                && !string.Equals(project.ActiveItemId, project.RememberedActiveItemId, StringComparison.Ordinal))
+            {
+                _pendingRememberedActiveProjects.Add(project.Id);
+            }
+            if (ProjectLocation.IsOnRemoteHost(project)
+                && !string.IsNullOrEmpty(project.RememberedDockLayout)
+                && string.IsNullOrEmpty(project.DockLayout))
+            {
+                _pendingRememberedLayoutProjects.Add(project.Id);
+            }
         }
         var current = _document.ActiveProjectId is { } savedActive
             ? _document.Projects.FirstOrDefault(p => p.Id == savedActive)
@@ -78,6 +93,11 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var any = false;
         foreach (var project in _document.Projects)
         {
+            if (ProjectLocation.IsOnRemoteHost(project))
+            {
+                project.RememberedActiveItemId ??= project.ActiveItemId;
+                project.RememberedDockLayout ??= project.DockLayout;
+            }
             if (project.Items.RemoveAll(item => IsTransientItem(project, item)) > 0)
             {
                 project.DockLayout = null;
@@ -1924,6 +1944,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         project.ActiveItemId = item.Id;
+        project.RememberedActiveItemId = item.Id;
+        _pendingRememberedActiveProjects.Remove(project.Id);
         Raise(ProjectChangeKind.Items, project, item);
         Raise(ProjectChangeKind.Active, project, item, save: false);
     }
@@ -1939,6 +1961,7 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         var position = project.Items.IndexOf(item);
         project.Items.Remove(item);
         project.RemoteItemBackends?.Remove(itemId);
+        project.RememberedClosedItemIds?.Remove(itemId);
         if (!ProjectLocation.IsOnRemoteHost(project))
         {
             ProjectItemOrder.TrackRemovedItem(project, itemId);
@@ -1947,6 +1970,14 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         if (project.ActiveItemId == itemId)
         {
             project.ActiveItemId = NeighbourWithTab(project, position);
+            if (!string.Equals(project.RememberedActiveItemId, itemId, StringComparison.Ordinal))
+            {
+                // Keep pending remembered item if removing a different or already superseded item.
+            }
+            else if (!_pendingRememberedActiveProjects.Contains(project.Id))
+            {
+                project.RememberedActiveItemId = project.ActiveItemId;
+            }
         }
         Raise(ProjectChangeKind.Items, project, item);
     }
@@ -1960,9 +1991,19 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             return;
         }
         item.TabClosed = true;
+        if (ProjectLocation.IsOnRemoteHost(project))
+        {
+            project.RememberedClosedItemIds ??= [];
+            if (!project.RememberedClosedItemIds.Contains(itemId, StringComparer.Ordinal))
+            {
+                project.RememberedClosedItemIds.Add(itemId);
+            }
+        }
         if (project.ActiveItemId == itemId)
         {
             project.ActiveItemId = NeighbourWithTab(project, project.Items.IndexOf(item));
+            project.RememberedActiveItemId = project.ActiveItemId;
+            _pendingRememberedActiveProjects.Remove(project.Id);
         }
         Raise(ProjectChangeKind.Items, project, item);
     }
@@ -2356,27 +2397,123 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         {
             // Its tab comes back in front: made active first, so the dock opens it as the front tab, not behind.
             item.TabClosed = false;
+            project.RememberedClosedItemIds?.Remove(itemId);
             project.ActiveItemId = itemId;
+            project.RememberedActiveItemId = itemId;
+            _pendingRememberedActiveProjects.Remove(project.Id);
             Raise(ProjectChangeKind.Items, project, item);
             Raise(ProjectChangeKind.Active, project, item, save: false);
             return;
         }
-        if (project.ActiveItemId == itemId)
+        project.RememberedClosedItemIds?.Remove(itemId);
+        _pendingRememberedActiveProjects.Remove(project.Id);
+        if (project.ActiveItemId == itemId && string.Equals(project.RememberedActiveItemId, itemId, StringComparison.Ordinal))
         {
             return;
         }
         project.ActiveItemId = itemId;
+        project.RememberedActiveItemId = itemId;
         Raise(ProjectChangeKind.Active, project, item);
     }
 
     public void SetDockLayout(Project project, string? layout)
     {
-        if (project.DockLayout == layout)
+        _pendingRememberedLayoutProjects.Remove(project.Id);
+        var remoteRemember = ProjectLocation.IsOnRemoteHost(project);
+        if (project.DockLayout == layout && (!remoteRemember || project.RememberedDockLayout == layout))
         {
             return;
         }
         project.DockLayout = layout;
+        if (remoteRemember)
+        {
+            project.RememberedDockLayout = layout;
+        }
         Raise(ProjectChangeKind.Layout, project);
+    }
+
+    public void SetRightPanelTab(Project project, string? tabKey)
+    {
+        var normalized = string.IsNullOrWhiteSpace(tabKey) ? null : tabKey.Trim();
+        if (string.Equals(project.RightPanelTab, normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+        project.RightPanelTab = normalized;
+        Raise(ProjectChangeKind.Layout, project);
+    }
+
+    public bool HasPendingRememberedActive(Project project, string? incomingItemId = null)
+    {
+        if (!_pendingRememberedActiveProjects.Contains(project.Id))
+        {
+            return false;
+        }
+        return incomingItemId is null
+            || !string.Equals(project.RememberedActiveItemId, incomingItemId, StringComparison.Ordinal);
+    }
+
+    public void ReconcileRememberedRemoteState(Project project, IReadOnlySet<string> knownItemIds)
+    {
+        if (!ProjectLocation.IsOnRemoteHost(project))
+        {
+            return;
+        }
+
+        var metadataChanged = false;
+        if (project.RememberedClosedItemIds is { Count: > 0 })
+        {
+            var closedById = project.Items
+                .Where(i => i.TabClosed)
+                .Select(i => i.Id)
+                .ToHashSet(StringComparer.Ordinal);
+            if (project.RememberedClosedItemIds.RemoveAll(id => !knownItemIds.Contains(id) || !closedById.Contains(id)) > 0)
+            {
+                metadataChanged = true;
+            }
+        }
+
+        if (_pendingRememberedLayoutProjects.Remove(project.Id)
+            && !string.IsNullOrEmpty(project.RememberedDockLayout))
+        {
+            project.DockLayout = project.RememberedDockLayout;
+            Raise(ProjectChangeKind.LayoutRestored, project, save: false);
+        }
+
+        if (_pendingRememberedActiveProjects.Remove(project.Id))
+        {
+            if (project.RememberedActiveItemId is { Length: > 0 } targetId
+                && project.Items.FirstOrDefault(i => i.Id == targetId && !i.TabClosed) is { } targetItem)
+            {
+                if (!string.Equals(project.ActiveItemId, targetItem.Id, StringComparison.Ordinal))
+                {
+                    project.ActiveItemId = targetItem.Id;
+                    Raise(ProjectChangeKind.Active, project, targetItem);
+                }
+            }
+            else
+            {
+                if (project.RememberedActiveItemId is { } missingId
+                    && !knownItemIds.Contains(missingId)
+                    && project.Items.All(i => i.Id != missingId))
+                {
+                    project.RememberedActiveItemId = project.ActiveItemId;
+                    metadataChanged = true;
+                }
+                if (project.ActiveItemId is null
+                    && project.Items.FirstOrDefault(i => !i.TabClosed) is { } fallback)
+                {
+                    project.ActiveItemId = fallback.Id;
+                    project.RememberedActiveItemId = fallback.Id;
+                    Raise(ProjectChangeKind.Active, project, fallback);
+                }
+            }
+        }
+
+        if (metadataChanged)
+        {
+            ScheduleSave();
+        }
     }
 
     public void SetLifecycleEventsEnabled(string projectId, bool enabled)
@@ -2399,7 +2536,8 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         ProjectItemOrder.NormalizeMetadata(project);
         if (project.ActiveItemId is null || project.Items.All(i => i.Id != project.ActiveItemId))
         {
-            project.ActiveItemId = project.Items.FirstOrDefault()?.Id;
+            project.ActiveItemId = project.Items.FirstOrDefault(i => !i.TabClosed)?.Id
+                ?? project.Items.FirstOrDefault()?.Id;
         }
     }
 
@@ -2613,6 +2751,16 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
             GroupId = project.GroupId,
             ActiveItemId = activeItemId,
             DockLayout = hasTransient ? null : project.DockLayout,
+            RightPanelTab = project.RightPanelTab,
+            RememberedActiveItemId = ProjectLocation.IsOnRemoteHost(project)
+                ? (project.RememberedActiveItemId ?? activeCandidate ?? activeItemId)
+                : activeItemId,
+            RememberedDockLayout = ProjectLocation.IsOnRemoteHost(project)
+                ? (project.RememberedDockLayout ?? project.DockLayout)
+                : null,
+            RememberedClosedItemIds = ProjectLocation.IsOnRemoteHost(project) && project.RememberedClosedItemIds is { Count: > 0 }
+                ? [.. project.RememberedClosedItemIds]
+                : [],
             ItemSortMode = project.ItemSortMode,
             LifecycleEventsEnabled = project.LifecycleEventsEnabled,
             Sandbox = project.Sandbox,

@@ -751,6 +751,12 @@ public sealed partial class HeadlessHostWorkspace
                         continue;
                     }
 
+                    // Passive lookups (attach, prompts, file or terminal operations still racing after a close)
+                    // must never resurrect a chat the user deliberately closed: opening is an explicit RPC (#391).
+                    if (!chat.IsOpen || chat.Status == BotChatStatus.Closed)
+                    {
+                        continue;
+                    }
                     var ensured = _bots.EnsureChatOpenInBackground(bot.Id, chat.Id);
                     if (ensured is not null)
                     {

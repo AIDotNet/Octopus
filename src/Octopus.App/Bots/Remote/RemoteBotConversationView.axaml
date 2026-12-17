@@ -172,6 +172,7 @@
             <!-- AgentTimelineView and its built-in UserTurnItem / AssistantTurnItem templates are presentation-only. -->
             <gui:AgentTimelineView x:Name="TimelineView" ItemsSource="{Binding Entries}"
                                   StreamPadding="{DynamicResource OctopusAgentGuiStreamMargin}"
+                                  LocalPathActionsEnabled="False"
                                   ShowJumpToBottom="{Binding !IsPinnedToBottom, ElementName=TimelineView}">
                 <gui:AgentTimelineView.DataTemplates>
                     <DataTemplate DataType="vm:RemoteBotEntryViewModel">
