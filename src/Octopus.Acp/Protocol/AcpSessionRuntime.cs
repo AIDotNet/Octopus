@@ -28,7 +28,11 @@ public sealed record AcpAudioEvent(AcpAudioContent Audio, string? MessageId) : A
 public sealed record AcpToolCallEvent(AcpToolCallUpdate Update) : AcpRuntimeEvent
 {
     public bool IsTerminalOutput { get; init; }
+    /// <summary>True when produced by a patch <c>tool_call_update</c> frame rather than an initial <c>tool_call</c> creation.</summary>
+    public bool IsToolCallUpdate { get; init; }
 }
+/// <summary>Root-session ACP v2 <c>state_update</c> arriving outside an owned <c>session/prompt</c> turn.</summary>
+public sealed record AcpSessionStateEvent(string State, string? StopReason) : AcpRuntimeEvent;
 public sealed record AcpAsyncTaskEvent(string Id, string? Name, string? Description, string? State, string? Summary) : AcpRuntimeEvent
 {
     /// <summary>
@@ -2149,27 +2153,35 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         turn.Idle.TrySetResult(upd.Clone());
                     }
                 }
-                else if (!isReplay
-                    && string.Equals(AcpProtocolParser.TryStr(upd, "state"), "idle", StringComparison.Ordinal)
-                    && string.Equals(AcpProtocolParser.TryStr(upd, "stopReason"), "error", StringComparison.Ordinal))
+                else if (!isReplay)
                 {
-                    // Unowned / background / resumed turn failed outside an active session/prompt wait.
-                    var errObj = AcpProtocolParser.TryObj(upd, "error");
-                    var errCode = AcpProtocolParser.TryInt(errObj, "code") ?? -32603;
-                    JsonElement? errData = errObj is { } eo && eo.TryGetProperty("data", out var dataEl)
-                        ? dataEl.Clone()
-                        : null;
-                    var rawMsg = AcpProtocolParser.TryStr(errObj, "message") ?? "ACP turn failed.";
-                    var enriched = EnrichRpcError(new AcpRpcException(errCode, rawMsg, errData));
-                    var notice = new AcpSessionNotice
+                    var state = AcpProtocolParser.TryStr(upd, "state");
+                    var stopReason = AcpProtocolParser.TryStr(upd, "stopReason");
+                    if (string.Equals(state, "idle", StringComparison.Ordinal)
+                        && string.Equals(stopReason, "error", StringComparison.Ordinal))
                     {
-                        Severity = "error",
-                        Title = enriched.Message,
-                        Code = errCode.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                        Meta = upd.Clone(),
-                    };
-                    Emit(new AcpDiagnosticEvent($"ACP state_update error ({errCode}): {notice.Title}"));
-                    Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+                        // Unowned / background / resumed turn failed outside an active session/prompt wait.
+                        var errObj = AcpProtocolParser.TryObj(upd, "error");
+                        var errCode = AcpProtocolParser.TryInt(errObj, "code") ?? -32603;
+                        JsonElement? errData = errObj is { } eo && eo.TryGetProperty("data", out var dataEl)
+                            ? dataEl.Clone()
+                            : null;
+                        var rawMsg = AcpProtocolParser.TryStr(errObj, "message") ?? "ACP turn failed.";
+                        var enriched = EnrichRpcError(new AcpRpcException(errCode, rawMsg, errData));
+                        var notice = new AcpSessionNotice
+                        {
+                            Severity = "error",
+                            Title = enriched.Message,
+                            Code = errCode.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            Meta = upd.Clone(),
+                        };
+                        Emit(new AcpDiagnosticEvent($"ACP state_update error ({errCode}): {notice.Title}"));
+                        Emit(new AcpSessionNoticeEvent(notice) { SessionId = sessionId });
+                    }
+                    if (state is "running" or "idle")
+                    {
+                        Emit(new AcpSessionStateEvent(state, stopReason) { SessionId = sessionId });
+                    }
                 }
                 break;
             }
@@ -2303,7 +2315,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         TrackTurnTerminal(terminalId, sessionId);
                     }
                 }
-                Emit(new AcpToolCallEvent(tc) { IsReplay = isReplay, SessionId = sessionId });
+                Emit(new AcpToolCallEvent(tc)
+                {
+                    IsReplay = isReplay,
+                    SessionId = sessionId,
+                    IsToolCallUpdate = kind == "tool_call_update",
+                });
                 break;
             }
             case "terminal_update":
