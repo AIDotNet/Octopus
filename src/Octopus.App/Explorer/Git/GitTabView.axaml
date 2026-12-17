@@ -107,20 +107,34 @@
     <Grid RowDefinitions="Auto,Auto,*">
         <!-- Branch (a menu: switch, create, delete), sync and refresh -->
         <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" Margin="{DynamicResource OctopusExplorerHeaderMargin}" Height="{DynamicResource OctopusExplorerHeaderHeight}">
-            <arc:Button x:Name="BranchButton" Variant="Ghost" Size="Small" HorizontalAlignment="Left" VerticalAlignment="Center"
-                        Height="{DynamicResource OctopusIconButtonSize}" MinHeight="0" MinWidth="0" Padding="6,0"
-                        IsPressScaleEnabled="False"
-                        AutomationProperties.Name="{l:AppLangResource ExplorerSwitchBranch}"
-                        arc:Tooltip.Tip="{l:AppLangResource ExplorerSwitchBranch}">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                    <lucide:LucideIcon Kind="GitBranch" Size="15" VerticalAlignment="Center"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                    <TextBlock Classes="ex-body" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="150"
-                               Text="{Binding BranchName}" TextTrimming="CharacterEllipsis" />
-                    <lucide:LucideIcon Kind="ChevronDown" Size="12" VerticalAlignment="Center"
-                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
-                </StackPanel>
-            </arc:Button>
+            <Grid ColumnDefinitions="Auto,*">
+                <Button Classes="git-section" IsVisible="{Binding IsRepositoryGrouped}" MaxWidth="110"
+                        Command="{Binding ToggleRepositoryCommand}" AutomationProperties.Name="{Binding RepositoryGroupName}"
+                        arc:Tooltip.Tip="{Binding RepositoryRoot}">
+                    <Grid ColumnDefinitions="Auto,*" Margin="4,3" ColumnSpacing="4">
+                        <lucide:LucideIcon Classes="disclosure-chevron" Classes.expanded="{Binding IsRepositoryExpanded}"
+                                           Kind="ChevronDown" Size="12" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <TextBlock Grid.Column="1" Classes="ex-body" FontWeight="SemiBold" VerticalAlignment="Center"
+                                   Text="{Binding RepositoryGroupName}" TextTrimming="CharacterEllipsis" />
+                    </Grid>
+                </Button>
+                <arc:Button x:Name="BranchButton" Grid.Column="1" Variant="Ghost" Size="Small"
+                            HorizontalAlignment="Left" VerticalAlignment="Center"
+                            Height="{DynamicResource OctopusIconButtonSize}" MinHeight="0" MinWidth="0" Padding="6,0"
+                            IsPressScaleEnabled="False"
+                            AutomationProperties.Name="{l:AppLangResource ExplorerSwitchBranch}"
+                            arc:Tooltip.Tip="{l:AppLangResource ExplorerSwitchBranch}">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                        <lucide:LucideIcon Kind="GitBranch" Size="14" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                        <TextBlock Grid.Column="1" Classes="ex-body" FontWeight="SemiBold" VerticalAlignment="Center" MaxWidth="150"
+                                   Text="{Binding BranchName}" TextTrimming="CharacterEllipsis" />
+                        <lucide:LucideIcon Grid.Column="2" Kind="ChevronDown" Size="12" VerticalAlignment="Center"
+                                           Foreground="{arc:ArcDesignTokenResource TextSecondary}" />
+                    </Grid>
+                </arc:Button>
+            </Grid>
             <TextBlock Grid.Column="1" Classes="ex-hint" Margin="4,0,4,0" VerticalAlignment="Center"
                        IsVisible="{Binding HasAheadBehind}" Text="{Binding AheadBehind}" />
             <arc:Button Grid.Column="2" Classes="ex-icon" Variant="Ghost" Command="{Binding PullCommand}"
@@ -146,7 +160,7 @@
         </Grid>
 
         <!-- Commit box -->
-        <StackPanel Grid.Row="1" Margin="{DynamicResource OctopusGitCommitMargin}" Spacing="{DynamicResource OctopusGitCommitSpacing}" IsVisible="{Binding HasRepository}">
+        <StackPanel Grid.Row="1" Margin="{DynamicResource OctopusGitCommitMargin}" Spacing="{DynamicResource OctopusGitCommitSpacing}" IsVisible="{Binding ShowRepositoryContent}">
             <arc:Textarea x:Name="MessageBox" Text="{Binding CommitMessage, Mode=TwoWay}"
                           IsLabelVisible="False" FrameMinHeight="{DynamicResource OctopusGitTextareaHeight}" FrameHeight="{DynamicResource OctopusGitTextareaHeight}" IsResizable="True" />
             <arc:Button x:Name="CommitButton" Variant="Primary" Size="Small" HorizontalAlignment="Stretch"
@@ -268,9 +282,15 @@
             </Border>
         </StackPanel>
 
-        <Grid x:Name="SectionsGrid" Grid.Row="2" RowDefinitions="*,Auto">
+        <Grid x:Name="SectionsGrid" Grid.Row="2" RowDefinitions="*,Auto" IsVisible="{Binding ShowRepositoryContent}">
             <!-- Virtualized list: collapsible working changes section and collapsible scroll-loaded commits section. -->
-            <ItemsControl x:Name="List" Grid.Row="0" ItemsSource="{Binding Items}" Margin="4,0,4,0">
+            <ItemsControl x:Name="List" Grid.Row="0" ItemsSource="{Binding Items}" Margin="4,0,4,0"
+                          Classes.git-grouped-list="{Binding IsRepositoryGrouped}">
+                <ItemsControl.Styles>
+                    <Style Selector="ItemsControl.git-grouped-list">
+                        <Setter Property="MaxHeight" Value="340" />
+                    </Style>
+                </ItemsControl.Styles>
                 <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
                 </ItemsControl.ItemsPanel>

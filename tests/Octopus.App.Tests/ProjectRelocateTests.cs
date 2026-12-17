@@ -206,7 +206,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -268,7 +268,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -292,7 +292,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -359,7 +359,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -424,7 +424,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -510,7 +510,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -579,7 +579,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -675,7 +675,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -771,7 +771,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -866,7 +866,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -926,7 +926,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -975,7 +975,7 @@ public class ProjectRelocateTests
         }
         finally
         {
-            try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            DeleteTempDirectory(root);
         }
     }
 
@@ -995,5 +995,25 @@ public class ProjectRelocateTests
         var stderr = proc.StandardError.ReadToEnd();
         proc.WaitForExit();
         Assert.True(proc.ExitCode == 0, $"git {string.Join(' ', args)} failed: {stderr}");
+    }
+
+    private static void DeleteTempDirectory(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        try
+        {
+            foreach (var entry in Directory.EnumerateFileSystemEntries(path, "*", SearchOption.AllDirectories))
+            {
+                var attrs = File.GetAttributes(entry);
+                if (attrs.HasFlag(FileAttributes.ReadOnly))
+                {
+                    File.SetAttributes(entry, attrs & ~FileAttributes.ReadOnly);
+                }
+            }
+            Directory.Delete(path, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+        }
     }
 }

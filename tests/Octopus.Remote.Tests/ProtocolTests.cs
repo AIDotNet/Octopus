@@ -809,9 +809,20 @@ public class ProtocolTests
         var chClient2 = await SecureChannel.ConnectAsync(directA, clientKey, Laptop, PeerExpectation.Paired(hostKey.PublicKey)).WaitAsync(Limit);
         var chHost2 = await accepting2.WaitAsync(Limit);
 
-        var clientMigration = connClient.MigrateAfterHandshakeAsync(_ => Task.FromResult(chClient2), TestContext.Current.CancellationToken).WaitAsync(Limit);
-        await connHost.MigrateTransportAsync(chHost2).WaitAsync(Limit);
-        await clientMigration;
+        // Coordinate both migrations after each peer has armed its pending-migration slot so neither side drops
+        // the old channel before the other's receive loop knows a replacement handshake is in progress.
+        var hostReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clientMigration = connClient.MigrateAfterHandshakeAsync(async _ =>
+        {
+            await hostReady.Task.ConfigureAwait(false);
+            return chClient2;
+        }, TestContext.Current.CancellationToken).WaitAsync(Limit);
+        var hostMigration = connHost.MigrateAfterHandshakeAsync(_ =>
+        {
+            hostReady.SetResult();
+            return Task.FromResult(chHost2);
+        }, TestContext.Current.CancellationToken).WaitAsync(Limit);
+        await Task.WhenAll(hostMigration, clientMigration);
         Assert.Equal(1, connClient.MigrationCount);
         Assert.Equal(1, connHost.MigrationCount);
 
