@@ -597,7 +597,9 @@ public sealed record CollabPeerInfo(
     string? Host = null,
     string? ModelVendor = null,
     string? ModelVendorSource = null,
-    string? BackendRefKind = null);
+    string? BackendRefKind = null,
+    string? ProjectId = null,
+    string? ProjectName = null);
 
 /// <summary>Read-only descriptor for one installed agent definition that can be spawned for delegation.</summary>
 public sealed record CollabAvailableAgentInfo(

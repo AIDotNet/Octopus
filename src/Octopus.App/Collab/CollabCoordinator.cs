@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -190,8 +191,14 @@ public interface ICollabCoordinator
 
     IReadOnlyList<CollabBubbledApproval> GetBubbledApprovalsForParent(string parentItemId);
 
-    /// <summary>Lists peer sessions visible from <paramref name="callerItemId"/> (current project or merged group).</summary>
+    /// <summary>
+    /// Lists peer sessions visible from <paramref name="callerItemId"/>: the current project ("project"), its merged
+    /// workspace group ("group", the default), or every local project ("global", for the user-driven @ picker only).
+    /// </summary>
     IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group");
+
+    /// <summary>Lightweight peer listing across all local projects for the user-driven <c>@</c> picker.</summary>
+    IReadOnlyList<CollabPeerInfo> ListMentionPeers(string callerItemId) => ListPeers(callerItemId, "global");
 
     /// <summary>Lists installed agents eligible for delegation (with search aliases such as <c>agy</c> / <c>反重力</c>).</summary>
     IReadOnlyList<CollabAvailableAgentInfo> ListAvailableAgents(string? callerItemId = null);
@@ -230,6 +237,12 @@ public interface ICollabCoordinator
 
     /// <summary>Formats structured mention metadata appended to a user prompt when sessions/agents are @-mentioned.</summary>
     string FormatMentionContextBlock(string callerItemId, IReadOnlyList<CollabMentionReference> mentions);
+
+    /// <summary>
+    /// Remembers the sessions the user explicitly @-mentioned so a mentioned peer in another project becomes reachable
+    /// in both directions. Discovery stays project/group-scoped; only an explicit mention widens it.
+    /// </summary>
+    void LinkMentionedSessions(string callerItemId, IReadOnlyList<CollabMentionReference> mentions) { }
 
     /// <summary>Resolves well-known aliases (e.g. <c>反重力</c> -> <c>agy</c>, <c>cc</c> -> <c>claude</c>).</summary>
     string? ResolveAgentAlias(string input);
@@ -276,21 +289,6 @@ public interface ICollabCoordinator
 
 public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolHandler, ICollabOperations, IDisposable
 {
-    private static readonly Dictionary<string, string[]> ExtraAliases = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["claude"] = ["claude", "cc", "claude-code", "claudecode", "克劳德"],
-        ["codex"] = ["codex", "codex-cli", "openai"],
-        ["agy"] = ["agy", "antigravity", "antigravity-cli", "反重力", "反重力cli"],
-        ["gemini"] = ["gemini", "gemini-cli"],
-        ["cursor"] = ["cursor", "cursor-agent"],
-        ["opencode"] = ["opencode"],
-        ["copilot"] = ["copilot", "github-copilot"],
-        ["qwen"] = ["qwen", "qwen-code", "通义"],
-        ["kimi"] = ["kimi", "kimi-code"],
-        ["minimax"] = ["minimax", "mcode", "minimax-code"],
-        ["doubao"] = ["doubao", "doubao-cli", "豆包", "豆包cli"],
-    };
-
     internal enum ReplyDeliveryOutcome
     {
         Delivered,
@@ -441,6 +439,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     private readonly CancellationToken _lifecycleToken;
     private readonly object _restartRecoveryGate = new();
     private readonly HashSet<string> _restartRecoveryDeferred = new(StringComparer.Ordinal);
+    // Sessions the user explicitly @-mentioned, in both directions. A cross-project mention would otherwise be
+    // invisible to both sides' octopus-collab tools, which stay project/group-scoped for agent-driven discovery.
+    private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, byte>> _mentionedPeers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _resumingRemoteTasks = new(StringComparer.Ordinal);
     private ICollabRemoteHosts? _subscribedRemoteHosts;
     private const int MaxStructuredReferences = 64;
@@ -1159,6 +1160,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             removed = _sessions.Unregister(itemId);
             if (removed) _independentJudgeExpectations.Remove(itemId, out unfulfilledJudge);
         }
+        ForgetMentionedPeers(itemId);
         if (!removed) return;
         RetireSourceSnapshotsForOwner(itemId, bridge: current);
         var trackedDeliveries = _deliveryTracker.UnregisterExistingBridge(current);
@@ -1216,6 +1218,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             }
             return;
         }
+        ForgetMentionedPeers(itemId);
 
         ClearChildApproval(itemId);
         if (unfulfilledJudge is not null)
@@ -1986,7 +1989,13 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     /* ==================== Peer & Agent Discovery ==================== */
 
-    public IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group")
+    public IReadOnlyList<CollabPeerInfo> ListPeers(string callerItemId, string scope = "group") =>
+        CollectPeers(callerItemId, scope, includeDetails: true);
+
+    public IReadOnlyList<CollabPeerInfo> ListMentionPeers(string callerItemId) =>
+        CollectPeers(callerItemId, "global", includeDetails: false);
+
+    private IReadOnlyList<CollabPeerInfo> CollectPeers(string callerItemId, string scope, bool includeDetails)
     {
         // Synthetic Bot backing projects do not participate in ordinary workspace discovery.
         var visibleProjects = ResolveVisibleProjects(callerItemId, scope);
@@ -2007,11 +2016,10 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                 var itemHost = target.IsRemote && target.HostId is { Length: > 0 } hid
                     ? _remoteHostsFactory?.Invoke()?.HostName(hid) ?? ws?.Device?.HostName ?? hid
                     : null;
-                var summary = BuildOneLineSummary(item.Id);
-                var definition = item.AgentId is null ? null : _catalog.Find(item.AgentId);
-                var liveBridge = _sessions.Find(item.Id);
-                var liveEvidence = liveBridge?.LaunchedEvidence;
-                var vendor = liveEvidence is null
+                var summary = BuildOneLineSummaryOrEmpty(includeDetails, item.Id);
+                var definition = includeDetails && item.AgentId is not null ? _catalog.Find(item.AgentId) : null;
+                var liveEvidence = includeDetails ? _sessions.Find(item.Id)?.LaunchedEvidence : null;
+                var vendor = !includeDetails || liveEvidence is null
                     ? new CollabVendorEvidence(null, "unknown", "unknown")
                     : VendorEvidenceFor(definition, liveEvidence.BackendRef, liveEvidence);
                 result.Add(new CollabPeerInfo(
@@ -2029,7 +2037,9 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     Host: itemHost,
                     ModelVendor: vendor.Vendor,
                     ModelVendorSource: vendor.Source,
-                    BackendRefKind: vendor.BackendKind));
+                    BackendRefKind: vendor.BackendKind,
+                    ProjectId: project.Id,
+                    ProjectName: project.Name));
             }
         }
         if (!CanUseProjectTools(callerItemId)) return result;
@@ -2051,12 +2061,17 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
                     null,
                     item.ParentItemId,
                     item.CollabIsolation,
-                    BuildOneLineSummary(item.Id),
-                    hostName));
+                    BuildOneLineSummaryOrEmpty(includeDetails, item.Id),
+                    hostName,
+                    ProjectId: project.Id,
+                    ProjectName: project.Name));
             }
         }
         return result;
     }
+
+    private string? BuildOneLineSummaryOrEmpty(bool includeDetails, string itemId) =>
+        includeDetails ? BuildOneLineSummary(itemId) : null;
 
     /// <summary>
     /// Paired computers whose agents may be mentioned and delegated to: their switch is on here (design/27 D1). Not
@@ -2261,7 +2276,8 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             // Show installed agents first (and always allow known scanned ones; when no scan ran yet in tests, include verified catalog items).
             if (installedIds.Count > 0 && !installedIds.Contains(def.Id)) continue;
             var surface = AgentSurfaceResolver.Resolve(def, settings, acpAvailable: true);
-            var aliases = ExtraAliases.TryGetValue(def.Id, out var a) ? a : [def.Id];
+            var configuredAliases = CollabAgentAliases.For(def.Id);
+            string[] aliases = configuredAliases.Count > 0 ? [.. configuredAliases] : [def.Id];
             var profile = settings.ProfileOf(def.Id);
             var backendRef = _backends?.ResolvePreferredBackendRef(def, profile, callerProject);
             var vendor = VendorEvidenceFor(def, backendRef);
@@ -2281,10 +2297,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         return list;
     }
 
-    public IReadOnlyList<string> GetAgentAliases(string agentId) =>
-        !string.IsNullOrWhiteSpace(agentId) && ExtraAliases.TryGetValue(agentId, out var aliases)
-            ? aliases
-            : [];
+    public IReadOnlyList<string> GetAgentAliases(string agentId) => CollabAgentAliases.For(agentId);
 
     public string? ResolveAgentAlias(string input)
     {
@@ -2292,7 +2305,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         var needle = input.Trim().TrimStart('@');
         if (_catalog.Find(needle) is { } exact) return exact.Id;
 
-        foreach (var (agentId, aliases) in ExtraAliases)
+        foreach (var (agentId, aliases) in CollabAgentAliases.All)
         {
             if (aliases.Any(a => string.Equals(a, needle, StringComparison.OrdinalIgnoreCase))
                 && _catalog.Find(agentId) is not null)
@@ -2309,60 +2322,79 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     public string FormatMentionContextBlock(string callerItemId, IReadOnlyList<CollabMentionReference> mentions)
     {
         if (mentions.Count == 0) return "";
-        var sb = new StringBuilder();
-        sb.AppendLine();
-        sb.AppendLine("<octopus-mentions>");
-        var order = 0;
+        var entries = new List<CollabMentionContextEntry>(mentions.Count);
         foreach (var m in mentions)
         {
-            if (m.Kind == "session")
+            if (m.Kind == CollabMentionKinds.Session)
             {
-                var status = DescribeStatus(m.TargetId);
                 var item = _index.FindItem(m.TargetId);
-                var surface = item?.Surface == AgentSurface.Gui ? "gui" : "terminal";
-                sb.Append("  <session order=\"").Append(++order)
-                  .Append("\" id=\"").Append(EscapeXml(m.TargetId))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .Append("\" agent=\"").Append(EscapeXml(m.AgentId ?? item?.AgentId ?? "terminal"))
-                  .Append("\" surface=\"").Append(surface)
-                  .Append("\" status=\"").Append(status).Append('"');
-                if (!string.IsNullOrWhiteSpace(m.Branch))
-                {
-                    sb.Append(" branch=\"").Append(EscapeXml(m.Branch)).Append('"');
-                }
-                sb.AppendLine(" />");
+                entries.Add(new CollabMentionContextEntry(
+                    m.Kind,
+                    m.TargetId,
+                    m.DisplayLabel,
+                    AgentId: m.AgentId ?? item?.AgentId ?? "terminal",
+                    Surface: item?.Surface == AgentSurface.Gui ? "gui" : "terminal",
+                    Status: DescribeStatus(m.TargetId),
+                    Branch: m.Branch));
             }
             else if (m.Kind == CollabMentionKinds.DeviceAgent
-                     && CollabMentionKinds.TryParseDeviceAgent(m.TargetId, out var deviceHost, out var deviceAgent))
+                     && CollabMentionKinds.TryParseDeviceAgent(m.TargetId, out var deviceHost, out _))
             {
-                var deviceName = _remoteHostsFactory?.Invoke()?.HostName(deviceHost) ?? deviceHost;
-                sb.Append("  <device-agent order=\"").Append(++order)
-                  .Append("\" device_id=\"").Append(EscapeXml(deviceHost))
-                  .Append("\" device=\"").Append(EscapeXml(deviceName))
-                  .Append("\" agent=\"").Append(EscapeXml(deviceAgent))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .AppendLine("\" action=\"delegate\" />");
+                entries.Add(new CollabMentionContextEntry(
+                    m.Kind,
+                    m.TargetId,
+                    m.DisplayLabel,
+                    DeviceName: _remoteHostsFactory?.Invoke()?.HostName(deviceHost) ?? deviceHost));
             }
-            else if (m.Kind == "agent")
+            else if (m.Kind == CollabMentionKinds.Agent)
             {
-                sb.Append("  <agent order=\"").Append(++order)
-                  .Append("\" id=\"").Append(EscapeXml(m.TargetId))
-                  .Append("\" label=\"").Append(EscapeXml(m.DisplayLabel))
-                  .AppendLine("\" action=\"delegate_or_spawn\" />");
+                entries.Add(new CollabMentionContextEntry(m.Kind, m.TargetId, m.DisplayLabel));
             }
         }
-        if (order > 1)
-        {
-            sb.AppendLine("  <!-- The user addressed these participants inline (each label appears verbatim in the message). Give each the part the sentence assigns to it, dispatch them in parallel, then await_events for their results. -->");
-        }
-        sb.AppendLine("  <!-- Use octopus-collab MCP tools: send_message(target_session_id, ...) or read_session(target_session_id) for <session>, and delegate_task(target, goal) for <agent> (omit model/effort unless the user explicitly asked for an override so the target agent uses its configured default model). -->");
-        if (mentions.Any(m => m.Kind == CollabMentionKinds.DeviceAgent))
-        {
-            sb.AppendLine("  <!-- For <device-agent>, call delegate_task(target=<agent>, device=<device_id>, goal): it runs on that computer in a new git worktree of this project. -->");
-        }
-        sb.Append("</octopus-mentions>");
-        return sb.ToString();
+        return CollabMentionContext.Build(entries);
     }
+
+    /// <summary>
+    /// Opens only the sessions the user mentioned in the prompt, in both directions: the caller can reach the peer with
+    /// its collaboration tools, and the peer can answer the caller even when they live in different projects. Unknown
+    /// or stale ids are ignored so a mention cannot make a nonexistent session visible.
+    /// </summary>
+    public void LinkMentionedSessions(string callerItemId, IReadOnlyList<CollabMentionReference> mentions)
+    {
+        if (string.IsNullOrWhiteSpace(callerItemId)) return;
+        foreach (var mention in mentions)
+        {
+            if (mention.Kind != CollabMentionKinds.Session || string.IsNullOrWhiteSpace(mention.TargetId)) continue;
+            var target = mention.TargetId.Trim();
+            if (string.Equals(target, callerItemId, StringComparison.Ordinal)) continue;
+            if (!CanMentionSession(callerItemId) || !CanMentionSession(target)) continue;
+            LinkMentionedPeer(callerItemId, target);
+            LinkMentionedPeer(target, callerItemId);
+        }
+    }
+
+    // TabClosed is not checked: a closed tab leaves its session running in the background, ListPeers still offers it in
+    // the @ picker, and a relay to it worked before mentions could cross projects. A removed session is gone from the
+    // index, so FindItem already rejects it.
+    private bool CanMentionSession(string id) =>
+        _index.FindItem(id) is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal }
+        && _index.FindProjectOf(id) is { } owner && !IsBotProject(owner)
+        && (ProjectLocation.IsOnThisComputer(owner) || VisibleRemoteProjects().Contains(owner));
+
+    private void ForgetMentionedPeers(string id)
+    {
+        if (!_mentionedPeers.TryRemove(id, out var peers)) return;
+        foreach (var peer in peers.Keys)
+        {
+            if (_mentionedPeers.TryGetValue(peer, out var reverse)) reverse.TryRemove(id, out _);
+        }
+    }
+
+    private void LinkMentionedPeer(string from, string to) =>
+        _mentionedPeers.GetOrAdd(from, static _ => new ConcurrentDictionary<string, byte>(StringComparer.Ordinal))[to] = 0;
+
+    private bool IsMentionedPeer(string callerItemId, string targetItemId) =>
+        _mentionedPeers.TryGetValue(callerItemId, out var peers) && peers.ContainsKey(targetItemId);
 
     public async Task<CollabThreadRecord?> SendUserDirectMessageAsync(string fromItemId, string targetItemId, string text, CancellationToken ct = default)
     {
@@ -8452,7 +8484,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
         {
             return (false, null, "Cannot send a collaboration message to yourself.");
         }
-        if (!IsPeerVisible(callerItemId, targetItemId))
+        // A mention the user typed into the composer may target a session in any local project. MCP tools keep the
+        // narrower project/group boundary; isDirectUserRelay is only set by the user's own relay paths.
+        if (isDirectUserRelay
+            ? !CanMentionSession(callerItemId) || !CanMentionSession(targetItemId)
+            : !IsPeerVisible(callerItemId, targetItemId))
         {
             return (false, null, $"Target session '{targetItemId}' is not visible in this project/group.");
         }
@@ -10688,6 +10724,7 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private void NotifyTerminalSessionClosed(string itemId, TerminalSession? closedSession)
     {
+        ForgetMentionedPeers(itemId);
         HashSet<string>? closedLinks = null;
         if (closedSession is not null)
         {
@@ -11344,6 +11381,15 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
     {
         var current = _index.FindProjectOf(callerItemId);
         if (current is null || IsBotProject(current)) return [];
+        // "global" is only used by the user-driven @ picker (never by MCP tools): every local project is reachable.
+        if (string.Equals(scope, "global", StringComparison.OrdinalIgnoreCase))
+        {
+            var grouped = ResolveVisibleProjects(callerItemId, "group").ToHashSet();
+            return _index.Projects
+                .Where(p => !IsBotProject(p) && ProjectLocation.IsOnThisComputer(p))
+                .OrderBy(p => p == current ? 0 : grouped.Contains(p) ? 1 : 2)
+                .ToList();
+        }
         if (string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase) || current.GroupId is null)
         {
             return [current];
@@ -11365,9 +11411,11 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
             return IsDirectBotTask(callerItemId, targetItemId);
         }
         var visibleProjects = ResolveVisibleProjects(callerItemId, "group");
-        // One lookup instead of scanning every visible project's items.
+        // One lookup instead of scanning every visible project's items. An explicit user @mention opens that one peer
+        // even when it belongs to another project; agent-driven discovery stays project/group-scoped.
         return _index.FindProjectOf(targetItemId) is { } owner
-            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner));
+            && (visibleProjects.Contains(owner) || VisibleRemoteProjects().Contains(owner)
+                || (IsMentionedPeer(callerItemId, targetItemId) && CanMentionSession(callerItemId) && CanMentionSession(targetItemId)));
     }
 
     private int ComputeDelegationDepth(string itemId)
@@ -12777,12 +12825,6 @@ public sealed partial class CollabCoordinator : ICollabCoordinator, ICollabToolH
 
     private static string TruncateBody(string text, int max) =>
         text.Length <= max ? text : text[..max] + "\n…(truncated)";
-
-    private static string EscapeXml(string value) =>
-        value.Replace("&", "&amp;", StringComparison.Ordinal)
-             .Replace("\"", "&quot;", StringComparison.Ordinal)
-             .Replace("<", "&lt;", StringComparison.Ordinal)
-             .Replace(">", "&gt;", StringComparison.Ordinal);
 
     public void Dispose()
     {

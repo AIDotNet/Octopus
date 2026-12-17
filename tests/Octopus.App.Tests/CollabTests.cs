@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Octopus.Agents;
 using Octopus.Agents.Signals;
@@ -2860,6 +2861,161 @@ public sealed class CollabTests
         Assert.Contains("Docs", toCodex, StringComparison.Ordinal);   // Codex learns Agy was addressed too
         Assert.Contains("Login", toAgy, StringComparison.Ordinal);    // and the other way round
         Assert.True(thread.MaxHops > thread.Hops, "the fan-out must leave budget for replies");
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task User_relay_reaches_a_session_in_another_project_without_widening_mcp_scope()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-relay-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-relay-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, peer, activate: false);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dirB);
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            coordinator.RegisterGuiSession(peerBridge);
+
+            // An agent-driven MCP read stays inside the caller's project/group boundary.
+            var read = await coordinator.ReadSessionAsync(me.Id, peer.Id, 10, ct);
+            Assert.Contains("not found in your current project", read.ToJsonString(), StringComparison.Ordinal);
+
+            // A mention the user typed into the composer reaches the same cross-project session.
+            var thread = await coordinator.SendUserDirectMessageAsync(me.Id, peer.Id, "Please review this.", ct);
+            Assert.NotNull(thread);
+            Assert.Contains("Please review this.", Assert.Single(peerBridge.DeliveredPrompts), StringComparison.Ordinal);
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch { }
+            try { Directory.Delete(dirB, recursive: true); } catch { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Sessions_whose_tab_is_closed_still_take_user_relays_and_mentions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-relay-closed-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-relay-closed-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var sibling = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Background", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, sibling, activate: false);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var distant = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, distant, activate: false);
+            // A closed tab leaves the session running in the background, and the @ picker still lists it.
+            projects.CloseItemTab(sibling.Id);
+            projects.CloseItemTab(distant.Id);
+            Assert.True(sibling.TabClosed && distant.TabClosed);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            var siblingBridge = new FakeGuiBridge(sibling.Id, "codex", sibling.Title, dirA);
+            var distantBridge = new FakeGuiBridge(distant.Id, "codex", distant.Title, dirB);
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            coordinator.RegisterGuiSession(siblingBridge);
+            coordinator.RegisterGuiSession(distantBridge);
+            Assert.Contains(coordinator.ListPeers(me.Id, "global"), p => p.ItemId == sibling.Id);
+
+            Assert.NotNull(await coordinator.SendUserDirectMessageAsync(me.Id, sibling.Id, "Same project, tab closed.", ct));
+            Assert.Contains("Same project, tab closed.", Assert.Single(siblingBridge.DeliveredPrompts), StringComparison.Ordinal);
+            Assert.NotNull(await coordinator.SendUserDirectMessageAsync(me.Id, distant.Id, "Other project, tab closed.", ct));
+            Assert.Contains("Other project, tab closed.", Assert.Single(distantBridge.DeliveredPrompts), StringComparison.Ordinal);
+
+            // An inline mention grants the closed-tab session to the caller's collaboration tools as well.
+            coordinator.LinkMentionedSessions(me.Id, [new CollabMentionReference(CollabMentionKinds.Session, distant.Id, "@Other project")]);
+            var read = await coordinator.CallToolAsync(me.Id, "read_session", new JsonObject { ["target_session_id"] = distant.Id }, ct);
+            Assert.NotEqual(true, read["isError"]?.GetValue<bool>());
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch (IOException) { }
+            try { Directory.Delete(dirB, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [AvaloniaFact, FreshApp]
+    public async Task Composer_mention_in_direct_relay_opens_cross_project_peer_in_both_directions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dirA = Directory.CreateTempSubdirectory("octopus-mention-relay-a-").FullName;
+        var dirB = Directory.CreateTempSubdirectory("octopus-mention-relay-b-").FullName;
+        try
+        {
+            var projects = AppHost.Get<IProjectService>();
+            var projectA = projects.AddProject(dirA, "Alpha");
+            var me = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+            projects.AddItem(projectA, me);
+            var projectB = projects.AddProject(dirB, "Beta");
+            var peer = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Other project", Surface = AgentSurface.Gui };
+            projects.AddItem(projectB, peer, activate: false);
+
+            var coordinator = (CollabCoordinator)AppHost.Get<ICollabCoordinator>();
+            coordinator.Server.Start();
+            coordinator.RegisterGuiSession(new FakeGuiBridge(me.Id, "claude", me.Title, dirA));
+            var peerBridge = new FakeGuiBridge(peer.Id, "codex", peer.Title, dirB);
+            coordinator.RegisterGuiSession(peerBridge);
+
+            async Task<bool> CanReadAsync(string callerId, string targetId)
+            {
+                var result = await coordinator.CallToolAsync(
+                    callerId,
+                    "read_session",
+                    new JsonObject { ["target_session_id"] = targetId },
+                    ct);
+                return result["isError"]?.GetValue<bool>() is not true;
+            }
+
+            // Before the mention neither side's collaboration tools can reach the other project.
+            Assert.False(await CanReadAsync(me.Id, peer.Id));
+
+            var view = AppHost.Get<Octopus.App.Workspace.ITabContentRegistry>().GetOrCreate(projectA, me);
+            var vm = Assert.IsType<Octopus.App.AgentGui.AgentGuiTabViewModel>(view.DataContext);
+            var window = new Window { Width = 900, Height = 640, Content = view };
+            window.Show();
+            try
+            {
+                Frames.Pump();
+                vm.InputText = "@Other";
+                vm.ComposerCaretIndex = vm.InputText.Length;
+                Frames.Pump();
+                vm.InsertFileMention(Assert.Single(vm.FilteredFiles, m => m.IsSession && m.TargetId == peer.Id));
+                vm.InputText += " please review";
+                vm.ComposerCaretIndex = vm.InputText.Length;
+                Frames.Pump();
+                vm.IsDirectRelayMode = true;
+
+                await vm.ComposerActionAsync();
+            }
+            finally
+            {
+                window.Close();
+            }
+
+            Assert.Contains(peerBridge.DeliveredPrompts, p => p.Contains("please review", StringComparison.Ordinal));
+            Assert.True(await CanReadAsync(me.Id, peer.Id));
+            Assert.True(await CanReadAsync(peer.Id, me.Id));
+        }
+        finally
+        {
+            try { Directory.Delete(dirA, recursive: true); } catch { }
+            try { Directory.Delete(dirB, recursive: true); } catch { }
+        }
     }
 
     [AvaloniaFact, FreshApp]

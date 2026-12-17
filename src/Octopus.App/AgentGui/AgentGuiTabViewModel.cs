@@ -3552,6 +3552,9 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public async Task SendPromptAsync()
     {
         var editTarget = _editingUserTurn;
+        // Capture clears the composer, which transiently drops the mention spans and resets the route toggle. Keep the
+        // user's choice made before sending so a direct relay still reaches every mentioned session.
+        var directRelay = IsDirectRelayMode;
         if (CaptureComposerPrompt() is not { } captured) return;
         if (ShowInterruptedTurnBar)
         {
@@ -3571,7 +3574,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         // Direct relay mode: send straight to every @-mentioned existing session (one shared thread) without burning a
         // turn here.
         var directTargets = captured.Attachments.Where(a => a.Kind == "session").Select(a => a.Path).Distinct(StringComparer.Ordinal).ToList();
-        if (IsDirectRelayMode && _collab is not null && directTargets.Count > 0)
+        if (directRelay && _collab is not null && directTargets.Count > 0)
         {
             if (captured.CollabTurn is { HasIdentity: true } relayedDraft)
             {
@@ -3585,6 +3588,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     _collab.ReleaseCollabDelivery(_item.Id, relayedDraft.DeliveryId);
                 }
             }
+            // A direct relay is an explicit user mention too: open the target in both directions so the peer can
+            // answer this caller with its own collaboration tools even across projects.
+            var mentions = captured.Attachments
+                .Where(a => Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind))
+                .Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType))
+                .ToList();
+            _collab.LinkMentionedSessions(_item.Id, mentions);
             var body = string.IsNullOrWhiteSpace(captured.Text) ? "(ping)" : captured.Text;
             var thread = await _collab.SendUserBroadcastAsync(_item.Id, directTargets, body);
             SetUi(() =>
@@ -4378,6 +4388,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 if (collabMentions.Count > 0 && _collab is not null)
                 {
                     var refs = collabMentions.Select(a => new CollabMentionReference(a.Kind, a.Path, a.DisplayName, a.MimeType)).ToList();
+                    _collab.LinkMentionedSessions(_item.Id, refs);
                     promptToSend = promptToSend + _collab.FormatMentionContextBlock(_item.Id, refs);
                     acpAttachments = attached.Where(a => !Octopus.Core.Agents.CollabMentionKinds.IsCollab(a.Kind)).ToList();
                 }
@@ -7209,7 +7220,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     /// <summary>
-    /// Sessions of this project / workspace group (not this one) and installed agents an <c>@query</c> may mention;
+    /// Sessions of every local project (not this one) and installed agents an <c>@query</c> may mention;
     /// shared by the composer's picker and devices (<c>acp/mentionTargets</c>).
     /// </summary>
     internal List<FileMentionSuggestion> ListCollabMentionSuggestions(string query)
@@ -7218,8 +7229,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         var q = query.Trim();
         if (_collab is { IsEnabled: true })
         {
-            // 1. Active sessions in the current project / merged workspace group (excluding self).
-            foreach (var peer in _collab.ListPeers(_item.Id))
+            // 1. Active sessions in any local project (excluding self), so @ can reach sessions across projects.
+            foreach (var peer in _collab.ListMentionPeers(_item.Id))
             {
                 if (peer.ItemId == _item.Id) continue;
                 var peerAliases = _collab.GetAgentAliases(peer.AgentId);
@@ -7228,13 +7239,19 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     || peer.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peer.AgentName.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || peerAliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase))
-                    || (!string.IsNullOrEmpty(peer.Branch) && peer.Branch.Contains(q, StringComparison.OrdinalIgnoreCase));
+                    || (!string.IsNullOrEmpty(peer.Branch) && peer.Branch.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(peer.ProjectName) && peer.ProjectName.Contains(q, StringComparison.OrdinalIgnoreCase));
                 if (!matches) continue;
                 var sub = peer.Host is { } peerHost
                     ? (peer.ParentItemId == _item.Id ? $"↳ @{peerHost} · {peer.Status}" : $"@{peerHost} · {peer.Status}")
                     : peer.ParentItemId == _item.Id
                         ? $"↳ {peer.Status}"
                         : string.IsNullOrEmpty(peer.Branch) ? $"{peer.Surface} · {peer.Status}" : $"{peer.Branch} · {peer.Status}";
+                if (!string.IsNullOrEmpty(peer.ProjectName)
+                    && !string.Equals(peer.ProjectId, _project.Id, StringComparison.Ordinal))
+                {
+                    sub += $" · {peer.ProjectName}";
+                }
                 result.Add(new FileMentionSuggestion("session", peer.ItemId, peer.Title, peer.AgentId, sub, peer.Status, peerAliases));
             }
 
