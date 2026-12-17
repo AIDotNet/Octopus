@@ -23,11 +23,32 @@ public sealed class AssistantSegmentVirtualizationTests
         for (var i = 0; i < 4; i++)
         {
             window.UpdateLayout();
+            var frame = new DispatcherFrame();
+            Dispatcher.UIThread.Post(() => frame.Continue = false, DispatcherPriority.Background);
+            Dispatcher.UIThread.PushFrame(frame);
             Dispatcher.UIThread.RunJobs();
             AvaloniaHeadlessPlatform.ForceRenderTimerTick();
             Dispatcher.UIThread.RunJobs(DispatcherPriority.Background);
         }
         window.UpdateLayout();
+    }
+
+    private static void PumpUntil(Window window, Func<bool> ready, int timeoutMs = 1500)
+    {
+        Pump(window);
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!ready() && Environment.TickCount64 < deadline)
+        {
+            Thread.Sleep(10);
+            Pump(window);
+        }
+    }
+
+    private static bool HasFinalMarkdown(AgentTimelineView timeline)
+    {
+        var last = timeline.GetVisualDescendants().OfType<BoundMarkdown>().LastOrDefault();
+        var text = last?.Block?.StaticText ?? last?.Block?.Text ?? "";
+        return text.StartsWith("SEGMENT-END", StringComparison.Ordinal);
     }
 
     private static AssistantTurnItem CreateInterleavedTurn(int pairs, bool longPenultimate = false)
@@ -269,7 +290,7 @@ public sealed class AssistantSegmentVirtualizationTests
             Pump(window);
             var scroller = timeline.GetVisualDescendants().OfType<ScrollArea>().First();
             scroller.ScrollToEnd();
-            Pump(window);
+            PumpUntil(window, () => HasFinalMarkdown(timeline));
 
             var markdown = timeline.GetVisualDescendants().OfType<BoundMarkdown>().ToList();
             var lastText = markdown.LastOrDefault()?.Block?.StaticText ?? markdown.LastOrDefault()?.Block?.Text ?? "";
@@ -319,6 +340,11 @@ public sealed class AssistantSegmentVirtualizationTests
                 scroller.ScrollToEnd();
                 Pump(window);
             }
+            PumpUntil(window, () =>
+            {
+                scroller.ScrollToEnd();
+                return VisibleText().Any(text => text.StartsWith("SEGMENT-END", StringComparison.Ordinal));
+            });
             Assert.Contains(VisibleText(), text => text.StartsWith("SEGMENT-END", StringComparison.Ordinal));
 
             string[] VisibleText() => timeline.GetVisualDescendants().OfType<BoundMarkdown>()
@@ -396,7 +422,7 @@ public sealed class AssistantSegmentVirtualizationTests
             Pump(window);
             var scroller = timeline.GetVisualDescendants().OfType<ScrollArea>().First();
             scroller.ScrollToEnd();
-            Pump(window);
+            PumpUntil(window, () => HasFinalMarkdown(timeline));
 
             var markdown = timeline.GetVisualDescendants().OfType<BoundMarkdown>().ToList();
             var lastText = markdown.LastOrDefault()?.Block?.StaticText ?? markdown.LastOrDefault()?.Block?.Text ?? "";
@@ -425,13 +451,13 @@ public sealed class AssistantSegmentVirtualizationTests
             Pump(window);
             var scroller = timeline.GetVisualDescendants().OfType<ScrollArea>().First();
             scroller.ScrollToEnd();
-            Pump(window);
+            PumpUntil(window, () => HasFinalMarkdown(timeline));
             var beforeDetach = Describe(timeline, window, scroller);
             window.Content = null;
             Pump(window);
 
             window.Content = timeline;
-            Pump(window);
+            PumpUntil(window, () => HasFinalMarkdown(timeline));
 
             scroller = timeline.GetVisualDescendants().OfType<ScrollArea>().First();
             var markdown = timeline.GetVisualDescendants().OfType<BoundMarkdown>().ToList();
