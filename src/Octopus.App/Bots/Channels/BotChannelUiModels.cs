@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
@@ -48,11 +49,13 @@ public sealed partial class BotChannelCardViewModel : ObservableObject
         ChannelCapabilities caps,
         Action<string, bool> setEnabled,
         Action<string> openDetail,
-        Action<string> reconnect)
+        Action<string> reconnect,
+        bool canOperate = true)
     {
         _setEnabled = setEnabled;
         _openDetail = openDetail;
         _reconnect = reconnect;
+        CanOperate = canOperate;
 
         BindingId = binding.Id;
         DisplayName = string.IsNullOrWhiteSpace(binding.DisplayName) ? (provider?.Title ?? binding.ProviderId) : binding.DisplayName;
@@ -102,6 +105,7 @@ public sealed partial class BotChannelCardViewModel : ObservableObject
     public bool NeedsRelogin { get; }
     public string ReloginBannerText { get; }
     public IReadOnlyList<string> CapabilityChips { get; }
+    public bool CanOperate { get; }
 
     [ObservableProperty] public partial bool IsEnabled { get; set; }
 
@@ -152,14 +156,20 @@ public sealed partial class BotChannelCardViewModel : ObservableObject
     };
 }
 
-public sealed partial class BotChannelDetailViewModel : ObservableObject
+public sealed partial class BotChannelDetailViewModel : ObservableObject, IDisposable
 {
-    private readonly IBotService _bots;
-    private readonly IBotChannelStore _store;
-    private readonly BotChannelRuntime _runtime;
+    private readonly IBotChannelBackend _backend;
+    private readonly bool _ownsBackend;
     private readonly Action _goBack;
     private readonly Action<string> _copyToClipboard;
     private readonly Func<string, Task> _removeChannel;
+    private readonly CancellationTokenSource _lifetimeCts = new();
+    private BotChannelBinding _binding;
+    private ChannelRuntimeStatus _status;
+    private ChannelCapabilities _caps;
+    private string _pluginName;
+    private IReadOnlyList<ChannelAuditEntry> _auditLog = [];
+    private string _diagnosticsText = "";
     private bool _hydrating;
 
     public BotChannelDetailViewModel(
@@ -171,15 +181,53 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
         Action goBack,
         Action<string> copyToClipboard,
         Func<string, Task> removeChannel)
+        : this(
+            new LocalBotChannelBackend(
+                bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) ?? new BotDefinition { Id = botId },
+                bots,
+                runtime,
+                store),
+            bindingId,
+            bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+                ?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal))
+                ?? new BotChannelBinding { Id = bindingId },
+            runtime.GetStatus(bindingId),
+            runtime.ResolveCapabilities(bindingId),
+            runtime.FindProvider(bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal))
+                ?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal))?.ProviderId)?.PluginName ?? "",
+            goBack,
+            copyToClipboard,
+            removeChannel,
+            canOperate: true,
+            ownsBackend: true)
     {
-        BotId = botId;
+    }
+
+    internal BotChannelDetailViewModel(
+        IBotChannelBackend backend,
+        string bindingId,
+        BotChannelBinding initialBinding,
+        ChannelRuntimeStatus initialStatus,
+        ChannelCapabilities initialCapabilities,
+        string pluginName,
+        Action goBack,
+        Action<string> copyToClipboard,
+        Func<string, Task> removeChannel,
+        bool canOperate = true,
+        bool ownsBackend = false)
+    {
+        _backend = backend;
+        _ownsBackend = ownsBackend;
+        BotId = backend.BotId;
         BindingId = bindingId;
-        _bots = bots;
-        _store = store;
-        _runtime = runtime;
+        _binding = initialBinding;
+        _status = initialStatus;
+        _caps = initialCapabilities;
+        _pluginName = string.IsNullOrWhiteSpace(pluginName) ? initialBinding.ProviderId : pluginName;
         _goBack = goBack;
         _copyToClipboard = copyToClipboard;
         _removeChannel = removeChannel;
+        CanOperate = canOperate;
 
         GroupPolicyOptions =
         [
@@ -200,11 +248,13 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
             new SelectOption(ChannelProgressModes.Verbose, "Verbose"),
         ];
 
+        ApplySnapshot(_binding, _status, _caps, _pluginName, [], [], "");
         Refresh();
     }
 
     public string BotId { get; }
     public string BindingId { get; }
+    public bool CanOperate { get; }
     public ObservableCollection<SelectOption> GroupPolicyOptions { get; }
     public ObservableCollection<SelectOption> PermissionOptions { get; }
     public ObservableCollection<SelectOption> ProgressOptions { get; }
@@ -239,26 +289,52 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
     [ObservableProperty] public partial bool ErrorsOnly { get; set; }
     [ObservableProperty] public partial string DiagnosticsCopiedMessage { get; private set; } = "";
 
-    public void Refresh()
+    public void Refresh() => _ = RefreshAsync();
+
+    public async Task RefreshAsync()
     {
-        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, BotId, StringComparison.Ordinal));
-        var binding = bot?.Channels.FirstOrDefault(c => string.Equals(c.Id, BindingId, StringComparison.Ordinal));
-        if (bot is null || binding is null) return;
+        try
+        {
+            var detail = await _backend.GetDetailAsync(BindingId, _lifetimeCts.Token);
+            if (detail is null || _lifetimeCts.IsCancellationRequested) return;
+            ApplySnapshot(
+                detail.Binding,
+                detail.Status,
+                detail.Capabilities,
+                detail.PluginName,
+                detail.Conversations,
+                detail.AuditLog,
+                detail.Diagnostics);
+        }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) { }
+        catch { }
+    }
+
+    private void ApplySnapshot(
+        BotChannelBinding binding,
+        ChannelRuntimeStatus status,
+        ChannelCapabilities caps,
+        string pluginName,
+        IReadOnlyList<ChannelConversation> conversations,
+        IReadOnlyList<ChannelAuditEntry> auditLog,
+        string diagnostics)
+    {
+        _binding = binding;
+        _status = status;
+        _caps = caps;
+        _pluginName = pluginName;
+        _auditLog = auditLog;
+        _diagnosticsText = diagnostics;
 
         _hydrating = true;
         try
         {
-            var provider = _runtime.FindProvider(binding.ProviderId);
-            var status = _runtime.GetStatus(binding.Id);
-            var caps = _runtime.ResolveCapabilities(binding.Id);
-            var state = _store.Read(binding.Id);
-
-            DisplayName = binding.DisplayName;
-            AccountLabel = binding.AccountId ?? provider?.Title ?? binding.ProviderId;
+            DisplayName = string.IsNullOrWhiteSpace(binding.DisplayName) ? binding.ProviderId : binding.DisplayName;
+            AccountLabel = binding.AccountId ?? binding.ProviderId;
             StateLabel = BotChannelCardViewModel.FormatStateLabel(status.State);
             StateBrush = BotChannelCardViewModel.ResolveStateBrush(status.State);
-            RunningDeviceLabel = string.Equals(bot.HostDeviceKey, "local", StringComparison.OrdinalIgnoreCase) ? "Local" : bot.HostDeviceKey;
-            ProvidedByLabel = AppLangResources.Format(AppLangResourceKind.BotChannelDetailProvidedBy, provider?.PluginName ?? binding.ProviderId);
+            RunningDeviceLabel = _backend.HostLabel;
+            ProvidedByLabel = AppLangResources.Format(AppLangResourceKind.BotChannelDetailProvidedBy, string.IsNullOrWhiteSpace(pluginName) ? binding.ProviderId : pluginName);
             ShowLowActivityHint = status.LowActivityHint;
 
             SelectedGroupPolicy = ChannelGroupPolicies.Normalize(binding.Access.GroupPolicy);
@@ -297,13 +373,13 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
             {
                 PendingRequests.Add(new BotChannelPendingRequestViewModel(
                     req,
-                    (code, asOwner) => { _runtime.ApprovePendingRequest(BotId, BindingId, code, asOwner); Refresh(); },
-                    code => { _runtime.RejectPendingRequest(BotId, BindingId, code); Refresh(); }));
+                    (code, asOwner) => _ = DecidePairingAsync(code, true, asOwner),
+                    code => _ = DecidePairingAsync(code, false, false)));
             }
             HasPendingRequests = PendingRequests.Count > 0;
 
             Conversations.Clear();
-            foreach (var conv in state.Conversations.OrderByDescending(c => c.LastInboundAt))
+            foreach (var conv in conversations)
             {
                 var chatId = conv.ChatId;
                 Conversations.Add(new BotChannelConversationRow(
@@ -315,12 +391,13 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
                     new RelayCommand(() =>
                     {
                         if (string.IsNullOrWhiteSpace(chatId)) return;
-                        if (Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
+                        if (_backend.IsLocal
+                            && Composition.AppHost.Services.GetService(typeof(Windows.IDetachedWindowService)) is Windows.IDetachedWindowService detached
                             && detached.FocusIfOpen(Windows.DetachedWindowKeys.ForItem(chatId)))
                         {
                             return;
                         }
-                        _bots.OpenChat(BotId, chatId);
+                        _backend.OpenChat(chatId);
                     })));
             }
             HasConversations = Conversations.Count > 0;
@@ -334,7 +411,7 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
             CapabilityRows.Add(new BotChannelCapabilityRow("Proactive", caps.Proactive));
             CapabilityRows.Add(new BotChannelCapabilityRow("Receipts", caps.DeliveryReceipts));
 
-            RebuildAuditRows(state);
+            RebuildAuditRows();
         }
         finally
         {
@@ -342,10 +419,20 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
         }
     }
 
-    private void RebuildAuditRows(BotChannelStateDocument state)
+    private async Task DecidePairingAsync(string code, bool approve, bool asOwner)
+    {
+        try
+        {
+            await _backend.DecidePairingAsync(BindingId, code, approve, asOwner, _lifetimeCts.Token);
+            await RefreshAsync();
+        }
+        catch { }
+    }
+
+    private void RebuildAuditRows()
     {
         AuditRows.Clear();
-        var filtered = ErrorsOnly ? state.AuditLog.Where(a => a.IsError) : state.AuditLog;
+        var filtered = ErrorsOnly ? _auditLog.Where(a => a.IsError) : _auditLog;
         foreach (var entry in filtered.TakeLast(100).Reverse())
         {
             AuditRows.Add(new BotChannelAuditRowViewModel(
@@ -356,42 +443,50 @@ public sealed partial class BotChannelDetailViewModel : ObservableObject
         }
     }
 
-    partial void OnErrorsOnlyChanged(bool value) => RebuildAuditRows(_store.Read(BindingId));
-    partial void OnSelectedGroupPolicyChanged(string value) => MutateBinding(b => b.Access.GroupPolicy = ChannelGroupPolicies.Normalize(value));
-    partial void OnSelectedStreamModeChanged(string value) => MutateBinding(b => b.Delivery.StreamMode = ChannelStreamModes.Normalize(value));
-    partial void OnSelectedGroupStreamModeChanged(string value) => MutateBinding(b => b.Delivery.GroupStreamMode = ChannelStreamModes.Normalize(value));
-    partial void OnSelectedProgressModeChanged(string value) => MutateBinding(b => b.Delivery.Progress = ChannelProgressModes.Normalize(value));
-    partial void OnSelectedPermissionChanged(string value) => MutateBinding(b => b.Permission = ChannelPermissions.Normalize(value));
-    partial void OnLongReplyAsFileChanged(bool value) => MutateBinding(b => b.Delivery.LongReplyAsFile = value);
-    partial void OnSyncDesktopRepliesChanged(bool value) => MutateBinding(b => b.Delivery.SyncDesktopReplies = value);
-    partial void OnDailyTurnLimitChanged(int value) => MutateBinding(b => b.DailyTurnLimit = Math.Clamp(value, 1, 100_000));
+    partial void OnErrorsOnlyChanged(bool value) => RebuildAuditRows();
+    partial void OnSelectedGroupPolicyChanged(string value) => SendUpdate(u => u.GroupPolicy = ChannelGroupPolicies.Normalize(value));
+    partial void OnSelectedStreamModeChanged(string value) => SendUpdate(u => u.StreamMode = ChannelStreamModes.Normalize(value));
+    partial void OnSelectedGroupStreamModeChanged(string value) => SendUpdate(u => u.GroupStreamMode = ChannelStreamModes.Normalize(value));
+    partial void OnSelectedProgressModeChanged(string value) => SendUpdate(u => u.Progress = ChannelProgressModes.Normalize(value));
+    partial void OnSelectedPermissionChanged(string value) => SendUpdate(u => u.Permission = ChannelPermissions.Normalize(value));
+    partial void OnLongReplyAsFileChanged(bool value) => SendUpdate(u => u.LongReplyAsFile = value);
+    partial void OnSyncDesktopRepliesChanged(bool value) => SendUpdate(u => u.SyncDesktopReplies = value);
+    partial void OnDailyTurnLimitChanged(int value) => SendUpdate(u => u.DailyTurnLimit = Math.Clamp(value, 1, 100_000));
 
-    private void MutateBinding(Action<BotChannelBinding> edit)
+    private void SendUpdate(Action<UpdateBotChannelMessage> fill)
     {
-        if (_hydrating) return;
-        _bots.MutateChannels(BotId, list =>
-        {
-            var b = list.FirstOrDefault(c => string.Equals(c.Id, BindingId, StringComparison.Ordinal));
-            if (b is null) return false;
-            edit(b);
-            return true;
-        });
+        if (_hydrating || !CanOperate) return;
+        var msg = new UpdateBotChannelMessage { BotId = BotId, BindingId = BindingId };
+        fill(msg);
+        _ = _backend.UpdateAsync(msg, _lifetimeCts.Token);
     }
 
     [RelayCommand]
     private void Back() => _goBack();
 
     [RelayCommand]
-    private Task ReconnectAsync() => _runtime.RestartChannelAsync(BindingId);
+    private async Task ReconnectAsync()
+    {
+        if (!CanOperate) return;
+        try { await _backend.ReconnectAsync(BindingId, _lifetimeCts.Token); }
+        catch { }
+    }
 
     [RelayCommand]
     private void CopyDiagnostics()
     {
-        var text = _runtime.BuildSanitizedDiagnostics(BindingId);
-        _copyToClipboard(text);
+        if (string.IsNullOrWhiteSpace(_diagnosticsText)) return;
+        _copyToClipboard(_diagnosticsText);
         DiagnosticsCopiedMessage = AppLangResources.Get(AppLangResourceKind.BotShareCopied);
     }
 
     [RelayCommand]
-    private Task RemoveAsync() => _removeChannel(BindingId);
+    private Task RemoveAsync() => CanOperate ? _removeChannel(BindingId) : Task.CompletedTask;
+
+    public void Dispose()
+    {
+        if (_ownsBackend) _backend.Dispose();
+        try { _lifetimeCts.Cancel(); } catch { }
+        _lifetimeCts.Dispose();
+    }
 }

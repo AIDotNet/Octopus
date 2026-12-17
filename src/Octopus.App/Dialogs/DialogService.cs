@@ -1097,11 +1097,31 @@ public sealed class DialogService(
         string? preselectedProviderId = null,
         Action<string>? openUrl = null,
         Action? openMarketplace = null) =>
+        ShowChannelSetupCoreAsync(
+            new Octopus.App.Bots.Channels.LocalBotChannelBackend(bot, bots, runtime),
+            ownsBackend: true,
+            preselectedProviderId,
+            openUrl,
+            openMarketplace);
+
+    Task Octopus.App.Services.IDialogService.ShowChannelSetupAsync(
+        Octopus.App.Bots.Channels.IBotChannelBackend backend,
+        string? preselectedProviderId,
+        Action<string>? openUrl,
+        Action? openMarketplace) =>
+        ShowChannelSetupCoreAsync(backend, ownsBackend: false, preselectedProviderId, openUrl, openMarketplace);
+
+    private Task ShowChannelSetupCoreAsync(
+        Octopus.App.Bots.Channels.IBotChannelBackend backend,
+        bool ownsBackend,
+        string? preselectedProviderId,
+        Action<string>? openUrl,
+        Action? openMarketplace) =>
         OnUiAsync(async () =>
         {
             if (windows.Window is null) return;
             using var model = new Octopus.App.Bots.Channels.ChannelSetupDialogViewModel(
-                bot, bots, runtime, preselectedProviderId, openUrl, openMarketplace);
+                backend, ownsBackend, preselectedProviderId, openUrl, openMarketplace);
             var view = new Octopus.App.Bots.Channels.ChannelSetupDialogView { DataContext = model };
             var dialog = new Dialog
             {

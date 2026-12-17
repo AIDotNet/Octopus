@@ -3187,5 +3187,8 @@
     <unit id="PluginPanelMoveEarlier"><segment><source>Move Earlier</source></segment></unit>
     <unit id="PluginPanelMoveLater"><segment><source>Move Later</source></segment></unit>
     <unit id="PluginPanelResetOrder"><segment><source>Reset Panel Order</source></segment></unit>
+    <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source></segment></unit>
+    <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source></segment></unit>
+    <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source></segment></unit>
   </file>
 </xliff>

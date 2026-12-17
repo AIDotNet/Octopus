@@ -2,7 +2,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
+using Octopus.Storage;
 using Octopus.App.Remote;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
@@ -537,6 +539,54 @@ public sealed partial class HeadlessHostWorkspace
         };
     }
 
+    public Task<BotChannelProviderListMessage> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return Task.FromResult(BotChannelHostOperations.ListProviders(RequireChannels()));
+    }
+
+    public Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.VerifyAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(StartBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.StartQrAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(PollBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.PollQrAsync(RequireChannels(), request, cancellationToken);
+    }
+
+    public Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.CreateAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken);
+
+    public Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.Update(RequireBots(), request, ToBotMessage));
+
+    public Task ReconnectBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.ReconnectAsync(RequireBots(), RequireChannels(), request, cancellationToken);
+
+    public Task<BotMessage> RemoveBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        BotChannelHostOperations.RemoveAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken);
+
+    public Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.DecidePairing(RequireBots(), RequireChannels(), request, ToBotMessage));
+
+    public Task<BotChannelDetailMessage> GetBotChannelDetailAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        Task.FromResult(BotChannelHostOperations.GetDetail(RequireBots(), RequireChannels(), RequireChannelStore(), request));
+
+    private BotChannelRuntime RequireChannels() =>
+        _channels ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
+
+    private IBotChannelStore RequireChannelStore() =>
+        _channelStore ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channel state is not available on this host.");
+
     // ------------------------------------------------------------------ Bot Groups & Cross-Host Bot Groups
 
     public bool SupportsBotGroups => _botGroups is not null;
@@ -919,6 +969,7 @@ public sealed partial class HeadlessHostWorkspace
                 Description = c.Description,
             })],
             Items = [.. bot.Items.Select(ToBotWorkItemMessage)],
+            Channels = BotChannelHostOperations.BuildBotChannelMessages(bot, _channels),
         };
     }
 

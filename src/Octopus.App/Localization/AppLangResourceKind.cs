@@ -3243,4 +3243,7 @@ public enum AppLangResourceKind
     PluginPanelMoveEarlier,
     PluginPanelMoveLater,
     PluginPanelResetOrder,
+    BotChannelsRemoteUnsupportedHint,
+    BotChannelsRemoteOfflineHint,
+    BotChannelsRemoteReadOnlyHint,
 }

@@ -8,6 +8,7 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common;
 using Octopus.App.Services;
@@ -81,6 +82,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
     private readonly IConfigBackupService? _configBackup;
     private readonly ITeamConfigService? _teamConfig;
     private readonly ISubagentService? _subagents;
+    private readonly Func<BotChannelRuntime?>? _channelRuntime;
+    private readonly IBotChannelStore? _channelStore;
+    private BotChannelRuntime? _subscribedChannelRuntime;
     private readonly HostConversations _conversations;
     private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
     private readonly Lock _agentsSignatureGate = new();
@@ -109,7 +113,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         IDeviceWorkspaceOperations? deviceWorkspaces = null,
         IAppPaths? appPaths = null, CoWorkIntegrationService? cowork = null,
         IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null,
-        ISubagentService? subagents = null)
+        ISubagentService? subagents = null,
+        Func<BotChannelRuntime?>? channelRuntime = null,
+        IBotChannelStore? channelStore = null)
     {
         _files = files;
         _git = git;
@@ -141,6 +147,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         _configBackup = configBackup;
         _teamConfig = teamConfig;
         _subagents = subagents;
+        _channelRuntime = channelRuntime;
+        _channelStore = channelStore;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -1956,6 +1964,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         _subagents?.Changed -= OnSubagentsChanged;
         _bots?.Changed -= OnBotsChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
+        _subscribedChannelRuntime?.StatusChanged -= OnChannelStatusChanged;
+        _subscribedChannelRuntime = null;
         _scanner.Changed -= OnAgentsStateChanged;
         _catalog.Changed -= OnAgentsStateChanged;
         _settings.Changed -= OnAgentsStateChanged;
@@ -2042,11 +2052,13 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
-        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors)
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors or BotChangeKind.Channels)
         {
             Changed?.Invoke();
         }
     }
+
+    private void OnChannelStatusChanged(ChannelRuntimeStatus _) => Changed?.Invoke();
 
     private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
     {
@@ -2956,6 +2968,65 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         };
     }
 
+    private BotChannelRuntime RequireChannels()
+    {
+        var runtime = _channelRuntime?.Invoke()
+            ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
+        if (_subscribedChannelRuntime is null && Interlocked.CompareExchange(ref _subscribedChannelRuntime, runtime, null) is null)
+        {
+            runtime.StatusChanged += OnChannelStatusChanged;
+        }
+        return runtime;
+    }
+
+    private IBotChannelStore RequireChannelStore() =>
+        _channelStore ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bot channel state is not available on this host.");
+
+    public Task<BotChannelProviderListMessage> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default) => OnUi(() =>
+    {
+        _ = RequireBots();
+        return BotChannelHostOperations.ListProviders(RequireChannels());
+    });
+
+    public async Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = await OnUi(() => RequireBots()).ConfigureAwait(false);
+        var runtime = RequireChannels();
+        return await BotChannelHostOperations.VerifyAsync(runtime, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(StartBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = await OnUi(() => RequireBots()).ConfigureAwait(false);
+        var runtime = RequireChannels();
+        return await BotChannelHostOperations.StartQrAsync(runtime, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(PollBotChannelQrMessage request, CancellationToken cancellationToken = default)
+    {
+        _ = await OnUi(() => RequireBots()).ConfigureAwait(false);
+        var runtime = RequireChannels();
+        return await BotChannelHostOperations.PollQrAsync(runtime, request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default) => OnUiAsync(() =>
+        BotChannelHostOperations.CreateAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken));
+
+    public Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default) => OnUi(() =>
+        BotChannelHostOperations.Update(RequireBots(), request, ToBotMessage));
+
+    public Task ReconnectBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) => OnUiAsync(() =>
+        BotChannelHostOperations.ReconnectAsync(RequireBots(), RequireChannels(), request, cancellationToken));
+
+    public Task<BotMessage> RemoveBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) => OnUiAsync(() =>
+        BotChannelHostOperations.RemoveAsync(RequireBots(), RequireChannels(), request, ToBotMessage, cancellationToken));
+
+    public Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default) => OnUi(() =>
+        BotChannelHostOperations.DecidePairing(RequireBots(), RequireChannels(), request, ToBotMessage));
+
+    public Task<BotChannelDetailMessage> GetBotChannelDetailAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) => OnUi(() =>
+        BotChannelHostOperations.GetDetail(RequireBots(), RequireChannels(), RequireChannelStore(), request));
+
     private IBotService RequireBots() =>
         _bots ?? throw new RemoteException(RemoteProtocol.MethodNotFound, "Bots are not supported by this host.");
 
@@ -3307,6 +3378,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
                 Description = c.Description,
             })],
             Items = [.. bot.Items.Select(ToBotWorkItemMessage)],
+            Channels = BotChannelHostOperations.BuildBotChannelMessages(bot, _channelRuntime?.Invoke()),
         };
     }
 

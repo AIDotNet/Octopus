@@ -1,11 +1,11 @@
 using System.Collections.ObjectModel;
-using System.Text.Json.Nodes;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Localization;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
@@ -57,14 +57,14 @@ public sealed partial class ChannelDeliveryModeChoice(
 /// </summary>
 public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDisposable
 {
-    private readonly BotDefinition _bot;
-    private readonly IBotService _bots;
-    private readonly BotChannelRuntime _runtime;
+    private readonly IBotChannelBackend _backend;
+    private readonly bool _ownsBackend;
     private readonly Action<string>? _openUrl;
     private readonly Action? _openMarketplace;
+    private readonly CancellationTokenSource _lifetimeCts = new();
     private CancellationTokenSource? _qrCts;
     private Dictionary<string, string>? _qrCredentials;
-    private ChannelIdentity? _qrOwner;
+    private BotChannelIdentityMessage? _qrOwner;
     private string? _createdBindingId;
 
     public ChannelSetupDialogViewModel(
@@ -74,10 +74,19 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         string? preselectedProviderId = null,
         Action<string>? openUrl = null,
         Action? openMarketplace = null)
+        : this(new LocalBotChannelBackend(bot, bots, runtime), ownsBackend: true, preselectedProviderId, openUrl, openMarketplace)
     {
-        _bot = bot;
-        _bots = bots;
-        _runtime = runtime;
+    }
+
+    internal ChannelSetupDialogViewModel(
+        IBotChannelBackend backend,
+        bool ownsBackend = false,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null)
+    {
+        _backend = backend;
+        _ownsBackend = ownsBackend;
         _openUrl = openUrl;
         _openMarketplace = openMarketplace;
 
@@ -94,25 +103,41 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
             new SelectOption(ChannelGroupPolicies.Off, AppLangResources.Get(AppLangResourceKind.BotChannelDetailGroupPolicyOff)),
         ];
 
-        foreach (var provider in _runtime.DiscoverProviders())
-        {
-            Providers.Add(provider);
-        }
+        _backend.PairingCompleted += OnPairingSucceeded;
+        _ = LoadProvidersAsync(preselectedProviderId);
+    }
 
-        _runtime.PairingSucceeded += OnPairingSucceeded;
-
-        if (!string.IsNullOrWhiteSpace(preselectedProviderId))
+    private async Task LoadProvidersAsync(string? preselectedProviderId)
+    {
+        try
         {
-            var matched = Providers.FirstOrDefault(p =>
-                string.Equals(p.ProviderId, preselectedProviderId, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(p.ChannelId, preselectedProviderId, StringComparison.OrdinalIgnoreCase));
-            if (matched is not null)
+            var providers = await _backend.ListProvidersAsync(_lifetimeCts.Token);
+            if (_lifetimeCts.IsCancellationRequested) return;
+            Providers.Clear();
+            foreach (var provider in providers)
             {
-                SelectProvider(matched);
-                Step = 2;
+                Providers.Add(provider);
+            }
+            if (!string.IsNullOrWhiteSpace(preselectedProviderId))
+            {
+                var matched = Providers.FirstOrDefault(p =>
+                    string.Equals(p.ProviderId, preselectedProviderId, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(p.ChannelId, preselectedProviderId, StringComparison.OrdinalIgnoreCase));
+                if (matched is not null)
+                {
+                    SelectProvider(matched);
+                }
             }
         }
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            HasError = true;
+            StatusMessage = ex.Message;
+        }
     }
+
+    public bool ShowMarketplace => _backend.IsLocal && _openMarketplace is not null;
 
     public event EventHandler? CloseRequested;
 
@@ -244,17 +269,16 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         StatusMessage = AppLangResources.Get(AppLangResourceKind.BotChannelWizardVerifying);
         try
         {
-            var creds = new JsonObject();
+            var creds = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var f in AuthFields) creds[f.Key] = f.Value.Trim();
-            var res = await _runtime.VerifyCredentialsAsync(SelectedProvider.ProviderId, creds);
-            var ok = res["ok"]?.GetValue<bool>() ?? false;
-            if (ok)
+            var res = await _backend.VerifyCredentialsAsync(SelectedProvider.ProviderId, creds, _lifetimeCts.Token);
+            if (res.Ok)
             {
                 IsVerified = true;
-                VerifiedAccountId = res["accountId"]?.GetValue<string>() ?? res["username"]?.GetValue<string>();
-                if (!string.IsNullOrWhiteSpace(res["displayName"]?.GetValue<string>()))
+                VerifiedAccountId = res.AccountId;
+                if (!string.IsNullOrWhiteSpace(res.DisplayName))
                 {
-                    DisplayName = res["displayName"]!.GetValue<string>()!;
+                    DisplayName = res.DisplayName!;
                 }
                 StatusMessage = string.IsNullOrWhiteSpace(VerifiedAccountId) ? "Verified" : $"Verified ({VerifiedAccountId})";
             }
@@ -262,7 +286,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
             {
                 IsVerified = false;
                 HasError = true;
-                StatusMessage = res["error"]?.GetValue<string>() ?? "Verification failed.";
+                StatusMessage = res.Error ?? "Verification failed.";
             }
         }
         catch (Exception ex)
@@ -317,77 +341,83 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     [RelayCommand]
     private async Task FinishAsync()
     {
-        if (!ValidateConnectionStep() || SelectedProvider is null) return;
-        var binding = new BotChannelBinding
+        if (!ValidateConnectionStep() || SelectedProvider is null || IsVerifying) return;
+        IsVerifying = true;
+        HasError = false;
+        try
         {
-            ProviderId = SelectedProvider.ProviderId,
-            DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? SelectedProvider.Title : DisplayName.Trim(),
-            AccountId = VerifiedAccountId,
-            Enabled = true,
-            Permission = ChannelPermissions.Normalize(SelectedPermission),
-            Access = new ChannelAccess { GroupPolicy = ChannelGroupPolicies.Normalize(SelectedGroupPolicy) },
-            Delivery = new ChannelDelivery { StreamMode = ChannelStreamModes.Normalize(SelectedStreamMode) },
-        };
-
-        var secretsToSave = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var field in AuthFields)
-        {
-            if (!string.IsNullOrWhiteSpace(field.Value))
+            var secretsToSave = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var field in AuthFields)
             {
-                secretsToSave[field.Key] = field.Value.Trim();
+                if (!string.IsNullOrWhiteSpace(field.Value))
+                {
+                    secretsToSave[field.Key] = field.Value.Trim();
+                }
             }
-        }
-        if (_qrCredentials is { Count: > 0 })
-        {
-            foreach (var (k, v) in _qrCredentials)
+            if (_qrCredentials is { Count: > 0 })
             {
-                if (!string.IsNullOrWhiteSpace(v)) secretsToSave[k] = v;
+                foreach (var (k, v) in _qrCredentials)
+                {
+                    if (!string.IsNullOrWhiteSpace(v)) secretsToSave[k] = v;
+                }
             }
-        }
-        else if (!string.IsNullOrWhiteSpace(_qrToken))
-        {
-            secretsToSave["token"] = _qrToken!;
-        }
-        if (_qrOwner is not null && !string.IsNullOrWhiteSpace(_qrOwner.Id))
-        {
-            binding.Access.Owners.Add(_qrOwner);
-        }
+            else if (!string.IsNullOrWhiteSpace(_qrToken))
+            {
+                secretsToSave["token"] = _qrToken!;
+            }
 
-        await _runtime.SaveCredentialsAsync(binding.Id, secretsToSave);
-        _createdBindingId = binding.Id;
-        _bots.MutateChannels(_bot.Id, list => { list.Add(binding); return true; });
-        _ = _runtime.RestartChannelAsync(binding.Id);
+            var created = await _backend.CreateChannelAsync(new CreateBotChannelMessage
+            {
+                BotId = _backend.BotId,
+                ProviderId = SelectedProvider.ProviderId,
+                DisplayName = string.IsNullOrWhiteSpace(DisplayName) ? SelectedProvider.Title : DisplayName.Trim(),
+                AccountId = VerifiedAccountId,
+                Permission = ChannelPermissions.Normalize(SelectedPermission),
+                GroupPolicy = ChannelGroupPolicies.Normalize(SelectedGroupPolicy),
+                StreamMode = ChannelStreamModes.Normalize(SelectedStreamMode),
+                Owner = _qrOwner,
+                Credentials = secretsToSave,
+            }, _lifetimeCts.Token);
+            _createdBindingId = created.BindingId;
 
-        // QR login platforms (e.g. WeChat ClawBot) bind the scanner as owner directly; no manual pairing code needed.
-        if (_qrOwner is not null && !string.IsNullOrWhiteSpace(_qrOwner.Id))
-        {
-            PairingCode = "";
-            PairingDeepLink = "";
-            PairingQrMatrix = null;
-            IsPaired = true;
+            if (_qrOwner is not null && !string.IsNullOrWhiteSpace(_qrOwner.Id))
+            {
+                PairingCode = "";
+                PairingDeepLink = "";
+                PairingQrMatrix = null;
+                IsPaired = true;
+                OnPropertyChanged(nameof(HasPairingDeepLink));
+                Step = 4;
+                return;
+            }
+
+            PairingCode = created.PairingCode;
+            var cleanCode = PairingCode.Replace("-", "");
+            if (SelectedProvider.ChannelId.Contains("telegram", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrWhiteSpace(VerifiedAccountId))
+            {
+                var botHandle = VerifiedAccountId!.TrimStart('@');
+                PairingDeepLink = $"https://t.me/{botHandle}?start=pair-{cleanCode}";
+                PairingQrMatrix = QrCodeEncoder.Encode(PairingDeepLink);
+            }
+            else if (!string.IsNullOrWhiteSpace(PairingCode))
+            {
+                PairingDeepLink = "";
+                PairingQrMatrix = QrCodeEncoder.Encode($"/pair {PairingCode}");
+            }
             OnPropertyChanged(nameof(HasPairingDeepLink));
             Step = 4;
-            return;
         }
-
-        // Move to post-setup pairing step
-        var req = _runtime.CreateHostPairingCode(_bot.Id, binding.Id);
-        PairingCode = req?.Code ?? "";
-        var cleanCode = PairingCode.Replace("-", "");
-        if (SelectedProvider.ChannelId.Contains("telegram", StringComparison.OrdinalIgnoreCase)
-            && !string.IsNullOrWhiteSpace(VerifiedAccountId))
+        catch (OperationCanceledException) when (_lifetimeCts.IsCancellationRequested) { }
+        catch (Exception ex)
         {
-            var botHandle = VerifiedAccountId!.TrimStart('@');
-            PairingDeepLink = $"https://t.me/{botHandle}?start=pair-{cleanCode}";
-            PairingQrMatrix = QrCodeEncoder.Encode(PairingDeepLink);
+            HasError = true;
+            StatusMessage = ex.Message;
         }
-        else if (!string.IsNullOrWhiteSpace(PairingCode))
+        finally
         {
-            PairingDeepLink = "";
-            PairingQrMatrix = QrCodeEncoder.Encode($"/pair {PairingCode}");
+            IsVerifying = false;
         }
-        OnPropertyChanged(nameof(HasPairingDeepLink));
-        Step = 4;
     }
 
     [RelayCommand]
@@ -397,7 +427,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     {
         if (SelectedProvider is null) return;
         _qrCts?.Cancel();
-        _qrCts = new CancellationTokenSource();
+        _qrCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeCts.Token);
         var ct = _qrCts.Token;
         _qrToken = null;
         _qrCredentials = null;
@@ -405,29 +435,19 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrWaiting);
         try
         {
-            var start = await _runtime.StartQrLoginAsync(SelectedProvider.ProviderId, ct);
-            var qrUrl = start["qr"]?.GetValue<string>()
-                ?? start["qrUrl"]?.GetValue<string>()
-                ?? start["qrcode"]?.GetValue<string>();
-            var sessionId = start["sessionId"]?.GetValue<string>() ?? "";
-            var ttl = start["expiresInSec"]?.GetValue<int>() ?? 180;
-            if (start["expiresAt"]?.GetValue<string>() is { Length: > 0 } expIso
-                && DateTimeOffset.TryParse(expIso, out var expAt))
+            var start = await _backend.StartQrLoginAsync(SelectedProvider.ProviderId, ct);
+            if (!string.IsNullOrWhiteSpace(start.QrUrl))
             {
-                ttl = Math.Max(10, (int)Math.Ceiling((expAt - DateTimeOffset.UtcNow).TotalSeconds));
+                QrMatrix = QrCodeEncoder.Encode(start.QrUrl);
             }
-            if (!string.IsNullOrWhiteSpace(qrUrl))
-            {
-                QrMatrix = QrCodeEncoder.Encode(qrUrl!);
-            }
-            QrCountdownSeconds = ttl;
+            QrCountdownSeconds = start.ExpiresInSec > 0 ? start.ExpiresInSec : 180;
 
             while (!ct.IsCancellationRequested && QrCountdownSeconds > 0)
             {
                 await Task.Delay(2000, ct);
                 QrCountdownSeconds = Math.Max(0, QrCountdownSeconds - 2);
-                var poll = await _runtime.PollQrLoginAsync(SelectedProvider.ProviderId, sessionId, ct);
-                var st = (poll["state"]?.GetValue<string>() ?? "waiting").ToLowerInvariant();
+                var poll = await _backend.PollQrLoginAsync(SelectedProvider.ProviderId, start.SessionId, ct);
+                var st = (poll.State ?? "waiting").ToLowerInvariant();
                 if (st == "scanned")
                 {
                     QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrScanned);
@@ -435,39 +455,20 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
                 else if (st is "connected" or "confirmed")
                 {
                     QrStateText = AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrConnected);
-                    _qrToken = poll["token"]?.GetValue<string>() ?? poll["botToken"]?.GetValue<string>();
-                    if (poll["credentials"] is JsonObject credsObj)
+                    if (poll.Credentials.Count > 0)
                     {
-                        _qrCredentials = new Dictionary<string, string>(StringComparer.Ordinal);
-                        foreach (var (k, v) in credsObj)
+                        _qrCredentials = new Dictionary<string, string>(poll.Credentials, StringComparer.Ordinal);
+                        if (_qrCredentials.TryGetValue("token", out var tok))
                         {
-                            if (v is JsonValue jv && jv.TryGetValue<string>(out var val) && !string.IsNullOrWhiteSpace(val))
-                            {
-                                _qrCredentials[k] = val;
-                            }
+                            _qrToken = tok;
                         }
                     }
-                    if (poll["account"] is JsonObject accObj)
+                    VerifiedAccountId = poll.AccountId;
+                    if (!string.IsNullOrWhiteSpace(poll.DisplayName))
                     {
-                        VerifiedAccountId = accObj["handle"]?.GetValue<string>() ?? accObj["id"]?.GetValue<string>();
-                        if (accObj["name"]?.GetValue<string>() is { Length: > 0 } accName)
-                        {
-                            DisplayName = accName;
-                        }
+                        DisplayName = poll.DisplayName;
                     }
-                    else
-                    {
-                        VerifiedAccountId = poll["accountId"]?.GetValue<string>();
-                    }
-                    if (poll["owner"] is JsonObject ownerObj
-                        && ownerObj["id"]?.GetValue<string>() is { Length: > 0 } ownerId)
-                    {
-                        _qrOwner = new ChannelIdentity
-                        {
-                            Id = ownerId,
-                            Name = ownerObj["name"]?.GetValue<string>() ?? ownerId,
-                        };
-                    }
+                    _qrOwner = poll.Owner;
                     IsVerified = true;
                     HasError = false;
                     StatusMessage = QrStateText;
@@ -476,7 +477,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
                 else if (st is "expired" or "failed")
                 {
                     HasError = true;
-                    StatusMessage = poll["message"]?.GetValue<string>()
+                    StatusMessage = poll.Message
                         ?? (st == "expired" ? "QR code expired. Select the platform again to refresh." : "QR login failed.");
                     QrStateText = StatusMessage;
                     break;
@@ -491,7 +492,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
         }
     }
 
-    private void OnPairingSucceeded(string bindingId, string senderId)
+    private void OnPairingSucceeded(string bindingId)
     {
         if (string.Equals(bindingId, _createdBindingId, StringComparison.Ordinal))
         {
@@ -501,8 +502,11 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
 
     public void Dispose()
     {
-        _runtime.PairingSucceeded -= OnPairingSucceeded;
+        _backend.PairingCompleted -= OnPairingSucceeded;
+        if (_ownsBackend) _backend.Dispose();
         try { _qrCts?.Cancel(); } catch { }
         _qrCts?.Dispose();
+        try { _lifetimeCts.Cancel(); } catch { }
+        _lifetimeCts.Dispose();
     }
 }

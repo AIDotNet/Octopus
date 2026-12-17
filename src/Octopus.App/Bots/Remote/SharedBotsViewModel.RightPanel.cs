@@ -80,4 +80,39 @@ public sealed partial class SharedBotsViewModel
             ?? throw new IOException("主机未连接。请等待重连或点击刷新。");
         return await client.ProbeBotConnectorAsync(request, ct);
     }
+
+    internal async Task<TResult> RunPanelChannelCallAsync<TResult>(
+        SharedBotRowViewModel owner,
+        Func<RemoteHostClient, CancellationToken, Task<TResult>> call,
+        bool refreshAfter = false,
+        CancellationToken ct = default)
+    {
+        var client = _runtime.ClientOf(owner.HostId)
+            ?? throw new IOException("主机未连接。请等待重连或点击刷新。");
+        var result = await call(client, ct);
+        if (refreshAfter && !_disposed)
+        {
+            await RefreshHostAsync(owner.HostId);
+        }
+        return result;
+    }
+
+    internal async Task RunPanelChannelMutationAsync(
+        SharedBotRowViewModel owner,
+        Func<RemoteHostClient, CancellationToken, Task<BotMessage?>> mutation,
+        CancellationToken ct = default)
+    {
+        var client = _runtime.ClientOf(owner.HostId)
+            ?? throw new IOException("主机未连接。请等待重连或点击刷新。");
+        await _panelWrites.WaitAsync(ct);
+        try
+        {
+            _ = await mutation(client, ct);
+        }
+        finally
+        {
+            _panelWrites.Release();
+            if (!_disposed) await RefreshHostAsync(owner.HostId);
+        }
+    }
 }

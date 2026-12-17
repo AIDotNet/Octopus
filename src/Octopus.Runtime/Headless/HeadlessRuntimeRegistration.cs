@@ -117,6 +117,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityBotAvatars,
             RemoteMethods.CapabilityConditionalBotFileWrite,
             RemoteMethods.CapabilityBotWorkItems,
+            RemoteMethods.CapabilityBotChannels,
             RemoteMethods.CapabilityCrossHostBotGroups,
         ],
         TerminalBuild = null,

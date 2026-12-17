@@ -3188,5 +3188,8 @@
     <unit id="PluginPanelMoveEarlier"><segment><source>Move Earlier</source><target state="translated">向前移动</target></segment></unit>
     <unit id="PluginPanelMoveLater"><segment><source>Move Later</source><target state="translated">向后移动</target></segment></unit>
     <unit id="PluginPanelResetOrder"><segment><source>Reset Panel Order</source><target state="translated">恢复默认顺序</target></segment></unit>
+    <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source><target state="translated">当前远程主机/云主机版本暂不支持远程接入消息频道，请先升级主机后再添加或管理频道。</target></segment></unit>
+    <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source><target state="translated">主机当前离线，请重新连接后再添加或管理消息频道。</target></segment></unit>
+    <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source><target state="translated">当前在该主机上只有只读权限，无法添加或修改消息频道。</target></segment></unit>
   </file>
 </xliff>

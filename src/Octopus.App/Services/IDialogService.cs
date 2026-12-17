@@ -142,6 +142,13 @@ public interface IDialogService
         Action<string>? openUrl = null,
         Action? openMarketplace = null) => Task.CompletedTask;
 
+    /// <summary>Shows the 3-step messaging channel onboarding wizard backed by local or remote host channel operations.</summary>
+    internal Task ShowChannelSetupAsync(
+        Octopus.App.Bots.Channels.IBotChannelBackend backend,
+        string? preselectedProviderId = null,
+        Action<string>? openUrl = null,
+        Action? openMarketplace = null) => Task.CompletedTask;
+
     /// <summary>Shows the Bot Avatar Picker dialog (icon carousel, palette, or custom image upload).</summary>
     Task<Octopus.App.Bots.BotAvatarChoice?> AskBotAvatarAsync(Octopus.Core.Bots.BotDefinition bot);
 

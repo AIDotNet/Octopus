@@ -140,6 +140,16 @@ public static class RemoteMethods
     public const string BotConnectorConfigure = "bot/connector/configure";
     public const string BotConnectorRemove = "bot/connector/remove";
     public const string BotConnectorProbe = "bot/connector/probe";
+    public const string BotChannelProviders = "bot/channel/providers";
+    public const string BotChannelVerify = "bot/channel/verify";
+    public const string BotChannelQrStart = "bot/channel/qr/start";
+    public const string BotChannelQrPoll = "bot/channel/qr/poll";
+    public const string BotChannelCreate = "bot/channel/create";
+    public const string BotChannelUpdate = "bot/channel/update";
+    public const string BotChannelReconnect = "bot/channel/reconnect";
+    public const string BotChannelRemove = "bot/channel/remove";
+    public const string BotChannelPairingDecide = "bot/channel/pairing/decide";
+    public const string BotChannelDetailGet = "bot/channel/detail";
 
     // Bot Groups (multi-bot collaborative rooms).
     public const string BotGroupCandidates = "botGroup/candidates";
@@ -287,6 +297,8 @@ public static class RemoteMethods
     public const string CapabilityConditionalBotFileWrite = "bot.file.write-conditional";
     /// <summary>The host supports creating, editing, status-changing, and deleting Bot work items (<c>bot/item/*</c>).</summary>
     public const string CapabilityBotWorkItems = "bot.items";
+    /// <summary>The host supports discovering, creating, configuring, pairing, and managing IM Bot channels (<c>bot/channel/*</c>).</summary>
+    public const string CapabilityBotChannels = "bot.channels";
     /// <summary>The host exposes multi-bot Group Rooms (<c>botGroup/*</c>).</summary>
     public const string CapabilityCrossHostBotGroups = "bot.groups.crossHost";
     public const string CapabilityBotGroups = "bot.groups";

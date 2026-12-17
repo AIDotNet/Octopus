@@ -303,6 +303,29 @@ public interface IHostWorkspace
     Task<BotMessage> RemoveBotConnectorAsync(RemoveBotConnectorMessage request) => throw NoBots();
     Task<ProbeBotConnectorResultMessage> ProbeBotConnectorAsync(ProbeBotConnectorMessage request, CancellationToken cancellationToken = default) =>
         throw new RemoteException(RemoteProtocol.MethodNotFound, "Connector probe is not supported by this host.");
+    Task<BotChannelProviderListMessage> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(StartBotChannelQrMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(PollBotChannelQrMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task ReconnectBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> RemoveBotChannelAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+    Task<BotChannelDetailMessage> GetBotChannelDetailAsync(BotChannelRefMessage request, CancellationToken cancellationToken = default) =>
+        throw NoBotChannels();
+
+    private static RemoteException NoBotChannels() =>
+        new(RemoteProtocol.MethodNotFound, "Bot channels are not supported by this host.");
 
     // Bot Groups (multi-bot collaborative rooms, BotGroupMessages.cs).
     bool SupportsBotGroups => false;

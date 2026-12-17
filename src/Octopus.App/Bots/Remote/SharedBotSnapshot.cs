@@ -1,5 +1,8 @@
 using System.Runtime.CompilerServices;
+using Octopus.App.Bots.Channels;
 using Octopus.Core.Bots;
+using Octopus.Core.Bots.Channels;
+using Octopus.Core.Plugins;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.App.Bots.Remote;
@@ -85,5 +88,101 @@ internal static class SharedBotSnapshot
             HasSecret = c.HasSecret,
             Enabled = c.Enabled,
         }).ToList(),
+        Channels = message.Channels.Select(ToChannelBinding).ToList(),
+    };
+
+    public static BotChannelBinding ToChannelBinding(BotChannelMessage m) => new()
+    {
+        Id = m.Id,
+        ProviderId = m.ProviderId,
+        DisplayName = m.DisplayName,
+        AccountId = m.AccountId,
+        Enabled = m.Enabled,
+        Permission = ChannelPermissions.Normalize(m.Permission),
+        DailyTurnLimit = m.DailyTurnLimit,
+        RefinedCapabilities = ToChannelCapabilities(m.Capabilities),
+        Access = new ChannelAccess
+        {
+            GroupPolicy = ChannelGroupPolicies.Normalize(m.GroupPolicy),
+            Owners = [.. m.Owners.Select(ToIdentity)],
+            Allowed = [.. m.Allowed.Select(ToIdentity)],
+            PendingRequests = [.. m.PendingRequests.Select(r => new ChannelPendingRequest
+            {
+                Code = r.Code,
+                Sender = ToIdentity(r.Sender),
+                ConversationKey = r.ConversationKey,
+                SampleMessage = r.SampleMessage,
+                CreatedAt = r.CreatedAt,
+                ExpiresAt = r.ExpiresAt,
+            })],
+        },
+        Delivery = new ChannelDelivery
+        {
+            StreamMode = ChannelStreamModes.Normalize(m.StreamMode),
+            GroupStreamMode = ChannelStreamModes.Normalize(m.GroupStreamMode),
+            Progress = ChannelProgressModes.Normalize(m.Progress),
+            LongReplyAsFile = m.LongReplyAsFile,
+            SyncDesktopReplies = m.SyncDesktopReplies,
+        },
+    };
+
+    public static ChannelRuntimeStatus ToChannelStatus(string botId, BotChannelMessage m) => new(
+        BindingId: m.Id,
+        BotId: botId,
+        State: m.State,
+        Detail: null,
+        LastError: m.LastError,
+        TodayTurns: m.TodayTurns,
+        ActiveConversations: m.ActiveConversations,
+        ConnectedAt: null,
+        UpdatedAt: DateTimeOffset.UtcNow,
+        LowActivityHint: m.LowActivityHint);
+
+    public static ChannelCapabilities ToChannelCapabilities(BotChannelCapabilitiesMessage c) => new()
+    {
+        Conversations = [.. c.Conversations],
+        Ingress = c.Ingress,
+        Text = new ChannelTextCapabilities { Format = c.TextFormat, MaxLength = c.TextMaxLength },
+        Streaming = new ChannelStreamingCapabilities
+        {
+            Mode = c.StreamingMode,
+            MinIntervalMs = c.StreamingMinIntervalMs,
+            GroupMinIntervalMs = c.StreamingGroupMinIntervalMs,
+        },
+        Edit = c.Edit,
+        ReplyTo = c.ReplyTo,
+        Reactions = c.Reactions,
+        Buttons = new ChannelButtonCapabilities { Callback = c.ButtonsCallback, MaxPerRow = c.ButtonsMaxPerRow },
+        Media = new ChannelMediaCapabilities
+        {
+            Outbound = c.SupportsOutboundFiles ? ["file"] : [],
+        },
+        Proactive = c.Proactive,
+        DeliveryReceipts = c.DeliveryReceipts,
+    };
+
+    public static ChannelProviderDescriptor ToChannelProvider(BotChannelProviderMessage p) => new(
+        PluginId: p.PluginId,
+        ChannelId: p.ChannelId,
+        ProviderId: p.ProviderId,
+        Title: p.Title,
+        Icon: p.Icon,
+        Description: p.Description,
+        PluginName: p.PluginName,
+        IsBuiltin: p.IsBuiltin,
+        Auth: new ChannelAuthContribution(
+            p.AuthKind,
+            [.. p.AuthFields.Select(f => new ChannelAuthFieldContribution(
+                f.Key, f.Type, f.Label, f.Placeholder, f.Help, f.HelpUrl, PluginLocalized.Empty))]),
+        Settings: [],
+        Capabilities: ToChannelCapabilities(p.Capabilities),
+        Localized: PluginLocalized.Empty);
+
+    private static ChannelIdentity ToIdentity(BotChannelIdentityMessage i) => new()
+    {
+        Id = i.Id,
+        Name = i.Name,
+        Handle = i.Handle,
+        AddedAt = i.AddedAt,
     };
 }

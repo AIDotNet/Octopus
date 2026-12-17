@@ -720,10 +720,16 @@
                             Margin="16,12" Spacing="12" MaxWidth="280">
                     <TextBlock Classes="body" FontWeight="SemiBold" HorizontalAlignment="Center" Text="{l:AppLangResource BotChannelsEmptyTitle}" />
                     <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center" Text="{l:AppLangResource BotChannelsEmptyDescription}" />
+                    <Border IsVisible="{Binding ShowRemoteChannelsUnavailableHint}" Padding="8,6" CornerRadius="6"
+                            Background="{DynamicResource OctopusWarningTintBackground}"
+                            BorderBrush="{arc:ArcDesignTokenResource Warning}" BorderThickness="1">
+                        <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center" Text="{Binding RemoteChannelsUnavailableHint}" />
+                    </Border>
                     <ItemsControl ItemsSource="{Binding OfficialChannelProviders}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="ch:ChannelProviderDescriptor">
                                 <arc:Button Variant="Secondary" Size="Medium" HorizontalAlignment="Stretch" Margin="0,0,0,6"
+                                            IsEnabled="{Binding $parent[UserControl].((vm:BotRightPanelViewModel)DataContext).CanManageChannels}"
                                             Command="{Binding $parent[UserControl].((vm:BotRightPanelViewModel)DataContext).OpenChannelWizardCommand}"
                                             CommandParameter="{Binding ProviderId}">
                                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
@@ -735,9 +741,10 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <arc:Button Variant="Primary" Size="Small" HorizontalAlignment="Center"
-                                IsEnabled="{Binding IsLocal}" Command="{Binding OpenChannelWizardCommand}"
+                                IsEnabled="{Binding CanManageChannels}" Command="{Binding OpenChannelWizardCommand}"
                                 Content="{l:AppLangResource BotChannelsAddButton}" />
                     <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Center"
+                                IsVisible="{Binding CanBrowseChannelMarketplace}"
                                 Command="{Binding OpenChannelsMarketplaceCommand}"
                                 Content="{l:AppLangResource BotChannelsBrowseMarketplace}" />
                 </StackPanel>
@@ -746,7 +753,7 @@
                 <Grid Grid.Row="1" IsVisible="{Binding HasChannels}" RowDefinitions="Auto,*">
                     <Border Padding="10,8,10,4">
                         <arc:Button Variant="Secondary" Size="Small" HorizontalAlignment="Stretch"
-                                    IsEnabled="{Binding IsLocal}" Command="{Binding OpenChannelWizardCommand}">
+                                    IsEnabled="{Binding CanManageChannels}" Command="{Binding OpenChannelWizardCommand}">
                             <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
                                 <lucide:LucideIcon Kind="Plus" Size="13" VerticalAlignment="Center" />
                                 <TextBlock Text="{l:AppLangResource BotChannelsAddButton}" VerticalAlignment="Center" />
@@ -777,7 +784,7 @@
                                                         <TextBlock Classes="hint" FontSize="11" Text="{Binding AccountLabel}" TextTrimming="CharacterEllipsis" />
                                                     </StackPanel>
                                                 </Button>
-                                                <arc:Switch Grid.Column="2" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
+                                                <arc:Switch Grid.Column="2" IsEnabled="{Binding CanOperate}" IsChecked="{Binding IsEnabled, Mode=TwoWay}" VerticalAlignment="Center" />
                                             </Grid>
 
                                             <!-- Capability chips -->
@@ -814,7 +821,7 @@
                                                     Background="{DynamicResource OctopusDangerTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                     <TextBlock Classes="hint" TextWrapping="Wrap" Text="{Binding ReloginBannerText}" VerticalAlignment="Center" />
-                                                    <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Command="{Binding ReconnectCommand}" Content="{l:AppLangResource BotChannelReconnect}" />
+                                                    <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" IsEnabled="{Binding CanOperate}" Command="{Binding ReconnectCommand}" Content="{l:AppLangResource BotChannelReconnect}" />
                                                 </Grid>
                                             </Border>
                                         </StackPanel>
@@ -841,7 +848,7 @@
                             <Ellipse Width="7" Height="7" Fill="{Binding StateBrush}" VerticalAlignment="Center" />
                             <TextBlock Classes="body" FontWeight="SemiBold" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                         </StackPanel>
-                        <arc:Button Grid.Column="2" Variant="Ghost" Size="Small" Command="{Binding ReconnectCommand}" Content="{l:AppLangResource BotChannelReconnect}" />
+                        <arc:Button Grid.Column="2" Variant="Ghost" Size="Small" IsEnabled="{Binding CanOperate}" Command="{Binding ReconnectCommand}" Content="{l:AppLangResource BotChannelReconnect}" />
                     </Grid>
                 </Border>
                 <arc:ScrollArea Grid.Row="1" OverlayScrollbarMode="Auto" FadeLength="0" HorizontalScrollBarVisibility="Disabled">
@@ -866,7 +873,7 @@
                                 <StackPanel Spacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailGroupPolicy}" VerticalAlignment="Center" />
-                                        <arc:Select Grid.Column="1" ItemsSource="{Binding GroupPolicyOptions}" SelectedValue="{Binding SelectedGroupPolicy, Mode=TwoWay}" />
+                                        <arc:Select Grid.Column="1" IsEnabled="{Binding CanOperate}" ItemsSource="{Binding GroupPolicyOptions}" SelectedValue="{Binding SelectedGroupPolicy, Mode=TwoWay}" />
                                     </Grid>
                                     <StackPanel IsVisible="{Binding HasOwners}" Spacing="4">
                                         <TextBlock Classes="hint" FontWeight="SemiBold" Text="{l:AppLangResource BotChannelDetailOwners}" />
@@ -941,23 +948,23 @@
                                 <StackPanel Spacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailStreamMode}" VerticalAlignment="Center" />
-                                        <arc:Select Grid.Column="1" ItemsSource="{Binding StreamModeOptions}" SelectedValue="{Binding SelectedStreamMode, Mode=TwoWay}" />
+                                        <arc:Select Grid.Column="1" IsEnabled="{Binding CanOperate}" ItemsSource="{Binding StreamModeOptions}" SelectedValue="{Binding SelectedStreamMode, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailGroupStreamMode}" VerticalAlignment="Center" />
-                                        <arc:Select Grid.Column="1" ItemsSource="{Binding GroupStreamModeOptions}" SelectedValue="{Binding SelectedGroupStreamMode, Mode=TwoWay}" />
+                                        <arc:Select Grid.Column="1" IsEnabled="{Binding CanOperate}" ItemsSource="{Binding GroupStreamModeOptions}" SelectedValue="{Binding SelectedGroupStreamMode, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailProgressMode}" VerticalAlignment="Center" />
-                                        <arc:Select Grid.Column="1" ItemsSource="{Binding ProgressOptions}" SelectedValue="{Binding SelectedProgressMode, Mode=TwoWay}" />
+                                        <arc:Select Grid.Column="1" IsEnabled="{Binding CanOperate}" ItemsSource="{Binding ProgressOptions}" SelectedValue="{Binding SelectedProgressMode, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailLongReplyAsFile}" VerticalAlignment="Center" />
-                                        <arc:Switch Grid.Column="1" IsChecked="{Binding LongReplyAsFile, Mode=TwoWay}" />
+                                        <arc:Switch Grid.Column="1" IsEnabled="{Binding CanOperate}" IsChecked="{Binding LongReplyAsFile, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailSyncDesktopReplies}" VerticalAlignment="Center" />
-                                        <arc:Switch Grid.Column="1" IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}" />
+                                        <arc:Switch Grid.Column="1" IsEnabled="{Binding CanOperate}" IsChecked="{Binding SyncDesktopReplies, Mode=TwoWay}" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -970,7 +977,7 @@
                                 <StackPanel Spacing="8">
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotSettingsPermission}" VerticalAlignment="Center" />
-                                        <arc:Select Grid.Column="1" ItemsSource="{Binding PermissionOptions}" SelectedValue="{Binding SelectedPermission, Mode=TwoWay}" />
+                                        <arc:Select Grid.Column="1" IsEnabled="{Binding CanOperate}" ItemsSource="{Binding PermissionOptions}" SelectedValue="{Binding SelectedPermission, Mode=TwoWay}" />
                                     </Grid>
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <TextBlock Classes="body" Text="{l:AppLangResource BotChannelDetailDailyLimit}" VerticalAlignment="Center" />
@@ -1023,7 +1030,7 @@
                         <!-- Footer: Provided by plugin X & Remove -->
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                             <TextBlock Classes="hint" FontSize="11" Text="{Binding ProvidedByLabel}" VerticalAlignment="Center" />
-                            <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" Command="{Binding RemoveCommand}" Content="{l:AppLangResource BotChannelRemove}" />
+                            <arc:Button Grid.Column="1" Variant="Ghost" Size="Small" IsEnabled="{Binding CanOperate}" Command="{Binding RemoveCommand}" Content="{l:AppLangResource BotChannelRemove}" />
                         </Grid>
                     </StackPanel>
                 </arc:ScrollArea>

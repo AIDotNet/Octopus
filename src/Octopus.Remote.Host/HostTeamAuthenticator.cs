@@ -457,6 +457,8 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotList
                 or RemoteMethods.BotAvatar
                 or RemoteMethods.BotDefaultModels
+                or RemoteMethods.BotChannelProviders
+                or RemoteMethods.BotChannelDetailGet
                 or RemoteMethods.BotGroupCandidates
                 or RemoteMethods.BotGroupList
                 or RemoteMethods.BotGroupRead
@@ -608,6 +610,14 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotConnectorToggle
                 or RemoteMethods.BotConnectorRemove
                 or RemoteMethods.BotConnectorProbe
+                or RemoteMethods.BotChannelVerify
+                or RemoteMethods.BotChannelQrStart
+                or RemoteMethods.BotChannelQrPoll
+                or RemoteMethods.BotChannelCreate
+                or RemoteMethods.BotChannelUpdate
+                or RemoteMethods.BotChannelReconnect
+                or RemoteMethods.BotChannelRemove
+                or RemoteMethods.BotChannelPairingDecide
                 or RemoteMethods.BotGroupCreate
                 or RemoteMethods.BotGroupUpdate
                 or RemoteMethods.BotGroupDelete

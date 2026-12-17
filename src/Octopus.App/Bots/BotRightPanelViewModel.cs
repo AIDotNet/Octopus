@@ -623,6 +623,8 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     private IDisposable? _remoteFilesWatch;
     private string? _loadedFilesHost;
     private RemoteProjectAccess? _hostFiles;
+    private readonly Dictionary<string, IReadOnlyList<Channels.ChannelProviderDescriptor>> _remoteChannelProviders = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _remoteChannelProviderFetches = new(StringComparer.Ordinal);
     private BotDefinition? CurrentBot => _remoteRow is null ? _bots.CurrentBot : _remoteSnapshot;
     private IItemActivityService? Activity => _remoteRow is null ? _activity : null;
     public bool IsLocal => _remoteRow is null;
@@ -631,6 +633,14 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     public bool CanChangeExtendedSettings => CanChangeSettings && (_remoteRow is null || _remoteRow.Message.SettingsVersion >= 1);
     public bool ShowWorkItemActions => IsLocal || _shared?.SupportsWorkItemManage == true;
     public bool CanManageWorkItems => IsLocal || (_shared?.CanOperate == true && _shared.SupportsWorkItemManage);
+    public bool CanManageChannels => IsLocal ? _channelRuntime is not null : CanChangeSettings && HostOnline && (_shared?.SupportsChannels == true);
+    public bool CanBrowseChannelMarketplace => IsLocal;
+    public bool ShowRemoteChannelsUnavailableHint => !IsLocal && !CanManageChannels && HasNoChannels;
+    public string RemoteChannelsUnavailableHint => !HostOnline
+        ? AppLangResources.Get(AppLangResourceKind.BotChannelsRemoteOfflineHint)
+        : !CanChangeSettings
+            ? AppLangResources.Get(AppLangResourceKind.BotChannelsRemoteReadOnlyHint)
+            : AppLangResources.Get(AppLangResourceKind.BotChannelsRemoteUnsupportedHint);
 
     internal void UseSharedBots(SharedBotsViewModel shared, RemoteProjectAccess? files)
     {
@@ -653,8 +663,10 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
                 case nameof(SharedBotsViewModel.IsBusy):
                 case nameof(SharedBotsViewModel.IsConnected):
                 case nameof(SharedBotsViewModel.SupportsWorkItemManage):
+                case nameof(SharedBotsViewModel.SupportsChannels):
                     NotifyHostCapabilities();
                     RefreshWorkItems();
+                    if (CurrentBot is { } currentBot) RefreshChannels(currentBot);
                     break;
                 case nameof(SharedBotsViewModel.SelectedChat):
                     RebuildChats();
@@ -703,6 +715,10 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         OnPropertyChanged(nameof(CanChangeExtendedSettings));
         OnPropertyChanged(nameof(ShowWorkItemActions));
         OnPropertyChanged(nameof(CanManageWorkItems));
+        OnPropertyChanged(nameof(CanManageChannels));
+        OnPropertyChanged(nameof(CanBrowseChannelMarketplace));
+        OnPropertyChanged(nameof(ShowRemoteChannelsUnavailableHint));
+        OnPropertyChanged(nameof(RemoteChannelsUnavailableHint));
     }
 
     private void UpdateSettings(BotDefinition bot, Action<BotDefinition> edit)
@@ -857,6 +873,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         ArcLanguage.Changed -= OnLanguageChanged;
         DisposeConnectors();
         CancelModelDiscovery();
+        SelectedChannelDetail = null;
     }
 
     private void DisposeConnectors()
@@ -1017,9 +1034,15 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
     }
 
-    partial void OnHasChannelsChanged(bool value) => OnPropertyChanged(nameof(HasNoChannels));
-    partial void OnSelectedChannelDetailChanged(Channels.BotChannelDetailViewModel? value)
+    partial void OnHasChannelsChanged(bool value)
     {
+        OnPropertyChanged(nameof(HasNoChannels));
+        OnPropertyChanged(nameof(ShowRemoteChannelsUnavailableHint));
+    }
+
+    partial void OnSelectedChannelDetailChanged(Channels.BotChannelDetailViewModel? oldValue, Channels.BotChannelDetailViewModel? newValue)
+    {
+        oldValue?.Dispose();
         OnPropertyChanged(nameof(IsChannelListView));
         OnPropertyChanged(nameof(IsChannelDetailView));
     }
@@ -2402,7 +2425,64 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     {
         Channels.Clear();
         OfficialChannelProviders.Clear();
-        if (_channelRuntime is not null)
+        var remote = _remoteRow;
+        if (remote is not null)
+        {
+            if (_remoteChannelProviders.TryGetValue(remote.HostId, out var cachedRemote))
+            {
+                foreach (var p in cachedRemote.Where(p => p.IsBuiltin))
+                {
+                    OfficialChannelProviders.Add(p);
+                }
+            }
+            else
+            {
+                if (_channelRuntime is not null)
+                {
+                    foreach (var p in _channelRuntime.DiscoverProviders().Where(p => p.IsBuiltin))
+                    {
+                        OfficialChannelProviders.Add(p);
+                    }
+                }
+                if (_shared?.SupportsChannels == true && HostOnline)
+                {
+                    _ = RefreshRemoteChannelProvidersAsync(remote);
+                }
+            }
+
+            foreach (var msg in remote.Message.Channels)
+            {
+                var binding = SharedBotSnapshot.ToChannelBinding(msg);
+                var status = SharedBotSnapshot.ToChannelStatus(bot.Id, msg);
+                var caps = binding.RefinedCapabilities ?? new Octopus.Core.Bots.Channels.ChannelCapabilities();
+                var provider = OfficialChannelProviders.FirstOrDefault(p => string.Equals(p.ProviderId, binding.ProviderId, StringComparison.Ordinal));
+                Channels.Add(new Channels.BotChannelCardViewModel(
+                    bot,
+                    binding,
+                    status,
+                    provider,
+                    caps,
+                    setEnabled: (id, enabled) =>
+                    {
+                        if (!CanManageChannels) return;
+                        _ = _shared!.RunPanelChannelMutationAsync(remote, (client, ct) =>
+                            client.UpdateBotChannelAsync(new UpdateBotChannelMessage { BotId = bot.Id, BindingId = id, Enabled = enabled }, ct)
+                                .ContinueWith<BotMessage?>(t => t.Result, ct));
+                    },
+                    openDetail: id => OpenRemoteChannelDetail(remote, id),
+                    reconnect: id =>
+                    {
+                        if (!CanManageChannels) return;
+                        _ = _shared!.RunPanelChannelCallAsync(remote, async (client, ct) =>
+                        {
+                            await client.ReconnectBotChannelAsync(bot.Id, id, ct);
+                            return true;
+                        }, refreshAfter: true);
+                    },
+                    canOperate: CanManageChannels));
+            }
+        }
+        else if (_channelRuntime is not null)
         {
             foreach (var p in _channelRuntime.DiscoverProviders().Where(p => p.IsBuiltin))
             {
@@ -2434,6 +2514,7 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
             }
         }
         HasChannels = Channels.Count > 0;
+        OnPropertyChanged(nameof(ShowRemoteChannelsUnavailableHint));
         if (SelectedChannelDetail is { } detail)
         {
             if (bot.Channels.Any(c => string.Equals(c.Id, detail.BindingId, StringComparison.Ordinal)))
@@ -2447,28 +2528,98 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
         }
     }
 
+    private async Task RefreshRemoteChannelProvidersAsync(SharedBotRowViewModel remote)
+    {
+        if (_disposed || _shared is null || !_remoteChannelProviderFetches.Add(remote.HostId)) return;
+        try
+        {
+            var providers = await _shared.RunPanelChannelCallAsync(
+                remote,
+                static (client, ct) => client.ListBotChannelProvidersAsync(ct));
+            if (_disposed) return;
+            _remoteChannelProviders[remote.HostId] = [.. providers.Select(SharedBotSnapshot.ToChannelProvider)];
+            if (_remoteRow?.HostId == remote.HostId && CurrentBot is { } current)
+            {
+                RefreshChannels(current);
+            }
+        }
+        catch { }
+        finally
+        {
+            _remoteChannelProviderFetches.Remove(remote.HostId);
+        }
+    }
+
+    private void OpenRemoteChannelDetail(SharedBotRowViewModel remote, string bindingId)
+    {
+        if (_shared is null) return;
+        var msg = remote.Message.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+        if (msg is null) return;
+        var binding = SharedBotSnapshot.ToChannelBinding(msg);
+        var status = SharedBotSnapshot.ToChannelStatus(remote.Id, msg);
+        var caps = binding.RefinedCapabilities ?? new Octopus.Core.Bots.Channels.ChannelCapabilities();
+        SelectedChannelDetail = new Channels.BotChannelDetailViewModel(
+            new Channels.RemoteBotChannelBackend(remote, _shared, _remoteChannelProviders.GetValueOrDefault(remote.HostId)),
+            bindingId,
+            binding,
+            status,
+            caps,
+            msg.PluginName,
+            goBack: () => SelectedChannelDetail = null,
+            copyToClipboard: CopyTextToClipboard,
+            removeChannel: id => RemoveRemoteChannelAsync(remote, id),
+            canOperate: CanManageChannels,
+            ownsBackend: true);
+    }
+
+    private async Task RemoveRemoteChannelAsync(SharedBotRowViewModel remote, string bindingId)
+    {
+        if (_shared is null || !CanManageChannels) return;
+        var ch = remote.Message.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+        var label = ch?.DisplayName ?? bindingId;
+        var confirmed = await _dialogs.ConfirmAsync(
+            $"{AppLangResources.Get(AppLangResourceKind.BotChannelRemove)}: {label}",
+            label,
+            AppLangResources.Get(AppLangResourceKind.BotChannelRemove),
+            isDanger: true);
+        if (!confirmed || _disposed) return;
+
+        await _shared.RunPanelChannelMutationAsync(remote, (client, ct) =>
+            client.RemoveBotChannelAsync(remote.Id, bindingId, ct).ContinueWith<BotMessage?>(t => t.Result, ct));
+        SelectedChannelDetail = null;
+    }
+
+    private void CopyTextToClipboard(string text)
+    {
+        try
+        {
+            if (Composition.AppHost.Get<IWindowAccessor>().Window?.Clipboard is { } cb)
+            {
+                _ = cb.SetTextAsync(text);
+            }
+        }
+        catch { }
+    }
+
     private void OpenChannelDetail(string botId, string bindingId)
     {
         if (_channelRuntime is null || _channelStore is null) return;
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var binding = bot?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
+        if (bot is null || binding is null) return;
+        var provider = _channelRuntime.FindProvider(binding.ProviderId);
         SelectedChannelDetail = new Channels.BotChannelDetailViewModel(
-            botId,
+            new Channels.LocalBotChannelBackend(bot, _bots, _channelRuntime, _channelStore),
             bindingId,
-            _bots,
-            _channelStore,
-            _channelRuntime,
+            binding,
+            _channelRuntime.GetStatus(bindingId),
+            _channelRuntime.ResolveCapabilities(bindingId),
+            provider?.PluginName ?? binding.ProviderId,
             goBack: () => SelectedChannelDetail = null,
-            copyToClipboard: text =>
-            {
-                try
-                {
-                    if (Composition.AppHost.Get<IWindowAccessor>().Window?.Clipboard is { } cb)
-                    {
-                        _ = cb.SetTextAsync(text);
-                    }
-                }
-                catch { }
-            },
-            removeChannel: id => RemoveChannelAsync(botId, id));
+            copyToClipboard: CopyTextToClipboard,
+            removeChannel: id => RemoveChannelAsync(botId, id),
+            canOperate: true,
+            ownsBackend: true);
     }
 
     private async Task RemoveChannelAsync(string botId, string bindingId)
@@ -2498,7 +2649,20 @@ public sealed partial class BotRightPanelViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private async Task OpenChannelWizardAsync(string? providerId = null)
     {
-        if (!IsLocal || CurrentBot is not { } bot || _channelRuntime is null) return;
+        if (!CanManageChannels || CurrentBot is not { } bot) return;
+        if (_remoteRow is { } remote && _shared is not null)
+        {
+            using var backend = new Channels.RemoteBotChannelBackend(
+                remote,
+                _shared,
+                _remoteChannelProviders.GetValueOrDefault(remote.HostId));
+            await _dialogs.ShowChannelSetupAsync(
+                backend,
+                providerId,
+                openUrl: url => _fileOpener.OpenUrl(url));
+            return;
+        }
+        if (_channelRuntime is null) return;
         await _dialogs.ShowChannelSetupAsync(
             bot,
             _bots,

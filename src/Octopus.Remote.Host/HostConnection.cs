@@ -843,6 +843,29 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, _) => _workspace.RemoveBotConnectorAsync(request));
         _connection.Handle(RemoteMethods.BotConnectorProbe, json.ProbeBotConnectorMessage, json.ProbeBotConnectorResultMessage,
             (request, ct) => _workspace.ProbeBotConnectorAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelProviders, json.Nothing, json.BotChannelProviderListMessage,
+            (_, ct) => _workspace.ListBotChannelProvidersAsync(ct));
+        _connection.Handle(RemoteMethods.BotChannelVerify, json.VerifyBotChannelMessage, json.VerifyBotChannelResultMessage,
+            (request, ct) => _workspace.VerifyBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelQrStart, json.StartBotChannelQrMessage, json.BotChannelQrStartResultMessage,
+            (request, ct) => _workspace.StartBotChannelQrAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelQrPoll, json.PollBotChannelQrMessage, json.BotChannelQrPollResultMessage,
+            (request, ct) => _workspace.PollBotChannelQrAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelCreate, json.CreateBotChannelMessage, json.CreateBotChannelResultMessage,
+            (request, ct) => _workspace.CreateBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelUpdate, json.UpdateBotChannelMessage, json.BotMessage,
+            (request, ct) => _workspace.UpdateBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelReconnect, json.BotChannelRefMessage, json.Nothing, async (request, ct) =>
+        {
+            await _workspace.ReconnectBotChannelAsync(request, ct).ConfigureAwait(false);
+            return new Nothing();
+        });
+        _connection.Handle(RemoteMethods.BotChannelRemove, json.BotChannelRefMessage, json.BotMessage,
+            (request, ct) => _workspace.RemoveBotChannelAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelPairingDecide, json.DecideBotChannelPairingMessage, json.BotMessage,
+            (request, ct) => _workspace.DecideBotChannelPairingAsync(request, ct));
+        _connection.Handle(RemoteMethods.BotChannelDetailGet, json.BotChannelRefMessage, json.BotChannelDetailMessage,
+            (request, ct) => _workspace.GetBotChannelDetailAsync(request, ct));
     }
 
     private void RegisterBotGroups(RemoteJsonContext json)

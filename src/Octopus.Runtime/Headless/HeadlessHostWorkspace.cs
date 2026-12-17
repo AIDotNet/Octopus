@@ -7,6 +7,7 @@ using Octopus.Agents.Providers;
 using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Collab;
 using Octopus.App.Remote;
@@ -75,6 +76,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly IHeadlessIconReader? _icons;
     private readonly IItemActivityService? _activity;
     private readonly ISubagentService? _subagents;
+    private readonly BotChannelRuntime? _channels;
+    private readonly IBotChannelStore? _channelStore;
     private readonly UsageRegistry? _usage;
     private readonly IAgentAccountService? _accounts;
     private readonly IPluginCatalog? _pluginCatalog;
@@ -135,7 +138,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         IPluginCatalog? pluginCatalog = null,
         PluginManager? pluginManager = null,
         IGitHubTaskProvider? taskProvider = null,
-        ISubagentService? subagents = null)
+        ISubagentService? subagents = null,
+        BotChannelRuntime? channels = null,
+        IBotChannelStore? channelStore = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -173,6 +178,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _pluginCatalog = pluginCatalog;
         _pluginManager = pluginManager;
         _taskProvider = taskProvider;
+        _channels = channels;
+        _channelStore = channelStore;
         _readablePaths = new HostReadablePaths([_uploadRoot]);
         _agentModels = new HostAgentModels(modelDiscovery, () => AgentCatalogChanged?.Invoke());
         _conversations.ActivityChanged += OnConversationActivityChanged;
@@ -180,6 +187,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations.SwitchableAgentsProvider = BuildSwitchableAgentsForConversation;
         _scanner.Changed += OnScannerChanged;
         _bots?.Changed += OnBotsChanged;
+        _channels?.StatusChanged += OnChannelStatusChanged;
         _botGroups?.Changed += OnBotGroupsChanged;
         _subagents?.Changed += OnSubagentsChanged;
     }
@@ -193,11 +201,13 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
-        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors)
+        if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors or BotChangeKind.Channels)
         {
             Changed?.Invoke();
         }
     }
+
+    private void OnChannelStatusChanged(ChannelRuntimeStatus _) => Changed?.Invoke();
 
     private void OnBotGroupsChanged(object? sender, BotGroupChangedEventArgs e)
     {
@@ -1761,6 +1771,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _conversations.TitleChanged -= OnConversationTitleChanged;
         _scanner.Changed -= OnScannerChanged;
         _bots?.Changed -= OnBotsChanged;
+        _channels?.StatusChanged -= OnChannelStatusChanged;
         _botGroups?.Changed -= OnBotGroupsChanged;
         _subagents?.Changed -= OnSubagentsChanged;
 

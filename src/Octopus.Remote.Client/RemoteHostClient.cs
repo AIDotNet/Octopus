@@ -644,6 +644,78 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public Task<ProbeBotConnectorResultMessage> ProbeBotConnectorAsync(ProbeBotConnectorMessage request, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotConnectorProbe, request, RemoteJsonContext.Default.ProbeBotConnectorMessage, RemoteJsonContext.Default.ProbeBotConnectorResultMessage, cancellationToken);
 
+    public bool SupportsBotChannels => HostHello.Capabilities.Contains(RemoteMethods.CapabilityBotChannels);
+
+    public async Task<IReadOnlyList<BotChannelProviderMessage>> ListBotChannelProvidersAsync(CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return (await CallAsync(RemoteMethods.BotChannelProviders, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.BotChannelProviderListMessage, cancellationToken).ConfigureAwait(false)).Providers;
+    }
+
+    public Task<VerifyBotChannelResultMessage> VerifyBotChannelAsync(VerifyBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelVerify, request, RemoteJsonContext.Default.VerifyBotChannelMessage, RemoteJsonContext.Default.VerifyBotChannelResultMessage, cancellationToken);
+    }
+
+    public Task<BotChannelQrStartResultMessage> StartBotChannelQrAsync(string providerId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelQrStart, new StartBotChannelQrMessage { ProviderId = providerId }, RemoteJsonContext.Default.StartBotChannelQrMessage, RemoteJsonContext.Default.BotChannelQrStartResultMessage, cancellationToken);
+    }
+
+    public Task<BotChannelQrPollResultMessage> PollBotChannelQrAsync(string providerId, string sessionId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelQrPoll, new PollBotChannelQrMessage { ProviderId = providerId, SessionId = sessionId }, RemoteJsonContext.Default.PollBotChannelQrMessage, RemoteJsonContext.Default.BotChannelQrPollResultMessage, cancellationToken);
+    }
+
+    public Task<CreateBotChannelResultMessage> CreateBotChannelAsync(CreateBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelCreate, request, RemoteJsonContext.Default.CreateBotChannelMessage, RemoteJsonContext.Default.CreateBotChannelResultMessage, cancellationToken);
+    }
+
+    public Task<BotMessage> UpdateBotChannelAsync(UpdateBotChannelMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelUpdate, request, RemoteJsonContext.Default.UpdateBotChannelMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
+    }
+
+    public Task ReconnectBotChannelAsync(string botId, string bindingId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelReconnect, new BotChannelRefMessage { BotId = botId, BindingId = bindingId }, RemoteJsonContext.Default.BotChannelRefMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+    }
+
+    public Task<BotMessage> RemoveBotChannelAsync(string botId, string bindingId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelRemove, new BotChannelRefMessage { BotId = botId, BindingId = bindingId }, RemoteJsonContext.Default.BotChannelRefMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
+    }
+
+    public Task<BotMessage> DecideBotChannelPairingAsync(DecideBotChannelPairingMessage request, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelPairingDecide, request, RemoteJsonContext.Default.DecideBotChannelPairingMessage, RemoteJsonContext.Default.BotMessage, cancellationToken);
+    }
+
+    public Task<BotChannelDetailMessage> GetBotChannelDetailAsync(string botId, string bindingId, CancellationToken cancellationToken = default)
+    {
+        if (!SupportsBotChannels)
+            throw new RemoteException(RemoteProtocol.MethodNotFound, "Update the host to manage Bot channels.");
+        return CallAsync(RemoteMethods.BotChannelDetailGet, new BotChannelRefMessage { BotId = botId, BindingId = bindingId }, RemoteJsonContext.Default.BotChannelRefMessage, RemoteJsonContext.Default.BotChannelDetailMessage, cancellationToken);
+    }
+
     public Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.BotChatContinueInTerminal, new BotContinueInTerminalMessage { BotId = botId, ChatId = chatId }, RemoteJsonContext.Default.BotContinueInTerminalMessage, RemoteJsonContext.Default.BotChatMessage, cancellationToken);
 

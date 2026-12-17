@@ -233,6 +233,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
     public bool CanCreateBot => !IsBusy && (_hostId is not null ? IsConnected : Hosts.Any(h => h.IsConnected));
     public bool SupportsFileSave => _hostId is not null && _runtime.ClientOf(_hostId)?.SupportsConditionalBotFileWrite == true;
     public bool SupportsWorkItemManage => _hostId is not null && _runtime.ClientOf(_hostId)?.SupportsBotWorkItems == true;
+    public bool SupportsChannels => _hostId is not null && _runtime.ClientOf(_hostId)?.SupportsBotChannels == true;
     public bool CanManageChat => CanOperate && HasSelectedChat;
     public bool CanDeleteChat => CanManageChat && SelectedChat?.Message.Kind != "home";
     public bool HasError => !string.IsNullOrWhiteSpace(ErrorText);
@@ -249,6 +250,7 @@ public sealed partial class SharedBotsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(CanCreateBot));
         OnPropertyChanged(nameof(SupportsFileSave));
         OnPropertyChanged(nameof(SupportsWorkItemManage));
+        OnPropertyChanged(nameof(SupportsChannels));
         OnPropertyChanged(nameof(CanManageChat));
         OnPropertyChanged(nameof(CanDeleteChat));
         OnPropertyChanged(nameof(HasSelectedBot));

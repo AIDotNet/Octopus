@@ -38,7 +38,7 @@
                     </DataTemplate>
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Left" Command="{Binding OpenMarketplaceCommand}">
+            <arc:Button Variant="Ghost" Size="Small" HorizontalAlignment="Left" IsVisible="{Binding ShowMarketplace}" Command="{Binding OpenMarketplaceCommand}">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <lucide:LucideIcon Kind="Store" Size="13" VerticalAlignment="Center" />
                     <TextBlock Text="{l:AppLangResource BotChannelsBrowseMarketplace}" VerticalAlignment="Center" />
@@ -144,9 +144,14 @@
                 </StackPanel>
             </Grid>
 
+            <Border IsVisible="{Binding HasError}" Padding="8,6" CornerRadius="6"
+                    Background="{DynamicResource OctopusDangerTintBackground}" BorderBrush="{arc:ArcDesignTokenResource Danger}" BorderThickness="1">
+                <TextBlock Classes="hint" Foreground="{arc:ArcDesignTokenResource Danger}" TextWrapping="Wrap" Text="{Binding StatusMessage}" />
+            </Border>
+
             <Grid ColumnDefinitions="Auto,*,Auto">
                 <arc:Button Variant="Ghost" Size="Small" Command="{Binding GoBackCommand}" Content="{l:AppLangResource BotChannelWizardBack}" />
-                <arc:Button Grid.Column="2" Variant="Primary" Size="Small" Command="{Binding FinishCommand}" Content="{l:AppLangResource BotChannelWizardFinish}" />
+                <arc:Button Grid.Column="2" Variant="Primary" Size="Small" IsLoading="{Binding IsVerifying}" Command="{Binding FinishCommand}" Content="{l:AppLangResource BotChannelWizardFinish}" />
             </Grid>
         </StackPanel>
 
