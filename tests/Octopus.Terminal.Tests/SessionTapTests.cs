@@ -64,6 +64,7 @@ public class SessionTapTests
     {
         private readonly object _gate = new();
         private readonly List<(ulong Position, string Kind)> _events = [];
+        private readonly List<(string Kind, ulong Position, byte[]? Bytes, TerminalSize Size)> _pending = [];
         private TerminalCore? _core;
         private ulong _next;
 
@@ -82,6 +83,11 @@ public class SessionTapTests
                     _core.Write(start.Snapshot);
                 }
                 _next = start.Position;
+                foreach (var item in _pending)
+                {
+                    ApplyLocked(item.Kind, item.Position, item.Bytes, item.Size);
+                }
+                _pending.Clear();
             }
         }
 
@@ -94,10 +100,12 @@ public class SessionTapTests
         {
             lock (_gate)
             {
-                Assert.Equal(_next, position);
-                _events.Add((position, "output"));
-                _core?.Write(bytes);
-                _next = position + (ulong)bytes.Length;
+                if (_core is null)
+                {
+                    _pending.Add(("output", position, bytes.ToArray(), default));
+                    return;
+                }
+                ApplyLocked("output", position, bytes, default);
             }
         }
 
@@ -105,10 +113,12 @@ public class SessionTapTests
         {
             lock (_gate)
             {
-                Assert.Equal(_next, position);
-                _events.Add((position, "resize"));
-                _core?.Resize(size);
-                _next = position + 1;
+                if (_core is null)
+                {
+                    _pending.Add(("resize", position, null, size));
+                    return;
+                }
+                ApplyLocked("resize", position, ReadOnlySpan<byte>.Empty, size);
             }
         }
 
@@ -116,14 +126,37 @@ public class SessionTapTests
         {
             lock (_gate)
             {
-                Assert.Equal(_next, position);
-                _events.Add((position, "reset"));
-                _core?.Reset();
-                _next = position + 1;
+                if (_core is null)
+                {
+                    _pending.Add(("reset", position, null, default));
+                    return;
+                }
+                ApplyLocked("reset", position, ReadOnlySpan<byte>.Empty, default);
             }
         }
 
-        public void Dispose() { lock (_gate) { _core?.Dispose(); _core = null; } }
+        private void ApplyLocked(string kind, ulong position, ReadOnlySpan<byte> bytes, TerminalSize size)
+        {
+            Assert.Equal(_next, position);
+            _events.Add((position, kind));
+            switch (kind)
+            {
+                case "output":
+                    _core!.Write(bytes);
+                    _next = position + (ulong)bytes.Length;
+                    break;
+                case "resize":
+                    _core!.Resize(size);
+                    _next = position + 1;
+                    break;
+                case "reset":
+                    _core!.Reset();
+                    _next = position + 1;
+                    break;
+            }
+        }
+
+        public void Dispose() { lock (_gate) { _core?.Dispose(); _core = null; _pending.Clear(); } }
     }
 
     private static readonly LaunchSpec Spec = new("zsh", [], null, new Dictionary<string, string>());
@@ -190,6 +223,29 @@ public class SessionTapTests
         await Until(() => session.ReadText().Contains("line 399"));
 
         // Positions were contiguous (the mirror asserts it) and both terminals show the same scrollback and screen.
+        Assert.Equal(session.ReadText(), mirror.Text);
+    }
+
+    [Fact]
+    public async Task A_vt_tap_taken_after_scrolling_with_a_trailing_blank_row_preserves_the_last_line_before_new_output()
+    {
+        var wire = new Wire();
+        await using var session = Session(wire);
+        session.Start();
+
+        for (var i = 0; i < 12; i++)
+        {
+            wire.Feed($"line {i:000}\r\n");
+        }
+        await Until(() => session.ReadText().Contains("line 011"));
+
+        using var mirror = new Mirror();
+        using var tap = session.Tap(mirror, TerminalSnapshotFormat.Vt, out var start);
+        mirror.Begin(start);
+
+        wire.Feed("line 012\r\n");
+        await Until(() => session.ReadText().Contains("line 012"));
+
         Assert.Equal(session.ReadText(), mirror.Text);
     }
 

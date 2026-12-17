@@ -425,6 +425,7 @@ public class SettingsMultiDeviceTests
         }
         Assert.True(task.IsCompleted, "Timed out waiting for async remote settings task.");
         await task;
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static async Task<T> WaitOnUiAsync<T>(Task<T> task, int timeoutMs = 8000)
@@ -436,7 +437,9 @@ public class SettingsMultiDeviceTests
             await Task.Delay(5);
         }
         Assert.True(task.IsCompleted, "Timed out waiting for async remote settings task.");
-        return await task;
+        var result = await task;
+        Dispatcher.UIThread.RunJobs();
+        return result;
     }
 
     private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs = 8000)

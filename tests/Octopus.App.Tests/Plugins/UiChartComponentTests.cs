@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Plugins.Rendering;
 using TKCode.Arc;
@@ -130,6 +131,8 @@ public sealed class UiChartComponentTests
     [AvaloniaFact]
     public void BarChart_HoverCardGlidesToTheLatestDayUnlessMotionIsReduced()
     {
+        var clock = new ManualFrameClock();
+        using var animationClock = clock.Install();
         var plot = new MultiSeriesBarPlot();
         plot.UpdateData(
             ["A", "B", "C", "D", "E", "F"],
@@ -156,11 +159,11 @@ public sealed class UiChartComponentTests
 
             window.MouseMove(second);
             Assert.Equal(1, plot.HoveredCategoryIndex);
-            Assert.True(Frames.Until(() => plot.HoverCardBounds is { } card && card.X > firstCard.X && card.X < secondX));
+            Assert.True(StepUntil(clock, window, () => plot.HoverCardBounds is { } card && card.X > firstCard.X && card.X < secondX));
 
             window.MouseMove(third);
             Assert.Equal(2, plot.HoveredCategoryIndex);
-            Assert.True(Frames.Until(() => plot.HoverCardBounds is { } card && Math.Abs(card.X - thirdX) < 0.1));
+            Assert.True(StepUntil(clock, window, () => plot.HoverCardBounds is { } card && Math.Abs(card.X - thirdX) < 0.1));
 
             ArcMotion.SetLevel(window, ArcMotionLevel.Reduced);
             window.MouseMove(first);
@@ -176,6 +179,20 @@ public sealed class UiChartComponentTests
             window.Close();
             Frames.Pump();
         }
+    }
+
+    private static bool StepUntil(ManualFrameClock clock, Window window, Func<bool> done)
+    {
+        var frame = TimeSpan.FromSeconds(1.0 / 60);
+        for (var i = 0; i < 240; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            clock.Advance(frame, frame);
+            Frames.Pump();
+            window.UpdateLayout();
+            if (done()) return true;
+        }
+        return false;
     }
 
     [AvaloniaFact]

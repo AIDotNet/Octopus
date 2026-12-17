@@ -514,11 +514,57 @@ public sealed class TerminalSession : ITerminalEffects, IAsyncDisposable
 
             var snapshot = format == TerminalSnapshotFormat.Native
                 ? _core.EncodeSnapshot()
-                : System.Text.Encoding.UTF8.GetBytes(_core.FormatVt());
+                : System.Text.Encoding.UTF8.GetBytes(FormatVtSnapshotLocked(_core));
             start = new TerminalTapStart(_head, format, snapshot, _size, Title, Resumed: false);
             _taps.Add(tap);
         }
         return new TapRegistration(this, tap);
+    }
+
+    private string FormatVtSnapshotLocked(TerminalCore core)
+    {
+        var vt = core.FormatVt();
+        var frame = core.CaptureFrame(force: true);
+        // Preserve _dirtyWhileHidden so an attached view's next Flush still emits a frame after our forced capture.
+        _dirtyWhileHidden = true;
+        if (frame is null || frame.Scrollbar.Total <= frame.Scrollbar.Length)
+        {
+            return vt;
+        }
+
+        // TerminalCore.FormatVt strips trailing blank viewport rows; when scrollback is non-empty that leaves the
+        // replayed content too low on the screen unless we emit those blank rows before the final cursor restore.
+        var trailingBlankRows = 0;
+        for (var r = frame.Rows.Length - 1; r >= 0; r--)
+        {
+            var row = frame.Rows[r];
+            if (row.Flags != RowFlags.None || Array.Exists(row.Cells, static c => c != 0UL))
+            {
+                break;
+            }
+            trailingBlankRows++;
+        }
+        if (trailingBlankRows <= 0)
+        {
+            return vt;
+        }
+
+        var (col, cursorRow) = core.Cursor;
+        var cursorMarker = $"\u001b[{cursorRow + 1};{col + 1}H";
+        var markerIndex = vt.LastIndexOf(cursorMarker, StringComparison.Ordinal);
+        if (markerIndex < 0)
+        {
+            return vt;
+        }
+
+        var sb = new System.Text.StringBuilder(vt.Length + trailingBlankRows * 2);
+        sb.Append(vt, 0, markerIndex);
+        for (var i = 0; i < trailingBlankRows; i++)
+        {
+            sb.Append("\r\n");
+        }
+        sb.Append(vt, markerIndex, vt.Length - markerIndex);
+        return sb.ToString();
     }
 
     /// <summary>

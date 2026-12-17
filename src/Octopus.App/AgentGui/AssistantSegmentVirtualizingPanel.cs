@@ -40,6 +40,7 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
     private readonly Dictionary<object, double> _measuredHeights = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, double> _estimatedHeights = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<object, Stack<Control>> _recyclePool = new();
+    private Rect _rawViewport;
     private Rect _viewport;
     private bool _hasViewport;
     private double _measureWidth;
@@ -53,6 +54,7 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
     public AssistantSegmentVirtualizingPanel()
     {
         EffectiveViewportChanged += OnEffectiveViewportChanged;
+        LayoutUpdated += OnPanelLayoutUpdated;
     }
 
     public double Spacing
@@ -102,16 +104,18 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
             return new Size(measuredWidth, EstimateTotalHeight(items.Count));
         }
         var totalHeight = EstimateTotalHeight(items.Count);
-        if (!_hasViewport || _viewport.Height <= 0 || _viewport.Width <= 0 || width <= 0)
+        var effectiveViewport = _hasViewport ? _rawViewport.Intersect(new Rect(0, 0, width, totalHeight)) : default;
+        _viewport = effectiveViewport;
+        if (!_hasViewport || effectiveViewport.Height <= 0 || effectiveViewport.Width <= 0 || width <= 0)
         {
             RecycleUnpinnedRealized();
             ApplyHeightCorrections(corrections);
             return new Size(width, totalHeight);
         }
 
-        var overscan = _viewport.Height * OverscanViewports;
-        var viewportStart = Math.Max(0, _viewport.Top - overscan);
-        var viewportEnd = Math.Min(totalHeight, _viewport.Bottom + overscan);
+        var overscan = effectiveViewport.Height * OverscanViewports;
+        var viewportStart = Math.Max(0, effectiveViewport.Top - overscan);
+        var viewportEnd = Math.Min(totalHeight, effectiveViewport.Bottom + overscan);
         var (first, last) = FindRealizationRange(items.Count, viewportStart, viewportEnd);
         if (first < 0)
         {
@@ -126,7 +130,11 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
         {
             maxWidth = Math.Max(maxWidth, MeasureRange(first, last, width, measurePass));
             var nextTotalHeight = EstimateTotalHeight(items.Count);
-            var nextEnd = Math.Min(nextTotalHeight, _viewport.Bottom + overscan);
+            effectiveViewport = _rawViewport.Intersect(new Rect(0, 0, width, nextTotalHeight));
+            _viewport = effectiveViewport;
+            overscan = effectiveViewport.Height * OverscanViewports;
+            viewportStart = Math.Max(0, effectiveViewport.Top - overscan);
+            var nextEnd = Math.Min(nextTotalHeight, effectiveViewport.Bottom + overscan);
             var (nextFirst, nextLast) = FindRealizationRange(items.Count, viewportStart, nextEnd);
             if (nextFirst < 0 || (nextFirst == first && nextLast == last) || ++passes > items.Count + 1)
             {
@@ -201,6 +209,7 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
             _measuredHeights.Clear();
             _estimatedHeights.Clear();
             _hasViewport = false;
+            _rawViewport = default;
             _viewport = default;
         }
     }
@@ -288,11 +297,36 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
     {
-        var viewport = e.EffectiveViewport.Intersect(new Rect(Bounds.Size));
-        if (_hasViewport && _viewport == viewport) return;
-        _viewport = viewport;
+        // Keep the unclipped viewport and intersect against current measure bounds inside MeasureOverride so
+        // growing content (e.g. width narrowing or scroll-to-end shrinking estimates) never stalls on stale Bounds.Size.
+        if (_hasViewport && _rawViewport == e.EffectiveViewport) return;
+        _rawViewport = e.EffectiveViewport;
         _hasViewport = true;
         if (Items.Count > EagerSegmentLimit) InvalidateMeasure();
+    }
+
+    private void OnPanelLayoutUpdated(object? sender, EventArgs e)
+    {
+        // Avalonia's EffectiveViewportChanged can deliver an ancestor-clipped height when parent StackPanel/ItemsPresenter
+        // Bounds haven't caught up to an extent jump (e.g. reattach or ScrollToEnd). Verify post-arrange against the
+        // true enclosing ScrollArea viewport so bottom items cannot stay clipped below a stale height.
+        if (!IsMeasureValid || Items.Count <= EagerSegmentLimit || Bounds.Width <= 0 || Bounds.Height <= 0) return;
+        if (this.FindAncestorOfType<ScrollArea>() is not { } scroller || scroller.Viewport.Height <= 0) return;
+        if (this.TranslatePoint(default, scroller) is not { } originInScroller) return;
+
+        var rawFromScroller = new Rect(0, -originInScroller.Y, Bounds.Width, scroller.Viewport.Height);
+        var actualViewport = rawFromScroller.Intersect(new Rect(Bounds.Size));
+        if (_hasViewport
+            && Math.Abs(actualViewport.Top - _viewport.Top) <= 1.0
+            && Math.Abs(actualViewport.Bottom - _viewport.Bottom) <= 1.0
+            && Math.Abs(actualViewport.Height - _viewport.Height) <= 1.0)
+        {
+            return;
+        }
+
+        _rawViewport = rawFromScroller;
+        _hasViewport = true;
+        InvalidateMeasure();
     }
 
     private (int First, int Last) FindRealizationRange(int count, double startY, double endY)
@@ -358,7 +392,9 @@ public sealed class AssistantSegmentVirtualizingPanel : VirtualizingPanel
 
         entry.Control.Measure(new Size(width, double.PositiveInfinity));
         var desired = entry.Control.DesiredSize;
-        if (!double.IsFinite(desired.Height) || desired.Height < 0 || item is null) return null;
+        // Ignore transient 0-height measures before templated/async children (e.g. BoundMarkdown) attach; caching 0
+        // makes EstimateTotalHeight equal StartOf(last) and locks that item out of FindRealizationRange forever.
+        if (!double.IsFinite(desired.Height) || desired.Height <= 0 || item is null) return null;
         if (hasOldHeight && Math.Abs(oldHeight - desired.Height) <= 0.01) return null;
 
         _measuredHeights[item] = desired.Height;
