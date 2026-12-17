@@ -29,11 +29,15 @@ namespace Octopus.App.Tests;
 
 public class FileDropTests
 {
-    [AvaloniaFact]
-    public async Task Dragging_a_file_tree_row_adds_a_draft_attachment_to_the_session()
+    [AvaloniaTheory]
+    [InlineData(false, "file")]
+    [InlineData(true, "folder")]
+    public async Task Dragging_an_explorer_row_adds_a_draft_attachment_to_the_session(bool isDirectory, string expectedKind)
     {
         using var workspace = new Explorer.ExplorerFixture();
-        var file = workspace.Write("notes with spaces.txt", "context");
+        var path = isDirectory
+            ? Directory.CreateDirectory(Path.Combine(workspace.Root, "notes folder")).FullName
+            : workspace.Write("notes with spaces.txt", "context");
         AppHost.Get<ISettingsStore>().Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
         var project = AppHost.Get<IProjectService>().AddProject(workspace.Root, "tree-drag-test");
         var item = AppHost.Get<IItemOpener>().OpenAgent("opencode");
@@ -63,7 +67,7 @@ public class FileDropTests
         try
         {
             Frames.Pump();
-            var label = tree.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == Path.GetFileName(file));
+            var label = tree.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == Path.GetFileName(path));
             var start = label.TranslatePoint(new Point(4, label.Bounds.Height / 2), window);
             Assert.NotNull(start);
             var point = start.Value;
@@ -80,7 +84,9 @@ public class FileDropTests
             Assert.Equal(1, dragCount);
             Assert.Equal(DragDropEffects.Copy, effects);
             Assert.Equal(DragDropEffects.Copy, dropEffects);
-            Assert.Equal(file, Assert.Single(model.Attachments).Attachment.Path);
+            var attachment = Assert.Single(model.Attachments).Attachment;
+            Assert.Equal(path, attachment.Path);
+            Assert.Equal(expectedKind, attachment.Kind);
         }
         finally
         {
