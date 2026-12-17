@@ -25,6 +25,8 @@ public sealed partial class RemoteBotCreationTests
         var panel = AppHost.Get<BotRightPanelViewModel>();
         panel.UseSharedBots(shared, null);
         shared.SelectedBot = shared.Bots.Single(bot => bot.HostId == peer.Identity.Id);
+        // Settle SharedBotsViewModel's constructor rescan before measuring dialog-triggered agent calls.
+        await peer.Runtime.RefreshAgentsAsync(peer.Identity.Id, rescan: true, cancellationToken: TestContext.Current.CancellationToken);
         var beforeDialog = workspace.AgentCalls;
         using var dialog = CatalogDialog(peer);
         await Until(() => workspace.AgentCalls > beforeDialog);
