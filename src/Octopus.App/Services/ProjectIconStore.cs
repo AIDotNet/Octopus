@@ -124,7 +124,7 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
             var path = Path.Combine(Directory, fileName!);
             if (File.Exists(path) && HasSafeStoredDimensions(path))
             {
-                using var stream = File.OpenRead(path);
+                using var stream = OpenSharedRead(path);
                 // The file is already small; decoding to the thumbnail size also bounds an edited or foreign file.
                 bitmap = Bitmap.DecodeToWidth(stream, ThumbnailSize, BitmapInterpolationMode.HighQuality);
             }
@@ -159,7 +159,10 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
             {
                 return null;
             }
-            return File.ReadAllBytes(path);
+            using var stream = OpenSharedRead(path);
+            var bytes = new byte[stream.Length];
+            stream.ReadExactly(bytes);
+            return bytes;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -327,9 +330,14 @@ public sealed class ProjectIconStore(IAppPaths paths) : IProjectIconStore
 
     private static bool HasSafeStoredDimensions(string path)
     {
-        using var codec = SKCodec.Create(path);
+        using var stream = OpenSharedRead(path);
+        using var codec = SKCodec.Create(stream);
         return codec is not null && HasSafeRemoteDimensions(codec.Info);
     }
+
+    // Allow concurrent cache pruning/replacement on Windows while another caller inspects or decodes a thumbnail.
+    private static FileStream OpenSharedRead(string path) =>
+        new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
 
     private static SKImage? MakeThumbnail(
         SKCodec codec,

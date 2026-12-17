@@ -680,6 +680,8 @@ public class AcpHardeningTests
         TimeSpan? closeElapsed = null;
         var callbackThreadId = 0;
         var never = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseCallback = new ManualResetEventSlim(false);
+        var callbackExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var peer = new AcpJsonRpcPeer(transport, new AcpPeerHandlers
         {
             EofDescriptionTimeout = TimeSpan.FromMilliseconds(35),
@@ -688,9 +690,16 @@ public class AcpHardeningTests
                 _ = ct.Register(() =>
                 {
                     Volatile.Write(ref callbackThreadId, Environment.CurrentManagedThreadId);
-                    // Long enough that a blocked read loop (>= this sleep) can never pass for a loaded runner's
-                    // scheduling noise: correct closure takes tens of milliseconds, a blocked one full seconds.
-                    Thread.Sleep(4000);
+                    try
+                    {
+                        // Hold until the peer closes so a read-loop-blocking regression trips the timeout check,
+                        // then release once measured so 8 consecutive rounds never starve the thread pool.
+                        releaseCallback.Wait(TimeSpan.FromSeconds(4));
+                    }
+                    finally
+                    {
+                        callbackExited.TrySetResult();
+                    }
                     throw new InvalidOperationException("throwing EOF cancellation callback");
                 });
                 return never.Task;
@@ -701,27 +710,36 @@ public class AcpHardeningTests
                 closeReason = error as AcpConnectionClosedException;
             },
         });
-        peer.Start();
-
-        transport.CompleteInput();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-        while ((!peer.IsClosed || closeReason is null) && !cts.IsCancellationRequested)
+        try
         {
-            await Task.Delay(3, cts.Token);
-        }
-        sw.Stop();
-        var callbackWait = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(1500))
-        {
-            await Task.Delay(3, cts.Token);
-        }
+            peer.Start();
 
-        var elapsed = closeElapsed ?? sw.Elapsed;
-        return (
-            Volatile.Read(ref callbackThreadId) != 0,
-            elapsed,
-            (long)elapsed.TotalMilliseconds,
-            closeReason?.Message);
+            transport.CompleteInput();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while ((!peer.IsClosed || closeReason is null) && !cts.IsCancellationRequested)
+            {
+                await Task.Delay(3, cts.Token);
+            }
+            sw.Stop();
+            var callbackWait = System.Diagnostics.Stopwatch.StartNew();
+            while (Volatile.Read(ref callbackThreadId) == 0 && callbackWait.Elapsed < TimeSpan.FromMilliseconds(3000))
+            {
+                await Task.Delay(3, cts.Token);
+            }
+
+            var elapsed = closeElapsed ?? sw.Elapsed;
+            return (
+                Volatile.Read(ref callbackThreadId) != 0,
+                elapsed,
+                (long)elapsed.TotalMilliseconds,
+                closeReason?.Message);
+        }
+        finally
+        {
+            releaseCallback.Set();
+            try { await callbackExited.Task.WaitAsync(TimeSpan.FromSeconds(2)); } catch (TimeoutException) { }
+            releaseCallback.Dispose();
+        }
     }
 
     private static async Task RunFaultingEofHookRoundAsync(string marker)

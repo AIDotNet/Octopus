@@ -261,20 +261,15 @@ public class MobileUiAntiPatternsTests
         var hostVm = (HostViewModel)phone.Top<HostPage>().DataContext!;
 
         // With no overlay open on a pushed page, left-edge swipe-back is permitted (outside Android).
-        Assert.False(phone.Shell.HasOpenOverlay());
-        Assert.True(phone.Shell.Stack!.CanStartSwipeAt(10));
+        Assert.True(Phone.Until(() => !phone.Shell.HasOpenOverlay() && phone.Shell.Stack!.CanStartSwipeAt(10)));
 
         // Opening a Sheet blocks swipe-back from penetrating the modal.
         hostVm.OpenNewSessionCommand.Execute(null);
-        Phone.Settle();
-        Assert.True(phone.Shell.HasOpenOverlay());
-        Assert.False(phone.Shell.Stack.CanStartSwipeAt(10));
+        Assert.True(Phone.Until(() => phone.Shell.HasOpenOverlay() && !phone.Shell.Stack!.CanStartSwipeAt(10)));
 
         // Closing the Sheet restores swipe-back.
         hostVm.NewSession.IsOpen = false;
-        Phone.Settle();
-        Assert.False(phone.Shell.HasOpenOverlay());
-        Assert.True(phone.Shell.Stack.CanStartSwipeAt(10));
+        Assert.True(Phone.Until(() => !phone.Shell.HasOpenOverlay() && phone.Shell.Stack!.CanStartSwipeAt(10)));
 
         // Opening a fullscreen StreamMark ImageViewer in OverlayLayer blocks swipe-back and is dismissed by Back without popping HostPage.
         MobileMarkdownView.EnsureOverlayLayer(phone.Shell.Top!);
@@ -282,12 +277,10 @@ public class MobileUiAntiPatternsTests
         ImageViewer.Show(phone.Shell.Top!, pixel, "preview.png");
         Phone.Pump();
 
-        Assert.True(phone.Shell.HasOpenOverlay());
-        Assert.False(phone.Shell.Stack.CanStartSwipeAt(10));
+        Assert.True(Phone.Until(() => phone.Shell.HasOpenOverlay() && !phone.Shell.Stack!.CanStartSwipeAt(10)));
 
         Assert.True(phone.Shell.HandleBackRequest());
-        Phone.Settle();
-        Assert.False(phone.Shell.HasOpenOverlay());
+        Assert.True(Phone.Until(() => !phone.Shell.HasOpenOverlay()));
         phone.Top<HostPage>();
     }
 

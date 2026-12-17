@@ -764,7 +764,9 @@ public sealed class CollabBatchExceptionTests
         await SealAsync(f.Coordinator, f.Parent, batchId, ct);
 
         f.Coordinator.ReportChildApproval(Approval(f.Parent, f.Workers[0], "approval-fail-fast"));
-        await WaitForAsync(() => f.WorkerBridges[1].ActiveCancelCount > 0 && f.WorkerBridges[2].ActiveCancelCount > 0, ct);
+        await WaitForAsync(() => f.WorkerBridges[1].ActiveCancelCount > 0
+            && f.WorkerBridges[2].ActiveCancelCount > 0
+            && ReadBatch(f.Store, batchId)!.State == CollabBatchState.Settled, ct);
 
         Assert.Equal(0, f.WorkerBridges[0].ActiveCancelCount);
         Assert.Equal(CollabBatchState.Settled, ReadBatch(f.Store, batchId)!.State);
