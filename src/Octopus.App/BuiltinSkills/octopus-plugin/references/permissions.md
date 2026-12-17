@@ -21,6 +21,7 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 | `"agents": { "signals": { ... }, "probes": { ... } }` | `agents.signals.*` / `agents.probes.*` | **Medium** (High for sensitive channels) | Structured agent telemetry (`prompt-submit`, `permission-request`, `pre-tool-use`, `post-tool-use` are **High** risk). |
 | `"fs": { "project": { "access": "read" } }` | `fs.project` | **Medium** | Read files inside the active project (sensitive files like `.env`, `*.pem` blocked by default). |
 | `"git": "read"` | `git` | **Medium** | Read-only Git status, branch, log, and diff. |
+| `"lsp": true` / `"lsp": "read"` | `lsp` | **Medium** | Query semantic code navigation (`definition`, `typeDefinition`, `declaration`, `implementation`, `findReferences`) via attached language servers. |
 | `"workspace": "write"` | `workspace` | **Medium** | Open, activate, and close workspace tabs. |
 | `"net": { "hosts": ["api.example.com"] }` | `net` | **Medium** | HTTPS requests to explicit hostnames (wildcards like `*.example.com` escalate to **High**). |
 | `"shell": { "open": ["example.com"] }` | `shell.open` | **Medium** | Open allowlisted URLs in the default browser. |

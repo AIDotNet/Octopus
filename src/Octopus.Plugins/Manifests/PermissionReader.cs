@@ -19,7 +19,7 @@ internal static class PermissionReader
     private static readonly string[] Known =
     [
         "fs", "git", "projects", "devices", "system", "workspace", "clipboard", "notifications", "shell", "net", "theme", "settings",
-        "secrets", "terminal", "textEditor", "webview", "agents", "process", "mcp", "bots", "projectAdmin", "channels",
+        "secrets", "terminal", "textEditor", "lsp", "webview", "agents", "process", "mcp", "bots", "projectAdmin", "channels",
     ];
 
     public static PluginPermissions Read(ManifestObject? block, bool unsafeEval)
@@ -55,6 +55,7 @@ internal static class PermissionReader
             Each(permissions, "clipboard", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.Low }, requests);
             Each(permissions, "terminal", new() { ["read"] = PermissionRisk.High, ["write"] = PermissionRisk.High, ["create"] = PermissionRisk.High }, requests);
             Each(permissions, "textEditor", new() { ["decorate"] = PermissionRisk.Low, ["read"] = PermissionRisk.Medium, ["write"] = PermissionRisk.High }, requests);
+            FlagOrRead(permissions, "lsp", PermissionRisk.Medium, requests);
             ReadNet(permissions, requests);
             List(permissions, "shell", "open", PermissionRisk.Medium, requests, key: "shell.open");
             ReadProcess(permissions, requests);
@@ -112,6 +113,37 @@ internal static class PermissionReader
         else if (value.ValueKind != JsonValueKind.True)
         {
             permissions.Log.Error(permissions.At(name), "must be true or an object");
+            return;
+        }
+        requests.Add(new PermissionRequest(name, risk, optional, []));
+    }
+
+    /// <summary><c>"lsp": true</c>, <c>"lsp": "read"</c>, or <c>{"access": "read", "optional": true}</c>.</summary>
+    private static void FlagOrRead(ManifestObject permissions, string name, PermissionRisk risk, List<PermissionRequest> requests)
+    {
+        if (permissions.Raw(name) is not { } value || value.ValueKind == JsonValueKind.False) return;
+        var optional = false;
+        if (value.ValueKind == JsonValueKind.String)
+        {
+            if (!string.Equals(value.GetString(), "read", StringComparison.Ordinal))
+            {
+                permissions.Log.Error(permissions.At(name), "must be true or \"read\"");
+                return;
+            }
+        }
+        else if (value.ValueKind == JsonValueKind.Object && permissions.Object(name) is { } obj)
+        {
+            obj.WarnUnknown("access", "optional");
+            if (obj.String("access") is { } access && !string.Equals(access, "read", StringComparison.Ordinal))
+            {
+                obj.Log.Error(obj.At("access"), "must be \"read\"");
+                return;
+            }
+            optional = obj.Bool("optional");
+        }
+        else if (value.ValueKind != JsonValueKind.True)
+        {
+            permissions.Log.Error(permissions.At(name), "must be true, \"read\", or an object");
             return;
         }
         requests.Add(new PermissionRequest(name, risk, optional, []));

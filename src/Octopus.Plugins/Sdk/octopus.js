@@ -1189,6 +1189,10 @@ export const textEditor = Object.freeze({
   onDidOpen: onHost('textEditor.opened'),
   onDidClose: onHost('textEditor.closed'),
   onDidChangeActive: onHost('textEditor.activeChanged'),
+  runAction: (editorId, actionId) => request('textEditor.runAction', {
+    editorId: editorId ? String(editorId) : null,
+    actionId: String(actionId),
+  }),
   onDidChangeContent: onHost('textEditor.contentChanged'),
   onDidSave: onHost('textEditor.saved'),
   onDidChangeSelection: onHost('textEditor.selectionChanged'),
@@ -1201,6 +1205,26 @@ export const textEditor = Object.freeze({
     notify('textEditor.willSave.register', { id, key });
     return disposable(() => { h.dispose(); notify('textEditor.willSave.unregister', { id }); });
   },
+});
+
+function normalizeLspOptions(editorIdOrOptions, maybeOptions) {
+  const opts = typeof editorIdOrOptions === 'string'
+    ? { ...(maybeOptions ?? {}), editorId: editorIdOrOptions }
+    : { ...(editorIdOrOptions ?? {}) };
+  return {
+    editorId: opts.editorId ?? null,
+    line: opts.line ?? null,
+    column: opts.column ?? null,
+    includeDeclaration: !!opts.includeDeclaration,
+  };
+}
+
+export const lsp = Object.freeze({
+  definition: (editorIdOrOptions, options) => request('lsp.definition', normalizeLspOptions(editorIdOrOptions, options)),
+  typeDefinition: (editorIdOrOptions, options) => request('lsp.typeDefinition', normalizeLspOptions(editorIdOrOptions, options)),
+  declaration: (editorIdOrOptions, options) => request('lsp.declaration', normalizeLspOptions(editorIdOrOptions, options)),
+  implementation: (editorIdOrOptions, options) => request('lsp.implementation', normalizeLspOptions(editorIdOrOptions, options)),
+  findReferences: (editorIdOrOptions, options) => request('lsp.findReferences', normalizeLspOptions(editorIdOrOptions, options)),
 });
 
 export const tasks = Object.freeze({

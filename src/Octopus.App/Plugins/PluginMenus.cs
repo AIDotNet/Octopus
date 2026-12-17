@@ -29,6 +29,7 @@ public sealed class PluginMenus
 {
     public const string SidebarProjectContext = "sidebar/project/context";
     public const string SidebarItemContext = "sidebar/item/context";
+    public const string EditorContext = "editor/context";
 
     private readonly PluginManager _manager;
     private readonly PluginWorkbench _workbench;
@@ -51,7 +52,7 @@ public sealed class PluginMenus
     public IReadOnlyList<PluginMenuEntry> GetEntries(string location) =>
         _entries.Where(e => string.Equals(e.Location, location, StringComparison.Ordinal)).ToList();
 
-    public void Execute(PluginMenuEntry entry, Project? project = null, ProjectItem? item = null)
+    public void Execute(PluginMenuEntry entry, Project? project = null, ProjectItem? item = null, JsonObject? extraContext = null)
     {
         var context = new JsonObject();
         if (project is not null)
@@ -66,6 +67,13 @@ public sealed class PluginMenus
             context["itemId"] = item.Id;
             context["itemTitle"] = item.DisplayTitle;
             context["itemKind"] = item.Kind.ToString().ToLowerInvariant();
+        }
+        if (extraContext is not null)
+        {
+            foreach (var kv in extraContext)
+            {
+                context[kv.Key] = kv.Value?.DeepClone();
+            }
         }
         _workbench.ExecuteCommand(entry.Host, entry.CommandId, new JsonArray(context));
     }

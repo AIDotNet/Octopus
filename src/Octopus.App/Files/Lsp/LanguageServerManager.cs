@@ -265,7 +265,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
             running.Release();
             return null;
         }
-        return new AttachmentHandle(inner, running.Release);
+        return new AttachmentHandle(inner, running.Release, running.Client, uri);
     }
 
     private async Task<(LanguageServerSpec Spec, string ExecutablePath)?> ChooseLocalCandidateAsync(
@@ -677,9 +677,16 @@ public sealed class LanguageServerManager : ILanguageServerManager
 
     private readonly record struct CachedExecutable(string? Path, long CachedAtTickMs);
 
-    internal sealed class AttachmentHandle(IDisposable inner, Action onDispose) : IDisposable
+    internal sealed class AttachmentHandle(
+        IDisposable inner,
+        Action onDispose,
+        LanguageClient? client = null,
+        Uri? documentUri = null) : IDisposable
     {
         private int _disposed;
+
+        public LanguageClient? Client { get; } = client;
+        public Uri? DocumentUri { get; } = documentUri;
 
         public void Dispose()
         {

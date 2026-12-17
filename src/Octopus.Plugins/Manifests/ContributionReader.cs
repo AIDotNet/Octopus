@@ -32,7 +32,7 @@ internal sealed class ContributionReader(string pluginId, string? packageDirecto
     private static readonly string[] MenuLocations =
     [
         "launcher", "toolbar", "explorer/context", "explorer/title", "search/context", "git/change/context", "git/title",
-        "sidebar/item/context", "sidebar/project/context", "editor/title", "terminal/context", "emptyProject", "tab/context",
+        "sidebar/item/context", "sidebar/project/context", "editor/title", "editor/context", "terminal/context", "emptyProject", "tab/context",
     ];
 
     private readonly HashSet<string> _ids = new(StringComparer.Ordinal);

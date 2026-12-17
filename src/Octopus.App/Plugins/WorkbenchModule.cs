@@ -521,6 +521,21 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 call.Bool("undoStop", fallback: true)).ConfigureAwait(false);
             return PluginReply.Of(result);
         });
+        router.Request("textEditor.runAction", async (call, ct) =>
+        {
+            var service = TextEditorService ?? throw PluginApiException.Unsupported("textEditor");
+            var ran = await service.RunActionAsync(
+                call.Plugin,
+                call.String("editorId"),
+                call.RequiredString("actionId"),
+                ct).ConfigureAwait(false);
+            return PluginReply.Of(ran);
+        });
+        router.Request("lsp.definition", (call, ct) => QueryLspAsync(call, PluginLspQueryKind.Definition, ct));
+        router.Request("lsp.typeDefinition", (call, ct) => QueryLspAsync(call, PluginLspQueryKind.TypeDefinition, ct));
+        router.Request("lsp.declaration", (call, ct) => QueryLspAsync(call, PluginLspQueryKind.Declaration, ct));
+        router.Request("lsp.implementation", (call, ct) => QueryLspAsync(call, PluginLspQueryKind.Implementation, ct));
+        router.Request("lsp.findReferences", (call, ct) => QueryLspAsync(call, PluginLspQueryKind.References, ct));
         router.Notify("textEditor.decorationType.create", call =>
             TextEditorService?.CreateDecorationType(call.Plugin, call.RequiredString("id"), call["options"] as JsonObject));
         router.Notify("textEditor.decorationType.dispose", call =>
@@ -1864,6 +1879,23 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     }
 
     // ---------------------------------------------------------------- settings
+
+    private async Task<PluginReply> QueryLspAsync(PluginCall call, PluginLspQueryKind kind, CancellationToken cancellationToken)
+    {
+        var service = TextEditorService ?? throw PluginApiException.Unsupported("lsp");
+        var line = call.Long("line") is { } l ? (int?)Math.Clamp(l, int.MinValue, int.MaxValue) : null;
+        var column = call.Long("column") is { } c ? (int?)Math.Clamp(c, int.MinValue, int.MaxValue) : null;
+        var includeDeclaration = call.Bool("includeDeclaration");
+        var result = await service.FindLspLocationsAsync(
+            call.Plugin,
+            kind,
+            call.String("editorId"),
+            line,
+            column,
+            includeDeclaration,
+            cancellationToken).ConfigureAwait(false);
+        return PluginReply.Of(result);
+    }
 
     /// <summary>The few settings a plugin may read (design 09 §settings): appearance and language, nothing personal.</summary>
     private JsonNode? SettingsValue(string key)

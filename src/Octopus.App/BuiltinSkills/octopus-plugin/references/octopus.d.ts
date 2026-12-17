@@ -944,6 +944,35 @@ declare module 'octopus' {
     onDidChangeSelection: EventListener<TextEditorSelectionChangedEvent>;
     onDidClickGutter: EventListener<TextEditorGutterClickEvent>;
     onWillSave(listener: (ev: TextEditorWillSaveEvent) => TextEditorEdit[] | void | Promise<TextEditorEdit[] | void>): Disposable;
+    runAction(editorId: string | null | undefined, actionId: string): Promise<boolean>;
+  }>;
+
+  export interface LspLocation {
+    readonly path: string;
+    readonly line: number;
+    readonly column: number;
+    readonly length?: number;
+    readonly preview?: string;
+  }
+
+  export interface LspNavigationOptions {
+    editorId?: string;
+    line?: number;
+    column?: number;
+    includeDeclaration?: boolean;
+  }
+
+  export const lsp: Readonly<{
+    definition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    definition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    typeDefinition(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    typeDefinition(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    declaration(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    declaration(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    implementation(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    implementation(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
+    findReferences(options?: LspNavigationOptions): Promise<LspLocation[]>;
+    findReferences(editorId: string, options?: Omit<LspNavigationOptions, 'editorId'>): Promise<LspLocation[]>;
   }>;
 
   export const net: Readonly<Record<string, unknown>>;
