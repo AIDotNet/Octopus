@@ -4,14 +4,17 @@ using System.Text;
 using System.Threading.Channels;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Explorer.Files;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
@@ -26,6 +29,74 @@ namespace Octopus.App.Tests;
 
 public class FileDropTests
 {
+    [AvaloniaTheory]
+    [InlineData(false, "file")]
+    [InlineData(true, "folder")]
+    public async Task Dragging_an_explorer_row_adds_a_draft_attachment_to_the_session(bool isDirectory, string expectedKind)
+    {
+        using var workspace = new Explorer.ExplorerFixture();
+        var path = isDirectory
+            ? Directory.CreateDirectory(Path.Combine(workspace.Root, "notes folder")).FullName
+            : workspace.Write("notes with spaces.txt", "context");
+        AppHost.Get<ISettingsStore>().Update(s => s.Agents.DefaultSurface = AgentSurface.Gui);
+        var project = AppHost.Get<IProjectService>().AddProject(workspace.Root, "tree-drag-test");
+        var item = AppHost.Get<IItemOpener>().OpenAgent("opencode");
+        Assert.NotNull(item);
+        var session = Assert.IsType<AgentGuiTabView>(AppHost.Get<ITabContentRegistry>().GetOrCreate(project, item));
+        var model = Assert.IsType<AgentGuiTabViewModel>(session.DataContext);
+        var files = AppHost.Get<FileTreeViewModel>();
+        files.Load(workspace.Root);
+        var dragCount = 0;
+        var effects = DragDropEffects.None;
+        var dropEffects = DragDropEffects.None;
+        var tree = new FileTreeView((_, data, allowedEffects) =>
+        {
+            using var transfer = data;
+            dragCount++;
+            effects = allowedEffects;
+            dropEffects = RaiseDrag(session, DragDrop.DropEvent, transfer).DragEffects;
+            return Task.FromResult(dropEffects);
+        })
+        {
+            DataContext = files,
+        };
+        var layout = new Grid { ColumnDefinitions = new ColumnDefinitions("240,*"), Children = { tree, session } };
+        Grid.SetColumn(session, 1);
+        var window = new Window { Width = 900, Height = 600, Content = layout };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            var label = tree.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == Path.GetFileName(path));
+            var start = label.TranslatePoint(new Point(4, label.Bounds.Height / 2), window);
+            Assert.NotNull(start);
+            var point = start.Value;
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseMove(point + new Vector(2, 0), RawInputModifiers.LeftMouseButton);
+            Frames.Pump();
+            Assert.Equal(0, dragCount);
+            Assert.Empty(model.Attachments);
+
+            window.MouseMove(point + new Vector(15, 0), RawInputModifiers.LeftMouseButton);
+            Assert.True(Frames.Until(() => model.Attachments.Count == 1));
+            window.MouseUp(point + new Vector(15, 0), MouseButton.Left);
+
+            Assert.Equal(1, dragCount);
+            Assert.Equal(DragDropEffects.Copy, effects);
+            Assert.Equal(DragDropEffects.Copy, dropEffects);
+            var attachment = Assert.Single(model.Attachments).Attachment;
+            Assert.Equal(path, attachment.Path);
+            Assert.Equal(expectedKind, attachment.Kind);
+        }
+        finally
+        {
+            await session.CloseAsync();
+            model.Dispose();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+        }
+    }
+
     [AvaloniaFact]
     public async Task TerminalControl_accepts_external_file_drops_and_writes_quoted_absolute_paths()
     {

@@ -4,6 +4,7 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
 using Octopus.App.Localization;
@@ -17,6 +18,11 @@ namespace Octopus.App.Explorer.Files;
 /// <summary>The file tree: a click opens a folder or a file (Enter too), the context menu acts on the row under the pointer.</summary>
 public partial class FileTreeView : UserControl
 {
+    private const double DragThreshold = 5;
+    private readonly Func<PointerPressedEventArgs, IDataTransfer, DragDropEffects, Task<DragDropEffects>> _startDragAsync;
+    private (PointerPressedEventArgs Press, Point Position, FileNodeViewModel Node)? _pendingDrag;
+    private bool _startingDrag;
+    private bool _draggingItem;
     private FileTreeViewModel? _model;
     private FileNodeViewModel? _dropHighlightNode;
     private string? _lastDropTargetDir;
@@ -24,8 +30,13 @@ public partial class FileTreeView : UserControl
     private Point _lastDragPoint;
     private bool _hasLastDragPoint;
 
-    public FileTreeView()
+    public FileTreeView() : this(DragDrop.DoDragDropAsync)
     {
+    }
+
+    internal FileTreeView(Func<PointerPressedEventArgs, IDataTransfer, DragDropEffects, Task<DragDropEffects>> startDragAsync)
+    {
+        _startDragAsync = startDragAsync;
         InitializeComponent();
         Tree.ChildrenSelector = static node => (node as FileNodeViewModel)?.Children;
         Tree.HeaderSelector = static node => (node as FileNodeViewModel)?.Name;
@@ -34,6 +45,8 @@ public partial class FileTreeView : UserControl
         Tree.ItemInvoked += OnItemInvoked;
         Tree.AddHandler(KeyDownEvent, OnTreeKeyDown, RoutingStrategies.Tunnel);
         Tree.AddHandler(PointerPressedEvent, OnTreePointerPressed, RoutingStrategies.Tunnel);
+        Tree.AddHandler(PointerMovedEvent, OnTreePointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
+        Tree.AddHandler(PointerReleasedEvent, (_, _) => _pendingDrag = null, RoutingStrategies.Tunnel, handledEventsToo: true);
         Tree.AddHandler(ContextRequestedEvent, OnTreeContextRequested, RoutingStrategies.Tunnel);
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragEnterEvent, OnDragOver);
@@ -45,12 +58,14 @@ public partial class FileTreeView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        _pendingDrag = null;
         ClearDropHighlight();
     }
 
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
+        _pendingDrag = null;
         if (_model is not null)
         {
             ClearDropHighlight();
@@ -140,15 +155,61 @@ public partial class FileTreeView : UserControl
         }
     }
 
-    /// <summary>The row under the pointer becomes the target of the context menu (and is selected, like a file manager does).</summary>
     private void OnTreePointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        _pendingDrag = null;
         if (_model is null) return;
         var props = e.GetCurrentPoint(Tree).Properties;
         var isContextClick = props.IsRightButtonPressed
                              || (OperatingSystem.IsMacOS() && props.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Control));
-        if (!isContextClick) return;
-        SetContextTarget(NodeAt(e.Source) ?? NodeAtPoint(e.GetPosition(Tree)));
+        var position = e.GetPosition(Tree);
+        if (isContextClick)
+        {
+            SetContextTarget(NodeAt(e.Source) ?? NodeAtPoint(position));
+        }
+        else if (!_model.IsRemote && e.Pointer.Type == PointerType.Mouse && props.IsLeftButtonPressed
+                 && (NodeAt(e.Source) ?? NodeAtPoint(position)) is { } node)
+        {
+            _pendingDrag = (e, position, node);
+        }
+    }
+
+    private async void OnTreePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_pendingDrag is not { } drag || _startingDrag || _draggingItem || e.Pointer != drag.Press.Pointer) return;
+        if (!e.GetCurrentPoint(Tree).Properties.IsLeftButtonPressed)
+        {
+            _pendingDrag = null;
+            return;
+        }
+        var delta = e.GetPosition(Tree) - drag.Position;
+        if (Math.Abs(delta.X) < DragThreshold && Math.Abs(delta.Y) < DragThreshold) return;
+        if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
+
+        _startingDrag = true;
+        try
+        {
+            IStorageItem? item = drag.Node.IsDirectory
+                ? await storage.TryGetFolderFromPathAsync(drag.Node.FullPath)
+                : await storage.TryGetFileFromPathAsync(drag.Node.FullPath);
+            if (_pendingDrag?.Press != drag.Press || _model is not { IsRemote: false }) return;
+            _pendingDrag = null;
+            if (item is null) return;
+
+            var transfer = new DataTransfer();
+            transfer.Add(DataTransferItem.CreateFile(item));
+            _draggingItem = true;
+            _ = await _startDragAsync(drag.Press, transfer, DragDropEffects.Copy);
+        }
+        catch (Exception ex)
+        {
+            StartupTrace.LogException("explorer:drag-item", ex);
+        }
+        finally
+        {
+            _startingDrag = false;
+            _draggingItem = false;
+        }
     }
 
     /// <summary>
@@ -212,7 +273,7 @@ public partial class FileTreeView : UserControl
 
     private void OnDragOver(object? sender, DragEventArgs e)
     {
-        if (_model?.Root is null || !TerminalFileDrop.HasFiles(e.DataTransfer))
+        if (_draggingItem || _model?.Root is null || !TerminalFileDrop.HasFiles(e.DataTransfer))
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
@@ -260,7 +321,7 @@ public partial class FileTreeView : UserControl
         var paths = TerminalFileDrop.ExtractLocalPaths(e.DataTransfer);
         ClearDropHighlight();
 
-        if (_model is null || resolved is null || paths.Count == 0)
+        if (_draggingItem || _model is null || resolved is null || paths.Count == 0)
         {
             e.DragEffects = DragDropEffects.None;
             e.Handled = true;
