@@ -214,6 +214,13 @@ public sealed class ProviderMaterializer
                     ? modelPrefix + fallbackModel
                     : fallbackModel;
             env[cap.ModelEnv] = envModel;
+            if (string.Equals(definition.Id, "claude", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(cap.ModelEnv, "ANTHROPIC_MODEL", StringComparison.OrdinalIgnoreCase))
+            {
+                // Newer Claude Code builds consult ANTHROPIC_DEFAULT_MODEL when resolving "/model default"
+                // rather than ANTHROPIC_MODEL; keep both aligned so default never falls back to Opus (#403).
+                env["ANTHROPIC_DEFAULT_MODEL"] = envModel;
+            }
         }
 
         // Isolate config dir (e.g. CLAUDE_CONFIG_DIR) so official OAuth sessions never conflict with API provider launches.

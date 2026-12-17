@@ -3120,7 +3120,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     && HasEnvBackedLaunchModel(plan.Environment, desiredCustomModel);
                 if (hasCustomChoice || hasEnvBackedCustomModel)
                 {
-                    await TrySelectDefaultSlotForEnvModelAsync(session, ct).ConfigureAwait(false);
+                    await TrySelectDefaultSlotForEnvModelAsync(session, plan.Environment, desiredCustomModel, ct).ConfigureAwait(false);
                     var underlyingModelId = GetSessionReportedModelId(session);
                     await Dispatcher.UIThread.InvokeAsync(() =>
                     {
@@ -12416,28 +12416,81 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         return false;
     }
 
-    private async Task TrySelectDefaultSlotForEnvModelAsync(IAcpSession session, CancellationToken ct)
+    private async Task TrySelectDefaultSlotForEnvModelAsync(
+        IAcpSession session,
+        IReadOnlyDictionary<string, string> env,
+        string desiredModelId,
+        CancellationToken ct)
     {
         var modelOpt = FindSessionModelConfigOption(session, Composer.ModelConfigId);
         if (modelOpt is not null)
         {
-            var defaultOpt = modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, "default", StringComparison.OrdinalIgnoreCase));
-            if (defaultOpt is not null && !string.Equals(modelOpt.CurrentValue, defaultOpt.Value, StringComparison.OrdinalIgnoreCase))
+            var targetSlot = ResolveTargetSlotForEnvModel(
+                env,
+                desiredModelId,
+                slot => modelOpt.Options.Any(o => string.Equals(o.Value, slot, StringComparison.OrdinalIgnoreCase)));
+            var targetOpt = modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, targetSlot, StringComparison.OrdinalIgnoreCase))
+                ?? modelOpt.Options.FirstOrDefault(o => string.Equals(o.Value, "default", StringComparison.OrdinalIgnoreCase));
+            if (targetOpt is not null && !string.Equals(modelOpt.CurrentValue, targetOpt.Value, StringComparison.OrdinalIgnoreCase))
             {
-                try { await session.SetConfigOptionAsync(modelOpt.Id, defaultOpt.Value, ct).ConfigureAwait(false); }
+                try { await session.SetConfigOptionAsync(modelOpt.Id, targetOpt.Value, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception) when (session.IsConnected) { }
             }
             return;
         }
-        if (session.Models is { AvailableModels.Count: > 0 } models
-            && models.AvailableModels.Any(m => string.Equals(m.ModelId, "default", StringComparison.OrdinalIgnoreCase))
-            && !string.Equals(models.CurrentModelId, "default", StringComparison.OrdinalIgnoreCase))
+        if (session.Models is { AvailableModels.Count: > 0 } models)
         {
-            try { await session.SetModelAsync("default", ct).ConfigureAwait(false); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception) when (session.IsConnected) { }
+            var targetSlot = ResolveTargetSlotForEnvModel(
+                env,
+                desiredModelId,
+                slot => models.AvailableModels.Any(m => string.Equals(m.ModelId, slot, StringComparison.OrdinalIgnoreCase)));
+            var targetModel = models.AvailableModels.FirstOrDefault(m => string.Equals(m.ModelId, targetSlot, StringComparison.OrdinalIgnoreCase))
+                ?? models.AvailableModels.FirstOrDefault(m => string.Equals(m.ModelId, "default", StringComparison.OrdinalIgnoreCase));
+            if (targetModel is not null && !string.Equals(models.CurrentModelId, targetModel.ModelId, StringComparison.OrdinalIgnoreCase))
+            {
+                try { await session.SetModelAsync(targetModel.ModelId, ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) when (session.IsConnected) { }
+            }
         }
+    }
+
+    private static string ResolveTargetSlotForEnvModel(
+        IReadOnlyDictionary<string, string> env,
+        string modelId,
+        Func<string, bool> isAvailable)
+    {
+        env.TryGetValue("ANTHROPIC_DEFAULT_OPUS_MODEL", out var opusModel);
+        env.TryGetValue("ANTHROPIC_DEFAULT_SONNET_MODEL", out var sonnetModel);
+        env.TryGetValue("ANTHROPIC_DEFAULT_HAIKU_MODEL", out var haikuModel);
+        var trimmed = modelId.Trim();
+        var tierValues = new[] { opusModel?.Trim(), sonnetModel?.Trim(), haikuModel?.Trim() }
+            .Where(static v => !string.IsNullOrEmpty(v))
+            .ToArray();
+        var hasDistinctTiers = tierValues.Any(v => !string.Equals(v, trimmed, StringComparison.OrdinalIgnoreCase));
+        if (hasDistinctTiers)
+        {
+            // Match the slot whose configured tier env equals the requested model (preferring the slot hinted by the
+            // model id first when Fast/Balanced share a fallback), so Claude runs the exact tier without /model default.
+            var orderedSlots = trimmed.Contains("haiku", StringComparison.OrdinalIgnoreCase)
+                ? new[] { ("haiku", haikuModel), ("sonnet", sonnetModel), ("opus", opusModel) }
+                : trimmed.Contains("sonnet", StringComparison.OrdinalIgnoreCase)
+                    ? new[] { ("sonnet", sonnetModel), ("haiku", haikuModel), ("opus", opusModel) }
+                    : trimmed.Contains("opus", StringComparison.OrdinalIgnoreCase)
+                        ? new[] { ("opus", opusModel), ("sonnet", sonnetModel), ("haiku", haikuModel) }
+                        : new[] { ("sonnet", sonnetModel), ("haiku", haikuModel), ("opus", opusModel) };
+            foreach (var (slot, slotModel) in orderedSlots)
+            {
+                if (!string.IsNullOrWhiteSpace(slotModel)
+                    && string.Equals(slotModel.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)
+                    && isAvailable(slot))
+                {
+                    return slot;
+                }
+            }
+        }
+        return "default";
     }
 
     private async Task ApplyConfigBoolAsync(string configId, bool value)
@@ -12461,6 +12514,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (env.TryGetValue("ANTHROPIC_MODEL", out var anthropicModel)
             && string.Equals(anthropicModel?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        if (env.TryGetValue("ANTHROPIC_DEFAULT_MODEL", out var anthropicDefaultModel)
+            && string.Equals(anthropicDefaultModel?.Trim(), modelId, StringComparison.OrdinalIgnoreCase))
         {
             return true;
         }

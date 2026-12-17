@@ -1190,6 +1190,7 @@ public sealed class ProvidersTests : IDisposable
         // Built-in Claude alias ("opus") must not leak into ANTHROPIC_MODEL or tier slot env vars.
         var fromAlias = _materializer.Materialize(claude, untieredProvider, "sk-test", selectedModelId: "opus");
         Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_MODEL"]);
         Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
         Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
         Assert.Equal("claude-opus-5-5", fromAlias.Environment["ANTHROPIC_DEFAULT_HAIKU_MODEL"]);
@@ -1197,6 +1198,7 @@ public sealed class ProvidersTests : IDisposable
         // Explicit third-party model selection overrides ANTHROPIC_MODEL and untiered slot fallbacks.
         var fromExplicit = _materializer.Materialize(claude, untieredProvider, "sk-test", selectedModelId: "claude-fable-5-2");
         Assert.Equal("claude-fable-5-2", fromExplicit.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-fable-5-2", fromExplicit.Environment["ANTHROPIC_DEFAULT_MODEL"]);
         Assert.Equal("claude-fable-5-2", fromExplicit.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
 
         // Tiered provider maps sonnet/opus aliases to their configured tier models.
@@ -1214,6 +1216,7 @@ public sealed class ProvidersTests : IDisposable
         };
         var fromSonnetAlias = _materializer.Materialize(claude, tieredProvider, "sk-test", selectedModelId: "sonnet");
         Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_MODEL"]);
+        Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_MODEL"]);
         Assert.Equal("claude-opus-5-5", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_OPUS_MODEL"]);
         Assert.Equal("claude-fable-5-2", fromSonnetAlias.Environment["ANTHROPIC_DEFAULT_SONNET_MODEL"]);
     }

@@ -1552,12 +1552,17 @@ public sealed class ClaudeAdapterDialect : IAcpDialect
             || baseAlias.Equals("sonnet", StringComparison.OrdinalIgnoreCase)
             || baseAlias.Equals("haiku", StringComparison.OrdinalIgnoreCase)
             || baseAlias.Equals("fable", StringComparison.OrdinalIgnoreCase);
-        if (isBuiltInAlias && env.ContainsKey("ANTHROPIC_MODEL"))
+        if (isBuiltInAlias && env.TryGetValue("ANTHROPIC_MODEL", out var existingModel))
         {
+            if (!string.IsNullOrWhiteSpace(existingModel) && !env.ContainsKey("ANTHROPIC_DEFAULT_MODEL"))
+            {
+                env["ANTHROPIC_DEFAULT_MODEL"] = existingModel;
+            }
             return;
         }
 
         env["ANTHROPIC_MODEL"] = model;
+        env["ANTHROPIC_DEFAULT_MODEL"] = model;
     }
 
     public void NormalizeToolUpdate(AcpToolCallUpdate update)
