@@ -868,6 +868,30 @@ public class AcpV2RegressionTests
         Assert.Equal("You've hit your usage limit. Try again later.", ex.Message);
     }
 
+    [Fact]
+    public async Task V2_unowned_state_updates_and_tool_call_update_flag_are_emitted_with_metadata()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"tool_call","toolCallId":"tc-1","kind":"read","title":"Read README","status":"in_progress"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"tool_call_update","toolCallId":"tc-1","status":"completed"}""");
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"}""");
+
+        await WaitUntilAsync(() => harness.Events.OfType<AcpSessionStateEvent>().Count() >= 2, ct);
+        var stateEvents = harness.Events.OfType<AcpSessionStateEvent>().ToList();
+        Assert.Equal("running", stateEvents[0].State);
+        Assert.Null(stateEvents[0].StopReason);
+        Assert.Equal("idle", stateEvents[1].State);
+        Assert.Equal("end_turn", stateEvents[1].StopReason);
+
+        var toolEvents = harness.Events.OfType<AcpToolCallEvent>().ToList();
+        Assert.Equal(2, toolEvents.Count);
+        Assert.False(toolEvents[0].IsToolCallUpdate);
+        Assert.True(toolEvents[1].IsToolCallUpdate);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct, int timeoutMs = 5000)
     {
         var deadline = DateTime.UtcNow.AddMilliseconds(timeoutMs);
