@@ -485,6 +485,8 @@ public sealed class RemoteProjects : IDisposable
             CollabOriginSessionId = isSelfOrigin ? null : message.OriginSessionId,
             WorkspaceId = workspaceId,
             WorkingDirectory = workingDirectory,
+            TabClosed = project.RememberedClosedItemIds is { Count: > 0 } closedIds
+                && closedIds.Contains(message.Id, StringComparer.Ordinal),
             CreatedAt = message.CreatedAt ?? DateTimeOffset.UtcNow,
             LastActivityAt = message.LastActivityAt,
             LastCompletedAt = message.LastCompletedAt,
@@ -1048,7 +1050,11 @@ public sealed class RemoteProjects : IDisposable
             var isNewMirror = _projects.FindItem(message.Id) is null;
             if (isNewMirror)
             {
-                _projects.AddItem(project, NewMirror(project, message, message.WorkspaceId, null), activate: project.ActiveItemId is null);
+                var mirror = NewMirror(project, message, message.WorkspaceId, null);
+                var activate = project.ActiveItemId is null
+                    && !mirror.TabClosed
+                    && !_projects.HasPendingRememberedActive(project, message.Id);
+                _projects.AddItem(project, mirror, activate: activate);
                 _customTitles[message.Id] = null;
             }
             Apply(project, hostId, message, activityBaselineSeq: activityBaselineSeq, hostSupportsSubagents: hostSupportsSubagents, isNewMirror: isNewMirror);
@@ -1061,6 +1067,7 @@ public sealed class RemoteProjects : IDisposable
             }
         }
         _projects.ReconcileRemoteItemOrder(project, items.Select(i => i.Id).ToList());
+        _projects.ReconcileRememberedRemoteState(project, known);
     }
 
     private static ProjectItemSortMode? ParseSortMode(string? value) => value switch
@@ -1312,7 +1319,12 @@ public sealed class RemoteProjects : IDisposable
                 _applying = true;
                 try
                 {
-                    _projects.AddItem(remoteProject, NewMirror(remoteProject, message, message.WorkspaceId, null), activate: remoteProject.ActiveItemId is null);
+                    var mirror = NewMirror(remoteProject, message, message.WorkspaceId, null);
+                    var activate = !mirror.TabClosed
+                        && ((remoteProject.ActiveItemId is null && !_projects.HasPendingRememberedActive(remoteProject, message.Id))
+                            || string.Equals(remoteProject.RememberedActiveItemId, message.Id, StringComparison.Ordinal)
+                            && _projects.HasPendingRememberedActive(remoteProject));
+                    _projects.AddItem(remoteProject, mirror, activate: activate);
                     _customTitles[message.Id] = null;
                     if (!_lastLiveItemSeq.TryGetValue(message.Id, out var prevNew) || liveSeq > prevNew)
                     {

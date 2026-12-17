@@ -1105,6 +1105,23 @@ public sealed class ProjectDockController : IDisposable
                     }
                 }
                 break;
+            case ProjectChangeKind.LayoutRestored when !_syncing && _project.DockLayout is { Length: > 0 } restoredJson:
+                _syncing = true;
+                try
+                {
+                    Layout.LoadLayout(restoredJson);
+                    foreach (var orphan in _panes.Values.Where(p => p.Group is null && p.State == DockPaneState.Docked).ToList())
+                    {
+                        Layout.Open(orphan);
+                    }
+                    if (_project.ActiveItemId is { } restoredActive && _panes.TryGetValue(restoredActive, out var restoredPane))
+                    {
+                        Layout.ActivePane = restoredPane;
+                    }
+                }
+                finally { _syncing = false; }
+                HydrateVisiblePanes();
+                break;
             case ProjectChangeKind.Active when !_syncing && e.Item is { } active
                                               && _panes.TryGetValue(active.Id, out var pane) && pane.Group is not null:
                 if (!ReferenceEquals(Layout.ActivePane, pane))

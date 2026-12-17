@@ -93,6 +93,8 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private readonly HashSet<string> _pendingDirs = new(StringComparer.Ordinal);
     private bool _pendingDirsScheduled;
     private ExplorerTab _lastNonSubagentTab = ExplorerTab.Files;
+    private string? _rememberedRightTabProjectId;
+    private string? _pendingPluginPanelId;
     /// <summary>The project the subagent tab belongs to (see <see cref="SubagentProjectKey"/>); "" before any project.</summary>
     private string _subagentProjectKey = "";
     /// <summary>Per project: the subagent the tab showed when the user left it, and whether the tab was the one on show.</summary>
@@ -134,24 +136,12 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         _tree = tree;
         _git = git;
         _settings = settings;
-        var savedTab = settings.Current.RightPanel.Tab;
-        if (PluginPanels.TryParseKey(savedTab, out var savedPanelId))
+        var savedTab = projectService?.Current?.RightPanelTab ?? settings.Current.RightPanel.Tab;
+        if (projectService?.Current is { } initialProject)
         {
-            ActivePluginPanelId = savedPanelId;
-            Tab = ExplorerTab.Files;
+            _rememberedRightTabProjectId = initialProject.Id;
         }
-        else
-        {
-            Tab = savedTab switch
-            {
-                "git" => ExplorerTab.Git,
-                "tunnels" => ExplorerTab.Tunnels,
-                "sessions" => ExplorerTab.Sessions,
-                "collab" => ExplorerTab.Collab,
-                "schedules" => ExplorerTab.Schedules,
-                _ => ExplorerTab.Files,
-            };
-        }
+        ApplyTabKey(savedTab);
         _lastNonSubagentTab = Tab;
 
         if (_projectService is not null)
@@ -727,8 +717,119 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
     }
 
+    private static string TabKeyOf(ExplorerTab tab) => tab switch
+    {
+        ExplorerTab.Git => "git",
+        ExplorerTab.Tunnels => "tunnels",
+        ExplorerTab.Sessions => "sessions",
+        ExplorerTab.Collab => "collab",
+        ExplorerTab.Schedules => "schedules",
+        _ => "files",
+    };
+
+    private static ExplorerTab ParseTabKey(string? key) => key switch
+    {
+        "git" => ExplorerTab.Git,
+        "tunnels" => ExplorerTab.Tunnels,
+        "sessions" => ExplorerTab.Sessions,
+        "collab" => ExplorerTab.Collab,
+        "schedules" => ExplorerTab.Schedules,
+        _ => ExplorerTab.Files,
+    };
+
+    private void ApplyTabKey(string? key)
+    {
+        if (PluginPanels.TryParseKey(key, out var panelId))
+        {
+            using (BeginTabBatch())
+            {
+                Tab = ExplorerTab.Files;
+                _lastNonSubagentTab = ExplorerTab.Files;
+                _pendingPluginPanelId = VisiblePluginPanels.Any(p => p.Id == panelId) ? null : panelId;
+                ActivePluginPanelId = panelId;
+                _pendingTabNotify = true;
+            }
+            return;
+        }
+
+        _pendingPluginPanelId = null;
+        var target = ParseTabKey(key);
+        using (BeginTabBatch())
+        {
+            ActivePluginPanelId = null;
+            Tab = target;
+            if (target != ExplorerTab.Subagent)
+            {
+                _lastNonSubagentTab = target;
+            }
+            _pendingTabNotify = true;
+        }
+    }
+
+    private Project? FindMatchingProjectForRightPanel(string? path, string? remoteHost, string? rootPath, string? sshHost)
+    {
+        if (_projectService is null || string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+        var current = _projectService.Current;
+        if (current is null)
+        {
+            return null;
+        }
+        var candidateRoot = (rootPath ?? path).TrimEnd('/', '\\');
+        var comparison = string.IsNullOrEmpty(remoteHost) && string.IsNullOrEmpty(sshHost) && !OperatingSystem.IsLinux()
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        if (string.Equals(current.RemoteHost ?? "", remoteHost ?? "", StringComparison.Ordinal)
+            && string.Equals(current.SshHost ?? "", sshHost ?? "", StringComparison.Ordinal)
+            && string.Equals(current.Path.TrimEnd('/', '\\'), candidateRoot, comparison))
+        {
+            return current;
+        }
+        return _projectService.Projects.FirstOrDefault(p =>
+            string.Equals(p.RemoteHost ?? "", remoteHost ?? "", StringComparison.Ordinal)
+            && string.Equals(p.SshHost ?? "", sshHost ?? "", StringComparison.Ordinal)
+            && string.Equals(p.Path.TrimEnd('/', '\\'), candidateRoot, comparison));
+    }
+
+    private void ApplyRightPanelTabForProject(Project? project)
+    {
+        if (_projectService is null || project is null)
+        {
+            return;
+        }
+        if (string.Equals(_rememberedRightTabProjectId, project.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+        var previousId = _rememberedRightTabProjectId;
+        if (previousId is not null
+            && _projectService.Projects.FirstOrDefault(p => p.Id == previousId) is { } prevProject
+            && string.IsNullOrEmpty(prevProject.RightPanelTab))
+        {
+            var currentKey = ActivePluginPanelId is { } pluginId
+                ? PluginPanels.KeyFor(pluginId)
+                : TabKeyOf(Tab == ExplorerTab.Subagent ? _lastNonSubagentTab : Tab);
+            _projectService.SetRightPanelTab(prevProject, currentKey);
+        }
+
+        _rememberedRightTabProjectId = project.Id;
+        var targetKey = !string.IsNullOrWhiteSpace(project.RightPanelTab)
+            ? project.RightPanelTab
+            : previousId is not null
+                ? "files"
+                : _settings.Current.RightPanel.Tab;
+        ApplyTabKey(targetKey);
+    }
+
     private void OnProjectServiceChanged(object? sender, ProjectChangedEventArgs e)
     {
+        if (e.Kind == ProjectChangeKind.CurrentProject)
+        {
+            var current = e.Project ?? _projectService?.Current;
+            _ui.Post(() => ApplyRightPanelTabForProject(current));
+        }
         if (e.Kind == ProjectChangeKind.Projects && e.PreviousPath is not null)
         {
             var previousPath = e.PreviousPath;
@@ -789,8 +890,17 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
             || !next.SequenceEqual(VisiblePluginPanels);
         var autoSelected = false;
         VisiblePluginPanels = next;
+        if (_pendingPluginPanelId is { } pendingPanelId && next.Any(p => p.Id == pendingPanelId))
+        {
+            _pendingPluginPanelId = null;
+            if (ActivePluginPanelId != pendingPanelId)
+            {
+                ActivePluginPanelId = pendingPanelId;
+                autoSelected = true;
+            }
+        }
         // When there is no project open but a device/global plugin panel exists, select the first one automatically.
-        if (!HasProject && ActivePluginPanelId is null && next.Count > 0)
+        else if (!HasProject && ActivePluginPanelId is null && next.Count > 0)
         {
             ActivePluginPanelId = next[0].Id;
             autoSelected = true;
@@ -852,9 +962,16 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     public void ShowPluginPanel(string panelId)
     {
         if (!VisiblePluginPanels.Any(p => p.Id == panelId)) return;
+        _pendingPluginPanelId = null;
         if (ActivePluginPanelId == panelId) return;
         ActivePluginPanelId = panelId;
-        _settings.UpdateQuiet(s => s.RightPanel.Tab = PluginPanels.KeyFor(panelId));
+        var key = PluginPanels.KeyFor(panelId);
+        if (_projectService?.Current is { } current)
+        {
+            _rememberedRightTabProjectId = current.Id;
+            _projectService.SetRightPanelTab(current, key);
+        }
+        _settings.UpdateQuiet(s => s.RightPanel.Tab = key);
     }
 
     private void NotifyTunnelCount()
@@ -929,6 +1046,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private void SelectTab(ExplorerTab tab)
     {
         if (Tab == tab && ActivePluginPanelId is null) return;
+        _pendingPluginPanelId = null;
         using (BeginTabBatch())
         {
             ActivePluginPanelId = null;
@@ -940,15 +1058,13 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
         if (tab != ExplorerTab.Subagent)
         {
-            _settings.UpdateQuiet(s => s.RightPanel.Tab = tab switch
+            var key = TabKeyOf(tab);
+            if (_projectService?.Current is { } current)
             {
-                ExplorerTab.Git => "git",
-                ExplorerTab.Tunnels => "tunnels",
-                ExplorerTab.Sessions => "sessions",
-                ExplorerTab.Collab => "collab",
-                ExplorerTab.Schedules => "schedules",
-                _ => "files",
-            });
+                _rememberedRightTabProjectId = current.Id;
+                _projectService.SetRightPanelTab(current, key);
+            }
+            _settings.UpdateQuiet(s => s.RightPanel.Tab = key);
         }
         if (tab == ExplorerTab.Git && AnyGitLogStale())
         {
@@ -1045,6 +1161,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         StopWatching(synchronous: false);
         _paused = false;
         var subagentKey = SubagentProjectKey(path, sshHost, remoteHost, rootPath);
+        ApplyRightPanelTabForProject(FindMatchingProjectForRightPanel(path, remoteHost, rootPath, sshHost));
         if (!_isActive)
         {
             // Done even while the panel is closed: on opening, it should not still show the last project's subagent.

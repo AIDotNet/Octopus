@@ -306,6 +306,7 @@ public class ExplorerTabsTests
             window.UpdateLayout();
 
             var group = view.GetVisualDescendants().OfType<ExplorerTabGroup>().Single();
+            var tabStrip = view.FindControl<StackPanel>("TabStrip")!;
             var topBar = view.GetVisualDescendants().OfType<Border>().First(b => b.Name == "TopBar");
             var labels = group.GetVisualDescendants().OfType<TabLabelReveal>().ToList();
             Assert.Equal(5, labels.Count);
@@ -316,15 +317,15 @@ public class ExplorerTabsTests
             var maxWidth = group.ComputeMaxSettledWidth();
             Assert.True(maxWidth > filesWidth, $"expected widest tab ({maxWidth}) to exceed Files ({filesWidth})");
 
-            var midAvailable = group.Margin.Left + (filesWidth + maxWidth) / 2 + 6;
+            var midAvailable = tabStrip.Margin.Left + (filesWidth + maxWidth) / 2 + 6;
             view.TrailingInset = view.Bounds.Width - midAvailable;
             Frames.Pump();
             window.UpdateLayout();
 
             // Because the widest tab does not fit beside the trailing corner, the tab bar starts in row 1
             // and stays in row 1 across every tab switch and every animation frame.
-            Assert.Equal(1, Grid.GetRow(group));
-            var row1Top = group.TranslatePoint(default, topBar)!.Value.Y;
+            Assert.Equal(1, Grid.GetRow(tabStrip));
+            var row1Top = tabStrip.TranslatePoint(default, topBar)!.Value.Y;
             Assert.True(row1Top >= topBar.Bounds.Height);
 
             foreach (var targetIndex in new[] { 1, 2, 0, 1 })
@@ -333,10 +334,10 @@ public class ExplorerTabsTests
                 ClickContainer(window, group, targetIndex);
                 Assert.True(StepUntil(clock, window,
                     () => !labels.Any(l => l.IsRunning),
-                    () => observedRows.Add(Grid.GetRow(group))));
+                    () => observedRows.Add(Grid.GetRow(tabStrip))));
                 Frames.Pump();
                 window.UpdateLayout();
-                observedRows.Add(Grid.GetRow(group));
+                observedRows.Add(Grid.GetRow(tabStrip));
                 Assert.Equal([1], observedRows.ToArray());
                 Assert.Equal(maxWidth, group.ComputeMaxSettledWidth(), 0.5);
             }
@@ -346,7 +347,7 @@ public class ExplorerTabsTests
             view.TrailingInset = 44;
             Frames.Pump();
             window.UpdateLayout();
-            Assert.Equal(0, Grid.GetRow(group));
+            Assert.Equal(0, Grid.GetRow(tabStrip));
 
             foreach (var targetIndex in new[] { 2, 0, 1 })
             {
@@ -356,12 +357,12 @@ public class ExplorerTabsTests
                     () => !labels.Any(l => l.IsRunning),
                     () =>
                     {
-                        observedRows.Add(Grid.GetRow(group));
-                        Assert.True(group.Margin.Left + group.Bounds.Width <= view.Bounds.Width - view.TrailingInset + 0.5);
+                        observedRows.Add(Grid.GetRow(tabStrip));
+                        Assert.True(tabStrip.Margin.Left + group.Bounds.Width <= view.Bounds.Width - view.TrailingInset + 0.5);
                     }));
                 Frames.Pump();
                 window.UpdateLayout();
-                observedRows.Add(Grid.GetRow(group));
+                observedRows.Add(Grid.GetRow(tabStrip));
                 Assert.Equal([0], observedRows.ToArray());
             }
 
