@@ -90,6 +90,7 @@ public partial class ExplorerPanelView : UserControl
         {
             if (!Tabs.IsLabelAnimating && Math.Abs(e.NewSize.Width - e.PreviousSize.Width) > 0.5) ApplyTrailingInset();
         };
+        Tabs.ContextRequested += OnTabsContextRequested;
         Tabs.LabelsSettled += ScheduleTrailingInset;
         Model.PropertyChanged += (_, e) =>
         {
@@ -171,6 +172,9 @@ public partial class ExplorerPanelView : UserControl
     private ToggleGroupOption? _subagentOption;
     private readonly Dictionary<string, PluginTabVisual> _pluginTabVisuals = new(StringComparer.Ordinal);
     private readonly Dictionary<string, PluginPanelHost> _pluginHosts = new(StringComparer.Ordinal);
+    private readonly List<PluginPanelItem> _overflowPluginPanels = [];
+    private int _builtInTabCount;
+    private int? _inlinePluginLimit;
 
     private sealed class PluginTabVisual(ToggleGroupOption option, TabLabelReveal reveal, TextBlock title, TextBlock badge)
     {
@@ -180,6 +184,8 @@ public partial class ExplorerPanelView : UserControl
         public TextBlock Badge { get; } = badge;
         public IDisposable? BadgeColorBinding { get; set; }
         public ArcDesignTokenKind? BoundBadgeColor { get; set; }
+        public double LastCollapsedWidth { get; set; } = 36;
+        public double LastExpandedGain { get; set; } = 72;
     }
 
     /// <summary>
@@ -240,6 +246,8 @@ public partial class ExplorerPanelView : UserControl
             wanted.Add(_subagentOption);
         }
 
+        _builtInTabCount = wanted.Count;
+        _overflowPluginPanels.Clear();
         if (visiblePlugins.Count > 0 || _pluginTabVisuals.Count > 0 || _pluginHosts.Count > 0)
         {
             HashSet<string> activePluginIds = [with(StringComparer.Ordinal)];
@@ -248,7 +256,22 @@ public partial class ExplorerPanelView : UserControl
                 activePluginIds.Add(panel.Id);
                 var visual = GetOrCreatePluginTab(panel);
                 UpdatePluginTab(visual, panel);
-                wanted.Add(visual.Option);
+            }
+
+            var inlineCount = _inlinePluginLimit is { } limit
+                ? Math.Clamp(limit, 0, visiblePlugins.Count)
+                : visiblePlugins.Count;
+            for (var i = 0; i < visiblePlugins.Count; i++)
+            {
+                var panel = visiblePlugins[i];
+                if (i < inlineCount)
+                {
+                    wanted.Add(_pluginTabVisuals[panel.Id].Option);
+                }
+                else
+                {
+                    _overflowPluginPanels.Add(panel);
+                }
             }
 
             if (_pluginTabVisuals.Count > activePluginIds.Count)
@@ -273,6 +296,7 @@ public partial class ExplorerPanelView : UserControl
             SyncPluginTabExpandedStates();
         }
 
+        UpdateOverflowButtonState();
         if (OptionsEqual(Tabs.Items, wanted)) return;
         Tabs.ReplaceOptions(wanted, Model.TabKey);
         ScheduleTrailingInset();
@@ -361,6 +385,120 @@ public partial class ExplorerPanelView : UserControl
         {
             visual.Reveal.IsExpanded = string.Equals(current, PluginPanels.KeyFor(id), StringComparison.Ordinal);
         }
+        UpdateOverflowButtonState();
+    }
+
+    private void UpdateOverflowButtonState()
+    {
+        var hasOverflow = _overflowPluginPanels.Count > 0;
+        PluginOverflowButton.IsVisible = hasOverflow;
+        var activeOverflow = hasOverflow
+            && Model.IsPluginPanelTab
+            && _overflowPluginPanels.Any(p => string.Equals(p.Id, Model.ActivePluginPanelId, StringComparison.Ordinal));
+        PluginOverflowButton.Classes.Set("active", activeOverflow);
+    }
+
+    private void OnPluginOverflowClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_overflowPluginPanels.Count == 0) return;
+        var flyout = new MenuFlyout();
+        foreach (var panel in _overflowPluginPanels)
+        {
+            var isSelected = Model.IsPluginPanelTab && string.Equals(panel.Id, Model.ActivePluginPanelId, StringComparison.Ordinal);
+            var header = string.IsNullOrWhiteSpace(panel.Badge)
+                ? panel.DisplayTitle
+                : $"{panel.DisplayTitle} ({panel.Badge})";
+            if (isSelected) header = $"✓ {header}";
+            var item = new MenuItem { Header = header };
+            var panelId = panel.Id;
+            item.Click += (_, _) => Model.ShowPluginPanel(panelId);
+
+            if (Model.VisiblePluginPanels.Count > 1)
+            {
+                var moveFront = new MenuItem { Header = AppLangResources.Get(AppLangResourceKind.PluginPanelMoveToFront) };
+                moveFront.Click += (_, _) => Model.MovePluginPanelToFront(panelId);
+                item.Items.Add(moveFront);
+            }
+            flyout.Items.Add(item);
+        }
+
+        if (Model.HasCustomPluginPanelOrder)
+        {
+            flyout.Items.Add(new Separator());
+            var resetItem = new MenuItem { Header = AppLangResources.Get(AppLangResourceKind.PluginPanelResetOrder) };
+            resetItem.Click += (_, _) => Model.ResetPluginPanelOrder();
+            flyout.Items.Add(resetItem);
+        }
+
+        flyout.ShowAt(PluginOverflowButton, showAtPointer: false);
+    }
+
+    private void OnTabsContextRequested(object? sender, ContextRequestedEventArgs e)
+    {
+        if (e.Source is not Control source) return;
+        var current = source;
+        ToggleGroupOption? option = null;
+        while (current is not null && !ReferenceEquals(current, Tabs))
+        {
+            if (current.DataContext is ToggleGroupOption opt)
+            {
+                option = opt;
+                break;
+            }
+            current = current.Parent as Control;
+        }
+        if (option?.Value is not string tabKey || !PluginPanels.TryParseKey(tabKey, out var panelId))
+        {
+            return;
+        }
+
+        var visible = Model.VisiblePluginPanels;
+        var idx = -1;
+        for (var i = 0; i < visible.Count; i++)
+        {
+            if (string.Equals(visible[i].Id, panelId, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+        if (idx < 0) return;
+
+        var flyout = new MenuFlyout();
+        var moveFront = new MenuItem
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.PluginPanelMoveToFront),
+            IsEnabled = idx > 0,
+        };
+        moveFront.Click += (_, _) => Model.MovePluginPanelToFront(panelId);
+        flyout.Items.Add(moveFront);
+
+        var moveEarlier = new MenuItem
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.PluginPanelMoveEarlier),
+            IsEnabled = idx > 0,
+        };
+        moveEarlier.Click += (_, _) => Model.MovePluginPanel(panelId, -1);
+        flyout.Items.Add(moveEarlier);
+
+        var moveLater = new MenuItem
+        {
+            Header = AppLangResources.Get(AppLangResourceKind.PluginPanelMoveLater),
+            IsEnabled = idx + 1 < visible.Count,
+        };
+        moveLater.Click += (_, _) => Model.MovePluginPanel(panelId, 1);
+        flyout.Items.Add(moveLater);
+
+        if (Model.HasCustomPluginPanelOrder)
+        {
+            flyout.Items.Add(new Separator());
+            var resetOrder = new MenuItem { Header = AppLangResources.Get(AppLangResourceKind.PluginPanelResetOrder) };
+            resetOrder.Click += (_, _) => Model.ResetPluginPanelOrder();
+            flyout.Items.Add(resetOrder);
+        }
+
+        flyout.ShowAt(current ?? Tabs, showAtPointer: true);
+        e.Handled = true;
     }
 
     private void SyncPluginHost()
@@ -482,23 +620,99 @@ public partial class ExplorerPanelView : UserControl
     /// </summary>
     private void ApplyTrailingInset()
     {
-        bool fits;
-        if (Bounds.Width <= 0 || !Tabs.IsVisible)
+        var visiblePlugins = Model.VisiblePluginPanels;
+        if (Bounds.Width <= 0 || !TabStrip.IsVisible)
         {
-            fits = true;
+            if (_inlinePluginLimit is not null)
+            {
+                _inlinePluginLimit = null;
+                SyncOptions();
+            }
+            UpdateTabStripRow(fitsTopRow: true);
+            return;
+        }
+
+        if (Tabs.TryMeasureTabWidths(
+            _builtInTabCount,
+            out var outerChrome,
+            out var builtInCollapsedSum,
+            out var builtInMaxGain,
+            out var measuredPlugins))
+        {
+            foreach (var panel in visiblePlugins)
+            {
+                if (measuredPlugins.TryGetValue(panel.TabKey, out var size)
+                    && _pluginTabVisuals.TryGetValue(panel.Id, out var visual))
+                {
+                    visual.LastCollapsedWidth = size.Collapsed;
+                    visual.LastExpandedGain = size.ExpandedGain;
+                }
+            }
+
+            if (visiblePlugins.Count > 0)
+            {
+                var row1Budget = Math.Max(0, Bounds.Width - TabStrip.Margin.Left - 8);
+                var pluginCollapsed = new double[visiblePlugins.Count];
+                var pluginExpandedGains = new double[visiblePlugins.Count];
+                for (var i = 0; i < visiblePlugins.Count; i++)
+                {
+                    if (_pluginTabVisuals.TryGetValue(visiblePlugins[i].Id, out var visual))
+                    {
+                        pluginCollapsed[i] = visual.LastCollapsedWidth;
+                        pluginExpandedGains[i] = visual.LastExpandedGain;
+                    }
+                    else
+                    {
+                        pluginCollapsed[i] = 36;
+                        pluginExpandedGains[i] = 72;
+                    }
+                }
+
+                var overflowReserve = 28.0 + 4.0;
+                var computedLimit = PluginPanelOverflowPolicy.ComputeInlinePluginCount(
+                    row1Budget,
+                    outerChrome,
+                    builtInCollapsedSum,
+                    builtInMaxGain,
+                    pluginCollapsed,
+                    pluginExpandedGains,
+                    overflowReserve);
+                int? nextLimit = computedLimit >= visiblePlugins.Count ? null : computedLimit;
+                if (nextLimit != _inlinePluginLimit)
+                {
+                    _inlinePluginLimit = nextLimit;
+                    SyncOptions();
+                }
+            }
+            else if (_inlinePluginLimit is not null)
+            {
+                _inlinePluginLimit = null;
+                SyncOptions();
+            }
+        }
+
+        bool fitsTopRow;
+        if (_overflowPluginPanels.Count > 0)
+        {
+            fitsTopRow = false;
         }
         else
         {
             var tabsWidth = Tabs.ComputeMaxSettledWidth();
-            var need = Tabs.Margin.Left + tabsWidth + TabsGap;
+            var need = TabStrip.Margin.Left + tabsWidth + TabsGap;
             var available = Bounds.Width - TrailingInset;
-            var isWrapped = Grid.GetRow(Tabs) == 1;
-            fits = isWrapped ? need + WrapHysteresis <= available : need <= available;
+            var isWrapped = Grid.GetRow(TabStrip) == 1;
+            fitsTopRow = isWrapped ? need + WrapHysteresis <= available : need <= available;
         }
-        var row = fits ? 0 : 1;
-        if (Grid.GetRow(Tabs) == row) return;
-        Grid.SetRow(Tabs, row);
-        Tabs.Margin = fits ? new Thickness(8, 0, 0, 0) : new Thickness(8, 0, 0, 6);
+        UpdateTabStripRow(fitsTopRow);
+    }
+
+    private void UpdateTabStripRow(bool fitsTopRow)
+    {
+        var row = fitsTopRow ? 0 : 1;
+        if (Grid.GetRow(TabStrip) == row) return;
+        Grid.SetRow(TabStrip, row);
+        TabStrip.Margin = fitsTopRow ? new Thickness(8, 0, 0, 0) : new Thickness(8, 0, 0, 6);
     }
 
     private void ScheduleTrailingInset()

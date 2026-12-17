@@ -556,6 +556,8 @@ public sealed class RightPanelSettings
     public double Width { get; set; } = 300;
     /// <summary>The tab shown last: <c>files</c>, <c>git</c> or <c>tunnels</c>.</summary>
     public string Tab { get; set; } = "files";
+    /// <summary>Custom display order of plugin-contributed right-panel ids (#393).</summary>
+    public List<string> PluginPanelOrder { get; set; } = [];
 }
 
 public sealed class NotificationSettings

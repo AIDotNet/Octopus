@@ -778,9 +778,13 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
     private bool RefreshPluginPanels(bool forceNotify = false)
     {
         if (_pluginPanels is null) return false;
-        var next = _pluginPanels.Items
+        var eligible = _pluginPanels.Items
             .Where(item => PluginPanels.MatchesContext(item.Contribution, HasProject, IsGitRepository, _activeDeviceKey, _pluginPanels.ContextService))
             .ToList();
+        var next = PluginPanelOverflowPolicy.Sort(
+            eligible,
+            static item => item.Id,
+            _settings.Current.RightPanel.PluginPanelOrder);
         var listChanged = next.Count != VisiblePluginPanels.Count
             || !next.SequenceEqual(VisiblePluginPanels);
         var autoSelected = false;
@@ -793,12 +797,56 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
         }
         if (!forceNotify && !listChanged && !autoSelected) return false;
         OnPropertyChanged(nameof(VisiblePluginPanels));
+        OnPropertyChanged(nameof(HasCustomPluginPanelOrder));
         if (!autoSelected || _suppressTabNotify > 0)
         {
             NotifyTabs();
         }
         PluginPanelsChanged?.Invoke(this, EventArgs.Empty);
         return true;
+    }
+
+    public bool HasCustomPluginPanelOrder => _settings.Current.RightPanel.PluginPanelOrder.Count > 0;
+
+    public void MovePluginPanel(string panelId, int delta)
+    {
+        if (delta == 0 || VisiblePluginPanels.Count <= 1) return;
+        var visibleIds = VisiblePluginPanels.Select(static p => p.Id).ToList();
+        var idx = visibleIds.FindIndex(id => string.Equals(id, panelId, StringComparison.Ordinal));
+        if (idx < 0) return;
+        var target = Math.Clamp(idx + delta, 0, visibleIds.Count - 1);
+        if (target == idx) return;
+
+        var nextOrder = PluginPanelOverflowPolicy.MoveVisiblePanel(
+            visibleIds,
+            _settings.Current.RightPanel.PluginPanelOrder,
+            panelId,
+            target);
+        _settings.Update(s => s.RightPanel.PluginPanelOrder = nextOrder);
+        RefreshPluginPanels(forceNotify: true);
+    }
+
+    public void MovePluginPanelToFront(string panelId)
+    {
+        if (VisiblePluginPanels.Count <= 1) return;
+        var visibleIds = VisiblePluginPanels.Select(static p => p.Id).ToList();
+        var idx = visibleIds.FindIndex(id => string.Equals(id, panelId, StringComparison.Ordinal));
+        if (idx <= 0) return;
+
+        var nextOrder = PluginPanelOverflowPolicy.MoveVisiblePanel(
+            visibleIds,
+            _settings.Current.RightPanel.PluginPanelOrder,
+            panelId,
+            0);
+        _settings.Update(s => s.RightPanel.PluginPanelOrder = nextOrder);
+        RefreshPluginPanels(forceNotify: true);
+    }
+
+    public void ResetPluginPanelOrder()
+    {
+        if (_settings.Current.RightPanel.PluginPanelOrder.Count == 0) return;
+        _settings.Update(s => s.RightPanel.PluginPanelOrder = []);
+        RefreshPluginPanels(forceNotify: true);
     }
 
     public void ShowPluginPanel(string panelId)

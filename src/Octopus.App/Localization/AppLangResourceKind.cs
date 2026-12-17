@@ -3238,4 +3238,9 @@ public enum AppLangResourceKind
     AgentGuiClaudeAsyncStopped,
     FileRefreshRemote,
     FileRefreshRemoteFailedTitle,
+    ExplorerPluginOverflowTooltip,
+    PluginPanelMoveToFront,
+    PluginPanelMoveEarlier,
+    PluginPanelMoveLater,
+    PluginPanelResetOrder,
 }
