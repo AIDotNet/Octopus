@@ -263,20 +263,25 @@ public sealed class WebPreviewTests
         Assert.True(vm.HasPolicyError);
         Assert.Empty(opener.OpenedUrls);
 
-        // External HTTP(S) URL in address bar routes to IFileOpener.OpenUrl.
-        vm.AddressText = "https://github.com/octoterm/octopus";
-        vm.NavigateAddressCommand.Execute(null);
-        Assert.Null(navigated);
-        Assert.False(vm.HasPolicyError);
-        Assert.Equal(["https://github.com/octoterm/octopus"], opener.OpenedUrls);
-
-        // NavigationStarting redirect to external origin cancels WebView navigation and opens externally.
+        // While on a localhost dev-preview tab, external redirect delegates to system browser.
         var externalRedirect = new WebViewNavigationStartingEventArgs(new Uri("https://accounts.google.com/login"), isMainFrame: true);
         vm.HandleNavigationStarting(externalRedirect);
         Assert.True(externalRedirect.Cancel);
         Assert.Contains("https://accounts.google.com/login", opener.OpenedUrls);
 
-        // NavigationStarting redirect to file:// cancels and raises policy error.
+        // User-entered external HTTP(S) URL in address bar loads directly in built-in browser and follows HTTP(S) links/redirects.
+        navigated = null;
+        vm.AddressText = "https://github.com/octoterm/octopus";
+        vm.NavigateAddressCommand.Execute(null);
+        Assert.Equal("https://github.com/octoterm/octopus", navigated?.AbsoluteUri);
+        Assert.False(vm.HasPolicyError);
+        Assert.True(vm.CanOpenExternal);
+
+        var inTabRedirect = new WebViewNavigationStartingEventArgs(new Uri("https://docs.github.com/en"), isMainFrame: true);
+        vm.HandleNavigationStarting(inTabRedirect);
+        Assert.False(inTabRedirect.Cancel);
+
+        // NavigationStarting redirect to file:// STILL cancels and raises policy error even in browser mode.
         var fileRedirect = new WebViewNavigationStartingEventArgs(new Uri("file:///etc/hosts"), isMainFrame: true);
         vm.HandleNavigationStarting(fileRedirect);
         Assert.True(fileRedirect.Cancel);
@@ -295,7 +300,7 @@ public sealed class WebPreviewTests
 
         // Load error shows fallback card; Reload clears error and re-navigates.
         vm.HandleNavigationCompleted(new WebViewNavigationCompletedEventArgs(
-            new Uri("http://localhost:3000/"),
+            new Uri("https://github.com/octoterm/octopus"),
             isSuccess: false,
             errorMessage: "Connection refused"));
         Assert.True(vm.HasLoadError);
@@ -305,7 +310,7 @@ public sealed class WebPreviewTests
         navigated = null;
         vm.ReloadCommand.Execute(null);
         Assert.False(vm.HasLoadError);
-        Assert.Equal("http://localhost:3000/", navigated?.AbsoluteUri);
+        Assert.Equal("https://github.com/octoterm/octopus", navigated?.AbsoluteUri);
 
         // Viewport presets: Desktop -> Tablet (768x1024) -> Mobile (390x844).
         Assert.Equal(PreviewViewportPreset.Desktop, vm.ViewportPreset);
@@ -555,6 +560,143 @@ public sealed class WebPreviewTests
         Assert.False(factory.IsSupported);
         Assert.False(string.IsNullOrWhiteSpace(factory.UnavailableReason));
         Assert.Throws<NotSupportedException>(() => factory.Create(IntPtr.Zero, new WebViewOptions()));
+    }
+
+    // ── 6. Arbitrary HTTP(S) & User-Initiated file:// Browsing (#387) ─────────────
+
+    [Fact]
+    public void Browser_input_policy_allows_arbitrary_http_https_and_classifies_user_file_uris_without_widening_agent_policy()
+    {
+        // Public domain, LAN IP, custom port, path, and query are allowed for user address-bar input.
+        var lanDecision = PreviewUrlPolicy.EvaluateUserBrowserInput("http://192.168.1.50:8080/api/docs?tab=auth");
+        Assert.Equal(PreviewUrlDecisionKind.Allow, lanDecision.Kind);
+        Assert.Equal("http://192.168.1.50:8080/api/docs?tab=auth", lanDecision.NormalizedUri?.AbsoluteUri);
+
+        var shorthandDomain = PreviewUrlPolicy.EvaluateUserBrowserInput("docs.example.com/guide?v=2");
+        Assert.Equal(PreviewUrlDecisionKind.Allow, shorthandDomain.Kind);
+        Assert.Equal("https://docs.example.com/guide?v=2", shorthandDomain.NormalizedUri?.AbsoluteUri);
+
+        var shorthandLan = PreviewUrlPolicy.EvaluateUserBrowserInput("10.0.0.12:3000/status");
+        Assert.Equal(PreviewUrlDecisionKind.Allow, shorthandLan.Kind);
+        Assert.Equal("http://10.0.0.12:3000/status", shorthandLan.NormalizedUri?.AbsoluteUri);
+
+        // Strict policy for Agent auto-preview stays restricted.
+        Assert.Equal(PreviewUrlDecisionKind.External, PreviewUrlPolicy.Evaluate("http://192.168.1.50:8080/api/docs").Kind);
+        Assert.Equal(PreviewUrlDecisionKind.Deny, PreviewUrlPolicy.Evaluate("file:///tmp/report.html").Kind);
+        Assert.Equal(PreviewUrlDecisionKind.Deny, PreviewUrlPolicy.EvaluateUserBrowserInput("javascript:alert(1)").Kind);
+        Assert.Equal(PreviewUrlDecisionKind.Deny, PreviewUrlPolicy.EvaluateUserBrowserInput("data:text/html,<h1>x</h1>").Kind);
+
+        var fileDecision = PreviewUrlPolicy.EvaluateUserBrowserInput("file:///C:/reports/index.html");
+        Assert.Equal(PreviewUrlDecisionKind.LocalFile, fileDecision.Kind);
+    }
+
+    [Fact]
+    public async Task WebPreviewTabViewModel_serves_user_file_uri_with_unicode_spaces_and_relative_assets_and_recovers_from_errors()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var baseDir = Path.Combine(Path.GetTempPath(), "octopus-file-uri-" + Guid.NewGuid().ToString("N"));
+        var reportDir = Path.Combine(baseDir, "测试 report");
+        Directory.CreateDirectory(Path.Combine(reportDir, "assets"));
+        var htmlPath = Path.Combine(reportDir, "报告 index.html");
+        await File.WriteAllTextAsync(htmlPath, "<html><head><link rel=\"stylesheet\" href=\"assets/site.css\"></head><body>Report</body></html>", ct);
+        await File.WriteAllTextAsync(Path.Combine(reportDir, "assets", "site.css"), "body { color: #222; }", ct);
+
+        try
+        {
+            var project = new Project { Id = "p1", Name = "Demo", Path = baseDir };
+            var item = new ProjectItem { Id = "w-browser", Kind = ProjectItemKind.WebPreview, Title = "Web Preview" };
+            var factory = new FakeWebViewFactory(isSupported: true);
+            var opener = new RecordingFileOpener();
+
+            using var vm = new WebPreviewTabViewModel(project, item, factory, opener);
+            Uri? navigated = null;
+            vm.NavigateRequested += u => navigated = u;
+
+            // 1. Missing file shows clear LoadErrorCard while keeping address editable for retry.
+            var missingUri = new Uri(Path.Combine(reportDir, "missing.html")).AbsoluteUri;
+            vm.AddressText = missingUri;
+            Assert.False(vm.NavigateToInput(vm.AddressText));
+            Assert.True(vm.HasLoadError);
+            Assert.False(vm.HasPolicyError);
+            Assert.Contains("missing.html", vm.LoadErrorMessage, StringComparison.Ordinal);
+            Assert.Equal(missingUri, vm.AddressText);
+            Assert.Null(navigated);
+
+            // 2. Directory URI is rejected with clear reason.
+            Assert.False(vm.NavigateToInput(new Uri(reportDir).AbsoluteUri));
+            Assert.True(vm.HasLoadError);
+            Assert.Contains("directory", vm.LoadErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+            // 3. Remote UNC file:// host is rejected.
+            Assert.False(vm.NavigateToInput("file://remote-host/share/report.html"));
+            Assert.True(vm.HasLoadError);
+            Assert.Contains("remote-host", vm.LoadErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+            // 4. Valid percent-encoded file:// URI with Chinese + spaces serves HTML + relative CSS over loopback server.
+            var encodedFileUri = new Uri(htmlPath).AbsoluteUri;
+            Assert.Contains("%", encodedFileUri);
+            Assert.True(vm.NavigateToInput(encodedFileUri));
+            Assert.False(vm.HasLoadError);
+            Assert.False(vm.HasPolicyError);
+            Assert.True(vm.IsLocalHtmlFile);
+            Assert.Equal("报告 index.html", vm.LocalFileName);
+            Assert.Equal(encodedFileUri, vm.AddressText);
+            Assert.NotNull(navigated);
+            Assert.NotNull(vm.LocalServer);
+
+            using var http = new HttpClient();
+            var htmlResp = await http.GetAsync(navigated, ct);
+            Assert.Equal(HttpStatusCode.OK, htmlResp.StatusCode);
+            Assert.Contains("Report", await htmlResp.Content.ReadAsStringAsync(ct));
+
+            var cssResp = await http.GetAsync(new Uri(navigated!, "assets/site.css"), ct);
+            Assert.Equal(HttpStatusCode.OK, cssResp.StatusCode);
+            Assert.Contains("color: #222", await cssResp.Content.ReadAsStringAsync(ct));
+
+            // 5. Navigation completion on loopback server keeps the user's file:// display URI in AddressBox.
+            vm.HandleNavigationCompleted(new WebViewNavigationCompletedEventArgs(navigated!, isSuccess: true, title: "Test Report"));
+            Assert.Equal(encodedFileUri, vm.AddressText);
+
+            // 6. Switching from file:// to an external HTTP URL disposes the LocalHtmlPreviewServer and navigates cleanly.
+            var oldEntry = navigated!;
+            Assert.True(vm.NavigateToInput("http://192.168.10.20:9090/dashboard?env=prod"));
+            Assert.Null(vm.LocalServer);
+            Assert.False(vm.IsLocalHtmlFile);
+            Assert.Equal("http://192.168.10.20:9090/dashboard?env=prod", vm.AddressText);
+            await Assert.ThrowsAnyAsync<Exception>(() => http.GetAsync(oldEntry, ct));
+
+            // 7. Even in arbitrary HTTP mode, remote page redirect to file:// is strictly blocked.
+            var escapeFileNav = new WebViewNavigationStartingEventArgs(new Uri(htmlPath), isMainFrame: true);
+            vm.HandleNavigationStarting(escapeFileNav);
+            Assert.True(escapeFileNav.Cancel);
+            Assert.True(vm.HasPolicyError);
+        }
+        finally
+        {
+            try { Directory.Delete(baseDir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public async Task Agent_and_item_opener_never_auto_open_file_uris_or_unsupported_browser_hides_missing_file_error()
+    {
+        var store = new InMemoryProjectStore();
+        var projects = new ProjectService(store, new PathComparer(ignoreCase: false));
+        await projects.LoadAsync();
+        var project = projects.AddProject("/tmp/demo-web-boundary");
+        var opener = CreateItemOpener(projects, new RecordingFileOpener(), new RecordingWorkspaceCommands());
+
+        Assert.Null(opener.OpenWebPreview("file:///etc/passwd"));
+
+        var unsupported = new UnsupportedWebViewFactory("Linux Phase 1 fallback");
+        var item = new ProjectItem { Id = "w-unsup", Kind = ProjectItemKind.WebPreview, Title = "Browser" };
+        using var vm = new WebPreviewTabViewModel(project, item, unsupported);
+        Assert.True(vm.ShowUnavailableCard);
+
+        // Missing file error takes precedence over the generic platform unavailable card so the reason is visible.
+        Assert.False(vm.NavigateToInput("file:///tmp/definitely-missing-report-98765.html"));
+        Assert.True(vm.HasLoadError);
+        Assert.False(vm.ShowUnavailableCard);
     }
 
     // ── Helpers & Fakes ──────────────────────────────────────────────────────────

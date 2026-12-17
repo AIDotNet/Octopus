@@ -34,6 +34,9 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
     private readonly IFileOpener? _fileOpener;
     private readonly IProjectService? _projects;
     private LocalHtmlPreviewServer? _localServer;
+    private string? _activeLocalFilePath;
+    private string? _userFileDisplayUri;
+    private bool _allowAnyHttpNavigation;
     private bool _disposed;
 
     public WebPreviewTabViewModel(
@@ -55,10 +58,11 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         _projects = projects;
         IsRestored = isRestored;
 
-        IsLocalHtmlFile = !string.IsNullOrWhiteSpace(item.PreviewFilePath);
-        LocalFileName = IsLocalHtmlFile ? Path.GetFileName(item.PreviewFilePath!) : null;
+        _activeLocalFilePath = string.IsNullOrWhiteSpace(item.PreviewFilePath) ? null : item.PreviewFilePath;
+        IsLocalHtmlFile = _activeLocalFilePath is not null;
+        LocalFileName = IsLocalHtmlFile ? Path.GetFileName(_activeLocalFilePath!) : null;
         AddressText = IsLocalHtmlFile
-            ? item.PreviewFilePath!
+            ? _activeLocalFilePath!
             : (item.PreviewUrl ?? string.Empty);
         CurrentUrl = item.PreviewUrl;
         IsDeferredRestore = isRestored && (!string.IsNullOrWhiteSpace(item.PreviewUrl) || IsLocalHtmlFile);
@@ -67,8 +71,13 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
     public ProjectItem Item { get; }
     public IWebViewFactory WebViewFactory => _webViewFactory;
     public bool IsRestored { get; }
-    public bool IsLocalHtmlFile { get; }
-    public string? LocalFileName { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanOpenExternal), nameof(IsBlankState), nameof(ShowWebViewSurface))]
+    public partial bool IsLocalHtmlFile { get; private set; }
+
+    [ObservableProperty]
+    public partial string? LocalFileName { get; private set; }
 
     /// <summary>True once initial navigation or local HTML server start has been triggered.</summary>
     public bool HasLoaded { get; private set; }
@@ -116,18 +125,19 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
     public partial string? PolicyErrorMessage { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowWebViewSurface))]
+    [NotifyPropertyChangedFor(nameof(ShowWebViewSurface), nameof(ShowUnavailableCard))]
     public partial bool HasLoadError { get; private set; }
 
     [ObservableProperty]
     public partial string? LoadErrorMessage { get; private set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowWebViewSurface))]
+    [NotifyPropertyChangedFor(nameof(ShowWebViewSurface), nameof(ShowUnavailableCard))]
     public partial bool IsDeferredRestore { get; private set; }
 
     public bool IsBackendSupported => _webViewFactory.IsSupported;
     public bool IsBackendUnavailable => !_webViewFactory.IsSupported;
+    public bool ShowUnavailableCard => IsBackendUnavailable && !HasLoadError && !IsDeferredRestore;
     public string UnavailableReason => _webViewFactory.UnavailableReason ?? UnsupportedWebViewFactory.DefaultReason;
 
     public bool IsDesktopViewport => ViewportPreset == PreviewViewportPreset.Desktop;
@@ -172,7 +182,7 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
             {
                 return current.AbsoluteUri;
             }
-            var normalized = PreviewUrlPolicy.NormalizeUserInput(AddressText);
+            var normalized = PreviewUrlPolicy.NormalizeBrowserInput(AddressText);
             if (Uri.TryCreate(normalized, UriKind.Absolute, out var typed)
                 && typed.Scheme is "http" or "https")
             {
@@ -182,7 +192,9 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         }
     }
 
-    public bool CanOpenExternal => EffectiveExternalUrl is not null || (IsLocalHtmlFile && File.Exists(Item.PreviewFilePath));
+    public bool CanOpenExternal =>
+        EffectiveExternalUrl is not null
+        || (IsLocalHtmlFile && !string.IsNullOrWhiteSpace(_activeLocalFilePath) && File.Exists(_activeLocalFilePath));
 
     /// <summary>Raised when the view should navigate its <see cref="WebViewHost"/> to an allowlisted URI.</summary>
     public event Action<Uri>? NavigateRequested;
@@ -209,7 +221,7 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         IsDeferredRestore = false;
         HasLoaded = true;
 
-        if (IsLocalHtmlFile && !string.IsNullOrWhiteSpace(Item.PreviewFilePath))
+        if (IsLocalHtmlFile && !string.IsNullOrWhiteSpace(_activeLocalFilePath))
         {
             StartOrNavigateLocalHtml();
             return;
@@ -217,32 +229,34 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
 
         if (!string.IsNullOrWhiteSpace(Item.PreviewUrl))
         {
-            NavigateToInput(Item.PreviewUrl);
+            NavigateFromTabUrl(Item.PreviewUrl);
         }
     }
 
-    /// <summary>Validates and navigates to the given URL string (or shorthand loopback address).</summary>
+    /// <summary>Validates and navigates to a user-entered HTTP(S) URL or local <c>file://</c> URI.</summary>
     public bool NavigateToInput(string? rawInput)
     {
         if (_disposed) return false;
         IsDeferredRestore = false;
         HasLoaded = true;
 
-        var normalized = PreviewUrlPolicy.NormalizeUserInput(rawInput);
-        var decision = PreviewUrlPolicy.Evaluate(normalized);
+        var decision = PreviewUrlPolicy.EvaluateUserBrowserInput(rawInput);
         switch (decision.Kind)
         {
             case PreviewUrlDecisionKind.Allow when decision.NormalizedUri is { } allowedUri:
+                DisposeLocalServer();
+                _activeLocalFilePath = null;
+                _userFileDisplayUri = null;
+                IsLocalHtmlFile = false;
+                LocalFileName = null;
+                _allowAnyHttpNavigation = true;
                 HasPolicyError = false;
                 PolicyErrorMessage = null;
                 HasLoadError = false;
                 LoadErrorMessage = null;
                 CurrentUrl = allowedUri.AbsoluteUri;
                 AddressText = allowedUri.AbsoluteUri;
-                if (!IsLocalHtmlFile)
-                {
-                    PersistUrl(allowedUri);
-                }
+                PersistUrl(allowedUri);
                 if (IsBackendSupported)
                 {
                     IsLoading = true;
@@ -250,21 +264,121 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
                 }
                 return true;
 
-            case PreviewUrlDecisionKind.External when decision.NormalizedUri is { } externalUri:
-                HasPolicyError = false;
-                PolicyErrorMessage = null;
-                _fileOpener?.OpenUrl(externalUri.AbsoluteUri);
-                if (!string.IsNullOrWhiteSpace(CurrentUrl))
-                {
-                    AddressText = CurrentUrl!;
-                }
-                return false;
+            case PreviewUrlDecisionKind.LocalFile when decision.NormalizedUri is { } fileUri:
+                return NavigateToUserLocalFile(fileUri, rawInput?.Trim());
 
             default:
                 HasPolicyError = true;
                 PolicyErrorMessage = decision.Reason ?? AppLangResources.Get(AppLangResourceKind.WebPreviewPolicyBlockedTitle);
                 IsLoading = false;
                 return false;
+        }
+    }
+
+    private bool NavigateFromTabUrl(string? rawUrl)
+    {
+        if (_disposed) return false;
+        var normalized = PreviewUrlPolicy.NormalizeUserInput(rawUrl);
+        var decision = PreviewUrlPolicy.Evaluate(normalized);
+        switch (decision.Kind)
+        {
+            case PreviewUrlDecisionKind.Allow when decision.NormalizedUri is { } allowedUri:
+                _allowAnyHttpNavigation = false;
+                ApplyHttpNavigation(allowedUri, persist: false);
+                return true;
+
+            case PreviewUrlDecisionKind.External when decision.NormalizedUri is { } restoredExternalUri:
+                _allowAnyHttpNavigation = true;
+                ApplyHttpNavigation(restoredExternalUri, persist: false);
+                return true;
+
+            default:
+                HasPolicyError = true;
+                PolicyErrorMessage = decision.Reason ?? AppLangResources.Get(AppLangResourceKind.WebPreviewPolicyBlockedTitle);
+                IsLoading = false;
+                return false;
+        }
+    }
+
+    private bool NavigateToUserLocalFile(Uri fileUri, string? rawDisplayText)
+    {
+        DisposeLocalServer();
+        _allowAnyHttpNavigation = false;
+        var displayUri = string.IsNullOrWhiteSpace(rawDisplayText) ? fileUri.AbsoluteUri : rawDisplayText;
+        AddressText = displayUri;
+
+        if (!PreviewUrlPolicy.TryResolveLocalFileUri(fileUri, out var localPath, out var errorReason)
+            || string.IsNullOrWhiteSpace(localPath))
+        {
+            _activeLocalFilePath = null;
+            _userFileDisplayUri = null;
+            IsLocalHtmlFile = false;
+            LocalFileName = null;
+            CurrentUrl = null;
+            HasPolicyError = false;
+            PolicyErrorMessage = null;
+            HasLoadError = true;
+            LoadErrorMessage = errorReason ?? AppLangResources.Get(AppLangResourceKind.WebPreviewLoadFailedTitle);
+            IsLoading = false;
+            return false;
+        }
+
+        _activeLocalFilePath = localPath;
+        _userFileDisplayUri = displayUri;
+        IsLocalHtmlFile = true;
+        LocalFileName = Path.GetFileName(localPath);
+        if (!EnsureLocalServerStarted() || _localServer is null)
+        {
+            CurrentUrl = null;
+            IsLoading = false;
+            return false;
+        }
+
+        var entryBuilder = new UriBuilder(_localServer.EntryUri);
+        if (!string.IsNullOrEmpty(fileUri.Query))
+        {
+            entryBuilder.Query = fileUri.Query.TrimStart('?');
+        }
+        if (!string.IsNullOrEmpty(fileUri.Fragment))
+        {
+            entryBuilder.Fragment = fileUri.Fragment.TrimStart('#');
+        }
+        var targetUri = entryBuilder.Uri;
+
+        HasPolicyError = false;
+        PolicyErrorMessage = null;
+        HasLoadError = false;
+        LoadErrorMessage = null;
+        CurrentUrl = targetUri.AbsoluteUri;
+        AddressText = displayUri;
+        if (string.IsNullOrWhiteSpace(Item.CustomTitle) && !string.IsNullOrWhiteSpace(LocalFileName))
+        {
+            _projects?.SetItemTitle(Item.Id, LocalFileName);
+        }
+        if (IsBackendSupported)
+        {
+            IsLoading = true;
+            NavigateRequested?.Invoke(targetUri);
+        }
+        return true;
+    }
+
+    private void ApplyHttpNavigation(Uri uri, bool persist)
+    {
+        HasPolicyError = false;
+        PolicyErrorMessage = null;
+        HasLoadError = false;
+        LoadErrorMessage = null;
+        CurrentUrl = uri.AbsoluteUri;
+        AddressText = uri.AbsoluteUri;
+        if (persist && !IsLocalHtmlFile)
+        {
+            PersistUrl(uri);
+        }
+        if (IsBackendSupported)
+        {
+            IsLoading = true;
+            NavigateRequested?.Invoke(uri);
         }
     }
 
@@ -282,6 +396,17 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         switch (decision.Kind)
         {
             case PreviewUrlDecisionKind.Allow:
+                if (e.IsMainFrame)
+                {
+                    HasPolicyError = false;
+                    PolicyErrorMessage = null;
+                    HasLoadError = false;
+                    LoadErrorMessage = null;
+                    IsLoading = true;
+                }
+                break;
+
+            case PreviewUrlDecisionKind.External when _allowAnyHttpNavigation:
                 if (e.IsMainFrame)
                 {
                     HasPolicyError = false;
@@ -323,10 +448,23 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         {
             HasLoadError = false;
             LoadErrorMessage = null;
-            if (e.Uri is not null && PreviewUrlPolicy.IsAllowed(e.Uri))
+            if (e.Uri is not null)
             {
-                CurrentUrl = e.Uri.AbsoluteUri;
-                AddressText = e.Uri.AbsoluteUri;
+                if (_localServer is not null && IsUnderLocalServer(e.Uri, _localServer.BaseUri))
+                {
+                    CurrentUrl = e.Uri.AbsoluteUri;
+                    AddressText = _userFileDisplayUri ?? e.Uri.AbsoluteUri;
+                }
+                else if (PreviewUrlPolicy.IsAllowed(e.Uri)
+                    || (_allowAnyHttpNavigation && e.Uri.Scheme is "http" or "https"))
+                {
+                    CurrentUrl = e.Uri.AbsoluteUri;
+                    AddressText = e.Uri.AbsoluteUri;
+                    if (!IsLocalHtmlFile)
+                    {
+                        PersistUrl(e.Uri);
+                    }
+                }
             }
             if (!string.IsNullOrWhiteSpace(e.Title))
             {
@@ -381,6 +519,12 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
             return;
         }
 
+        if (CurrentUrl is null && !string.IsNullOrWhiteSpace(AddressText))
+        {
+            NavigateToInput(AddressText);
+            return;
+        }
+
         if (!IsBackendSupported)
         {
             return;
@@ -407,7 +551,7 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
     [RelayCommand]
     private void OpenExternal()
     {
-        if (IsLocalHtmlFile && _localServer is null && !string.IsNullOrWhiteSpace(Item.PreviewFilePath))
+        if (IsLocalHtmlFile && _localServer is null && !string.IsNullOrWhiteSpace(_activeLocalFilePath))
         {
             EnsureLocalServerStarted();
         }
@@ -432,7 +576,18 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         {
             return;
         }
-        NavigateToInput(_localServer.EntryUri.AbsoluteUri);
+        _allowAnyHttpNavigation = false;
+        HasPolicyError = false;
+        PolicyErrorMessage = null;
+        HasLoadError = false;
+        LoadErrorMessage = null;
+        CurrentUrl = _localServer.EntryUri.AbsoluteUri;
+        AddressText = _userFileDisplayUri ?? _localServer.EntryUri.AbsoluteUri;
+        if (IsBackendSupported)
+        {
+            IsLoading = true;
+            NavigateRequested?.Invoke(_localServer.EntryUri);
+        }
     }
 
     private bool EnsureLocalServerStarted()
@@ -441,11 +596,11 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         {
             return true;
         }
-        var htmlPath = Item.PreviewFilePath;
+        var htmlPath = _activeLocalFilePath ?? Item.PreviewFilePath;
         if (string.IsNullOrWhiteSpace(htmlPath) || !File.Exists(htmlPath))
         {
             HasLoadError = true;
-            LoadErrorMessage = $"HTML file not found: {htmlPath}";
+            LoadErrorMessage = $"File not found: {htmlPath}";
             return false;
         }
 
@@ -521,15 +676,27 @@ public sealed partial class WebPreviewTabViewModel : ObservableObject, IDisposab
         }
     }
 
-    public void Dispose()
+    private void DisposeLocalServer()
     {
-        if (_disposed) return;
-        _disposed = true;
         if (_localServer is { } server)
         {
             _localServer = null;
             server.FilesChanged -= OnLocalFilesChanged;
             server.Dispose();
         }
+    }
+
+    private static bool IsUnderLocalServer(Uri uri, Uri baseUri) =>
+        uri.IsAbsoluteUri
+        && string.Equals(uri.Scheme, baseUri.Scheme, StringComparison.OrdinalIgnoreCase)
+        && string.Equals(uri.Host, baseUri.Host, StringComparison.OrdinalIgnoreCase)
+        && uri.Port == baseUri.Port
+        && uri.AbsolutePath.StartsWith(baseUri.AbsolutePath, StringComparison.Ordinal);
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        DisposeLocalServer();
     }
 }
