@@ -78,7 +78,7 @@ public sealed class AgentCustomizationServiceTests : IDisposable
             Directory.CreateSymbolicLink(Path.Combine(_home, "alias"), target);
             File.CreateSymbolicLink(Path.Combine(skill, "linked"), Path.Combine(skill, "SKILL.md"));
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception e) when (e is UnauthorizedAccessException || (OperatingSystem.IsWindows() && e.HResult == unchecked((int)0x80070522)))
         {
             return;
         }
@@ -86,6 +86,57 @@ public sealed class AgentCustomizationServiceTests : IDisposable
         Assert.DoesNotContain(result.Entries, e => e.Name == "native");
         Assert.True(File.Exists(Path.Combine(target, "example", "SKILL.md")));
         Assert.False(File.Exists(Path.Combine(target, "example", "linked")));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public void PromptTracker_ReportsInvalidAgentInstructionsAndAllowsRetry(string? badContent)
+    {
+        var tracker = new CustomAgentPromptTracker();
+        var first = tracker.Prepare("a", "A", "a.md", _ => "Instructions A");
+        Assert.NotNull(first);
+        first.ConfirmWritten();
+
+        Assert.Throws<InvalidDataException>(() => tracker.Prepare("b", "B", "b.md", _ => badContent));
+        Assert.NotNull(tracker.Prepare("b", "B", "b.md", _ => "Instructions B"));
+    }
+
+    [Theory]
+    [InlineData("claude")]
+    [InlineData("codex")]
+    public void Sync_SharedTargetFolderKeepsCopiesUntilBothTargetsAreDisabled(string targetId)
+    {
+        var shared = Directory.CreateDirectory(Path.Combine(_home, ".claude", "skills")).FullName;
+        Directory.CreateDirectory(Path.Combine(_home, ".codex"));
+        if (OperatingSystem.IsWindows())
+        {
+            // GitHub's Windows runners may not allow symlinks. A junction exercises the same directory alias.
+            var link = Path.Combine(_home, ".codex", "skills");
+            using var command = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                $"/d /c mklink /J \"{link}\" \"{shared}\"")
+            { CreateNoWindow = true });
+            Assert.NotNull(command);
+            Assert.True(command.WaitForExit(5000));
+            Assert.Equal(0, command.ExitCode);
+        }
+        else
+        {
+            Directory.CreateSymbolicLink(Path.Combine(_home, ".codex", "skills"), shared);
+        }
+        WriteSkill(Path.Combine(_home, "source", "alpha"), "alpha");
+        var service = new AgentCustomizationService(_home);
+        var ct = TestContext.Current.CancellationToken;
+        var copy = Path.Combine(shared, "alpha", "SKILL.md");
+
+        var result = service.Sync(["~/source"], [], [targetId], ct);
+        Assert.Equal(1, result.CopiedCount);
+        Assert.Equal(0, result.RemovedCount);
+        Assert.True(File.Exists(copy));
+
+        var cleared = service.Sync(["~/source"], [], [], ct);
+        Assert.Equal(1, cleared.RemovedCount);
+        Assert.False(File.Exists(copy));
     }
 
     [Fact]
@@ -101,7 +152,7 @@ public sealed class AgentCustomizationServiceTests : IDisposable
             Directory.CreateSymbolicLink(Path.Combine(_home, ".claude"), realClaude);
             Directory.CreateSymbolicLink(Path.Combine(_home, "alias"), Path.Combine(_home, ".claude", "skills"));
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception e) when (e is UnauthorizedAccessException || (OperatingSystem.IsWindows() && e.HResult == unchecked((int)0x80070522)))
         {
             return;
         }
@@ -281,9 +332,9 @@ public sealed class AgentCustomizationServiceTests : IDisposable
 
         Assert.Contains("custom agent \"reviewer\"", Send("b", "reviewer", "b.md"));
 
-        // An empty or unreadable file changes nothing, and is retried on the next prompt.
-        Assert.Null(Send("empty", "empty", "empty.md"));
-        Assert.Null(Send("gone", "gone", "gone.md"));
+        // A failed read leaves the prior selection applied until a valid prompt is written.
+        Assert.Throws<InvalidDataException>(() => Send("empty", "empty", "empty.md"));
+        Assert.Throws<InvalidDataException>(() => Send("gone", "gone", "gone.md"));
 
         var ended = Send(null, null, null);
         Assert.Contains("<custom-agent-ended name=\"reviewer\">", ended);

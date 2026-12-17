@@ -357,7 +357,7 @@ public sealed partial class SkillsSettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowSkillsOverview));
         OnPropertyChanged(nameof(ShowSkillsEditor));
         // Folders change outside Octopus; show what they hold now.
-        if (IsLocationsTab) Customizations?.Refresh();
+        if (IsLocationsTab && Customizations is { } customizations) _ = customizations.RefreshAsync();
     }
 
     partial void OnIsEditingSkillChanged(bool value)

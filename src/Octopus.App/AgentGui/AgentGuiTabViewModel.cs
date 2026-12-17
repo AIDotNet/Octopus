@@ -4412,14 +4412,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     }
                     acpAttachments = acpAttachments.Where(a => a.Kind != "plugin").ToList();
                 }
+                var customAgent = Composer.SelectedCustomAgent;
+                var pendingAgent = PrepareCustomAgentPrompt(customAgent);
                 if (!_pluginInstructionsApplied && _pluginLaunchInstructions.Count > 0)
                 {
                     _pluginInstructionsApplied = true;
                     promptToSend = string.Join("\n\n", _pluginLaunchInstructions) + "\n\n" + promptToSend;
                 }
-                var customAgent = Composer.SelectedCustomAgent;
-                var pendingAgent = _customAgentPrompt.Prepare(
-                    customAgent?.Name, customAgent?.DisplayName, customAgent?.SourcePath, AgentCustomizationService.ReadBounded);
                 if (pendingAgent is not null)
                 {
                     promptToSend = pendingAgent.Text + "\n\n" + promptToSend;
@@ -7158,6 +7157,18 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             });
         }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         QueueRefreshCustomAgents();
+    }
+
+    private CustomAgentPromptTracker.PendingPrompt? PrepareCustomAgentPrompt(DiscoveredCustomization? agent)
+    {
+        try
+        {
+            return _customAgentPrompt.Prepare(agent?.Name, agent?.DisplayName, agent?.SourcePath, AgentCustomizationService.ReadBounded);
+        }
+        catch (InvalidDataException ex) when (agent is not null)
+        {
+            throw new InvalidDataException(AppLangResources.Format(AppLangResourceKind.AgentGuiCustomAgentUnreadable, agent.DisplayName), ex);
+        }
     }
 
     private int _customAgentsGeneration;

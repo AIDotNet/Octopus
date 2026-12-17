@@ -29,8 +29,7 @@ public sealed class CustomAgentPromptTracker
             return applied is null ? null : Pending(BuildDeactivation(applied.Name), null);
         }
 
-        var content = readFile(sourcePath);
-        if (content is null) return null;
+        var content = readFile(sourcePath) ?? throw new InvalidDataException();
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
         if (applied is not null && string.Equals(selectedId, applied.Id, StringComparison.OrdinalIgnoreCase)
             && sourcePath == applied.Path && hash == applied.Hash)
@@ -39,8 +38,8 @@ public sealed class CustomAgentPromptTracker
         }
 
         var name = string.IsNullOrWhiteSpace(displayName) ? selectedId : displayName;
-        var activation = BuildActivation(name, content);
-        return activation is null ? null : Pending(activation, new Applied(selectedId, name, sourcePath, hash));
+        var activation = BuildActivation(name, content) ?? throw new InvalidDataException();
+        return Pending(activation, new Applied(selectedId, name, sourcePath, hash));
 
         PendingPrompt Pending(string text, Applied? agent) =>
             new(text, () => Interlocked.CompareExchange(ref _state, new State(agent), before));

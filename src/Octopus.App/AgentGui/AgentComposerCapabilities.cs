@@ -1228,7 +1228,6 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             AcpSessionConfigOption? effortOpt = null;
             AcpSessionConfigOption? fastOpt = null;
             AcpSessionConfigOption? thinkingOpt = null;
-            AcpSessionConfigOption? workModeOpt = null;
 
             foreach (var opt in configOptions)
             {
@@ -1252,10 +1251,6 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 else if (IsEffortOption(opt))
                 {
                     effortOpt ??= opt;
-                }
-                else if (IsWorkModeOption(opt))
-                {
-                    workModeOpt ??= opt;
                 }
                 if (_dialect.FastConfigId is { } fastId && string.Equals(opt.Id, fastId, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1386,22 +1381,6 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
                 ModeChoices.Clear();
             }
 
-            // Agents whose "mode" is only their permission preset (codex-acp) report how they work, e.g. Default/Plan,
-            // as a separate option. That is what VS Code's Agent/Ask/Plan picker holds, so it takes the empty mode slot
-            // instead of hiding behind the generic options button.
-            if (!ShowModeSelector && workModeOpt is { Options.Count: > 1 })
-            {
-                _modeConfigId = workModeOpt.Id;
-                ModeOptions = [.. workModeOpt.Options.Select(o => new SelectOption(o.Value, o.Name))];
-                SelectedModeId = workModeOpt.CurrentValue ?? workModeOpt.Options[0].Value;
-                ShowModeSelector = true;
-                RebuildModeChoices(workModeOpt.Options.Select(o => (o.Value, o.Name, o.Description)));
-            }
-            else
-            {
-                workModeOpt = null;
-            }
-
             if (modelOpt is { Options.Count: > 0 })
             {
                 _modelConfigId = modelOpt.Id;
@@ -1510,7 +1489,6 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
             foreach (var opt in configOptions)
             {
                 if (ReferenceEquals(opt, modeOpt)
-                    || ReferenceEquals(opt, workModeOpt)
                     || ReferenceEquals(opt, permOpt)
                     || ReferenceEquals(opt, modelOpt)
                     || ReferenceEquals(opt, effortOpt)
@@ -1696,12 +1674,6 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         string.IsNullOrWhiteSpace(preserveModelId)
             ? null
             : ModelChoices.FirstOrDefault(c => string.Equals(c.Id, preserveModelId, StringComparison.OrdinalIgnoreCase))?.Id;
-
-    /// <summary>A select option that switches how the agent works (plan first or act), as opposed to what it may touch.</summary>
-    internal static bool IsWorkModeOption(AcpSessionConfigOption opt) =>
-        !string.Equals(opt.Type, "boolean", StringComparison.OrdinalIgnoreCase)
-        && (string.Equals(opt.Category, "collaboration_mode", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(opt.Id, "collaboration_mode", StringComparison.OrdinalIgnoreCase));
 
     internal static bool IsEffortOption(AcpSessionConfigOption opt) =>
         string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)

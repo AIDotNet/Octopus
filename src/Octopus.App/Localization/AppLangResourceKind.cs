@@ -1195,6 +1195,7 @@ public enum AppLangResourceKind
     AgentGuiConfigureCustomAgents,
     AgentGuiCreateCustomAgent,
     AgentGuiEditCustomAgent,
+    AgentGuiCustomAgentUnreadable,
     AgentGuiPermissionLabel,
     AgentGuiModelLabel,
     AgentGuiEffortLabel,

@@ -150,14 +150,19 @@ public sealed class AgentCustomizationService
         }
     }
 
-    public CustomizationLocationInfo DescribeLocation(CustomizationKind kind, string path, string? projectRoot)
+    public CustomizationLocationInfo DescribeLocation(CustomizationKind kind, string path, string? projectRoot) =>
+        InspectLocation(kind, path, projectRoot).Info;
+
+    public (CustomizationLocationInfo Info, IReadOnlyList<DiscoveredCustomization> Items) InspectLocation(
+        CustomizationKind kind, string path, string? projectRoot)
     {
         var (resolved, scope) = ResolveLocation(path, projectRoot);
         if (resolved is null || !Directory.Exists(resolved))
         {
-            return new CustomizationLocationInfo(path, resolved, scope, false, 0);
+            return (new CustomizationLocationInfo(path, resolved, scope, false, 0), []);
         }
-        return new CustomizationLocationInfo(path, resolved, scope, true, ScanLocation(kind, resolved, scope).Count());
+        var items = ScanLocation(kind, resolved, scope).ToArray();
+        return (new CustomizationLocationInfo(path, resolved, scope, true, items.Length), items);
     }
 
     /// <summary>
@@ -259,50 +264,60 @@ public sealed class AgentCustomizationService
             var skills = Discover(CustomizationKind.Skill, enabledSkillLocations, projectRoot: null);
             var agentFiles = Discover(CustomizationKind.AgentFile, enabledAgentFileLocations, projectRoot: null);
             var entries = new List<CustomizationSyncEntry>();
+            var folders = new Dictionary<string, List<SyncDestination>>(StringComparer.OrdinalIgnoreCase);
             foreach (var target in SyncTargets)
             {
                 var selected = targetIds.Contains(target.Id, StringComparer.OrdinalIgnoreCase);
-                SyncFolder(
-                    target,
-                    CustomizationKind.Skill,
-                    Path.Combine(_userHome, target.SkillsDirectory),
-                    selected ? skills : [],
-                    static (item, _) => item.Name,
-                    entries,
-                    cancellationToken);
-                if (target.AgentsDirectory is not null)
+                AddDestination(target, CustomizationKind.Skill, target.SkillsDirectory, selected);
+                if (target.AgentsDirectory is { } agentsDirectory)
                 {
-                    SyncFolder(
-                        target,
-                        CustomizationKind.AgentFile,
-                        Path.Combine(_userHome, target.AgentsDirectory),
-                        selected ? agentFiles : [],
-                        static (item, t) => item.Name + t.AgentFileSuffix,
-                        entries,
-                        cancellationToken);
+                    AddDestination(target, CustomizationKind.AgentFile, agentsDirectory, selected);
                 }
             }
+            foreach (var (folder, destinations) in folders)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SyncFolder(folder, destinations, skills, agentFiles, entries, cancellationToken);
+            }
             return new CustomizationSyncResult(entries);
+
+            void AddDestination(CustomizationSyncTarget target, CustomizationKind kind, string relativePath, bool selected)
+            {
+                var folder = ResolveDirectory(Path.Combine(_userHome, relativePath));
+                if (!folders.TryGetValue(folder, out var destinations))
+                {
+                    destinations = [];
+                    folders.Add(folder, destinations);
+                }
+                destinations.Add(new SyncDestination(target, kind, selected));
+            }
         }
     }
 
+    private sealed record SyncDestination(CustomizationSyncTarget Target, CustomizationKind Kind, bool Selected);
+
     private static void SyncFolder(
-        CustomizationSyncTarget target,
-        CustomizationKind kind,
         string folder,
-        IReadOnlyList<DiscoveredCustomization> items,
-        Func<DiscoveredCustomization, CustomizationSyncTarget, string> entryName,
+        List<SyncDestination> destinations,
+        IReadOnlyList<DiscoveredCustomization> skills,
+        IReadOnlyList<DiscoveredCustomization> agents,
         List<CustomizationSyncEntry> output,
         CancellationToken cancellationToken)
     {
         var manifest = ReadManifest(folder);
-        var desired = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in items)
+        var desired = new Dictionary<string, (SyncDestination Destination, string Source)>(StringComparer.OrdinalIgnoreCase);
+        // A shared directory has one manifest, so reconcile the union of selected targets before deleting stale entries.
+        foreach (var destination in destinations)
         {
-            // Items that already live in this agent's own folder need no copy.
-            if (IsSamePath(item.LocationRoot, folder)) continue;
-            if (kind == CustomizationKind.AgentFile && new FileInfo(item.SourcePath).LinkTarget is not null) continue;
-            desired.TryAdd(entryName(item, target), item.SourcePath);
+            if (!destination.Selected) continue;
+            var kind = destination.Kind;
+            foreach (var item in kind == CustomizationKind.Skill ? skills : agents)
+            {
+                if (IsSamePath(item.LocationRoot, folder)) continue;
+                if (kind == CustomizationKind.AgentFile && new FileInfo(item.SourcePath).LinkTarget is not null) continue;
+                var name = kind == CustomizationKind.Skill ? item.Name : item.Name + destination.Target.AgentFileSuffix;
+                desired.TryAdd(name, (destination, item.SourcePath));
+            }
         }
         if (desired.Count == 0 && manifest.Count == 0) return;
 
@@ -315,6 +330,10 @@ public sealed class AgentCustomizationService
                 if (desired.ContainsKey(name)) continue;
                 cancellationToken.ThrowIfCancellationRequested();
                 var dest = Path.Combine(folder, name);
+                var kind = Directory.Exists(dest) ? CustomizationKind.Skill : CustomizationKind.AgentFile;
+                var destination = destinations.Find(d => d.Kind == kind) ?? destinations[0];
+                var target = destination.Target;
+                kind = destination.Kind;
                 try
                 {
                     DeleteEntry(dest);
@@ -328,10 +347,11 @@ public sealed class AgentCustomizationService
                 }
             }
 
-            foreach (var (name, source) in desired)
+            foreach (var (name, (destination, source)) in desired)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var dest = Path.Combine(folder, name);
+                var (target, kind, _) = destination;
                 if (!manifest.ContainsKey(name) && (Directory.Exists(dest) || File.Exists(dest)))
                 {
                     output.Add(new CustomizationSyncEntry(target.Id, kind, name, dest, CustomizationSyncOutcome.AlreadyPresent));

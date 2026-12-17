@@ -1,8 +1,6 @@
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
-using Octopus.Agents;
 using Octopus.App.AgentGui;
-using Octopus.App.Composition;
 using Octopus.Core.Agents;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Skills;
@@ -104,58 +102,6 @@ public class AgentComposerCustomAgentTests
         Assert.False(composer.HasCustomAgents);
         Assert.True(composer.ShowFooterModeSelector);
         Assert.Equal("Build", composer.SelectedModeLabel);
-    }
-
-    [Fact]
-    public void Codex_collaboration_mode_takes_the_mode_slot_when_its_modes_are_only_permissions()
-    {
-        var changes = new List<(string Id, string Value)>();
-        var composer = new AgentComposerCapabilities(
-            AppHost.Get<IAgentCatalog>().Find("codex")!,
-            AppHost.Get<AcpDialectRegistry>().Resolve("codex-acp"),
-            PermissionModes.Default,
-            null, null, null,
-            onConfigSelectChanged: (id, value) =>
-            {
-                changes.Add((id, value));
-                return Task.CompletedTask;
-            });
-        composer.UpdateFromSession(
-            new AcpInitializeResult(),
-            modes: null,
-            models: null,
-            configOptions:
-            [
-                new AcpSessionConfigOption
-                {
-                    Id = "mode", Name = "Mode", Category = "mode", CurrentValue = "read-only",
-                    Options =
-                    [
-                        new AcpConfigSelectOption { Value = "read-only", Name = "Read only" },
-                        new AcpConfigSelectOption { Value = "workspace-write", Name = "Workspace write" },
-                        new AcpConfigSelectOption { Value = "agent-full-access", Name = "Full access" },
-                    ],
-                },
-                new AcpSessionConfigOption
-                {
-                    Id = "collaboration_mode", Name = "Collaboration mode", Category = "collaboration_mode", CurrentValue = "default",
-                    Options =
-                    [
-                        new AcpConfigSelectOption { Value = "default", Name = "Default" },
-                        new AcpConfigSelectOption { Value = "plan", Name = "Plan", Description = "Plan before making changes" },
-                    ],
-                },
-            ],
-            commands: []);
-
-        Assert.True(composer.ShowModeSelector);
-        Assert.Equal(["Default", "Plan"], composer.ModeChoices.Select(c => c.Label));
-        Assert.Equal("Default", composer.SelectedModeLabel);
-        Assert.DoesNotContain(composer.CustomConfigOptions, o => o.Id == "collaboration_mode");
-        Assert.False(composer.ShowCustomOptionsButton);
-
-        composer.ModeChoices.Single(c => c.Id == "plan").SelectCommand.Execute(null);
-        Assert.Equal([("collaboration_mode", "plan")], changes);
     }
 
     [Fact]

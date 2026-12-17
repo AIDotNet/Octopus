@@ -109,6 +109,7 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
     private readonly string _userHome = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
     private readonly Action<string> _openFile;
     private bool _syncQueued;
+    private int _scanGeneration;
 
     public AgentCustomizationsViewModel(
         ISettingsStore settings,
@@ -122,7 +123,7 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
         _service = service;
         _projectRoot = projectRoot;
         _pathPicker = pathPicker;
-        Refresh();
+        _ = RefreshAsync();
     }
 
     public ObservableCollection<CustomizationLocationRowViewModel> SkillLocations { get; } = [];
@@ -180,11 +181,10 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
     partial void OnLocationErrorChanged(string? value) => OnPropertyChanged(nameof(HasLocationError));
 
     [RelayCommand]
-    public void Refresh()
+    public Task RefreshAsync()
     {
-        RebuildLocationRows();
         RebuildTargets();
-        RefreshDiscovered();
+        return RefreshLocationsAsync(rebuildRows: true);
     }
 
     [RelayCommand]
@@ -310,27 +310,63 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
 
     private async Task ApplyChangeAsync(bool rebuildRows)
     {
-        if (rebuildRows) RebuildLocationRows();
-        RefreshDiscovered();
+        await RefreshLocationsAsync(rebuildRows);
         await SyncNowAsync();
     }
 
-    private void RebuildLocationRows()
+    private async Task RefreshLocationsAsync(bool rebuildRows)
     {
+        var generation = ++_scanGeneration;
         var projectRoot = _projectRoot();
-        Fill(SkillLocations, CustomizationKind.Skill, Current.SkillLocations);
-        Fill(AgentFileLocations, CustomizationKind.AgentFile, Current.AgentFileLocations);
-
-        void Fill(ObservableCollection<CustomizationLocationRowViewModel> rows, CustomizationKind kind, List<CustomizationLocationSetting> locations)
+        var skills = Current.SkillLocations.Select(l => (l.Path, l.Enabled)).ToArray();
+        var agents = Current.AgentFileLocations.Select(l => (l.Path, l.Enabled)).ToArray();
+        try
         {
-            rows.Clear();
-            foreach (var location in locations)
+            var (skillResults, agentResults) = await Task.Run(() => (
+                Scan(CustomizationKind.Skill, skills), Scan(CustomizationKind.AgentFile, agents)));
+            if (generation != _scanGeneration) return;
+            DiscoveredItems.Clear();
+            Apply(CustomizationKind.Skill, SkillLocations, skillResults, PluginText.Get("\u6280\u80fd", "Skill"));
+            Apply(CustomizationKind.AgentFile, AgentFileLocations, agentResults, "Agent");
+            OnPropertyChanged(nameof(HasDiscoveredItems));
+            OnPropertyChanged(nameof(DiscoveredTitle));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (generation == _scanGeneration) LocationError = e.Message;
+        }
+
+        LocationScan[] Scan(CustomizationKind kind, (string Path, bool Enabled)[] locations) =>
+            [.. locations.Select(location =>
             {
-                var info = _service.DescribeLocation(kind, location.Path, projectRoot);
-                rows.Add(new CustomizationLocationRowViewModel(kind, info, location.Enabled, OnLocationToggled));
+                var (info, items) = _service.InspectLocation(kind, location.Path, projectRoot);
+                return new LocationScan(info, location.Enabled, items);
+            })];
+
+        void Apply(CustomizationKind kind, ObservableCollection<CustomizationLocationRowViewModel> rows, LocationScan[] scans, string kindLabel)
+        {
+            if (rebuildRows || !rows.Select(r => r.Path).SequenceEqual(scans.Select(scan => scan.Info.Path), StringComparer.Ordinal))
+            {
+                rows.Clear();
+                foreach (var scan in scans) rows.Add(new CustomizationLocationRowViewModel(kind, scan.Info, scan.Enabled, OnLocationToggled));
+            }
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var scan in scans)
+            {
+                if (!scan.Enabled || scan.Info.ResolvedPath is not { } path || !roots.Add(Path.TrimEndingDirectorySeparator(path))) continue;
+                foreach (var item in scan.Items)
+                {
+                    if (!names.Add(item.Name)) continue;
+                    var scope = item.Scope == SkillInstallScope.ProjectLocal ? PluginText.Get("\u9879\u76ee", "Project") : PluginText.Get("\u7528\u6237", "User");
+                    var editPath = kind == CustomizationKind.Skill ? Path.Combine(item.SourcePath, "SKILL.md") : item.SourcePath;
+                    DiscoveredItems.Add(new DiscoveredCustomizationItem(item.DisplayName, item.Description, item.SourcePath, editPath, kindLabel, scope));
+                }
             }
         }
     }
+
+    private sealed record LocationScan(CustomizationLocationInfo Info, bool Enabled, IReadOnlyList<DiscoveredCustomization> Items);
 
     private void RebuildTargets()
     {
@@ -339,27 +375,6 @@ public sealed partial class AgentCustomizationsViewModel : ObservableObject
         foreach (var target in AgentCustomizationService.SyncTargets)
         {
             Targets.Add(new CustomizationTargetRowViewModel(target, _userHome, selected.Contains(target.Id), OnTargetsChanged));
-        }
-    }
-
-    private void RefreshDiscovered()
-    {
-        var projectRoot = _projectRoot();
-        DiscoveredItems.Clear();
-        AddItems(CustomizationKind.Skill, Current.SkillLocations, PluginText.Get("技能", "Skill"));
-        AddItems(CustomizationKind.AgentFile, Current.AgentFileLocations, "Agent");
-        OnPropertyChanged(nameof(HasDiscoveredItems));
-        OnPropertyChanged(nameof(DiscoveredTitle));
-
-        void AddItems(CustomizationKind kind, List<CustomizationLocationSetting> locations, string kindLabel)
-        {
-            var enabled = locations.Where(l => l.Enabled).Select(l => l.Path);
-            foreach (var item in _service.Discover(kind, enabled, projectRoot))
-            {
-                var scope = item.Scope == SkillInstallScope.ProjectLocal ? PluginText.Get("项目", "Project") : PluginText.Get("用户", "User");
-                var editPath = kind == CustomizationKind.Skill ? Path.Combine(item.SourcePath, "SKILL.md") : item.SourcePath;
-                DiscoveredItems.Add(new DiscoveredCustomizationItem(item.DisplayName, item.Description, item.SourcePath, editPath, kindLabel, scope));
-            }
         }
     }
 

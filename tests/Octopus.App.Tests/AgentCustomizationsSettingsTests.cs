@@ -21,13 +21,14 @@ public sealed class AgentCustomizationsSettingsTests : IDisposable
     }
 
     [AvaloniaFact]
-    public void SkillsPage_OffersTheLocationsTab_WithVsCodeDefaults()
+    public async Task SkillsPage_OffersTheLocationsTab_WithVsCodeDefaults()
     {
         var page = ActivatorUtilities.CreateInstance<SkillsSettingsViewModel>(AppHost.Services);
 
         Assert.NotNull(page.Customizations);
         page.ActiveTabKey = "locations";
         Assert.True(page.IsLocationsTab);
+        await page.Customizations.RefreshAsync();
         Assert.Equal(AgentCustomizationSettings.DefaultSkillLocations, page.Customizations.SkillLocations.Select(r => r.Path));
         Assert.Equal(AgentCustomizationSettings.DefaultAgentFileLocations, page.Customizations.AgentFileLocations.Select(r => r.Path));
         Assert.Empty(AppHost.Get<ISettingsStore>().Current.Agents.Customizations.SyncTargets);
