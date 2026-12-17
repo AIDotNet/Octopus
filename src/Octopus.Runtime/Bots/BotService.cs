@@ -255,6 +255,8 @@ public sealed class BotService : IBotService
             Soul = string.IsNullOrWhiteSpace(request.Soul) ? null : request.Soul.Trim(),
             IsPaused = false,
             IsExpanded = true,
+            LookAroundEnabled = request.LookAroundEnabled,
+            TidyUpMemoryEnabled = request.TidyUpMemoryEnabled,
             HomeChatId = homeChat.Id,
             ActiveChatId = homeChat.Id,
             Chats = [homeChat],
@@ -267,21 +269,34 @@ public sealed class BotService : IBotService
                 null,
                 name,
                 d.Bots.Select(b => b.Slug).Concat(Home.GetOccupiedSlugsOnDisk(botId)));
-            d.Bots.Insert(0, bot);
-            d.ActiveBotId = bot.Id;
-            d.ActiveChatId = homeChat.Id;
-            d.ActiveGroupId = null;
-            d.ActiveGroupThreadId = null;
-            d.IsBotMode = true;
+            if (request.Activate)
+            {
+                d.Bots.Insert(0, bot);
+                d.ActiveBotId = bot.Id;
+                d.ActiveChatId = homeChat.Id;
+                d.ActiveGroupId = null;
+                d.ActiveGroupThreadId = null;
+                d.IsBotMode = true;
+            }
+            else
+            {
+                d.Bots.Add(bot);
+            }
         });
 
-        _isCalendarActive = false;
+        if (request.Activate)
+        {
+            _isCalendarActive = false;
+        }
         var persisted = FindBot(botId)!;
         Home.EnsureHome(persisted);
         EnsureBackingProject(persisted);
 
         Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Bots, persisted, homeChat));
-        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, persisted, homeChat));
+        if (request.Activate)
+        {
+            Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Mode, persisted, homeChat));
+        }
         return persisted;
     }
 

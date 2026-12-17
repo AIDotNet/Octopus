@@ -79,6 +79,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
     private PluginAgentBridge? PluginAgents => services.GetService<PluginAgentBridge>();
     private WorkbenchLayoutService? Layout => services.GetService<WorkbenchLayoutService>();
     private IBotService? Bots => services.GetService<IBotService>();
+    private PluginProjectAdminService? ProjectAdmin => services.GetService<PluginProjectAdminService>();
     private ISessionTelemetryService? Telemetry => services.GetService<ISessionTelemetryService>();
 
     private TopLevel Window => services.GetRequiredService<IWindowAccessor>().Window
@@ -258,6 +259,26 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
                 return Task.FromResult(PluginReply.Empty);
             });
         });
+        router.Request("bots.templates", (call, _) => OnUi(() =>
+        {
+            var admin = ProjectAdmin ?? throw new PluginApiException("Unavailable", "Project admin service is unavailable.");
+            return Task.FromResult(PluginReply.Of(admin.GetBotTemplates(call.Plugin)));
+        }));
+        router.Request("bots.bindProject", (call, _) => OnUi(() =>
+        {
+            var admin = ProjectAdmin ?? throw new PluginApiException("Unavailable", "Project admin service is unavailable.");
+            return Task.FromResult(PluginReply.Of(admin.BindBotToProject(call)));
+        }));
+        router.Request("projects.authorizedRoots", (call, _) => OnUi(() =>
+        {
+            var admin = ProjectAdmin ?? throw new PluginApiException("Unavailable", "Project admin service is unavailable.");
+            return Task.FromResult(PluginReply.Of(admin.GetAuthorizedRoots(call.Plugin)));
+        }));
+        router.Request("projects.createInAuthorizedRoot", (call, _) => OnUi(() =>
+        {
+            var admin = ProjectAdmin ?? throw new PluginApiException("Unavailable", "Project admin service is unavailable.");
+            return Task.FromResult(PluginReply.Of(admin.CreateProjectInAuthorizedRoot(call)));
+        }));
         router.Request("projects.reveal", (call, _) => OnUi(() =>
         {
             call.Plugin.Grants.Require("projects");

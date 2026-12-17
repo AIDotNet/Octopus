@@ -138,6 +138,7 @@ internal static class PluginsAppModule
         services.AddSingleton<IPluginApiModule>(p => p.GetRequiredService<FsModule>());
         services.AddSingleton<IPluginApiModule, AgentSignalsModule>();
         services.AddSingleton<IPickedPathGrants, PickedPathGrants>();
+        services.AddSingleton<PluginProjectAdminService>();
         services.AddSingleton(sp => new WorkbenchModule(sp)
         {
             LifecycleEvents = sp.GetService<IAgentLifecycleEventService>(),
@@ -514,7 +515,8 @@ internal static class PermissionText
             "fs.external" => PluginText.Get($"读取 {details.FirstOrDefault()}", $"Read {details.FirstOrDefault()}"),
             "git" => PluginText.Get("读取 Git 状态与历史", "Read Git status and history"),
             "projects" => PluginText.Get("查看项目和标签列表", "See projects and tabs"),
-            "projectAdmin" => PluginText.Get("整理项目（重命名、分组、显示位置）", "Organize projects (rename, groups, reveal)"),
+            "projectAdmin" => PluginText.Get("管理与整理项目（在授权目录中新建、重命名、分组、显示位置）", "Manage and organize projects (create in authorized roots, rename, groups, reveal)"),
+            "bots" when string.Equals(details.FirstOrDefault(), "write", StringComparison.OrdinalIgnoreCase) => PluginText.Get("查看、切换、创建并向项目绑定 Bot", "See, switch, create, and bind Bots to projects"),
             "bots" => PluginText.Get("查看和切换 Bot", "See and switch Bots"),
             "devices" => PluginText.Get("查看本机、远程与 SSH 设备列表", "See local, remote and SSH devices"),
             "system.metrics" => PluginText.Get("读取设备的 CPU、内存、磁盘、网络与进程状态", "Read CPU, memory, disk, network and process telemetry"),

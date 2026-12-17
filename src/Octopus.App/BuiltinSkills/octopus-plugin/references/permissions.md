@@ -8,6 +8,8 @@ Every capability must be declared in `plugin.json` under `"permissions"` and gra
 |---|---|---|---|
 | Pure declarative (`themes`, `prompts`, `skills`, `layoutPresets`, `agents`) | *(none)* | **Low** | No JS runtime started; fastest approval path. |
 | `"projects": "read"` | `projects` | **Low** | Read projects, groups and tabs; drive project selection/hide/activation. |
+| `"projectAdmin": "write"` | `projectAdmin` | **Medium** | Organize projects (rename, group, move) and create/register projects inside pre-authorized writable directories in the background. |
+| `"bots": "read"` / `"write"` | `bots` | **Low** (`read`) / **Medium** (`write`) | Read/switch Bots (`read`), or create approved-template Bots and bind dedicated Bots/channels to projects (`write`, paired with `projectAdmin`). |
 | `"devices": "read"` | `devices` | **Low** | List local, remote, and SSH devices. |
 | `"settings": "read"` | `settings` | **Low** | Read appearance & language settings. |
 | `"notifications": true` | `notifications` | **Low** | Show, replace, and dismiss desktop toast notifications. |

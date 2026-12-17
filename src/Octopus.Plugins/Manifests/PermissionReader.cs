@@ -42,7 +42,7 @@ internal static class PermissionReader
             Level(permissions, "git", ["read"], PermissionRisk.Medium, requests);
             Level(permissions, "projects", ["read"], PermissionRisk.Low, requests);
             Level(permissions, "projectAdmin", ["write"], PermissionRisk.Medium, requests);
-            Level(permissions, "bots", ["read", "write"], PermissionRisk.Low, requests);
+            Level(permissions, "bots", ["read", "write"], static level => string.Equals(level, "write", StringComparison.Ordinal) ? PermissionRisk.Medium : PermissionRisk.Low, requests);
             Level(permissions, "devices", ["read"], PermissionRisk.Low, requests);
             ReadSystem(permissions, requests);
             Level(permissions, "workspace", ["write"], PermissionRisk.Medium, requests);
@@ -72,7 +72,10 @@ internal static class PermissionReader
     // ---------------------------------------------------------------- shapes
 
     /// <summary><c>"git": "read"</c> or <c>{"access": "read", "optional": true}</c>.</summary>
-    private static void Level(ManifestObject permissions, string name, string[] levels, PermissionRisk risk, List<PermissionRequest> requests)
+    private static void Level(ManifestObject permissions, string name, string[] levels, PermissionRisk risk, List<PermissionRequest> requests) =>
+        Level(permissions, name, levels, _ => risk, requests);
+
+    private static void Level(ManifestObject permissions, string name, string[] levels, Func<string, PermissionRisk> riskOf, List<PermissionRequest> requests)
     {
         if (permissions.Raw(name) is not { } value) return;
         var optional = false;
@@ -97,7 +100,7 @@ internal static class PermissionReader
             permissions.Log.Error(permissions.At(name), $"must be {string.Join(" or ", levels.Select(l => $"\"{l}\""))}");
             return;
         }
-        requests.Add(new PermissionRequest(name, risk, optional, [level]));
+        requests.Add(new PermissionRequest(name, riskOf(level), optional, [level]));
     }
 
     /// <summary><c>"theme": true</c> or <c>{"optional": true}</c>.</summary>
@@ -548,7 +551,9 @@ public static class PermissionRiskCatalog
             return PermissionRisk.Medium;
         }
 
-        if (token is "git" or "git:read" or "git.read" or "workspace" or "workspace:write" or "workspace.write" or "shell.open" or "system.metrics"
+        if (token is "git" or "git:read" or "git.read" or "workspace" or "workspace:write" or "workspace.write"
+            or "projectadmin" or "projectadmin:write" or "projectadmin.write" or "bots:write" or "bots.write"
+            or "shell.open" or "system.metrics"
             or "mcp.tools" or "agents.sessions.read" or "agents.sessions.draft" or "agents.context" or "webview" or "texteditor.read"
             || token.StartsWith("shell.open:", StringComparison.Ordinal)
             || token.StartsWith("agents.signals", StringComparison.Ordinal)

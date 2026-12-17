@@ -34,7 +34,10 @@ public sealed record NewBotRequest(
     string? WorkingDirectory = null,
     string? Group = null,
     string? Surface = null,
-    string? BackendRef = null);
+    string? BackendRef = null,
+    bool Activate = true,
+    bool LookAroundEnabled = true,
+    bool TidyUpMemoryEnabled = true);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.

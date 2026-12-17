@@ -512,7 +512,96 @@ declare module 'octopus' {
   }>;
   export const sidebar: Readonly<{ registerSection(id: string, provider: Record<string, unknown>): Disposable; registerLayout(id: string, provider: Record<string, unknown>): Disposable }>;
   export const workspace: Readonly<{ openView(id: string, options?: { state?: unknown; title?: string }): Promise<void>; openFile(path: string, options?: { line?: number; column?: number; length?: number }): Promise<string | null> }>;
-  export const projects: Readonly<Record<string, unknown>>;
+  export interface AuthorizedRootInfo {
+    kind: 'picked' | 'external' | string;
+    root: string;
+    access: 'readwrite';
+  }
+
+  export interface CreateProjectInAuthorizedRootOptions {
+    parentDir: string;
+    relativeDir: string;
+    name: string;
+    idempotencyKey: string;
+  }
+
+  export interface CreateProjectInAuthorizedRootResult {
+    projectId: string;
+    path: string;
+    name: string;
+    created: boolean;
+  }
+
+  export interface BotTemplateInfo {
+    id: string;
+    name: string;
+    englishName: string;
+    description: string;
+    color: string;
+    icon: string;
+  }
+
+  export interface BindBotToProjectOptions {
+    projectId: string;
+    idempotencyKey: string;
+    botId?: string;
+    create?: {
+      templateId: string;
+      name?: string;
+      agentId?: string;
+      color?: string;
+    };
+    channel?: {
+      bindingId?: string;
+      providerId: string;
+      displayName?: string;
+      accountId?: string;
+      permission?: 'read_only' | 'ask';
+      dailyTurnLimit?: number;
+    };
+  }
+
+  export interface BindBotToProjectResult {
+    bindingId: string;
+    botId: string;
+    projectId: string;
+    workingDirectory: string;
+    channelBindingId?: string;
+    created: boolean;
+  }
+
+  export const projects: Readonly<{
+    readonly current: Record<string, unknown> | undefined;
+    onDidChangeCurrent: EventListener<Record<string, unknown> | null>;
+    onDidChangeProjects: EventListener<Record<string, unknown>[]>;
+    all(): Promise<Record<string, unknown>[]>;
+    groups(): Promise<Record<string, unknown>[]>;
+    items(projectId: string): Promise<Record<string, unknown>[]>;
+    select(projectId: string): Promise<void>;
+    setHidden(projectId: string, hidden: boolean): Promise<void>;
+    reveal(projectId: string): Promise<void>;
+    rename(projectId: string, name: string): Promise<void>;
+    moveToGroup(projectId: string, groupId: string | null): Promise<void>;
+    move(projectId: string, anchorProjectId: string, after?: boolean): Promise<void>;
+    addGroup(name: string, projectId?: string): Promise<Record<string, unknown>>;
+    activateItem(itemOrProjectId: string, maybeItemId?: string): Promise<void>;
+    /** Engine >= 2.9.0. Lists pre-authorized writable local parent directories (requires `projectAdmin`). */
+    authorizedRoots(): Promise<AuthorizedRootInfo[]>;
+    /** Engine >= 2.9.0. Creates/registers a local project under an authorized root in the background without switching focus. */
+    createInAuthorizedRoot(options: CreateProjectInAuthorizedRootOptions): Promise<CreateProjectInAuthorizedRootResult>;
+    [key: string]: unknown;
+  }>;
+
+  export const bots: Readonly<{
+    readonly state: { mode: boolean; attention: number; working: boolean };
+    list(): Promise<Array<{ id: string; name: string; color: string; icon: string | null; paused: boolean; unread: boolean; current: boolean }>>;
+    setMode(enabled: boolean): Promise<void>;
+    select(botId: string): Promise<void>;
+    /** Engine >= 2.9.0. Lists approved built-in Bot starter templates (requires `bots`: `"read"` or `"write"`). */
+    templates(): Promise<BotTemplateInfo[]>;
+    /** Engine >= 2.9.0. Binds a dedicated Bot or creates one from an approved template for a project in the background (requires `bots: "write"` + `projectAdmin`). */
+    bindProject(options: BindBotToProjectOptions): Promise<BindBotToProjectResult>;
+  }>;
   export interface DeviceInfo {
     key: string;
     kind: 'local' | 'remote' | 'ssh' | string;

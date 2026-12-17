@@ -278,7 +278,6 @@ export const projects = Object.freeze({
   all: () => request('projects.all'),
   groups: () => request('projects.groups'),
   items: projectId => request('projects.items', { projectId }),
-  groups: () => request('projects.groups'),
   select: projectId => request('projects.select', { projectId }),
   setHidden: (projectId, hidden) => request('projects.setHidden', { projectId, hidden: !!hidden }),
   reveal: projectId => request('projects.reveal', { projectId }),
@@ -287,6 +286,8 @@ export const projects = Object.freeze({
   move: (projectId, anchorProjectId, after) => request('projects.move', { projectId, anchorProjectId, after: !!after }),
   addGroup: (name, projectId) => request('projects.addGroup', { name, projectId }),
   activateItem: (itemOrProjectId, maybeItemId) => request('projects.activateItem', { itemId: maybeItemId ?? itemOrProjectId }),
+  authorizedRoots: () => request('projects.authorizedRoots'),
+  createInAuthorizedRoot: options => request('projects.createInAuthorizedRoot', options ?? {}),
 });
 
 export const devices = Object.freeze({
@@ -301,6 +302,8 @@ export const bots = Object.freeze({
   list: () => request('bots.list'),
   setMode: enabled => request('bots.setMode', { enabled: !!enabled }),
   select: botId => request('bots.select', { botId }),
+  templates: () => request('bots.templates'),
+  bindProject: options => request('bots.bindProject', options ?? {}),
 });
 
 export const system = Object.freeze({

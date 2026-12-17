@@ -37,9 +37,12 @@ public static class PluginApi
     /// <item><c>2.8.0</c>: Reactive <c>context.*</c> keys in <c>contributes.panels[].when</c>, reserved clickable editor gutter columns
     /// (<c>gutter.reserveColumn</c> + <c>arrow</c> shape + empty-line <c>onDidClickGutter</c>), <c>workspace.openFile</c> line/column navigation,
     /// project <c>runConfigurations</c>, and rich <c>ui.tree</c> (icons, detail, badges, <c>onExpand</c>).</item>
+    /// <item><c>2.9.0</c>: Background project creation within pre-authorized writable roots (<c>projects.authorizedRoots</c>,
+    /// <c>projects.createInAuthorizedRoot</c>) and independent-permission project-bound Bot templates/binding (<c>bots.templates</c>,
+    /// <c>bots.bindProject</c> requiring <c>bots: "write"</c> + <c>projectAdmin</c>).</item>
     /// </list>
     /// </summary>
-    public static readonly SemanticVersion CurrentEngineVersion = new(2, 8, 0);
+    public static readonly SemanticVersion CurrentEngineVersion = new(2, 9, 0);
 
     /// <summary>The oldest plugin engine version still supported.</summary>
     public static readonly SemanticVersion MinimumEngineVersion = new(1, 0, 0);

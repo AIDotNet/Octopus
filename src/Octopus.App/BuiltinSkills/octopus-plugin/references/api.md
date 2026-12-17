@@ -419,7 +419,7 @@ Native Skottie renders vectors without loading external images or fonts. Image-b
 - **`net.fetch(url, init)`**, **`process.run(program, args, options)`**, **`git`**, **`secrets`**, **`config`**, **`devices`**, **`system`**, **`clipboard`**, **`notifications`**, **`shell.open`**, **`l10n`**, **`scheduler`**, and **`permissions`** are handled by the current desktop host.
 - **`notifications.show(title, body, options?)` takes positional strings**, not an object. Options: `kind` (`info` default, `success`, `warning`, `danger`/`error`), `id` (reusing it replaces the prior notification), `duration` in milliseconds (`0` keeps it visible; positive values clamp to 500 ms–24 h), and `actions` (`{ label, onClick }`; the in-app toast host currently displays the first action button). The legacy top-level `onClick` is shown as a fallback action when `actions` is empty. Example: `await notifications.show('Title', 'Body', { kind: 'warning', id: 'acme.todo.daily', duration: 0, actions: [{ label: 'Open', onClick: () => openTodo() }] })`.
 - **`notifications.dismiss(id)`** closes a notification by the same plugin-scoped `id`: `await notifications.dismiss('acme.todo.daily')`. These notification options and `dismiss` require `"engines": { "engine": ">=2.3.0" }` when the plugin depends on them.
-- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.8.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
+- **`env`**: `env.appVersion` (Octopus desktop version), `env.apiVersion` (`0`), `env.engineVersion` (independent Plugin Engine semver, currently `"2.9.0"`), `env.platform`, `env.language`, `env.isDev`, `env.onDidChangeLanguage(cb)`.
 
 ### 6.1 Current handled vs export-only API boundary
 
@@ -469,9 +469,52 @@ Groups and their members follow the order in the desktop project store. Empty gr
 
 Declare `"engine": ">=2.1.0"` if the plugin requires group or icon metadata.
 
+### Background project creation & project-bound Bots (2.9.0+)
+
+Plugins targeting `engines.engine >= 2.9.0` can scaffold a local project in the background inside a user-authorized parent folder and bind or create a dedicated Bot without interrupting the user's active session, project, or terminal:
+
+- **Parent directory authorization** (choose one):
+  - Runtime consent prompt: `const grant = await fs.requestAccess({ kind: 'folder', access: 'readwrite', reason: '...' })` (returns `{ kind: 'picked', root, access: 'readwrite' }`), or
+  - Manifest static scope: `permissions.fs.external` entry with `"access": "readwrite"` on an explicit concrete folder.
+  - Call `await projects.authorizedRoots()` (requires `"projectAdmin": "write"`) to inspect active writable roots.
+- **Create project (`projects.createInAuthorizedRoot`)**: requires `"projectAdmin": "write"` + an active writable root covering `parentDir`. Does not steal focus, switch active project/Bot mode, or open terminals. Enforces canonical relative paths, symlink-escape rejection (`SymlinkEscape`), case-insensitive project name uniqueness (`NameConflict`), directory uniqueness (`DirectoryInUse`), and idempotency (`IdempotencyConflict`).
+- **Bind/create dedicated Bot (`bots.bindProject`)**: requires **both** `"bots": "write"` and `"projectAdmin": "write"` (`"bots": "read"` is rejected). Selects an unbound or matching dedicated Bot (`botId`, refusing `octopus-default` or another project's Bot with `BotInUse`) or creates one from an approved built-in template returned by `await bots.templates()` (`blank`, `pr`, `ci`, `daily`). Newly created Bots inherit default chat approval (`permissionMode: "same_as_chat"`, channel `"auto"` approval is rejected) and leave automated look-around/memory schedules disabled (`LookAroundEnabled = false`, `TidyUpMemoryEnabled = false`, empty `Schedules`).
+
+```js
+import { fs, projects, bots } from 'octopus';
+
+export async function provisionWorkspaceBot(parentDir, folderName, displayName, idempotencyKey) {
+  let roots = await projects.authorizedRoots();
+  if (!roots.some(r => r.root === parentDir)) {
+    const grant = await fs.requestAccess({
+      kind: 'folder',
+      access: 'readwrite',
+      reason: 'Create new project directories inside your authorized folder.',
+    });
+    if (!grant) return null;
+    parentDir = grant.root;
+  }
+
+  const project = await projects.createInAuthorizedRoot({
+    parentDir,
+    relativeDir: folderName,
+    name: displayName,
+    idempotencyKey: `proj:${idempotencyKey}`,
+  });
+
+  const binding = await bots.bindProject({
+    projectId: project.projectId,
+    idempotencyKey: `bot:${idempotencyKey}`,
+    create: { templateId: 'pr', name: `${displayName} Bot` },
+  });
+
+  return { project, binding };
+}
+```
+
 ### Plugin Engine Version Gating (`engines.engine`)
 
-Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.8.0`):
+Octopus versions its plugin runtime independently from the desktop app release via `PluginApi.CurrentEngineVersion` (currently `2.9.0`):
 
 ```json
 "engines": {
@@ -482,6 +525,6 @@ Octopus versions its plugin runtime independently from the desktop app release v
 ```
 
 - `engines.api` (required, currently `0`): coarse manifest/protocol major.
-- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata; `2.2.0` = managed binaries, supervised spawned processes, QR/image components; `2.3.0` = persistent/replaceable notifications and `notifications.dismiss`; `2.4.0` = dialog sizing options on `ui.showDialog`; `2.5.0` = built-in `textEditor` primitives, structured `git.show`/`git.diffHunks`/`git.onDidChange`/`octopus.git.stageHunk`, and workspace `decorations.*`; `2.6.0` = sandboxed `webview` renderer, interactive `ui.canvas` + layout props, unified `slots`, custom `editors.register` + `document.*`, and live `terminals.*`; `2.7.0` = built-in `octopus.*` command catalog, `context.*` + `keybindings`, circuit-broken pipeline interceptors, and cross-plugin `plugins.exports`; `2.8.0` = reactive `context.*` keys in `contributes.panels[].when`, reserved clickable editor gutter columns + `arrow` shape, `workspace.openFile` line/column navigation, project `runConfigurations`, rich `ui.tree`, `lsp.*` semantic navigation + `"lsp"` permission, `"editor/context"` menus, and `textEditor.runAction`).
+- `engines.engine` (recommended): semver range (`>=2.0.0`, `>=2.0.0 <3.0.0`, `^2.0.0`, etc.) checked against the host's dedicated Plugin Engine version (`1.0.0` = initial Jaunt runtime; `2.0.0` = MCP tools/servers, agent hooks, session control/telemetry, workbench layouts/status bar, bundled skills, terminal selection/independent themes; `2.1.0` = project groups and project icon metadata; `2.2.0` = managed binaries, supervised spawned processes, QR/image components; `2.3.0` = persistent/replaceable notifications and `notifications.dismiss`; `2.4.0` = dialog sizing options on `ui.showDialog`; `2.5.0` = built-in `textEditor` primitives, structured `git.show`/`git.diffHunks`/`git.onDidChange`/`octopus.git.stageHunk`, and workspace `decorations.*`; `2.6.0` = sandboxed `webview` renderer, interactive `ui.canvas` + layout props, unified `slots`, custom `editors.register` + `document.*`, and live `terminals.*`; `2.7.0` = built-in `octopus.*` command catalog, `context.*` + `keybindings`, circuit-broken pipeline interceptors, and cross-plugin `plugins.exports`; `2.8.0` = reactive `context.*` keys in `contributes.panels[].when`, reserved clickable editor gutter columns + `arrow` shape, `workspace.openFile` line/column navigation, project `runConfigurations`, rich `ui.tree`, `lsp.*` semantic navigation + `"lsp"` permission, `"editor/context"` menus, and `textEditor.runAction`; `2.9.0` = `projects.authorizedRoots()`, `projects.createInAuthorizedRoot()`, `bots.templates()`, and `bots.bindProject()` for background project provisioning inside pre-authorized directories).
 - `engines.octopus` (optional): semver range checked against the desktop app version when a plugin depends on a specific app build.
 - Malformed `engines.engine` ranges are manifest errors. Packages whose `engines.engine` range does not include the host's engine version are rejected at **install time** (`.octoplugin` / marketplace / deep link) before files are copied, and marked `Incompatible` if present on disk or in dev directories.
