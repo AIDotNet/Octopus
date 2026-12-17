@@ -87,7 +87,33 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
 
     /// <summary>Re-downloads the remote host's copy of this file and reloads the viewer without discarding unsaved edits.</summary>
     [RelayCommand(CanExecute = nameof(CanRefreshRemote))]
-    public async Task RefreshRemoteAsync()
+    public Task RefreshRemoteAsync() => RefreshRemoteCoreAsync(silent: false);
+
+    private bool _autoRefreshQueued;
+    private long _lastAutoRefreshTick;
+
+    /// <summary>
+    /// Quietly fetches the remote file after a host FS-watch push, rate-limiting repeated triggers and skipping
+    /// temp-file writes or viewer reloads when the synced bytes are unchanged.
+    /// </summary>
+    public Task AutoRefreshRemoteAsync()
+    {
+        if (Disposed || Context.Remote is null) return Task.CompletedTask;
+        if (IsRefreshing)
+        {
+            _autoRefreshQueued = true;
+            return Task.CompletedTask;
+        }
+        var now = Environment.TickCount64;
+        if (now - _lastAutoRefreshTick < 400)
+        {
+            _autoRefreshQueued = true;
+            return Task.CompletedTask;
+        }
+        return RefreshRemoteCoreAsync(silent: true);
+    }
+
+    private async Task RefreshRemoteCoreAsync(bool silent)
     {
         if (Disposed || Context.Remote is not { } remote || IsRefreshing) return;
         IsRefreshing = true;
@@ -101,7 +127,7 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
             }
             catch (Exception e) when (e is SshCommandException or IOException)
             {
-                if (Disposed) return;
+                if (Disposed || silent) return;
                 var reason = e is SshFileTooLargeException or Octopus.FileSystem.RemoteFileTooLargeException
                     ? AppLangResources.Format(AppLangResourceKind.RemoteFileTooLarge, maxBytes / (1024 * 1024))
                     : e.Message;
@@ -112,6 +138,7 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
                 return;
             }
             if (Disposed || string.IsNullOrWhiteSpace(Path)) return;
+            if (silent && remote.MatchesSynced(bytes)) return;
 
             var localPath = Path;
             await Task.Run(() => WriteRemoteCacheFile(localPath, bytes));
@@ -125,7 +152,22 @@ public abstract partial class FileViewerModel(FileViewerContext context) : Obser
         }
         finally
         {
+            _lastAutoRefreshTick = Environment.TickCount64;
             IsRefreshing = false;
+            if (_autoRefreshQueued && !Disposed)
+            {
+                _autoRefreshQueued = false;
+                _ = RefreshAfterCooldownAsync();
+            }
+        }
+    }
+
+    private async Task RefreshAfterCooldownAsync()
+    {
+        await Task.Delay(450);
+        if (!Disposed && !IsRefreshing)
+        {
+            await RefreshRemoteCoreAsync(silent: true);
         }
     }
 

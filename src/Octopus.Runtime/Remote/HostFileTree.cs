@@ -28,6 +28,8 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
     private readonly List<(string Root, Action Changed)> _watchers = [];
     // Told when a folder under the root was read again and is not what it was (the tree shows it again).
     private readonly List<(string Root, Action<string> Changed)> _treeWatchers = [];
+    // Told when a specific open file changed on the host (debounced per file).
+    private readonly List<(string Path, string ParentRoot, Action Changed)> _fileWatchers = [];
     private RemoteHostClient? _listening;
     private string? _status;
     private int _running;
@@ -147,7 +149,28 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
     // The host's git folders are inside the watched project folder: its changes arrive with the folder's.
     public IDisposable WatchGitDirectory(string gitDirectory, string? commonDirectory, Action onChanged, TimeSpan debounce) => Nothing.Instance;
 
-    public IDisposable WatchFile(string path, Action onChanged, TimeSpan debounce) => Nothing.Instance;
+    public IDisposable WatchFile(string path, Action onChanged, TimeSpan debounce)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || string.IsNullOrWhiteSpace(path))
+        {
+            return Nothing.Instance;
+        }
+        var parent = ParentOf(path);
+        if (string.IsNullOrEmpty(parent))
+        {
+            return Nothing.Instance;
+        }
+
+        var debouncer = new FileChangeDebouncer(onChanged, debounce);
+        var watcher = (Path: path, ParentRoot: parent, Changed: (Action)debouncer.Trigger);
+        lock (_gate) _fileWatchers.Add(watcher);
+        _ = WatchOnHostAsync(parent);
+        var removal = new Removal(this, parent, () =>
+        {
+            lock (_gate) _fileWatchers.Remove(watcher);
+        });
+        return new FileWatchHandle(removal, debouncer);
+    }
 
     public Task<string> ResolveAsync(string path, CancellationToken cancellationToken = default) => Run(client => client.ResolveAsync(path, cancellationToken));
 
@@ -306,10 +329,19 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
     private async Task RewatchAsync()
     {
         List<string> roots;
-        lock (_gate) roots = [.. _watchers.Select(w => w.Root).Concat(_treeWatchers.Select(w => w.Root)).Distinct(StringComparer.Ordinal)];
+        lock (_gate)
+        {
+            roots =
+            [
+                .. _watchers.Select(w => w.Root)
+                    .Concat(_treeWatchers.Select(w => w.Root))
+                    .Concat(_fileWatchers.Select(w => w.ParentRoot))
+                    .Distinct(StringComparer.Ordinal),
+            ];
+        }
         foreach (var root in roots) await WatchOnHostAsync(root).ConfigureAwait(false);
         // What changed while the host was away was never reported: everything watched is read again.
-        foreach (var root in roots) OnFolderChanged(root);
+        foreach (var root in roots) OnFolderPathsChanged(root, null);
     }
 
     private void Listen(RemoteHostClient client)
@@ -322,8 +354,8 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
             previous = _listening;
             _listening = client;
         }
-        previous?.FolderChanged -= OnFolderChanged;
-        client.FolderChanged += OnFolderChanged;
+        previous?.FolderPathsChanged -= OnFolderPathsChanged;
+        client.FolderPathsChanged += OnFolderPathsChanged;
     }
 
     private void Unlisten()
@@ -334,7 +366,7 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
             previous = _listening;
             _listening = null;
         }
-        previous?.FolderChanged -= OnFolderChanged;
+        previous?.FolderPathsChanged -= OnFolderPathsChanged;
     }
 
     public void Dispose()
@@ -346,6 +378,7 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
         {
             _watchers.Clear();
             _treeWatchers.Clear();
+            _fileWatchers.Clear();
         }
         _listed.Clear();
         _reading.Clear();
@@ -354,7 +387,7 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
     private long _lastFolderRefreshTick;
 
     // The host says something under the folder changed: coalesce bursts and cap concurrent fs/list fan-out.
-    private void OnFolderChanged(string folder)
+    private void OnFolderPathsChanged(string folder, IReadOnlyList<string>? changedPaths)
     {
         var now = Environment.TickCount64;
         var shouldRefreshListed = now - Interlocked.Read(ref _lastFolderRefreshTick) >= 250;
@@ -365,8 +398,51 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
             foreach (var directory in directories) _ = ReadFolderAsync(directory);
         }
         List<Action> callbacks;
-        lock (_gate) callbacks = [.. _watchers.Where(w => w.Root == folder).Select(w => w.Changed)];
+        List<Action> fileCallbacks;
+        lock (_gate)
+        {
+            callbacks = [.. _watchers.Where(w => w.Root == folder).Select(w => w.Changed)];
+            fileCallbacks =
+            [
+                .. _fileWatchers
+                    .Where(w => MatchesWatchedFile(w.Path, w.ParentRoot, folder, changedPaths))
+                    .Select(w => w.Changed),
+            ];
+        }
         foreach (var callback in callbacks) callback();
+        foreach (var callback in fileCallbacks) callback();
+    }
+
+    private static bool MatchesWatchedFile(
+        string filePath,
+        string parentRoot,
+        string changedFolder,
+        IReadOnlyList<string>? changedPaths)
+    {
+        if (!string.Equals(parentRoot, changedFolder, StringComparison.Ordinal) && !IsUnder(changedFolder, filePath))
+        {
+            return false;
+        }
+        if (changedPaths is not { Count: > 0 })
+        {
+            return true;
+        }
+        for (var i = 0; i < changedPaths.Count; i++)
+        {
+            if (IsSameRemotePath(filePath, changedPaths[i]))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsSameRemotePath(string a, string b)
+    {
+        var na = a.Replace('\\', '/').TrimEnd('/');
+        var nb = b.Replace('\\', '/').TrimEnd('/');
+        return string.Equals(na, nb, StringComparison.Ordinal)
+            || (na.IndexOf(':') == 1 && nb.IndexOf(':') == 1 && string.Equals(na, nb, StringComparison.OrdinalIgnoreCase));
     }
 
     private sealed class Removal(HostFileTree tree, string root, Action remove) : IDisposable
@@ -375,7 +451,12 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
         {
             remove();
             bool last;
-            lock (tree._gate) last = tree._watchers.All(w => w.Root != root) && tree._treeWatchers.All(w => w.Root != root);
+            lock (tree._gate)
+            {
+                last = tree._watchers.All(w => w.Root != root)
+                    && tree._treeWatchers.All(w => w.Root != root)
+                    && tree._fileWatchers.All(w => w.ParentRoot != root);
+            }
             if (last)
             {
                 // Prune cached directory listings under unwatched roots so _listed never grows unbounded across projects.
@@ -388,6 +469,59 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
                     _ = client.UnwatchFolderAsync(root).ContinueWith(static t => _ = t.Exception, TaskScheduler.Default);
                 }
             }
+        }
+    }
+
+    private sealed class FileChangeDebouncer : IDisposable
+    {
+        private readonly Action _callback;
+        private readonly int _delayMs;
+        private readonly Timer _timer;
+        private readonly object _gate = new();
+        private bool _disposed;
+
+        public FileChangeDebouncer(Action callback, TimeSpan debounce)
+        {
+            _callback = callback;
+            _delayMs = Math.Clamp((int)debounce.TotalMilliseconds, 150, 10_000);
+            _timer = new Timer(static s => ((FileChangeDebouncer)s!).Fire(), this, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        public void Trigger()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _timer.Change(_delayMs, Timeout.Infinite);
+            }
+        }
+
+        private void Fire()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+            }
+            _callback();
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+            }
+            _timer.Dispose();
+        }
+    }
+
+    private sealed class FileWatchHandle(IDisposable removal, IDisposable debouncer) : IDisposable
+    {
+        public void Dispose()
+        {
+            removal.Dispose();
+            debouncer.Dispose();
         }
     }
 

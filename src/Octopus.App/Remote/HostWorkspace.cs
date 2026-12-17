@@ -1725,8 +1725,14 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         await Wrap(_files.DeleteAsync(full, isDirectory)).ConfigureAwait(false);
     }
 
-    public async Task<IDisposable> WatchAsync(string folder, Action changed) =>
-        _files.WatchChanges(await InsideProjectAsync(folder).ConfigureAwait(false), changed, WatchDelay);
+    public Task<IDisposable> WatchAsync(string folder, Action changed) =>
+        WatchAsync(folder, _ => changed());
+
+    public async Task<IDisposable> WatchAsync(string folder, Action<IReadOnlyList<string>?> changedWithPaths) =>
+        _files.WatchChanges(
+            await InsideProjectAsync(folder).ConfigureAwait(false),
+            (paths, _) => changedWithPaths(paths.Count > 0 ? paths : null),
+            WatchDelay);
 
     public async Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request)
     {

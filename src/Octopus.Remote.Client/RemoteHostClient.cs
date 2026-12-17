@@ -53,7 +53,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
                 if (client.SupportsAgentModelDiscovery) client.AgentCatalogChanged?.Invoke();
             });
             client._connection.On(RemoteMethods.ItemChanged, json.ItemMessage, item => client.ItemChanged?.Invoke(item));
-            client._connection.On(RemoteMethods.FsChanged, json.PathMessage, changed => client.FolderChanged?.Invoke(changed.Path));
+            client._connection.On(RemoteMethods.FsChanged, json.PathMessage, changed =>
+            {
+                client.FolderPathsChanged?.Invoke(changed.Path, changed.ChangedPaths);
+                client.FolderChanged?.Invoke(changed.Path);
+            });
             client._connection.On(RemoteMethods.AcpUpdate, json.AcpUpdateMessage, update => client.AcpUpdated?.Invoke(update));
             client._connection.On(RemoteMethods.TeamSessionPresence, json.TeamSessionMetaMessage, meta => client.TeamSessionPresenceChanged?.Invoke(meta));
             client._connection.On(RemoteMethods.SessionExited, json.ExitedMessage, exited =>
@@ -405,6 +409,11 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public event Action<ItemMessage>? ItemChanged;
     /// <summary>Something changed under a folder this device asked to watch; the argument is that folder. Raised on the receiving thread.</summary>
     public event Action<string>? FolderChanged;
+    /// <summary>
+    /// Something changed under a watched folder; second argument carries debounced changed paths when available
+    /// (null on legacy hosts or when bursts overflowed). Raised on the receiving thread.
+    /// </summary>
+    public event Action<string, IReadOnlyList<string>?>? FolderPathsChanged;
 
     public async Task<IReadOnlyList<ProjectMessage>> ListProjectsAsync(CancellationToken cancellationToken = default) =>
         (await ListProjectsWithGroupsAsync(cancellationToken).ConfigureAwait(false)).Projects ?? [];

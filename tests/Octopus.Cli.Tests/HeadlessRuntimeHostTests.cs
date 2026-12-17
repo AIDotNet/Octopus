@@ -379,4 +379,75 @@ public sealed class HeadlessRuntimeHostTests
             try { Directory.Delete(tempDir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task HeadlessHostWorkspace_WatchAsync_debounces_bursts_and_reports_changed_paths()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var tempDir = Directory.CreateTempSubdirectory("octopus-headless-watch-").FullName;
+        var projectDir = Path.Combine(tempDir, "repo");
+        Directory.CreateDirectory(projectDir);
+        try
+        {
+            var services = new ServiceCollection();
+            if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+            else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+            else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+            services.AddOctopusHeadlessRuntime();
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(new FixedAppPaths(tempDir)));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new FileSecretStore(sp.GetRequiredService<IAppPaths>())));
+
+            await using var provider = services.BuildServiceProvider();
+            provider.GetRequiredService<ISettingsStore>().Load();
+
+            var workspace = provider.GetRequiredService<HeadlessHostWorkspace>();
+            await workspace.InitializeAsync(deferAgentScan: true);
+            await workspace.CreateProjectAsync(new CreateProjectMessage
+            {
+                Path = projectDir,
+                Name = "repo",
+            });
+
+            var callbacks = 0;
+            var changedFiles = new HashSet<string>(StringComparer.Ordinal);
+            IHostWorkspace hostWorkspace = workspace;
+            using var subscription = await hostWorkspace.WatchAsync(projectDir, paths =>
+            {
+                Interlocked.Increment(ref callbacks);
+                if (paths is null) return;
+                lock (changedFiles)
+                {
+                    foreach (var p in paths) changedFiles.Add(Path.GetFileName(p));
+                }
+            });
+
+            // Wait briefly for OS FileSystemWatcher + debounce settlement.
+            await Task.Delay(300, ct);
+            Interlocked.Exchange(ref callbacks, 0);
+            lock (changedFiles) changedFiles.Clear();
+
+            var targetFile = Path.Combine(projectDir, "burst.txt");
+            for (var i = 0; i < 12; i++)
+            {
+                await File.WriteAllTextAsync(targetFile, $"v{i}\n", ct);
+            }
+
+            var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+            while (DateTime.UtcNow < deadline && Volatile.Read(ref callbacks) == 0)
+            {
+                await Task.Delay(50, ct);
+            }
+
+            // Allow one extra window to make sure a burst didn't emit 12 un-debounced events.
+            await Task.Delay(800, ct);
+            var count = Volatile.Read(ref callbacks);
+            Assert.InRange(count, 1, 3);
+            lock (changedFiles) Assert.Contains("burst.txt", changedFiles);
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
 }

@@ -322,20 +322,93 @@ public class CodeViewerTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Remote_auto_refresh_skips_redundant_bytes_handles_silent_errors_and_warns_when_dirty()
+    {
+        var dir = Directory.CreateTempSubdirectory("octopus-remote-autorefresh-").FullName;
+        var localCopy = Path.Combine(dir, "main.cs");
+        File.WriteAllText(localCopy, "v1\n");
+        var v1 = "v1\n"u8.ToArray();
+        var remoteCopy = new FakeRemoteFileCopy("/srv/main.cs", v1) { Accepted = v1 };
+        var dialogs = new FakeDialogService();
+        var ctx = new FileViewerContext(
+            new FileLocation(localCopy, "/srv", "/srv/main.cs"),
+            MonoFontFamily: null,
+            FontSize: 13,
+            Dialogs: dialogs,
+            Remote: remoteCopy);
+        var model = new CodeViewerModel(ctx);
+        var view = new CodeViewerView { DataContext = model };
+        var window = new Avalonia.Controls.Window { Width = 760, Height = 480, Content = view };
+        window.Show();
+        try
+        {
+            await model.LoadAsync();
+            await FileTabHarness.WaitUntil(() => model.LoadId > 0);
+            var initialLoadId = model.LoadId;
+
+            // Identical bytes to last synced copy must not re-load the editor or touch the buffer.
+            await model.AutoRefreshRemoteAsync();
+            Assert.Equal(1, remoteCopy.ReadCount);
+            Assert.Equal(initialLoadId, model.LoadId);
+            Assert.Equal("v1\n", model.Text);
+
+            // Changed bytes trigger reload once cooldown elapses (coalesced burst -> fresh content).
+            remoteCopy.NextBytes = "v2\n"u8.ToArray();
+            await Task.Delay(450, TestContext.Current.CancellationToken);
+            await model.AutoRefreshRemoteAsync();
+            await FileTabHarness.WaitUntil(() => model.Text == "v2\n");
+            Assert.Equal("v2\n", Encoding.UTF8.GetString(remoteCopy.Accepted!));
+            Assert.False(model.HasUnsavedChanges);
+
+            // Transient failure during background auto-refresh stays silent (no error modal).
+            await Task.Delay(450, TestContext.Current.CancellationToken);
+            remoteCopy.Failure = new IOException("temporary drop");
+            await model.AutoRefreshRemoteAsync();
+            Assert.Equal(0, dialogs.Asked);
+            Assert.Equal("v2\n", model.Text);
+
+            // Unsaved local edits remain intact and show DiskChanged banner on remote update.
+            await Task.Delay(450, TestContext.Current.CancellationToken);
+            remoteCopy.Failure = null;
+            remoteCopy.NextBytes = "v3\n"u8.ToArray();
+            remoteCopy.Accepted = "v2\n"u8.ToArray();
+            model.ReadEditor = () => "local edit\n";
+            model.EditorChanged();
+            Assert.True(model.HasUnsavedChanges);
+
+            await model.AutoRefreshRemoteAsync();
+            await FileTabHarness.WaitUntil(() => model.Banner == CodeBanner.DiskChanged);
+            Assert.Equal("v2\n", Encoding.UTF8.GetString(remoteCopy.Accepted!));
+        }
+        finally
+        {
+            window.Close();
+            model.Dispose();
+            try { Directory.Delete(dir, true); } catch (IOException) { }
+        }
+    }
+
     private sealed class FakeRemoteFileCopy(string remotePath, byte[] nextBytes) : IRemoteFileCopy
     {
         public string RemotePath { get; } = remotePath;
         public byte[] NextBytes { get; set; } = nextBytes;
         public byte[]? Accepted { get; set; }
         public Exception? Failure { get; set; }
+        public int ReadCount { get; private set; }
 
         public Task<RemoteWriteResult> WriteAsync(byte[] bytes, CancellationToken cancellationToken = default) =>
             Task.FromResult(new RemoteWriteResult(RemoteWriteOutcome.Written));
 
-        public Task<byte[]> ReadLatestAsync(long maxBytes, CancellationToken cancellationToken = default) =>
-            Failure is not null
+        public Task<byte[]> ReadLatestAsync(long maxBytes, CancellationToken cancellationToken = default)
+        {
+            ReadCount++;
+            return Failure is not null
                 ? Task.FromException<byte[]>(Failure)
                 : Task.FromResult(NextBytes);
+        }
+
+        public bool MatchesSynced(byte[] bytes) => Accepted is not null && Accepted.AsSpan().SequenceEqual(bytes);
 
         public void AcceptSynced(byte[] bytes) => Accepted = bytes;
     }

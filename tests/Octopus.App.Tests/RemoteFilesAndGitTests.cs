@@ -10,8 +10,11 @@ using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.App.Explorer;
 using Octopus.App.Explorer.Files;
+using Octopus.App.Files;
+using Octopus.App.Files.Code;
 using Octopus.App.Remote;
 using Octopus.App.Services;
+using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using Octopus.FileSystem;
@@ -24,6 +27,7 @@ using Octopus.Remote.Transport;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Octopus.Terminal.Avalonia;
+using TKCode.Arc;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -348,6 +352,57 @@ public class RemoteFilesAndGitTests
             Assert.Equal(["leaf.cs"], nested.Children.Select(n => n.Name).ToArray());
             // Expanding nested and updating sibling rows keeps parent expanded.
             Assert.True(arcTree.IsItemExpanded(src));
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Open_remote_file_tab_auto_refreshes_on_host_change_ignores_siblings_and_warns_when_dirty()
+    {
+        await using var other = new OtherComputer();
+        var hostId = await Pair(other);
+        var project = AppHost.Get<IProjectService>().AddRemoteProject(hostId, other.Project.Id, other.Folder, "studio-project");
+        var window = new MainWindow();
+        window.Show();
+        try
+        {
+            var mainPath = Path.Combine(other.Folder, "src", "main.cs");
+            var item = (await Wait(AppHost.Get<IItemOpener>().OpenRemoteFileAsync(mainPath)))!;
+            Frames.Pump();
+            var layout = (DockLayout)AppHost.Get<WorkspaceViewModel>().CurrentLayout!;
+            var pane = layout.Workspace.FindPane(item.Id)!;
+            var tab = (FileTabView)pane.Content!;
+            var model = (FileTabViewModel)tab.DataContext!;
+            await Until(() => model.Viewer is CodeViewerModel { LoadId: > 0 }, "remote file viewer loaded");
+            var code = Assert.IsType<CodeViewerModel>(model.Viewer);
+            Assert.Equal("class Program { }\n", code.Text);
+
+            // Allow async FsWatch registration and FileSystemWatcher settlement on the host.
+            await Task.Delay(700, TestContext.Current.CancellationToken);
+            var initialLoadId = code.LoadId;
+
+            // Editing an unrelated sibling file in the same watched folder must not reload the open tab.
+            File.WriteAllText(Path.Combine(other.Folder, "src", "sibling.cs"), "class Sibling { }\n");
+            await Task.Delay(900, TestContext.Current.CancellationToken);
+            Assert.Equal(initialLoadId, code.LoadId);
+
+            // Editing the open file on the host pushes FsChanged and refreshes the viewer automatically.
+            File.WriteAllText(mainPath, "class Program { int X => 42; }\n");
+            await Until(() => code.Text == "class Program { int X => 42; }\n", "open remote tab auto-refreshes when host edits it");
+            Assert.Equal(CodeBanner.None, code.Banner);
+            Assert.False(model.HasUnsavedChanges);
+
+            // When the local editor has unsaved changes, host changes surface DiskChanged instead of overwriting.
+            code.ReadEditor = () => "// local unsaved edit\n";
+            code.EditorChanged();
+            Assert.True(model.HasUnsavedChanges);
+
+            await Task.Delay(500, TestContext.Current.CancellationToken);
+            File.WriteAllText(mainPath, "class Program { int X => 99; }\n");
+            await Until(() => code.Banner == CodeBanner.DiskChanged, "dirty remote tab warns via DiskChanged banner");
         }
         finally
         {

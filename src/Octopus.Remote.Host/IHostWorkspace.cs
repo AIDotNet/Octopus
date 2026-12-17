@@ -146,6 +146,11 @@ public interface IHostWorkspace
     Task DeleteAsync(string path, bool isDirectory);
     /// <summary>Calls <paramref name="changed"/> (on any thread) whenever something under the folder changes, until the result is disposed.</summary>
     Task<IDisposable> WatchAsync(string folder, Action changed);
+    /// <summary>
+    /// As <see cref="WatchAsync(string, Action)"/>, forwarding debounced changed paths when available (null on broad/overflowed bursts).
+    /// </summary>
+    Task<IDisposable> WatchAsync(string folder, Action<IReadOnlyList<string>?> changedWithPaths) =>
+        WatchAsync(folder, () => changedWithPaths(null));
     /// <summary>Lists folders anywhere on the host (directories only, no files) for choosing a project folder.</summary>
     Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request);
     /// <summary>Creates an empty folder inside <see cref="CreateBrowseFolderMessage.ParentPath"/> and returns its full path.</summary>

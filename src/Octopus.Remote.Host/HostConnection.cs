@@ -617,8 +617,21 @@ internal sealed class HostConnection : IAsyncDisposable
             var folder = request.Path;
             if (!_watches.ContainsKey(folder))
             {
-                var watch = await _workspace.WatchAsync(folder, () => Forget(NotifyAsync(RemoteMethods.FsChanged, new PathMessage { Path = folder }, RemoteJsonContext.Default.PathMessage))).ConfigureAwait(false);
-                if (!_watches.TryAdd(folder, watch)) watch.Dispose();
+                var throttle = new FsWatchThrottle(paths => Forget(NotifyAsync(
+                    RemoteMethods.FsChanged,
+                    new PathMessage { Path = folder, ChangedPaths = paths },
+                    RemoteJsonContext.Default.PathMessage)));
+                try
+                {
+                    var watch = await _workspace.WatchAsync(folder, throttle.Report).ConfigureAwait(false);
+                    var registration = new CompositeDisposable(watch, throttle);
+                    if (!_watches.TryAdd(folder, registration)) registration.Dispose();
+                }
+                catch
+                {
+                    throttle.Dispose();
+                    throw;
+                }
             }
             return new Nothing();
         });
@@ -2537,6 +2550,125 @@ internal sealed class HostConnection : IAsyncDisposable
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _stdin.Writer.TryComplete();
             await DisposeQuietlyAsync(process).ConfigureAwait(false);
+        }
+    }
+
+    private sealed class CompositeDisposable(IDisposable primary, IDisposable secondary) : IDisposable
+    {
+        public void Dispose()
+        {
+            primary.Dispose();
+            secondary.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Coalesces and rate-limits <c>fs/changed</c> pushes per watched root so burst builds or package installs cannot
+    /// flood the encrypted control channel. Merges changed paths up to <see cref="MaxMergedPaths"/> before degrading
+    /// to <c>null</c> (broad change).
+    /// </summary>
+    private sealed class FsWatchThrottle : IDisposable
+    {
+        private const int MaxMergedPaths = 64;
+        private static readonly TimeSpan MinInterval = TimeSpan.FromMilliseconds(500);
+
+        private readonly Action<List<string>?> _emit;
+        private readonly Lock _gate = new();
+        private readonly Timer _timer;
+        private long _lastEmitTick = Environment.TickCount64 - (long)MinInterval.TotalMilliseconds - 1;
+        private bool _hasPending;
+        private bool _overflowed;
+        private HashSet<string>? _paths;
+        private bool _disposed;
+
+        public FsWatchThrottle(Action<List<string>?> emit)
+        {
+            _emit = emit;
+            _timer = new Timer(static s => ((FsWatchThrottle)s!).Flush(), this, Timeout.Infinite, Timeout.Infinite);
+        }
+
+        public void Report(IReadOnlyList<string>? paths)
+        {
+            List<string>? immediatePaths = null;
+            var emitImmediate = false;
+
+            lock (_gate)
+            {
+                if (_disposed) return;
+
+                if (paths is null || paths.Count == 0)
+                {
+                    _overflowed = true;
+                    _paths?.Clear();
+                }
+                else if (!_overflowed)
+                {
+                    _paths ??= new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var p in paths)
+                    {
+                        if (string.IsNullOrWhiteSpace(p)) continue;
+                        if (_paths.Count >= MaxMergedPaths)
+                        {
+                            _overflowed = true;
+                            _paths.Clear();
+                            break;
+                        }
+                        _paths.Add(p);
+                    }
+                }
+
+                var elapsedMs = Environment.TickCount64 - _lastEmitTick;
+                if (!_hasPending && elapsedMs >= MinInterval.TotalMilliseconds)
+                {
+                    emitImmediate = true;
+                    immediatePaths = DrainLocked();
+                    _lastEmitTick = Environment.TickCount64;
+                }
+                else if (!_hasPending)
+                {
+                    _hasPending = true;
+                    var remainingMs = Math.Max(50, (int)Math.Ceiling(MinInterval.TotalMilliseconds - Math.Max(0, elapsedMs)));
+                    _timer.Change(remainingMs, Timeout.Infinite);
+                }
+            }
+
+            if (emitImmediate)
+            {
+                _emit(immediatePaths);
+            }
+        }
+
+        private void Flush()
+        {
+            List<string>? batch;
+            lock (_gate)
+            {
+                if (_disposed || !_hasPending) return;
+                _hasPending = false;
+                batch = DrainLocked();
+                _lastEmitTick = Environment.TickCount64;
+            }
+            _emit(batch);
+        }
+
+        private List<string>? DrainLocked()
+        {
+            var result = !_overflowed && _paths is { Count: > 0 } ? new List<string>(_paths) : null;
+            _overflowed = false;
+            _paths?.Clear();
+            return result;
+        }
+
+        public void Dispose()
+        {
+            lock (_gate)
+            {
+                if (_disposed) return;
+                _disposed = true;
+                _hasPending = false;
+                _paths?.Clear();
+            }
+            _timer.Dispose();
         }
     }
 }

@@ -44,6 +44,7 @@ namespace Octopus.Runtime.Headless;
 public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyncDisposable
 {
     private const long MaxUploadBytes = 20 * 1024 * 1024;
+    private static readonly TimeSpan WatchDelay = TimeSpan.FromMilliseconds(600);
 
     private readonly IProjectStore _projectsStore;
     private readonly ISettingsStore _settings;
@@ -928,7 +929,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         return Task.CompletedTask;
     }
 
-    public Task<IDisposable> WatchAsync(string folder, Action changed)
+    public Task<IDisposable> WatchAsync(string folder, Action changed) =>
+        WatchAsync(folder, _ => changed());
+
+    public Task<IDisposable> WatchAsync(string folder, Action<IReadOnlyList<string>?> changedWithPaths)
     {
         var resolved = EnsureAllowedPath(folder);
         if (!Directory.Exists(resolved))
@@ -936,18 +940,10 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             return Task.FromResult<IDisposable>(NoopDisposable.Instance);
         }
 
-        var watcher = new FileSystemWatcher(resolved)
-        {
-            IncludeSubdirectories = false,
-            EnableRaisingEvents = true,
-        };
-        FileSystemEventHandler handler = (_, _) => changed();
-        RenamedEventHandler renamed = (_, _) => changed();
-        watcher.Created += handler;
-        watcher.Deleted += handler;
-        watcher.Changed += handler;
-        watcher.Renamed += renamed;
-        return Task.FromResult<IDisposable>(watcher);
+        return Task.FromResult(_files.WatchChanges(
+            resolved,
+            (paths, _) => changedWithPaths(paths.Count > 0 ? paths : null),
+            WatchDelay));
     }
 
     public async Task<BrowseFolderResultMessage> BrowseFolderAsync(BrowseFolderMessage request)

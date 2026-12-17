@@ -1062,6 +1062,11 @@ public sealed class ExitedMessage
 public sealed class PathMessage
 {
     public string Path { get; set; } = "";
+    /// <summary>
+    /// Optional debounced list of changed paths under <see cref="Path"/> carried by <c>fs/changed</c>.
+    /// Null on legacy hosts or when bursts exceeded tracking limits (broad change).
+    /// </summary>
+    public List<string>? ChangedPaths { get; set; }
 }
 
 public sealed class ResolvedMessage

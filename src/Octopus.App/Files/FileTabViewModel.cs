@@ -60,7 +60,14 @@ public sealed class FileTabViewModel : ObservableObject, IRecipient<FileLineNavi
         {
             if (e.PropertyName == nameof(FileViewerModel.HasUnsavedChanges)) OnPropertyChanged(nameof(HasUnsavedChanges));
         };
-        if (watchFile && Path.Length > 0)
+        if (watchFile && context.Remote is RemoteCopy remoteCopy && !string.IsNullOrWhiteSpace(remoteCopy.RemotePath))
+        {
+            _watch = remoteCopy.Tree.WatchFile(
+                remoteCopy.RemotePath,
+                () => _ui.Post(() => _ = Viewer.AutoRefreshRemoteAsync()),
+                TimeSpan.FromMilliseconds(400));
+        }
+        else if (watchFile && context.Remote is null && Path.Length > 0)
         {
             _watch = _files.WatchFile(Path, () => _ui.Post(() => _ = Viewer.OnFileChangedAsync()), TimeSpan.FromMilliseconds(300));
         }
