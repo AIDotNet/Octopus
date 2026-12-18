@@ -105,7 +105,8 @@ public sealed record AwWorkspaceGroupItem(
     string? SyncBadge = null,
     string? SandboxBadge = null,
     bool IsExpanded = true,
-    IReadOnlyList<AwSessionRowItem>? Items = null);
+    IReadOnlyList<AwSessionRowItem>? Items = null,
+    int DirtyCount = 0);
 
 public sealed record AwProjectChipItem(
     string Id,
@@ -116,7 +117,8 @@ public sealed record AwProjectChipItem(
     string? PixelIconId = null,
     string? GroupId = null,
     bool IsHidden = false,
-    AwSessionActivity Activity = AwSessionActivity.Idle)
+    AwSessionActivity Activity = AwSessionActivity.Idle,
+    int UnreadCount = 0)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name) ? "?" : Name.Trim()[..1].ToUpperInvariant();
 
@@ -167,6 +169,9 @@ public sealed partial class AwSidebarState : ObservableObject
 
     [ObservableProperty]
     private bool _isBotMode;
+
+    [ObservableProperty]
+    private bool _isPluginMarketplaceActive;
 
     [ObservableProperty]
     private bool _isDeviceSwitcherOpen;
@@ -238,6 +243,10 @@ public sealed partial class AwSidebarState : ObservableObject
     public event EventHandler<string?>? NewSessionRequested;
 
     public event EventHandler? SettingsRequested;
+
+    public event EventHandler? PluginMarketplaceRequested;
+
+    public event EventHandler? AccountRequested;
 
     public void SetDevices(IEnumerable<AwDeviceEntry> devices, string? activeDeviceId = null)
     {
@@ -386,6 +395,7 @@ public sealed partial class AwSidebarState : ObservableObject
 
         ActiveProjectId = found.Id;
         IsBotMode = false;
+        IsPluginMarketplaceActive = false;
         NotifyChanged();
         ProjectSelected?.Invoke(this, found);
     }
@@ -405,7 +415,32 @@ public sealed partial class AwSidebarState : ObservableObject
     public void EnterBotMode()
     {
         IsBotMode = true;
+        IsPluginMarketplaceActive = false;
         NotifyChanged();
+    }
+
+    public void ExitBotMode()
+    {
+        if (!IsBotMode)
+        {
+            return;
+        }
+
+        IsBotMode = false;
+        NotifyChanged();
+    }
+
+    public void RequestPluginMarketplace()
+    {
+        IsPluginMarketplaceActive = !IsPluginMarketplaceActive;
+        NotifyChanged();
+        PluginMarketplaceRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RequestAccount()
+    {
+        ToggleDeviceSwitcher();
+        AccountRequested?.Invoke(this, EventArgs.Empty);
     }
 
     public void ToggleDeviceSwitcher()

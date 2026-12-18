@@ -1,17 +1,16 @@
-using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.AwAUI.Common.Icons;
 using Octopus.App.AwAUI.Files;
 using Octopus.App.Localization;
-using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.AwAUI.Explorer;
 
 /// <summary>
-/// File tree view with <see cref="FileIconView"/>, Git status letters, quick filter, context menu actions,
-/// and drag-file-to-session support (#407).
+/// File tree view with compact filter bar, refresh &amp; collapse-all toolbar icons, crisp 24px tree rows,
+/// real <see cref="FileIconView"/> icons, indentation guides, Git status color dots (M/A/D/U),
+/// context menu actions, and drag-file-to-session support (#407).
 /// </summary>
 public sealed class AwFileTreeView : Component
 {
@@ -40,8 +39,16 @@ public sealed class AwFileTreeView : Component
 
     public Action? OnRefresh { get; set; }
 
+    public Action? OnCollapseAll { get; set; }
+
+    protected override void OnMount()
+    {
+        AwExplorerStyles.EnsureRegistered();
+    }
+
     protected override Node Build()
     {
+        AwExplorerStyles.EnsureRegistered();
         var flatRows = new List<AwFileTreeNode>();
         CollectVisibleNodes(RootNodes, FilterText.Trim(), flatRows);
 
@@ -51,52 +58,77 @@ public sealed class AwFileTreeView : Component
             rows.Add(BuildNodeRow(node));
         }
 
+        var collapseTip = AppLangResources.Get(AppLangResourceKind.ExplorerCollapseAll);
+        var refreshTip = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh);
+
+        var collapseBtn = new Div
+        {
+            Class = "octopus-explorer-icon-btn",
+            OnClick = _ => HandleCollapseAll(),
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-collapse-all",
+                ["title"] = collapseTip,
+                ["aria-label"] = collapseTip,
+            },
+            Children = [new Icon { Document = ArcIcons.ChevronsDownUp, Size = "13px" }],
+        };
+
+        var refreshBtn = new Div
+        {
+            Class = "octopus-explorer-icon-btn",
+            OnClick = _ => OnRefresh?.Invoke(),
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-refresh",
+                ["title"] = refreshTip,
+                ["aria-label"] = refreshTip,
+            },
+            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
+        };
+
         return new Div
         {
             Attributes = { ["data-slot"] = "file-tree-view" },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px; gap: 6px;",
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px 8px; gap: 6px; min-height: 0;",
             Children =
             {
                 new Div
                 {
-                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
                     Children =
                     {
                         new SearchField
                         {
                             Size = ControlSize.Small,
                             Value = FilterText,
-                            Placeholder = "Filter files...",
+                            Placeholder = AppLangResources.Get(AppLangResourceKind.ExplorerSearchNamePlaceholder),
                             ValueChanged = v => OnFilterChanged?.Invoke(v),
                             Class = "flex-1",
                             Rest = new AttributeDictionary { ["data-slot"] = "file-tree-filter" },
                         },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
-                            OnClick = _ => OnRefresh?.Invoke(),
-                            Rest = new AttributeDictionary { ["data-slot"] = "file-tree-refresh" },
-                            Children = new NodeList { new Icon { Document = ArcIcons.RefreshCw, Size = "13px" } },
-                        },
+                        collapseBtn,
+                        refreshBtn,
                     },
                 },
                 new ScrollArea
                 {
                     Orientation = ScrollOrientation.Vertical,
                     ShowFadeMask = false,
-                    Class = "flex-1",
+                    Class = "flex-1 min-h-0",
                     Children = new NodeList
                     {
                         rows.Count == 0
                             ? new EmptyState
                             {
                                 Icon = ArcIcons.Folder,
-                                Description = "No matching files.",
+                                Description = string.IsNullOrWhiteSpace(FilterText)
+                                    ? AppLangResources.Get(AppLangResourceKind.ExplorerNoProjectHint)
+                                    : AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches),
                             }
                             : new Div
                             {
-                                Style = "display: flex; flex-direction: column; gap: 2px;",
+                                Style = "display: flex; flex-direction: column; gap: 1px;",
                                 Children = rows,
                             },
                     },
@@ -122,13 +154,47 @@ public sealed class AwFileTreeView : Component
         OnRevealInFileManager = o.OnRevealInFileManager;
         OnDragToSession = o.OnDragToSession;
         OnRefresh = o.OnRefresh;
+        OnCollapseAll = o.OnCollapseAll;
+    }
+
+    private void HandleCollapseAll()
+    {
+        if (OnCollapseAll is not null)
+        {
+            OnCollapseAll();
+            return;
+        }
+
+        CollapseNodes(RootNodes);
+        Invalidate();
+
+        static void CollapseNodes(IReadOnlyList<AwFileTreeNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.IsDirectory)
+                {
+                    node.IsExpanded = false;
+                    if (node.Children.Count > 0)
+                    {
+                        CollapseNodes(node.Children);
+                    }
+                }
+            }
+        }
     }
 
     private Node BuildNodeRow(AwFileTreeNode node)
     {
         var isSelected = string.Equals(SelectedPath, node.FullPath, StringComparison.Ordinal);
-        var indentPx = Math.Max(0, node.Depth) * 14 + 6;
         var rowChildren = new NodeList();
+
+        // Crisp vertical indentation guides matching desktop tree depth
+        var depth = Math.Max(0, node.Depth);
+        for (var i = 0; i < depth; i++)
+        {
+            rowChildren.Add(new Div { Class = "octopus-tree-indent-guide" });
+        }
 
         if (node.IsDirectory)
         {
@@ -140,7 +206,7 @@ public sealed class AwFileTreeView : Component
         }
         else
         {
-            rowChildren.Add(new Span { Style = "width: 12px;" });
+            rowChildren.Add(new Span { Style = "width: 12px; flex-shrink: 0;" });
         }
 
         rowChildren.Add(new FileIconView
@@ -151,28 +217,35 @@ public sealed class AwFileTreeView : Component
 
         rowChildren.Add(new Span
         {
-            Style = "flex: 1; min-width: 0; font-size: var(--arc-type-sm); margin-left: 4px;",
+            Class = "octopus-tree-name",
+            Attributes = { ["title"] = node.RelativePath },
             Children = { new Text(node.Name) },
         });
 
         if (!string.IsNullOrWhiteSpace(node.GitStatusLetter))
         {
-            rowChildren.Add(new Badge
+            var tone = node.GitStatusLetter switch
             {
-                Variant = node.GitStatusLetter switch
-                {
-                    "A" or "U" => BadgeVariant.Success,
-                    "D" => BadgeVariant.Danger,
-                    _ => BadgeVariant.Warning,
-                },
-                Children = new NodeList { new Text(node.GitStatusLetter!) },
+                "A" or "U" => "add",
+                "D" => "del",
+                _ => "mod",
+            };
+            rowChildren.Add(new Div
+            {
+                Class = $"octopus-git-status-pill {tone}",
+                Attributes = { ["data-git-status"] = node.GitStatusLetter! },
+                Children =
+                [
+                    new Div { Class = $"octopus-git-dot {tone}" },
+                    new Text(node.GitStatusLetter!),
+                ],
             });
         }
 
         var row = new Div
         {
             Key = node.FullPath,
-            Class = isSelected ? "octopus-row selected" : "octopus-row",
+            Class = isSelected ? "octopus-file-tree-row selected" : "octopus-file-tree-row",
             Attributes =
             {
                 ["data-slot"] = "file-tree-row",
@@ -180,9 +253,6 @@ public sealed class AwFileTreeView : Component
                 ["data-draggable"] = "true",
                 ["data-kind"] = node.IsDirectory ? "dir" : "file",
             },
-            Style = string.Create(
-                CultureInfo.InvariantCulture,
-                $"padding: 3px 6px 3px {indentPx}px; gap: 4px;"),
             OnClick = _ =>
             {
                 OnNodeSelected?.Invoke(node);
@@ -228,7 +298,9 @@ public sealed class AwFileTreeView : Component
                 OnClick: () => OnRevealInFileManager?.Invoke(node)),
             new(
                 Id: "send-to-session",
-                Label: "Attach to Session",
+                Label: AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                    ? "附加到对话"
+                    : "Attach to Session",
                 Icon: ArcIcons.Paperclip,
                 OnClick: () => OnDragToSession?.Invoke(new AwFileDragPayload(node.FullPath, node.RelativePath, node.IsDirectory))),
         };

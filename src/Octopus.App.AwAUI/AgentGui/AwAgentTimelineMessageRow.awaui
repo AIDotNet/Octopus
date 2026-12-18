@@ -22,7 +22,7 @@
                             <text style="font-size: 10.5px; color: var(--arc-text-muted);">@Item.TimestampText</text>
                         }
                     </div>
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 2px;">
+                    <div class="aw-msg-hover-actions">
                         @if (Item.CanCollapseUserTurn)
                         {
                             <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleUserCollapse">
@@ -95,7 +95,9 @@
                             <text style="font-size: 10.5px; color: var(--arc-text-muted);">@Item.TimestampText</text>
                         }
                     </div>
-                    <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                    <div class="aw-msg-hover-actions">
+                        <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                    </div>
                 </div>
 
                 @if (Item.HasThinking)
@@ -140,14 +142,18 @@
                                         {
                                             <Icon Document="@ArcIcons.CircleAlert" Size="12px" />
                                         }
+                                        else if (tool.IsDone)
+                                        {
+                                            <Icon Document="@ArcIcons.CircleCheck" Size="12px" />
+                                        }
                                         else
                                         {
                                             <Icon Document="@ArcIcons.Wrench" Size="12px" />
                                         }
-                                        <text style="font-size: var(--arc-type-xs); font-weight: 600;">@tool.Title</text>
+                                        <text style="font-size: var(--arc-type-xs); font-weight: 600; white-space: nowrap; flex-shrink: 0;">@tool.Title</text>
                                         @if (!string.IsNullOrWhiteSpace(tool.Target))
                                         {
-                                            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">
+                                            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
                                                 @tool.Target
                                             </text>
                                         }
@@ -337,16 +343,31 @@
 
                 @if (!approval.IsResolved)
                 {
-                    <div style="display: flex; flex-direction: row; gap: 6px; justify-content: flex-end;" data-slot="approval-actions">
+                    <div style="display: flex; flex-direction: row; gap: 6px; justify-content: flex-end; align-items: center;" data-slot="approval-actions">
                         <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleReject(approval))">
-                            @AppLangResources.Get(approval.Kind == AwApprovalKind.UserInput
-                                ? AppLangResourceKind.AgentGuiQuestionCancel
-                                : AppLangResourceKind.AgentGuiPermissionCancel)
+                            @AppLangResources.Get(approval.Kind switch
+                            {
+                                AwApprovalKind.UserInput => AppLangResourceKind.AgentGuiQuestionCancel,
+                                AwApprovalKind.ToolPermission => AppLangResourceKind.CollabBubbleDeny,
+                                _ => AppLangResourceKind.AgentGuiPermissionCancel,
+                            })
                         </ArcButton>
+                        @if (approval.Kind == AwApprovalKind.ToolPermission)
+                        {
+                            <div data-slot="approval-allow-always">
+                                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleApproveAlways(approval))">
+                                    <Icon Document="@ArcIcons.ShieldCheck" Size="12px" />
+                                    <text style="margin-left: 4px;">@AllowAlwaysLabel</text>
+                                </ArcButton>
+                            </div>
+                        }
                         <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => HandleApprove(approval))">
-                            @AppLangResources.Get(approval.Kind == AwApprovalKind.UserInput
-                                ? AppLangResourceKind.AgentGuiQuestionSubmit
-                                : AppLangResourceKind.AgentGuiSend)
+                            @AppLangResources.Get(approval.Kind switch
+                            {
+                                AwApprovalKind.UserInput => AppLangResourceKind.AgentGuiQuestionSubmit,
+                                AwApprovalKind.ToolPermission => AppLangResourceKind.CollabBubbleAllow,
+                                _ => AppLangResourceKind.AgentGuiSend,
+                            })
                         </ArcButton>
                     </div>
                 }
@@ -487,6 +508,19 @@
             approval.OnApprove?.Invoke(approval);
         }
 
+        Invalidate();
+    }
+
+    private static string AllowAlwaysLabel =>
+        AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "始终允许"
+            : "Allow always";
+
+    private void HandleApproveAlways(AwApprovalCardState approval)
+    {
+        approval.IsResolved = true;
+        approval.ResolutionText = AllowAlwaysLabel;
+        approval.OnApprove?.Invoke(approval);
         Invalidate();
     }
 

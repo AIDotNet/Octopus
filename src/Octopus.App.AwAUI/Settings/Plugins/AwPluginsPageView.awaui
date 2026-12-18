@@ -3,7 +3,7 @@
 <div class="octo-settings-page" data-slot="settings-plugins-page" data-lang="@LangVersion">
     <div class="octo-settings-page-header">
         <div class="octo-settings-title-row">
-            <text class="octo-settings-title">@AwSettingsText.Bi("插件市场与权限", "Plugins & Permissions")</text>
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.PluginMarketplace)</text>
             <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理内置与市场插件、运行状态与声明式权限授权。", "Manage built-in and marketplace plugins, runtime state, and declarative permission grants.")" />
         </div>
         <AwA.Arc.SegmentedControl Value="@ActiveTab" ValueChanged="@(v => ActiveTab = v)" Options="@TabOptions" Size="ControlSize.Small" />

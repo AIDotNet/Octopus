@@ -87,7 +87,7 @@
                           data-slot="composer-route-mode"
                           @onclick="HandleToggleRouteMode">
                         <Icon Document="@ArcIcons.Send" Size="11px" />
-                        <text>@(State.IsDirectRelayMode ? "Direct" : "Relay")</text>
+                        <text>@AppLangResources.Get(State.IsDirectRelayMode ? AppLangResourceKind.CollabRouteDirectRelay : AppLangResourceKind.CollabRouteOrchestrate)</text>
                     </span>
                 }
 
@@ -333,6 +333,16 @@
             </div>
 
             <div class="aw-composer-toolbar-right">
+                @if (!string.IsNullOrWhiteSpace(State.ContextUsageText))
+                {
+                    <span class="aw-composer-context-pill"
+                          data-slot="composer-context-ring"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContextUsage)">
+                        <ProgressRing Value="0.35f" Size="12f" />
+                        <text>@State.ContextUsageText</text>
+                    </span>
+                }
+
                 @if (State.SupportsVoiceInput)
                 {
                     <div data-slot="composer-voice-btn">
@@ -345,7 +355,7 @@
                 }
 
                 <div data-slot="composer-send-btn">
-                    <ArcButton Variant="ButtonVariant.Primary"
+                    <ArcButton Variant="@(State.IsTurnActive ? ButtonVariant.Danger : ButtonVariant.Primary)"
                                Size="ControlSize.Small"
                                Disabled="@(!State.IsTurnActive && !State.CanSend)"
                                OnClick="HandleSendOrStop">

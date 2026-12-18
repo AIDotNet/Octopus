@@ -45,9 +45,9 @@
 
     private IReadOnlyList<SegmentedOption> NetworkOptions =>
     [
-        new("Allow", AwSettingsText.Bi("允许出网", "Allow")),
-        new("Internal", AwSettingsText.Bi("仅内网", "Internal")),
-        new("Deny", AwSettingsText.Bi("完全断网", "Deny")),
+        new("Allow", AppLangResources.Get(AppLangResourceKind.SandboxNetworkAllow)),
+        new("Internal", AppLangResources.Get(AppLangResourceKind.SandboxNetworkEgressOnly)),
+        new("Deny", AppLangResources.Get(AppLangResourceKind.SandboxNetworkDeny)),
     ];
 
     protected override void OnMount()

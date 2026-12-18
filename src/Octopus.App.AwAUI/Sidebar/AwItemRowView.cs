@@ -1,16 +1,18 @@
+using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.AwAUI.Common.Icons;
 using Octopus.App.AwAUI.Shell;
+using Octopus.App.Localization;
 using Octopus.Core.Projects;
-using ArcButton = AwA.Arc.Button;
 
 namespace Octopus.App.AwAUI.Sidebar;
 
 /// <summary>
-/// Sidebar session row supporting Agent (<see cref="AgentIcon"/>), Terminal, File, Plugin, and WebPreview kinds,
-/// activity badges, progressive Line 2 metadata (host, branch, origin, sync), popout &amp; close actions,
-/// spawned child rows, and nested <see cref="AwSubagentListView"/>.
+/// Compact 28px sidebar session row supporting Agent (<see cref="AgentIcon"/> 16x16 SVG logo),
+/// Terminal, File, Plugin, and WebPreview kinds, ellipsis title overflow, status indicator dot
+/// (running animated / waiting attention / error / exited muted), hover-revealed popout &amp; close
+/// actions, progressive Line 2 metadata, spawned child rows, and nested <see cref="AwSubagentListView"/>.
 /// 1:1 AwAUI counterpart of <c>ItemRowView</c>.
 /// </summary>
 public sealed class AwItemRowView : Component
@@ -28,17 +30,19 @@ public sealed class AwItemRowView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
     }
 
     protected override Node Build()
     {
+        AwSidebarStyles.EnsureRegistered();
         var item = Item;
         if (item is null)
         {
             return new Fragment([]);
         }
 
-        var rowClass = "octopus-session-row";
+        var rowClass = "octopus-session-row octopus-session-row-compact";
         if (IsActive)
         {
             rowClass += " selected";
@@ -50,21 +54,20 @@ public sealed class AwItemRowView : Component
 
         Node iconNode = item.Kind switch
         {
-            ProjectItemKind.Agent => new AgentIcon { AgentId = item.AgentId, AgentName = item.Title, Size = 15 },
-            ProjectItemKind.Terminal => new Svg(ArcIcons.Terminal) { Style = "width:14px;height:14px;flex-shrink:0;" },
-            ProjectItemKind.File => new Svg(ArcIcons.FileText) { Style = "width:14px;height:14px;flex-shrink:0;" },
-            ProjectItemKind.Plugin => new Svg(ArcIcons.LayoutGrid) { Style = "width:14px;height:14px;flex-shrink:0;" },
-            _ => new Svg(ArcIcons.Globe) { Style = "width:14px;height:14px;flex-shrink:0;" },
+            ProjectItemKind.Agent => new AgentIcon { AgentId = item.AgentId, AgentName = item.Title, Size = 16 },
+            ProjectItemKind.Terminal => new Svg(ArcIcons.Terminal) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
+            ProjectItemKind.File => new Svg(ArcIcons.FileText) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
+            ProjectItemKind.Plugin => new Svg(ArcIcons.LayoutGrid) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
+            _ => new Svg(ArcIcons.Globe) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
         };
 
         var statusNodes = new NodeList();
         if (item.Subagents is { Count: > 0 } subagents)
         {
             var runningCount = subagents.Count(static s => s.Status == AwSubagentStatus.Running);
-            var pill = new ArcButton
+            var pill = new Div
             {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
+                Style = "display:inline-flex;align-items:center;gap:2px;height:17px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:var(--arc-text-secondary);cursor:pointer;flex-shrink:0;",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -72,11 +75,13 @@ public sealed class AwItemRowView : Component
                 },
                 Children =
                 [
-                    new Badge
+                    new Svg(AwSidebarStyles.BotIcon)
                     {
-                        Variant = runningCount > 0 ? BadgeVariant.Accent : BadgeVariant.Secondary,
-                        Children = [new Text($"{subagents.Count - runningCount}/{subagents.Count}")],
+                        Style = runningCount > 0
+                            ? "width:10px;height:10px;color:var(--arc-accent-strong);"
+                            : "width:10px;height:10px;color:var(--arc-success);",
                     },
+                    new Text(string.Create(CultureInfo.InvariantCulture, $"{subagents.Count - runningCount}/{subagents.Count}")),
                 ],
             };
             statusNodes.Add(pill);
@@ -84,7 +89,10 @@ public sealed class AwItemRowView : Component
 
         if (!string.IsNullOrWhiteSpace(item.ModelName))
         {
-            statusNodes.Add(new Text(item.ModelName) { Style = "font-size:10.5px;color:var(--arc-text-muted);" });
+            statusNodes.Add(new Text(item.ModelName)
+            {
+                Style = "font-size:10.5px;color:var(--arc-text-muted);max-width:64px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+            });
         }
 
         if (item.Activity != AwSessionActivity.Idle)
@@ -94,47 +102,61 @@ public sealed class AwItemRowView : Component
                 AwSessionActivity.Working => "octopus-status-dot working",
                 AwSessionActivity.Waiting => "octopus-status-dot waiting",
                 AwSessionActivity.Error => "octopus-status-dot danger",
+                AwSessionActivity.Done => "octopus-status-dot exited",
                 _ => "octopus-status-dot online",
             };
-            statusNodes.Add(new Div { Class = dotClass });
+            var dot = new Div { Class = dotClass };
+            dot.Attributes["data-activity"] = item.Activity.ToString().ToLowerInvariant();
+            statusNodes.Add(dot);
         }
 
         if (item.IsPinned)
         {
-            statusNodes.Add(new Svg(ArcIcons.Pin) { Style = "width:11px;height:11px;color:var(--arc-text-muted);" });
+            statusNodes.Add(new Svg(ArcIcons.Pin) { Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;" });
         }
 
-        statusNodes.Add(new ArcButton
+        // Hover-revealed compact action buttons (popout + close "x"), matching ItemRowView.axaml
+        var popoutBtn = new Div
         {
-            Variant = ButtonVariant.Ghost,
-            Size = ControlSize.Small,
+            Class = "octopus-row-action-btn",
             OnClick = e =>
             {
                 e.StopPropagation();
                 State?.RequestPopout(item);
             },
             Children = [new Svg(ArcIcons.ExternalLink) { Style = "width:11px;height:11px;" }],
-        });
+        };
+        popoutBtn.Attributes["data-slot"] = "session-row-popout";
 
-        statusNodes.Add(new ArcButton
+        var closeBtn = new Div
         {
-            Variant = ButtonVariant.Ghost,
-            Size = ControlSize.Small,
+            Class = "octopus-row-action-btn close",
             OnClick = e =>
             {
                 e.StopPropagation();
                 State?.CloseSession(item);
             },
             Children = [new Svg(ArcIcons.X) { Style = "width:11px;height:11px;" }],
+        };
+        closeBtn.Attributes["data-slot"] = "session-row-close";
+        closeBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.Cancel);
+
+        statusNodes.Add(new Div
+        {
+            Class = "octopus-row-hover-actions",
+            Children = [popoutBtn, closeBtn],
         });
+
+        var titleNode = new Text(item.Title) { Class = "octopus-session-row-title" };
+        titleNode.Attributes["title"] = item.Title;
 
         var line1 = new Div
         {
-            Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;",
+            Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;width:100%;",
             Children =
             [
                 iconNode,
-                new Text(item.Title) { Style = "font-size:12.5px;flex:1;min-width:0;" },
+                titleNode,
                 new Div
                 {
                     Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;",
@@ -158,8 +180,8 @@ public sealed class AwItemRowView : Component
                 metaNodes.Add(new Text(item.HostBadge)
                 {
                     Style = item.IsCloudHost
-                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);"
-                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);",
+                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);white-space:nowrap;"
+                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);white-space:nowrap;",
                 });
             }
 
@@ -167,7 +189,7 @@ public sealed class AwItemRowView : Component
             {
                 metaNodes.Add(new Text(item.BranchLabel)
                 {
-                    Style = "font-size:10px;font-family:var(--arc-font-mono);color:var(--arc-text-secondary);",
+                    Style = "font-size:10px;font-family:var(--arc-font-mono);color:var(--arc-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
                 });
             }
 
@@ -175,7 +197,7 @@ public sealed class AwItemRowView : Component
             {
                 metaNodes.Add(new Text(item.OriginText)
                 {
-                    Style = "font-size:10px;color:var(--arc-warning);",
+                    Style = "font-size:10px;color:var(--arc-warning);white-space:nowrap;",
                 });
             }
 
@@ -183,13 +205,13 @@ public sealed class AwItemRowView : Component
             {
                 metaNodes.Add(new Text(item.SyncStatusText)
                 {
-                    Style = "font-size:10px;color:var(--arc-text-muted);",
+                    Style = "font-size:10px;color:var(--arc-text-muted);white-space:nowrap;",
                 });
             }
 
             rowChildren.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:20px;",
+                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:22px;min-width:0;overflow:hidden;",
                 Children = metaNodes,
             });
         }
@@ -221,7 +243,7 @@ public sealed class AwItemRowView : Component
 
             wrapperChildren.Add(new Div
             {
-                Style = "display:flex;flex-direction:column;gap:2px;margin-left:14px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
+                Style = "display:flex;flex-direction:column;gap:1px;margin-left:14px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
                 Children = childNodes,
             });
         }

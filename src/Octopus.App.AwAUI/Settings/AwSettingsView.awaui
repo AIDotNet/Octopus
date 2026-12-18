@@ -330,7 +330,7 @@
             new("sandboxes", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes), ArcIcons.Box, true, "sandboxes docker container network 沙盒 容器"),
             new("terminal", () => AppLangResources.Get(AppLangResourceKind.SettingsNavTerminal), ArcIcons.Terminal, true, "terminal shell pty font cursor 终端"),
             new("ssh", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSsh), ArcIcons.Server, true, "ssh hosts tunnels port forward 隧道 主机"),
-            new("plugins", () => AwSettingsText.Bi("插件与权限", "Plugins & Permissions"), ArcIcons.Package, true, "plugins marketplace permissions 插件 市场 权限"),
+            new("plugins", () => AppLangResources.Get(AppLangResourceKind.PluginMarketplace), ArcIcons.Package, true, "plugins marketplace permissions 插件 市场 权限"),
             new("voice", () => AwSettingsText.Bi("语音输入", "Voice Input"), ArcIcons.Mic, false, "voice dictation whisper microphone stt 语音 听写"),
             new("general", () => AppLangResources.Get(AppLangResourceKind.SettingsNavGeneral), ArcIcons.SlidersHorizontal, true, "general language tray backup notifications 通用 语言 托盘 备份"),
             new("remote", () => AppLangResources.Get(AppLangResourceKind.SettingsNavRemote), ArcIcons.Smartphone, true, "remote access lan relay qr pairing 远程 局域网 配对"),
@@ -429,9 +429,9 @@
         [
             new(AppLangResources.Get(AppLangResourceKind.SettingsGroupAi), true, [.. _allNavItems.Where(i => aiKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("环境与运维", "Environment"), true, [.. _allNavItems.Where(i => envKeys.Contains(i.Key))]),
-            new(AwSettingsText.Bi("系统与宿主", "System & Host"), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
-            new(AwSettingsText.Bi("此客户端界面", "Client Interface"), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
-            new(AwSettingsText.Bi("账号与互联", "Account & Hosts"), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
+            new(AppLangResources.Get(AppLangResourceKind.SettingsGroupGeneral), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
+            new(AppLangResources.Get(AppLangResourceKind.SettingsGroupInterface), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
+            new(AppLangResources.Get(AppLangResourceKind.SettingsNavAccountDevices), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
         ];
     }
 }

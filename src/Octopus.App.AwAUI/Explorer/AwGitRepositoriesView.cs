@@ -1,5 +1,8 @@
+using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.AwAUI.Common.Icons;
+using Octopus.App.Localization;
 using Octopus.Git;
 using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
@@ -7,8 +10,9 @@ using Component = AwAUI.UI.Component;
 namespace Octopus.App.AwAUI.Explorer;
 
 /// <summary>
-/// Multi-Git repository view rendering all discovered repositories simultaneously on screen (#362) with
-/// per-repository branch badges, staging/unstaging, commit message box, diff open, and recent commits.
+/// Multi-Git repository view rendering all discovered repositories simultaneously (#362) as collapsible
+/// Arc cards with branch pill + ahead/behind badges, commit box, Staged / Unstaged / Untracked sections
+/// with inline stage / unstage / discard / diff actions, and localized labels.
 /// </summary>
 public sealed class AwGitRepositoriesView : Component
 {
@@ -16,12 +20,20 @@ public sealed class AwGitRepositoriesView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenDiff { get; set; }
 
+    public Action<AwGitRepositoryGroup, GitChange>? OnDiscardChange { get; set; }
+
     public Action<AwGitRepositoryGroup>? OnRefreshRepository { get; set; }
 
     public Action<AwGitRepositoryGroup, GitCommit>? OnCommitted { get; set; }
 
+    protected override void OnMount()
+    {
+        AwExplorerStyles.EnsureRegistered();
+    }
+
     protected override Node Build()
     {
+        AwExplorerStyles.EnsureRegistered();
         if (Repositories.Count == 0)
         {
             return new Div
@@ -33,8 +45,8 @@ public sealed class AwGitRepositoriesView : Component
                     new EmptyState
                     {
                         Icon = ArcIcons.GitBranch,
-                        Title = "No Git repositories",
-                        Description = "Initialize or open a Git repository to track changes.",
+                        Title = AppLangResources.Get(AppLangResourceKind.ExplorerTabGit),
+                        Description = AppLangResources.Get(AppLangResourceKind.ExplorerClean),
                     },
                 },
             };
@@ -51,7 +63,7 @@ public sealed class AwGitRepositoriesView : Component
             Attributes =
             {
                 ["data-slot"] = "git-repositories-view",
-                ["data-repo-count"] = Repositories.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["data-repo-count"] = Repositories.Count.ToString(CultureInfo.InvariantCulture),
             },
             Style = "display: flex; flex: 1; min-height: 0; width: 100%;",
             Children =
@@ -60,7 +72,7 @@ public sealed class AwGitRepositoriesView : Component
                 {
                     Orientation = ScrollOrientation.Vertical,
                     ShowFadeMask = false,
-                    Class = "flex-1 w-full",
+                    Class = "flex-1 w-full min-h-0",
                     Children = new NodeList
                     {
                         new Div
@@ -81,6 +93,7 @@ public sealed class AwGitRepositoriesView : Component
         var o = (AwGitRepositoriesView)other;
         Repositories = o.Repositories;
         OnOpenDiff = o.OnOpenDiff;
+        OnDiscardChange = o.OnDiscardChange;
         OnRefreshRepository = o.OnRefreshRepository;
         OnCommitted = o.OnCommitted;
     }
@@ -89,7 +102,7 @@ public sealed class AwGitRepositoriesView : Component
     {
         var headerLeft = new Div
         {
-            Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; cursor: pointer;",
+            Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; flex: 1; cursor: pointer; overflow: hidden;",
             OnClick = _ =>
             {
                 repo.IsExpanded = !repo.IsExpanded;
@@ -104,14 +117,18 @@ public sealed class AwGitRepositoriesView : Component
                 },
                 new Span
                 {
-                    Style = "font-weight: 600; font-size: var(--arc-type-sm);",
+                    Style = "font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
                     Children = { new Text(repo.DisplayName) },
                 },
                 new Badge
                 {
                     Variant = BadgeVariant.Accent,
                     Rest = new AttributeDictionary { ["data-slot"] = "git-repo-branch" },
-                    Children = new NodeList { new Text(repo.Branch) },
+                    Children = new NodeList
+                    {
+                        new Icon { Document = ArcIcons.GitBranch, Size = "10px" },
+                        new Text(" " + repo.Branch),
+                    },
                 },
             },
         };
@@ -121,37 +138,63 @@ public sealed class AwGitRepositoriesView : Component
             headerLeft.Children.Add(new Badge
             {
                 Variant = BadgeVariant.Outline,
-                Children = new NodeList { new Text($"↑{repo.Ahead} ↓{repo.Behind}") },
+                Rest = new AttributeDictionary { ["data-slot"] = "git-repo-ahead-behind" },
+                Children = new NodeList { new Text(string.Create(CultureInfo.InvariantCulture, $"↑{repo.Ahead} ↓{repo.Behind}")) },
             });
         }
 
+        var refreshTip = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh);
         var header = new Div
         {
             Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
             Children =
             {
                 headerLeft,
-                new ArcButton
+                new Div
                 {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
+                    Class = "octopus-explorer-icon-btn",
+                    Attributes = { ["title"] = refreshTip, ["aria-label"] = refreshTip },
                     OnClick = _ => OnRefreshRepository?.Invoke(repo),
-                    Children = new NodeList { new Icon { Document = ArcIcons.RefreshCw, Size = "12px" } },
+                    Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "12px" }],
                 },
             },
         };
 
         var body = new Div
         {
-            Style = "display: flex; flex-direction: column; gap: 8px; padding: 8px 10px;",
+            Class = "octopus-git-card",
             Children = { header },
         };
 
         if (repo.IsExpanded)
         {
+            var unstagedTracked = repo.UnstagedChanges.Where(static c => c.Kind != GitChangeKind.Untracked).ToList();
+            var untracked = repo.UnstagedChanges.Where(static c => c.Kind == GitChangeKind.Untracked).ToList();
+
             body.Children.Add(BuildCommitBox(repo));
-            body.Children.Add(BuildChangesSection(repo, isStaged: true));
-            body.Children.Add(BuildChangesSection(repo, isStaged: false));
+            body.Children.Add(BuildChangesSection(
+                repo,
+                repo.StagedChanges,
+                AppLangResources.Get(AppLangResourceKind.ExplorerStagedChanges),
+                slot: "git-staged-section",
+                isStaged: true));
+            body.Children.Add(BuildChangesSection(
+                repo,
+                unstagedTracked,
+                AppLangResources.Get(AppLangResourceKind.ExplorerChanges),
+                slot: "git-unstaged-section",
+                isStaged: false));
+
+            if (untracked.Count > 0)
+            {
+                body.Children.Add(BuildChangesSection(
+                    repo,
+                    untracked,
+                    AppLangResources.Get(AppLangResourceKind.ExplorerUntracked),
+                    slot: "git-untracked-section",
+                    isStaged: false));
+            }
+
             if (repo.RecentCommits.Count > 0)
             {
                 body.Children.Add(BuildCommitsSection(repo));
@@ -166,18 +209,19 @@ public sealed class AwGitRepositoriesView : Component
                 ["data-slot"] = "git-repo-group",
                 ["data-repo-id"] = repo.RepoId,
             },
-            Children =
-            {
-                new Card
-                {
-                    Children = new NodeList { body },
-                },
-            },
+            Children = { body },
         };
     }
 
     private Node BuildCommitBox(AwGitRepositoryGroup repo)
     {
+        var summary = repo.LastStatusMessage
+            ?? (repo.TotalChangeCount == 0
+                ? AppLangResources.Get(AppLangResourceKind.ExplorerClean)
+                : string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{AppLangResources.Get(AppLangResourceKind.ExplorerStagedChanges)} {repo.StagedChanges.Count} · {AppLangResources.Get(AppLangResourceKind.ExplorerChanges)} {repo.UnstagedChanges.Count}"));
+
         return new Div
         {
             Style = "display: flex; flex-direction: column; gap: 6px;",
@@ -186,7 +230,7 @@ public sealed class AwGitRepositoriesView : Component
                 new Textarea
                 {
                     Value = repo.CommitMessage,
-                    Placeholder = $"Commit message ({repo.Branch})...",
+                    Placeholder = AppLangResources.Get(AppLangResourceKind.ExplorerCommitMessage),
                     Rows = 2,
                     ValueChanged = v => repo.CommitMessage = v,
                     Rest = new AttributeDictionary { ["data-slot"] = "git-commit-input" },
@@ -198,8 +242,8 @@ public sealed class AwGitRepositoriesView : Component
                     {
                         new Span
                         {
-                            Style = "font-size: var(--arc-type-xs); color: var(--arc-text-muted);",
-                            Children = { new Text(repo.LastStatusMessage ?? $"{repo.StagedChanges.Count} staged · {repo.UnstagedChanges.Count} unstaged") },
+                            Style = "font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;",
+                            Children = { new Text(summary) },
                         },
                         new ArcButton
                         {
@@ -215,7 +259,7 @@ public sealed class AwGitRepositoriesView : Component
                                 }
                             },
                             Rest = new AttributeDictionary { ["data-slot"] = "git-commit-btn", ["data-repo-id"] = repo.RepoId },
-                            Children = new NodeList { new Text("Commit") },
+                            Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommit)) },
                         },
                     },
                 },
@@ -223,29 +267,29 @@ public sealed class AwGitRepositoriesView : Component
         };
     }
 
-    private Node BuildChangesSection(AwGitRepositoryGroup repo, bool isStaged)
+    private Node BuildChangesSection(
+        AwGitRepositoryGroup repo,
+        IReadOnlyList<GitChange> items,
+        string sectionTitle,
+        string slot,
+        bool isStaged)
     {
-        var items = isStaged ? repo.StagedChanges : repo.UnstagedChanges;
-        var title = isStaged ? $"Staged Changes ({items.Count})" : $"Changes ({items.Count})";
-
+        var bulkActionLabel = AppLangResources.Get(isStaged ? AppLangResourceKind.ExplorerUnstageAll : AppLangResourceKind.ExplorerStageAll);
         var section = new Div
         {
-            Attributes =
-            {
-                ["data-slot"] = isStaged ? "git-staged-section" : "git-unstaged-section",
-            },
-            Style = "display: flex; flex-direction: column; gap: 4px;",
+            Attributes = { ["data-slot"] = slot },
+            Style = "display: flex; flex-direction: column; gap: 2px;",
             Children =
             {
                 new Div
                 {
-                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between;",
+                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 2px 2px;",
                     Children =
                     {
                         new Span
                         {
-                            Style = "font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);",
-                            Children = { new Text(title) },
+                            Style = "font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);",
+                            Children = { new Text(string.Create(CultureInfo.InvariantCulture, $"{sectionTitle} ({items.Count})")) },
                         },
                         new ArcButton
                         {
@@ -260,26 +304,34 @@ public sealed class AwGitRepositoriesView : Component
                                 }
                                 else
                                 {
-                                    repo.StageAll();
+                                    foreach (var item in items.ToList())
+                                    {
+                                        repo.StageChange(item.Path);
+                                    }
                                 }
 
                                 Invalidate();
                             },
-                            Children = new NodeList { new Text(isStaged ? "Unstage All" : "Stage All") },
+                            Children = new NodeList { new Text(bulkActionLabel) },
                         },
                     },
                 },
             },
         };
 
+        var diffTip = AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff);
+        var discardTip = AppLangResources.Get(AppLangResourceKind.ExplorerDiscard);
+        var stageTip = AppLangResources.Get(isStaged ? AppLangResourceKind.ExplorerUnstage : AppLangResourceKind.ExplorerStage);
+
         foreach (var change in items)
         {
             var changePath = change.Path;
-            var badgeVariant = change.Kind switch
+            var captured = change;
+            var tone = change.Kind switch
             {
-                GitChangeKind.Added or GitChangeKind.Untracked => BadgeVariant.Success,
-                GitChangeKind.Deleted or GitChangeKind.Conflicted => BadgeVariant.Danger,
-                _ => BadgeVariant.Warning,
+                GitChangeKind.Added or GitChangeKind.Untracked => "add",
+                GitChangeKind.Deleted or GitChangeKind.Conflicted => "del",
+                _ => "mod",
             };
             var letter = change.Kind switch
             {
@@ -291,46 +343,90 @@ public sealed class AwGitRepositoriesView : Component
                 _ => "M",
             };
 
+            var rowActions = new NodeList
+            {
+                new Div
+                {
+                    Class = "octopus-git-inline-btn",
+                    Attributes = { ["data-slot"] = "git-row-diff", ["title"] = diffTip },
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        OnOpenDiff?.Invoke(repo, captured);
+                    },
+                    Children = [new Icon { Document = ArcIcons.Eye, Size = "11px" }],
+                },
+            };
+
+            if (!isStaged)
+            {
+                rowActions.Add(new Div
+                {
+                    Class = "octopus-git-inline-btn danger",
+                    Attributes = { ["data-slot"] = "git-row-discard", ["title"] = discardTip },
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        if (OnDiscardChange is not null)
+                        {
+                            OnDiscardChange(repo, captured);
+                        }
+                        else
+                        {
+                            repo.DiscardChange(changePath);
+                        }
+
+                        Invalidate();
+                    },
+                    Children = [new Icon { Document = ArcIcons.Undo2, Size = "11px" }],
+                });
+            }
+
+            rowActions.Add(new Div
+            {
+                Class = "octopus-git-inline-btn",
+                Attributes = { ["data-slot"] = isStaged ? "git-row-unstage" : "git-row-stage", ["title"] = stageTip },
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    if (isStaged)
+                    {
+                        repo.UnstageChange(changePath);
+                    }
+                    else
+                    {
+                        repo.StageChange(changePath);
+                    }
+
+                    Invalidate();
+                },
+                Children = [new Icon { Document = isStaged ? ArcIcons.Minus : ArcIcons.Plus, Size = "11px" }],
+            });
+
             section.Children.Add(new Div
             {
                 Key = $"{(isStaged ? "s" : "u")}-{changePath}",
-                Class = "octopus-row",
+                Class = "octopus-git-change-row",
                 Attributes = { ["data-slot"] = "git-change-row", ["data-path"] = changePath },
-                Style = "padding: 3px 6px; justify-content: space-between; gap: 6px;",
-                OnClick = _ => OnOpenDiff?.Invoke(repo, change),
+                OnClick = _ => OnOpenDiff?.Invoke(repo, captured),
                 Children =
                 {
+                    new FileIconView { IconKey = FileIcons.KeyFor(changePath, isDirectory: false), Size = 14 },
                     new Span
                     {
-                        Style = "font-size: var(--arc-type-xs); flex: 1; min-width: 0;",
+                        Class = "octopus-tree-name",
+                        Attributes = { ["title"] = changePath },
                         Children = { new Text(changePath) },
                     },
                     new Div
                     {
-                        Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
-                        Children =
-                        {
-                            new Badge { Variant = badgeVariant, Children = new NodeList { new Text(letter) } },
-                            new ArcButton
-                            {
-                                Variant = ButtonVariant.Ghost,
-                                Size = ControlSize.Small,
-                                OnClick = _ =>
-                                {
-                                    if (isStaged)
-                                    {
-                                        repo.UnstageChange(changePath);
-                                    }
-                                    else
-                                    {
-                                        repo.StageChange(changePath);
-                                    }
-
-                                    Invalidate();
-                                },
-                                Children = new NodeList { new Icon { Document = isStaged ? ArcIcons.Minus : ArcIcons.Plus, Size = "12px" } },
-                            },
-                        },
+                        Class = "octopus-git-row-actions",
+                        Children = rowActions,
+                    },
+                    new Div
+                    {
+                        Class = $"octopus-git-status-pill {tone}",
+                        Children = [new Text(letter)],
                     },
                 },
             });
@@ -344,14 +440,14 @@ public sealed class AwGitRepositoriesView : Component
         var list = new Div
         {
             Attributes = { ["data-slot"] = "git-commits-section" },
-            Style = "display: flex; flex-direction: column; gap: 3px; padding-top: 4px; "
+            Style = "display: flex; flex-direction: column; gap: 3px; padding-top: 6px; "
                 + "border-top: 1px solid var(--arc-border-subtle);",
             Children =
             {
                 new Span
                 {
-                    Style = "font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);",
-                    Children = { new Text($"Recent Commits ({repo.RecentCommits.Count})") },
+                    Style = "font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);",
+                    Children = { new Text(string.Create(CultureInfo.InvariantCulture, $"{AppLangResources.Get(AppLangResourceKind.ExplorerRecentCommits)} ({repo.RecentCommits.Count})")) },
                 },
             },
         };
@@ -363,13 +459,14 @@ public sealed class AwGitRepositoriesView : Component
             list.Children.Add(new Div
             {
                 Key = commit.Hash,
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 4px;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 4px; min-width: 0;",
                 Children =
                 {
                     new Badge { Variant = BadgeVariant.Outline, Children = new NodeList { new Text(commit.ShortHash) } },
                     new Span
                     {
-                        Style = "font-size: var(--arc-type-xs); flex: 1; min-width: 0;",
+                        Class = "octopus-tree-name",
+                        Attributes = { ["title"] = commit.Subject },
                         Children = { new Text(commit.Subject) },
                     },
                 },
