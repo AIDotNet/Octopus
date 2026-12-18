@@ -5,6 +5,7 @@ using AwAUI.DevTools;
 using AwAUI.Media.Desktop;
 using AwAUI.UI;
 using AwAUI.WebView.Desktop;
+using Octopus.App.AwAUI.Composition;
 
 namespace Octopus.App.AwAUI;
 
@@ -17,7 +18,7 @@ internal static class Program
         var openDevTools = Array.IndexOf(args, "--devtools") >= 0;
         var initialDark = Array.IndexOf(args, "--dark") >= 0;
 
-        var application = new OctopusAwApplication(
+        var application = OctopusAwApplication.CreateLive(
             initialDarkOverride: initialDark,
             shutdownMode: ShutdownMode.OnLastWindowClose);
 
@@ -48,6 +49,13 @@ internal static class Program
                 }
             });
 
-        return builder.RunApplication(application, args);
+        try
+        {
+            return builder.RunApplication(application, args);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+        }
     }
 }

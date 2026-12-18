@@ -1,11 +1,20 @@
 @using global::AwAUI.Mvvm
+@using Octopus.App.AwAUI.Account
+@using Octopus.App.AwAUI.AgentLauncher
 @using Octopus.App.AwAUI.Appearance.Overlays
+@using Octopus.App.AwAUI.Bots
 @using Octopus.App.AwAUI.Dialogs
+@using Octopus.App.AwAUI.Explorer
+@using Octopus.App.AwAUI.Onboarding
+@using Octopus.App.AwAUI.Runtime
+@using Octopus.App.AwAUI.Settings
 @using Octopus.App.AwAUI.Sidebar
+@using Octopus.App.AwAUI.Updates
 @using Octopus.App.AwAUI.Workspace
 @using Octopus.App.Localization
 @using Octopus.Core.Projects
 @using Octopus.Core.Settings
+@using Octopus.Git
 
 <div class="octopus-shell octopus-shell-root" data-slot="octopus-shell">
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
@@ -29,7 +38,7 @@
         {
             <div class="octopus-chrome-island" style="flex-shrink: 0;">
                 <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
-                <AwProjectRailView State="@SidebarState" />
+                <AwProjectRailView State="@EffectiveSidebarState" />
                 <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
             </div>
         }
@@ -39,14 +48,14 @@
             <div class="octopus-sidebar-host octopus-chrome-island" data-slot="octopus-primary-sidebar">
                 <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
                 <div style="display: flex; flex-direction: column; height: 100%; flex: 1; min-height: 0;">
-                    <AwTeamSpaceBarView State="@SidebarState" />
+                    <AwTeamSpaceBarView State="@EffectiveSidebarState" />
                     @if (IsCodexSidebarMode)
                     {
-                        <AwCodexSidebarView State="@SidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
+                        <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
                     }
                     else
                     {
-                        <AwProjectPanelView State="@SidebarState" />
+                        <AwProjectPanelView State="@EffectiveSidebarState" />
                     }
                 </div>
                 <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
@@ -54,29 +63,114 @@
         }
 
         <div class="octopus-chrome-island" style="flex: 1; min-width: 0; min-height: 0;">
-            <AwWorkspaceView ProjectDock="@ProjectDock"
-                             BotDock="@BotDock"
-                             IsBotMode="@IsBotMode"
-                             HasProject="@HasCurrentProject"
-                             OnNewProject="OpenNewProjectDialog"
-                             OnNewTerminal="CreateNewTerminalTab"
-                             OnNewAgent="CreateNewAgentTab"
-                             OnOpenFile="CreateSampleFileTab" />
+            @if (Runtime is { IsSettingsOpen: true } settingsRuntime)
+            {
+                <AwSettingsView Settings="@settingsRuntime.Settings"
+                                ThemeService="@EffectiveThemeService"
+                                AgentCatalog="@settingsRuntime.AgentCatalog"
+                                CustomizationService="@settingsRuntime.CustomizationService"
+                                ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
+                                InitialSection="@settingsRuntime.SettingsSection"
+                                OnBack="settingsRuntime.CloseSettings" />
+            }
+            else if (Runtime is { } botsRuntime && IsBotMode)
+            {
+                <AwBotsWorkspaceView InitialBots="@botsRuntime.Bots" />
+            }
+            else
+            {
+                <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
+                                 BotDock="@EffectiveBotDock"
+                                 IsBotMode="@IsBotMode"
+                                 HasProject="@HasCurrentProject"
+                                 OnNewProject="OpenNewProjectDialog"
+                                 OnNewTerminal="CreateNewTerminalTab"
+                                 OnNewAgent="CreateNewAgentTab"
+                                 OnOpenFile="CreateSampleFileTab" />
+            }
             <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.65" EffectsState="@EffectsState" />
         </div>
 
         @if (ShowSecondarySidebar)
         {
-            <div class="octopus-sidebar-panel octopus-chrome-island" data-slot="octopus-right-panel" style="border-left: 1px solid var(--arc-border-subtle);">
-                <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)</text>
-                <text style="font-size: 11px; color: var(--arc-text-muted);">@ThemeSummary</text>
+            <div class="octopus-sidebar-panel octopus-chrome-island" data-slot="octopus-right-panel" style="border-left: 1px solid var(--arc-border-subtle); padding: 0;">
+                @if (Runtime is { } explorerRuntime)
+                {
+                    <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
+                                         OnOpenFile="HandleExplorerOpenFile"
+                                         OnPreviewHtml="HandleExplorerPreviewHtml"
+                                         OnCopyFilePath="HandleExplorerCopyPath"
+                                         OnCopyRelativePath="HandleExplorerCopyRelativePath"
+                                         OnOpenGitDiff="HandleExplorerOpenGitDiff"
+                                         OnSearchSubmitted="HandleExplorerSearch"
+                                         OnOpenSearchMatch="HandleExplorerOpenSearchMatch" />
+                }
+                else
+                {
+                    <div style="display: flex; flex-direction: column; padding: 8px; gap: 6px;">
+                        <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)</text>
+                        <text style="font-size: 11px; color: var(--arc-text-muted);">@ThemeSummary</text>
+                    </div>
+                }
             </div>
         }
 
         @if (IsDeviceSwitcherOpen)
         {
             <div style="position: absolute; top: 8px; left: 54px; z-index: 45;" data-slot="octopus-device-popover">
-                <AwDeviceSwitcherView State="@SidebarState" />
+                <AwDeviceSwitcherView State="@EffectiveSidebarState" />
+            </div>
+        }
+
+        @if (Runtime is { IsLauncherOpen: true })
+        {
+            <div style="position: absolute; top: 12px; right: 16px; z-index: 48;" data-slot="octopus-launcher-popover">
+                <AwLauncherMenuView OnPickAgent="HandlePickLaunchAgent" />
+            </div>
+        }
+
+        @if (Runtime is { IsAgentLaunchPanelOpen: true } launchRuntime)
+        {
+            <div class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
+                <AwAgentLaunchPanel SelectedAgentId="@launchRuntime.LauncherAgentId"
+                                    SelectedAgentName="@ResolveAgentName(launchRuntime.LauncherAgentId)"
+                                    OnLaunchRequested="HandleAgentLaunchRequested" />
+            </div>
+        }
+
+        @if (Runtime is { IsAccountMenuOpen: true } accountRuntime)
+        {
+            <div style="position: absolute; top: 12px; right: 16px; z-index: 48;" data-slot="octopus-account-popover">
+                <AwAccountMenuView OnOpenDevices="accountRuntime.OpenQrPairing" />
+            </div>
+        }
+
+        @if (Runtime is { IsQrPairingOpen: true } qrRuntime)
+        {
+            <div class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
+                <div style="width: 560px; max-width: 94vw;" @onpointerdown="@(e => e.StopPropagation())">
+                    <AwAccountQrPairingView />
+                </div>
+            </div>
+        }
+
+        @if (Runtime is { IsUpdateCardOpen: true } updateRuntime)
+        {
+            <div style="position: absolute; right: 16px; bottom: 16px; z-index: 46;" data-slot="octopus-update-card-host">
+                <AwUpdateCardView Version="@updateRuntime.UpdateVersion"
+                                  InitialState="@updateRuntime.UpdateCardState"
+                                  ReleaseNotesMarkdown="@updateRuntime.UpdateReleaseNotes"
+                                  OnOpenNotes="updateRuntime.OpenUpdateNotes"
+                                  OnClose="updateRuntime.DismissUpdateCard" />
+            </div>
+        }
+
+        @if (Runtime is { IsUpdateNotesOpen: true } notesRuntime)
+        {
+            <div class="octopus-modal-scrim centered" data-slot="octopus-update-notes-modal">
+                <AwUpdateNotesDialogView Version="@notesRuntime.UpdateVersion"
+                                         NotesMarkdown="@notesRuntime.UpdateReleaseNotes"
+                                         OnClose="notesRuntime.CloseUpdateNotes" />
             </div>
         }
     </div>
@@ -89,9 +183,21 @@
         </div>
     }
 
-    <QuickJumpPalette State="@QuickJumpState" />
-    <LayoutCustomizerPanel State="@LayoutState" />
-    <AwModalDialogHost Coordinator="@Dialogs" />
+    @if (Runtime is { IsOnboardingOpen: true } onboardingRuntime)
+    {
+        <div class="octopus-modal-scrim centered" data-slot="octopus-onboarding-overlay">
+            <div style="width: 780px; max-width: 96vw; height: 560px; max-height: 92vh; overflow: hidden; border-radius: 12px;">
+                <AwOnboardingView Settings="@onboardingRuntime.Settings"
+                                  ThemeService="@EffectiveThemeService"
+                                  OnCompleted="onboardingRuntime.CloseOnboarding"
+                                  OnSkipped="onboardingRuntime.CloseOnboarding" />
+            </div>
+        </div>
+    }
+
+    <QuickJumpPalette State="@EffectiveQuickJumpState" />
+    <LayoutCustomizerPanel State="@EffectiveLayoutState" />
+    <AwModalDialogHost Coordinator="@EffectiveDialogs" />
 </div>
 
 @code {
@@ -101,6 +207,8 @@
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
     private ObservableStateAdapter<bool>? _statusBarAdapter;
+
+    public AwWorkbenchRuntime? Runtime { get; set; }
 
     public AwThemeService? ThemeService { get; set; }
 
@@ -122,54 +230,76 @@
 
     public AwBotDockController? BotDock { get; set; }
 
+    private AwThemeService? EffectiveThemeService => Runtime?.ThemeService ?? ThemeService;
+
+    private AwSidebarState EffectiveSidebarState => Runtime?.SidebarState ?? SidebarState;
+
+    private LayoutCustomizerState EffectiveLayoutState => Runtime?.LayoutState ?? LayoutState;
+
+    private QuickJumpPaletteState EffectiveQuickJumpState => Runtime?.QuickJumpState ?? QuickJumpState;
+
+    private AwDialogCoordinator EffectiveDialogs => Runtime?.Dialogs ?? Dialogs;
+
+    private AwProjectDockController? EffectiveProjectDock => Runtime is not null ? Runtime.ActiveProjectDock : ProjectDock;
+
+    private AwBotDockController? EffectiveBotDock => Runtime?.BotDock ?? BotDock;
+
     private string ThemeSummary => BuildThemeSummary();
 
-    private bool IsSidebarCollapsed => SidebarState.IsSidebarCollapsed;
+    private bool IsSidebarCollapsed => EffectiveSidebarState.IsSidebarCollapsed;
 
-    private bool ShowActivityBar => LayoutState.ShowActivityBar;
+    private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
 
-    private bool ShowPrimarySidebar => LayoutState.ShowPrimarySidebar;
+    private bool ShowPrimarySidebar => EffectiveLayoutState.ShowPrimarySidebar;
 
-    private bool ShowSecondarySidebar => LayoutState.ShowSecondarySidebar;
+    private bool ShowSecondarySidebar => EffectiveLayoutState.ShowSecondarySidebar;
 
-    private bool ShowStatusBar => LayoutState.ShowStatusBar;
+    private bool ShowStatusBar => EffectiveLayoutState.ShowStatusBar;
 
     private bool IsCodexSidebarMode =>
-        string.Equals(LayoutState.SidebarMode, SidebarLayoutModes.CodexTree, StringComparison.OrdinalIgnoreCase);
+        string.Equals(EffectiveLayoutState.SidebarMode, SidebarLayoutModes.CodexTree, StringComparison.OrdinalIgnoreCase);
 
-    private bool IsBotMode => SidebarState.IsBotMode;
+    private bool IsBotMode => EffectiveSidebarState.IsBotMode;
 
-    private bool IsDeviceSwitcherOpen => SidebarState.IsDeviceSwitcherOpen;
+    private bool IsDeviceSwitcherOpen => EffectiveSidebarState.IsDeviceSwitcherOpen;
 
-    private bool HasCurrentProject => SidebarState.CurrentProject is not null;
+    private bool HasCurrentProject => EffectiveSidebarState.CurrentProject is not null;
 
     private bool HasSidebarAttention =>
-        SidebarState.CurrentProject is { } proj
-        && SidebarState.GetAllSessions(proj.Id).Any(static s => s.Activity == AwSessionActivity.Waiting);
+        EffectiveSidebarState.CurrentProject is { } proj
+        && EffectiveSidebarState.GetAllSessions(proj.Id).Any(static s => s.Activity == AwSessionActivity.Waiting);
 
     private string ActiveSessionTitle =>
-        ProjectDock?.ActivePane?.Title ?? SidebarState.CurrentProject?.Name ?? "Octopus";
+        EffectiveProjectDock?.ActivePane?.Title ?? EffectiveSidebarState.CurrentProject?.Name ?? "Octopus";
 
     private string ActiveDeviceLabel =>
-        SidebarState.CurrentDevice?.Name ?? "Local";
+        EffectiveSidebarState.CurrentDevice?.Name ?? "Local";
 
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
-        EnsureDockControllers();
-        RefreshQuickJumpSources();
+        if (Runtime is null)
+        {
+            EnsureDockControllers();
+            RefreshQuickJumpSources();
+        }
+        else
+        {
+            Runtime.StateChanged += OnShellChildStateChanged;
+        }
 
         if (HostWindow is { } window)
         {
             ChromeController.Attach(window, borderless: window.Decorations == global::AwAUI.Platform.WindowDecorations.None);
         }
 
+        var themeService = EffectiveThemeService;
         if (Root is not null)
         {
-            if (ThemeService is not null)
+            if (themeService is not null)
             {
-                ThemeService.Attach(Root);
-                ThemeService.ThemeApplied += OnThemeApplied;
+                themeService.Attach(Root);
+                themeService.ThemeApplied += OnThemeApplied;
             }
             else
             {
@@ -177,38 +307,57 @@
             }
         }
 
+        var sidebar = EffectiveSidebarState;
+        var layout = EffectiveLayoutState;
+
         _collapsedAdapter = ObservableStateAdapter.For(
-            SidebarState,
+            sidebar,
             nameof(AwSidebarState.IsSidebarCollapsed),
             static s => s.IsSidebarCollapsed);
         _activeDeviceAdapter = ObservableStateAdapter.For(
-            SidebarState,
+            sidebar,
             nameof(AwSidebarState.ActiveDeviceId),
             static s => s.ActiveDeviceId);
         _statusBarAdapter = ObservableStateAdapter.For(
-            LayoutState,
+            layout,
             nameof(LayoutCustomizerState.ShowStatusBar),
             static l => l.ShowStatusBar);
 
-        SidebarState.Changed += OnShellChildStateChanged;
-        SidebarState.SessionActivated += OnSessionActivated;
-        SidebarState.SessionClosed += OnSessionClosed;
-        SidebarState.NewProjectRequested += OnNewProjectRequested;
-        SidebarState.NewWorkspaceRequested += OnNewWorkspaceRequested;
-        SidebarState.NewSessionRequested += OnNewSessionRequested;
-        LayoutState.Changed += OnShellChildStateChanged;
+        sidebar.Changed += OnShellChildStateChanged;
+        if (Runtime is null)
+        {
+            sidebar.SessionActivated += OnSessionActivated;
+            sidebar.SessionClosed += OnSessionClosed;
+            sidebar.NewProjectRequested += OnNewProjectRequested;
+            sidebar.NewWorkspaceRequested += OnNewWorkspaceRequested;
+            sidebar.NewSessionRequested += OnNewSessionRequested;
+        }
+
+        layout.Changed += OnShellChildStateChanged;
+        AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount()
     {
-        ThemeService?.ThemeApplied -= OnThemeApplied;
-        SidebarState.Changed -= OnShellChildStateChanged;
-        SidebarState.SessionActivated -= OnSessionActivated;
-        SidebarState.SessionClosed -= OnSessionClosed;
-        SidebarState.NewProjectRequested -= OnNewProjectRequested;
-        SidebarState.NewWorkspaceRequested -= OnNewWorkspaceRequested;
-        SidebarState.NewSessionRequested -= OnNewSessionRequested;
-        LayoutState.Changed -= OnShellChildStateChanged;
+        if (Runtime is not null)
+        {
+            Runtime.StateChanged -= OnShellChildStateChanged;
+        }
+
+        EffectiveThemeService?.ThemeApplied -= OnThemeApplied;
+        var sidebar = EffectiveSidebarState;
+        sidebar.Changed -= OnShellChildStateChanged;
+        if (Runtime is null)
+        {
+            sidebar.SessionActivated -= OnSessionActivated;
+            sidebar.SessionClosed -= OnSessionClosed;
+            sidebar.NewProjectRequested -= OnNewProjectRequested;
+            sidebar.NewWorkspaceRequested -= OnNewWorkspaceRequested;
+            sidebar.NewSessionRequested -= OnNewSessionRequested;
+        }
+
+        EffectiveLayoutState.Changed -= OnShellChildStateChanged;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
 
         _collapsedAdapter?.Dispose();
         _collapsedAdapter = null;
@@ -247,6 +396,12 @@
 
     private void RefreshQuickJumpSources()
     {
+        if (Runtime is not null)
+        {
+            Runtime.RefreshQuickJumpSources();
+            return;
+        }
+
         var items = new List<QuickJumpItem>();
         foreach (var project in SidebarState.Projects)
         {
@@ -303,9 +458,12 @@
 
     private void OnThemeApplied(object? sender, ArcThemeState state)
     {
-        EffectsState.UpdateFromTheme(ThemeService?.ActiveComposedTheme, ThemeService?.WindowGlassRuntime);
+        var themeService = EffectiveThemeService;
+        EffectsState.UpdateFromTheme(themeService?.ActiveComposedTheme, themeService?.WindowGlassRuntime);
         BumpRender();
     }
+
+    private void OnLanguageChanged(object? sender, string language) => BumpRender();
 
     private void OnShellChildStateChanged(object? sender, EventArgs e)
     {
@@ -345,22 +503,37 @@
 
     private void OnNewSessionRequested(object? sender, string? workspaceId) => CreateNewAgentTab();
 
-    private void ToggleSidebar() => SidebarState.ToggleSidebarCollapsed();
+    private void ToggleSidebar() => EffectiveSidebarState.ToggleSidebarCollapsed();
 
     private void OpenQuickJump()
     {
         RefreshQuickJumpSources();
-        QuickJumpState.Open();
+        EffectiveQuickJumpState.Open();
     }
 
-    private void OpenLayoutCustomizer() => LayoutState.Open();
+    private void OpenLayoutCustomizer() => EffectiveLayoutState.Open();
 
-    private void ToggleRightPanel() => LayoutState.ToggleSecondarySidebar();
+    private void ToggleRightPanel() => EffectiveLayoutState.ToggleSecondarySidebar();
 
-    private void OpenNewProjectDialog() => _ = Dialogs.ShowNewProjectAsync();
+    private void OpenNewProjectDialog()
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.PromptAndAddProjectAsync();
+            return;
+        }
+
+        _ = Dialogs.ShowNewProjectAsync();
+    }
 
     private void CreateNewTerminalTab()
     {
+        if (Runtime is not null)
+        {
+            Runtime.OpenTerminalTab();
+            return;
+        }
+
         var projId = SidebarState.CurrentProject?.Id ?? "default-project";
         var id = "term-" + Guid.NewGuid().ToString("N")[..8];
         var item = new ProjectItem { Id = id, Kind = ProjectItemKind.Terminal, Title = "Terminal" };
@@ -370,6 +543,12 @@
 
     private void CreateNewAgentTab()
     {
+        if (Runtime is not null)
+        {
+            Runtime.OpenAgentTab();
+            return;
+        }
+
         var projId = SidebarState.CurrentProject?.Id ?? "default-project";
         var id = "agent-" + Guid.NewGuid().ToString("N")[..8];
         var item = new ProjectItem { Id = id, Kind = ProjectItemKind.Agent, Title = "Claude", AgentId = "claude" };
@@ -379,12 +558,115 @@
 
     private void CreateSampleFileTab()
     {
+        if (Runtime is not null)
+        {
+            var projectPath = Runtime.CurrentProject?.Path;
+            if (!string.IsNullOrWhiteSpace(projectPath))
+            {
+                var readme = Path.Combine(projectPath, "README.md");
+                if (File.Exists(readme))
+                {
+                    Runtime.OpenFileTab(readme);
+                    return;
+                }
+
+                var firstFile = Runtime.ExplorerState.RootFiles.FirstOrDefault(static n => !n.IsDirectory);
+                if (firstFile is not null)
+                {
+                    Runtime.OpenFileTab(firstFile.FullPath);
+                    return;
+                }
+            }
+
+            return;
+        }
+
         var projId = SidebarState.CurrentProject?.Id ?? "default-project";
         var id = "file-" + Guid.NewGuid().ToString("N")[..8];
         var item = new ProjectItem { Id = id, Kind = ProjectItemKind.File, Title = "README.md" };
         ProjectDock?.OpenItem(item);
         SidebarState.AddSession(new AwSessionRowItem(id, projId, item.Title, ProjectItemKind.File));
     }
+
+    private void HandleExplorerOpenFile(AwFileTreeNode node)
+    {
+        if (!node.IsDirectory)
+        {
+            Runtime?.OpenFileTab(node.FullPath);
+        }
+    }
+
+    private void HandleExplorerPreviewHtml(AwFileTreeNode node) =>
+        Runtime?.OpenWebPreviewTab(localFilePath: node.FullPath);
+
+    private void HandleExplorerCopyPath(AwFileTreeNode node)
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.PlatformServices.Clipboard.SetTextAsync(node.FullPath);
+        }
+    }
+
+    private void HandleExplorerCopyRelativePath(AwFileTreeNode node)
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.PlatformServices.Clipboard.SetTextAsync(node.RelativePath);
+        }
+    }
+
+    private void HandleExplorerOpenGitDiff(AwGitRepositoryGroup repo, GitChange change)
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.OpenGitDiffTabAsync(repo.RootPath, change);
+        }
+    }
+
+    private void HandleExplorerSearch(string query)
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.SearchInProjectAsync(query);
+        }
+    }
+
+    private void HandleExplorerOpenSearchMatch(AwSearchResultMatch match) =>
+        Runtime?.OpenFileTab(match.FilePath, match.LineNumber);
+
+    private void HandlePickLaunchAgent(string agentId)
+    {
+        if (Runtime is null)
+        {
+            return;
+        }
+
+        Runtime.CloseLauncher();
+        Runtime.OpenAgentTab(agentId);
+    }
+
+    private void HandleAgentLaunchRequested(string projectId, string agentId, string modelId, string surface)
+    {
+        if (Runtime is null)
+        {
+            return;
+        }
+
+        _ = projectId;
+        _ = modelId;
+        Runtime.CloseLauncher();
+        if (string.Equals(surface, "terminal", StringComparison.OrdinalIgnoreCase))
+        {
+            Runtime.OpenTerminalTab();
+        }
+        else
+        {
+            Runtime.OpenAgentTab(agentId);
+        }
+    }
+
+    private string ResolveAgentName(string agentId) =>
+        Runtime?.AgentCatalog.Find(agentId)?.Name ?? agentId;
 
     private void BumpRender() => RenderVersion++;
 

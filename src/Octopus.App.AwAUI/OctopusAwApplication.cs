@@ -1,12 +1,15 @@
 using AwA.Arc;
 using AwA.Arc.Dock;
+using AwA.Arc.QrCode;
 using AwA.Arc.Terminal;
 using AwA.Arc.Video;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AwAUI.Appearance;
+using Octopus.App.AwAUI.Composition;
 using Octopus.App.AwAUI.Platform;
+using Octopus.App.AwAUI.Runtime;
 using Octopus.App.AwAUI.Shell;
 using Octopus.Core.Settings;
 using Octopus.Storage;
@@ -15,16 +18,18 @@ namespace Octopus.App.AwAUI;
 
 /// <summary>
 /// Cross-platform AwAUI application entry point for Octopus.
-/// Supports both <see cref="DesktopApplicationLifetime"/> and <see cref="SingleViewApplicationLifetime"/>
-/// while maintaining 1:1 visual parity with <c>AwAUI.Arc</c>.
+/// Supports both isolated test construction (preserving backward compatibility for unit tests)
+/// and live desktop runtime construction backed by <see cref="AwAppHost"/> and <see cref="AwWorkbenchRuntime"/>.
 /// </summary>
 public sealed class OctopusAwApplication : Application
 {
     private readonly ISettingsStore _settings;
     private readonly PlatformBackend? _platform;
     private readonly Func<AwThemeService, Node>? _shellFactory;
+    private readonly Func<AwWorkbenchRuntime, Node>? _liveShellFactory;
     private readonly bool _initialDarkOverride;
     private readonly ShutdownMode _shutdownMode;
+    private readonly bool _useLiveHost;
 
     public OctopusAwApplication()
         : this(settings: null, platform: null, shellFactory: null, initialDarkOverride: false, shutdownMode: ShutdownMode.OnLastWindowClose)
@@ -43,13 +48,42 @@ public sealed class OctopusAwApplication : Application
         _shellFactory = shellFactory;
         _initialDarkOverride = initialDarkOverride;
         _shutdownMode = shutdownMode;
+        _useLiveHost = false;
     }
+
+    private OctopusAwApplication(
+        PlatformBackend? platform,
+        Func<AwWorkbenchRuntime, Node>? liveShellFactory,
+        bool initialDarkOverride,
+        ShutdownMode shutdownMode)
+    {
+        _settings = new VolatileSettingsStore();
+        _platform = platform;
+        _liveShellFactory = liveShellFactory;
+        _initialDarkOverride = initialDarkOverride;
+        _shutdownMode = shutdownMode;
+        _useLiveHost = true;
+    }
+
+    /// <summary>
+    /// Creates an <see cref="OctopusAwApplication"/> wired to the real <see cref="AwAppHost"/> DI container
+    /// and <see cref="AwWorkbenchRuntime"/> coordinator for desktop execution and end-to-end integration tests.
+    /// </summary>
+    public static OctopusAwApplication CreateLive(
+        PlatformBackend? platform = null,
+        Func<AwWorkbenchRuntime, Node>? liveShellFactory = null,
+        bool initialDarkOverride = false,
+        ShutdownMode shutdownMode = ShutdownMode.OnLastWindowClose) =>
+        new(platform, liveShellFactory, initialDarkOverride, shutdownMode);
 
     /// <summary>Active runtime Arc + Octopus theme service for this application instance.</summary>
     public AwThemeService? ThemeService { get; private set; }
 
     /// <summary>Active platform service adapters bound to this application's host backend.</summary>
     public AwPlatformServices? PlatformServices { get; private set; }
+
+    /// <summary>Active live workbench runtime coordinator when booted via <see cref="CreateLive"/>.</summary>
+    public AwWorkbenchRuntime? Runtime { get; private set; }
 
     public override void Initialize()
     {
@@ -58,11 +92,27 @@ public sealed class OctopusAwApplication : Application
         ArcDockControls.Register();
         ArcTerminalControls.Register();
         ArcVideoControls.Register();
+        ArcQrCodeControls.Register();
         ArcTheme.Register();
         OctopusThemeStyles.Register();
 
-        PlatformServices = new AwPlatformServices(_platform);
-        ThemeService = new AwThemeService(_settings, PlatformServices.AppearancePreference);
+        if (_useLiveHost)
+        {
+            if (_platform is not null && !AwAppHost.IsInitialized)
+            {
+                AwAppHost.PlatformBackend = _platform;
+            }
+
+            PlatformServices = AwAppHost.Get<AwPlatformServices>();
+            ThemeService = AwAppHost.Get<AwThemeService>();
+            Runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            Runtime.InitializeAsync().GetAwaiter().GetResult();
+        }
+        else
+        {
+            PlatformServices = new AwPlatformServices(_platform);
+            ThemeService = new AwThemeService(_settings, PlatformServices.AppearancePreference);
+        }
 
         if (_initialDarkOverride)
         {
@@ -77,9 +127,23 @@ public sealed class OctopusAwApplication : Application
     public override void OnFrameworkInitializationCompleted()
     {
         var themeService = ThemeService ?? new AwThemeService(_settings);
-        var shell = _shellFactory is not null
-            ? _shellFactory(themeService)
-            : new OctopusAwShell { ThemeService = themeService };
+        Node shell;
+        if (_useLiveHost && Runtime is not null)
+        {
+            shell = _liveShellFactory is not null
+                ? _liveShellFactory(Runtime)
+                : new OctopusAwShell
+                {
+                    Runtime = Runtime,
+                    ThemeService = themeService,
+                };
+        }
+        else
+        {
+            shell = _shellFactory is not null
+                ? _shellFactory(themeService)
+                : new OctopusAwShell { ThemeService = themeService };
+        }
 
         switch (Lifetime)
         {
@@ -106,6 +170,17 @@ public sealed class OctopusAwApplication : Application
 
     public override void OnExit(int exitCode)
     {
+        if (_useLiveHost)
+        {
+            Runtime?.Dispose();
+            Runtime = null;
+            AwAppHost.FlushStores();
+            AwAppHost.Reset();
+            ThemeService = null;
+            PlatformServices = null;
+            return;
+        }
+
         ThemeService?.Dispose();
         ThemeService = null;
         PlatformServices?.Dispose();
