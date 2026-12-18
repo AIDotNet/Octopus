@@ -1,0 +1,84 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- iOS phone host on AwAUI.iOS (AwAUIAppDelegate + AwAUISceneDelegate + SingleViewApplicationLifetime).
+         Links Info.plist, AppleSignIn.entitlements, Assets.xcassets, *.lproj, IosQrScanner.cs, and the Swift
+         WidgetKit / ActivityKit build script directly from src/Octopus.Mobile.iOS without duplicating resources. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-ios</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+        <RootNamespace>Octopus.Mobile.iOS</RootNamespace>
+        <AssemblyName>Octopus.Mobile.iOS.AwAUI</AssemblyName>
+        <ApplicationId>com.aidotnet.octopus.mobile</ApplicationId>
+        <ApplicationTitle>Octopus</ApplicationTitle>
+        <ApplicationVersion>13</ApplicationVersion>
+        <ApplicationDisplayVersion>1.0.6</ApplicationDisplayVersion>
+        <AppleAppManifest>Info.plist</AppleAppManifest>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <CodesignEntitlements Condition="'$(EnableCodeSigning)' != 'false' And '$(RuntimeIdentifier)' != '' And !$(RuntimeIdentifier.StartsWith('iossimulator'))">../Octopus.Mobile.iOS/AppleSignIn.entitlements</CodesignEntitlements>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <!-- Release iOS builds use NativeAOT (iOS forbids JIT on physical devices). -->
+    <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+        <PublishAot>true</PublishAot>
+        <OptimizationPreference>Speed</OptimizationPreference>
+        <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+        <StripSymbols>true</StripSymbols>
+        <HybridGlobalization>true</HybridGlobalization>
+        <EventSourceSupport>false</EventSourceSupport>
+        <DebuggerSupport>false</DebuggerSupport>
+        <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+        <MetricsSupport>false</MetricsSupport>
+        <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+        <UseSystemResourceKeys>false</UseSystemResourceKeys>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Link app icon assets, localized InfoPlist.strings, and zero-Avalonia AVFoundation QR scanner directly. -->
+        <ImageAsset Include="../Octopus.Mobile.iOS/Assets.xcassets/**"
+                    Link="Assets.xcassets/%(RecursiveDir)%(Filename)%(Extension)" />
+        <BundleResource Include="../Octopus.Mobile.iOS/*.lproj/**"
+                        Link="%(RecursiveDir)%(Filename)%(Extension)" />
+        <Compile Include="../Octopus.Mobile.iOS/IosQrScanner.cs"
+                 Link="IosQrScanner.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.iOS" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Octopus.Mobile.AwAUI/Octopus.Mobile.AwAUI.csproj" />
+    </ItemGroup>
+
+    <!-- Native Swift ActivityKit bridge (libOctopusLiveActivityBridge.a) + Dynamic Island Widget Extension (.appex). -->
+    <Target Name="BuildIosLiveActivity"
+            BeforeTargets="ResolveNativeReferences;_CompileToNative"
+            Condition="$([MSBuild]::IsOSPlatform('OSX'))">
+        <PropertyGroup>
+            <IosLiveActivityRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</IosLiveActivityRid>
+            <IosLiveActivityRid Condition="'$(IosLiveActivityRid)' == ''">iossimulator-arm64</IosLiveActivityRid>
+            <IosLiveActivityOutDir>$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)</IosLiveActivityOutDir>
+            <IosLiveActivityScript>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '..', 'Octopus.Mobile.iOS', 'LiveActivity', 'build-live-activity.sh'))</IosLiveActivityScript>
+        </PropertyGroup>
+        <Exec Command="bash &quot;$(IosLiveActivityScript)&quot; &quot;$(IosLiveActivityRid)&quot; &quot;$(IosLiveActivityOutDir)&quot;" />
+        <ItemGroup>
+            <NativeReference Include="$(IosLiveActivityOutDir)/libOctopusLiveActivityBridge.a">
+                <Kind>Static</Kind>
+                <SmartLink>False</SmartLink>
+                <ForceLoad>True</ForceLoad>
+                <WeakFrameworks>ActivityKit WidgetKit AppIntents</WeakFrameworks>
+            </NativeReference>
+        </ItemGroup>
+    </Target>
+
+    <Target Name="EmbedIosLiveActivityAppex"
+            AfterTargets="_CopyAppExtensionsToBundle"
+            BeforeTargets="_CodesignAppBundle"
+            Condition="$([MSBuild]::IsOSPlatform('OSX')) And '$(AppBundleDir)' != '' And Exists('$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex')">
+        <MakeDir Directories="$(AppBundleDir)/PlugIns" />
+        <Exec Command="rm -rf &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot; &amp;&amp; cp -R &quot;$(MSBuildProjectDirectory)/obj/liveactivity/$(IosLiveActivityRid)/OctopusLiveActivity.appex&quot; &quot;$(AppBundleDir)/PlugIns/OctopusLiveActivity.appex&quot;" />
+    </Target>
+</Project>

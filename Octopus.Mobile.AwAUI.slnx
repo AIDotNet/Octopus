@@ -1,0 +1,22 @@
+<Solution>
+    <!-- AwAUI mobile solution: shared AwAUI.Arc.Mobile core, all 4 platform host heads (Desktop Preview,
+         Android, iOS, pure AwAUI.HarmonyOS), UI-free dependency projects, and headless AwAUI mobile tests. -->
+    <Folder Name="/src/">
+        <Project Path="src/Octopus.Core/Octopus.Core.csproj" />
+        <Project Path="src/Octopus.Platform/Octopus.Platform.csproj" />
+        <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
+        <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <Project Path="src/Octopus.Terminal/Octopus.Terminal.csproj" />
+        <Project Path="src/Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+        <Project Path="src/Octopus.Updates/Octopus.Updates.csproj" />
+        <Project Path="src/Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" />
+        <Project Path="src/Octopus.Mobile.AwAUI/Octopus.Mobile.AwAUI.csproj" />
+        <Project Path="src/Octopus.Mobile.Desktop.AwAUI/Octopus.Mobile.Desktop.AwAUI.csproj" />
+        <Project Path="src/Octopus.Mobile.Android.AwAUI/Octopus.Mobile.Android.AwAUI.csproj" />
+        <Project Path="src/Octopus.Mobile.iOS.AwAUI/Octopus.Mobile.iOS.AwAUI.csproj" />
+        <Project Path="src/Octopus.Mobile.Ohos.AwAUI/Octopus.Mobile.Ohos.AwAUI.csproj" />
+    </Folder>
+    <Folder Name="/tests/">
+        <Project Path="tests/Octopus.Mobile.AwAUI.Tests/Octopus.Mobile.AwAUI.Tests.csproj" />
+    </Folder>
+</Solution>
