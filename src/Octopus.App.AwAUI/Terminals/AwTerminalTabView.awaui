@@ -1,0 +1,555 @@
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+@using Octopus.Terminal.AwAUI
+
+<div class="aw-terminal-tab" data-slot="terminal-tab-view">
+    <div class="aw-terminal-header" data-slot="terminal-header">
+        <div class="aw-terminal-header-left">
+            <span class="@StatusDotClass" data-slot="terminal-status-dot"></span>
+
+            @if (!string.IsNullOrWhiteSpace(EffectiveTitle))
+            {
+                <text style="font-size: var(--arc-type-xs); font-weight: 600;">@EffectiveTitle</text>
+            }
+
+            @if (State.IsTeamReadOnlyViewer)
+            {
+                <span class="aw-terminal-pill warning" data-slot="terminal-readonly-badge">
+                    <Icon Document="@ArcIcons.Eye" Size="12px" />
+                    <text>@State.TeamReadOnlyBadgeText</text>
+                </span>
+            }
+
+            @if (State.IsSandboxed)
+            {
+                <span class="aw-terminal-pill" data-slot="terminal-sandbox-badge">
+                    <Icon Document="@ArcIcons.Box" Size="12px" />
+                    <text>@State.SandboxBadgeText</text>
+                </span>
+            }
+
+            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceBranch))
+            {
+                <span class="aw-terminal-pill accent" data-slot="terminal-branch-badge">
+                    <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                    <text>@State.WorkspaceBranch</text>
+                </span>
+            }
+
+            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceShortPath))
+            {
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleRevealWorkspaceClick">
+                    <text style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                        @State.WorkspaceShortPath
+                    </text>
+                </ArcButton>
+            }
+
+            @foreach (var port in State.SandboxPorts)
+            {
+                <div @key="@port.Url" data-slot="terminal-port-pill">
+                    <ArcButton Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            OnClick="@(_ => OnOpenSandboxPort?.Invoke(port.Url))">
+                        <Icon Document="@ArcIcons.Globe" Size="11px" />
+                        <text style="margin-left: 3px; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">
+                            @port.Label
+                        </text>
+                    </ArcButton>
+                </div>
+            }
+
+            @if (State.HasTask)
+            {
+                <span class="aw-terminal-pill" data-slot="terminal-task-badge">
+                    @if (!string.IsNullOrWhiteSpace(State.TaskKey))
+                    {
+                        <text style="font-family: var(--arc-font-mono);">@State.TaskKey</text>
+                    }
+                    @if (!string.IsNullOrWhiteSpace(State.TaskTitle))
+                    {
+                        <text style="color: var(--arc-text-secondary); font-weight: 400;">@State.TaskTitle</text>
+                    }
+                </span>
+            }
+
+            @if (State.HasAttachedMcpServers)
+            {
+                <Popover Open="@IsMcpOpen" OpenChanged="HandleMcpOpenChanged">
+                    <PopoverTrigger>
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small">
+                            <Icon Document="@ArcIcons.Package" Size="11px" />
+                            <text style="margin-left: 4px; font-size: var(--arc-type-xs); font-weight: 600;">
+                                @State.AttachedMcpBadgeText
+                            </text>
+                        </ArcButton>
+                    </PopoverTrigger>
+                    <PopoverContent>
+                        <div style="width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 8px;">
+                            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                                    @AppLangResources.Get(AppLangResourceKind.SessionMcpTitle)
+                                </text>
+                                @if (!string.IsNullOrWhiteSpace(State.SessionMcpOverrideBadgeText))
+                                {
+                                    <Badge Variant="BadgeVariant.Secondary">@State.SessionMcpOverrideBadgeText</Badge>
+                                }
+                            </div>
+                            <ScrollArea MaxHeight="@("200px")">
+                                <div style="display: flex; flex-direction: column; gap: 4px;">
+                                    @foreach (var server in State.AttachedMcpServers)
+                                    {
+                                        <div @key="@server.Id"
+                                             style="padding: 6px 8px; border-radius: 6px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; flex-direction: column; gap: 3px;">
+                                            <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-wrap: wrap;">
+                                                <text style="font-weight: 600; font-size: 12px;">@server.Name</text>
+                                                <Badge Variant="BadgeVariant.Secondary">@server.SourceBadgeText</Badge>
+                                                <Badge Variant="BadgeVariant.Secondary">@server.TransportBadge</Badge>
+                                                <Badge Variant="@(server.IsHealthy ? BadgeVariant.Success : BadgeVariant.Danger)">
+                                                    @server.StateBadgeText
+                                                </Badge>
+                                            </div>
+                                            @if (server.HasEndpointSummary)
+                                            {
+                                                <text style="font-family: var(--arc-font-mono); font-size: 10.5px; color: var(--arc-text-muted);">
+                                                    @server.EndpointSummary
+                                                </text>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            </ScrollArea>
+                            <text style="font-size: 11px; color: var(--arc-text-muted);">
+                                @AppLangResources.Get(AppLangResourceKind.SessionMcpTerminalReadOnlyHint)
+                            </text>
+                        </div>
+                    </PopoverContent>
+                </Popover>
+            }
+
+            @if (State.HasTaskUrl)
+            {
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
+                    <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                </ArcButton>
+            }
+        </div>
+
+        <div class="aw-terminal-header-actions" data-slot="terminal-toolbar-actions">
+            <div data-slot="terminal-find-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleToggleSearchClick">
+                    <Icon Document="@ArcIcons.Search" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-paste-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandlePasteClick">
+                    <Icon Document="@ArcIcons.ClipboardPaste" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-clear-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleClearClick">
+                    <Icon Document="@ArcIcons.Eraser" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-split-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleSplitRightClick">
+                    <Icon Document="@ArcIcons.Columns2" Size="13px" />
+                </ArcButton>
+            </div>
+            <div data-slot="terminal-restart-btn">
+                <ArcButton Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        OnClick="HandleRestartClick">
+                    <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                </ArcButton>
+            </div>
+        </div>
+    </div>
+
+    @if (State.PendingPaste is { } pendingPaste)
+    {
+        <div class="aw-terminal-paste-bar" data-slot="terminal-paste-confirm">
+            <text style="font-weight: 600; font-size: var(--arc-type-sm);">
+                @AppLangResources.Get(AppLangResourceKind.TerminalPasteTitle)
+            </text>
+            <AwPastePreviewView PreviewLines="@pendingPaste.PreviewLines"
+                                RemainingLineCount="@pendingPaste.RemainingLineCount" />
+            <div style="display: flex; flex-direction: row; gap: 6px; justify-content: flex-end;">
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelPendingPaste())">
+                    @AppLangResources.Get(AppLangResourceKind.CloseItem)
+                </ArcButton>
+                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => ConfirmPendingPaste())">
+                    @AppLangResources.Get(AppLangResourceKind.TerminalPasteConfirm)
+                </ArcButton>
+            </div>
+        </div>
+    }
+
+    <div class="aw-terminal-host" data-slot="terminal-body-host">
+        @_terminal
+
+        @if (State.IsSearchOpen)
+        {
+            <div class="aw-terminal-search-overlay" data-slot="terminal-search-overlay">
+                <AwTerminalSearchBar Terminal="@_terminal"
+                                     Query="@State.SearchQuery"
+                                     TotalMatches="@State.SearchTotal"
+                                     CurrentMatchIndex="@State.SearchPosition"
+                                     OnQueryChanged="HandleSearchQueryChanged"
+                                     OnNext="HandleSearchNext"
+                                     OnPrevious="HandleSearchPrevious"
+                                     OnClose="HandleSearchClosed" />
+            </div>
+        }
+
+        @if (State.Connect.IsVisible)
+        {
+            <div class="aw-terminal-connect-card" data-slot="terminal-ssh-connect-card">
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                    @if (State.Connect.IsConnecting)
+                    {
+                        <ProgressRing Indeterminate="true" Size="14f" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.CircleAlert" Size="15px" />
+                    }
+                    <text style="font-weight: 600;">@State.Connect.Title</text>
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 4px;">
+                    @foreach (var step in State.Connect.Steps)
+                    {
+                        <div @key="@step.Key" style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                            @if (step.IsDone)
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="13px" />
+                            }
+                            else if (step.IsCurrent)
+                            {
+                                <ProgressRing Indeterminate="true" Size="12f" />
+                            }
+                            else
+                            {
+                                <Icon Document="@ArcIcons.Circle" Size="8px" />
+                            }
+                            <text style="font-size: var(--arc-type-xs);">@step.Label</text>
+                        </div>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(State.Connect.ProtocolTitle))
+                {
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">
+                        @State.Connect.ProtocolTitle
+                    </text>
+                }
+                @if (State.Connect.RecentLines.Count > 0)
+                {
+                    <ScrollArea MaxHeight="@("180px")">
+                        <div style="display: flex; flex-direction: column; gap: 2px;">
+                            @for (var i = 0; i < State.Connect.RecentLines.Count; i++)
+                            {
+                                var line = State.Connect.RecentLines[i];
+                                <text @key="@i" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">
+                                    @line
+                                </text>
+                            }
+                        </div>
+                    </ScrollArea>
+                }
+            </div>
+        }
+
+        @if (State.HasError)
+        {
+            <div style="position: absolute; top: 12px; left: 16px; right: 16px; z-index: 18;" data-slot="terminal-error-alert">
+                <Alert Tone="AlertTone.Danger" Title="@State.Error" />
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public AwTerminalTabState State { get; set; } = new();
+
+    public Func<Task<string?>>? ReadClipboardTextAsync { get; set; }
+
+    public Action? OnRevealWorkspace { get; set; }
+
+    public Action<string>? OnOpenSandboxPort { get; set; }
+
+    public Action<string>? OnOpenTaskUrl { get; set; }
+
+    public Action<string>? OnPasteRequested { get; set; }
+
+    public Action? OnClearRequested { get; set; }
+
+    public Action? OnSplitRightRequested { get; set; }
+
+    public Action? OnRestartRequested { get; set; }
+
+    [State]
+    private bool _isMcpOpen;
+
+    private readonly TerminalControl _terminal = new();
+    private bool _started;
+
+    public TerminalControl Terminal => _terminal;
+
+    private string EffectiveTitle =>
+        !string.IsNullOrWhiteSpace(State.Title)
+            ? State.Title
+            : (_terminal.Title ?? AppLangResources.Get(AppLangResourceKind.Terminals));
+
+    private string StatusDotClass
+    {
+        get
+        {
+            if (State.HasError)
+            {
+                return "aw-terminal-status-dot error";
+            }
+
+            if (State.IsRunning || _terminal.IsRunning)
+            {
+                return "aw-terminal-status-dot running";
+            }
+
+            return State.ExitCode.HasValue
+                ? "aw-terminal-status-dot exited"
+                : "aw-terminal-status-dot";
+        }
+    }
+
+    public void OpenSearch()
+    {
+        State.IsSearchOpen = true;
+        _terminal.OpenSearch();
+        Invalidate();
+    }
+
+    public void CloseSearch()
+    {
+        State.IsSearchOpen = false;
+        State.SearchQuery = string.Empty;
+        State.SearchTotal = 0;
+        State.SearchPosition = null;
+        _terminal.CloseSearch();
+        Invalidate();
+    }
+
+    public void PasteText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        _terminal.PasteText(text);
+        OnPasteRequested?.Invoke(text);
+    }
+
+    public void ClearScreen()
+    {
+        if (_terminal.IsRunning)
+        {
+            _terminal.SendText("\u001b[2J\u001b[H");
+        }
+
+        OnClearRequested?.Invoke();
+    }
+
+    protected override void OnMount()
+    {
+        AwTerminalStyles.EnsureRegistered();
+        SyncTerminalOptions();
+
+        State.PropertyChanged += HandleStatePropertyChanged;
+        State.Connect.PropertyChanged += HandleStatePropertyChanged;
+
+        _terminal.TitleChanged += HandleTerminalTitleChanged;
+        _terminal.Exited += HandleTerminalExited;
+        _terminal.SearchChanged += HandleTerminalSearchChanged;
+
+        if (!_started && State.LaunchSpec is not null && State.ConnectionFactory is not null)
+        {
+            _started = true;
+            _terminal.Start(State.LaunchSpec, State.ConnectionFactory);
+            State.IsRunning = _terminal.IsRunning;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStatePropertyChanged;
+        State.Connect.PropertyChanged -= HandleStatePropertyChanged;
+
+        _terminal.TitleChanged -= HandleTerminalTitleChanged;
+        _terminal.Exited -= HandleTerminalExited;
+        _terminal.SearchChanged -= HandleTerminalSearchChanged;
+    }
+
+    private void SyncTerminalOptions()
+    {
+        _terminal.FontSize = State.TerminalFontSize;
+        _terminal.LineHeight = State.TerminalLineHeight;
+        _terminal.ScrollbackLines = State.ScrollbackLines;
+        if (!string.IsNullOrWhiteSpace(State.TerminalFontFamily))
+        {
+            _terminal.FontFamily = State.TerminalFontFamily;
+        }
+
+        _terminal.ConfirmMultilinePaste = State.ConfirmMultilinePaste;
+        _terminal.EnableInlineImages = State.EnableInlineImages;
+        _terminal.InlineImageMaxMemoryMb = State.InlineImageMaxMemoryMb;
+        _terminal.InlineImageMaxSingleMb = State.InlineImageMaxSingleMb;
+        _terminal.EnableShellIntegration = State.EnableShellIntegration;
+        _terminal.IsDarkTheme = State.IsDarkTheme;
+        _terminal.ExitedMessageFormat = AppLangResources.Get(AppLangResourceKind.TerminalExited);
+        _terminal.RecoveryMessage = AppLangResources.Get(AppLangResourceKind.TerminalCollabPasteCancelled);
+        _terminal.RecoveryFocusHintFormat = AppLangResources.Get(AppLangResourceKind.TerminalCollabRecoveryFocusHint);
+        _terminal.RecoveryConfirmLabel = AppLangResources.Get(AppLangResourceKind.TerminalCollabMarkInputClean);
+        _terminal.RecoveryRestartLabel = AppLangResources.Get(AppLangResourceKind.Restart);
+    }
+
+    private void HandleStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncTerminalOptions();
+        Invalidate();
+    }
+
+    private void HandleTerminalTitleChanged(object? sender, string title)
+    {
+        State.Title = title;
+        Invalidate();
+    }
+
+    private void HandleTerminalExited(object? sender, int? code)
+    {
+        State.IsRunning = false;
+        State.ExitCode = code;
+        Invalidate();
+    }
+
+    private void HandleTerminalSearchChanged(object? sender, EventArgs e)
+    {
+        State.SearchQuery = _terminal.SearchQuery;
+        State.SearchTotal = _terminal.SearchTotal;
+        State.SearchPosition = _terminal.SearchPosition;
+        Invalidate();
+    }
+
+    private void HandleMcpOpenChanged(bool open)
+    {
+        IsMcpOpen = open;
+    }
+
+    private void HandleRevealWorkspaceClick(global::AwAUI.UI.PointerEvent e)
+    {
+        OnRevealWorkspace?.Invoke();
+    }
+
+    private void HandleToggleSearchClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (State.IsSearchOpen)
+        {
+            CloseSearch();
+        }
+        else
+        {
+            OpenSearch();
+        }
+    }
+
+    private void HandlePasteClick(global::AwAUI.UI.PointerEvent e)
+    {
+        if (ReadClipboardTextAsync is null)
+        {
+            OnPasteRequested?.Invoke(string.Empty);
+            return;
+        }
+
+        _ = PasteFromClipboardAsync();
+    }
+
+    private async Task PasteFromClipboardAsync()
+    {
+        if (ReadClipboardTextAsync is null)
+        {
+            return;
+        }
+
+        var text = await ReadClipboardTextAsync().ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(text))
+        {
+            PasteText(text);
+        }
+    }
+
+    private void HandleClearClick(global::AwAUI.UI.PointerEvent e)
+    {
+        ClearScreen();
+    }
+
+    private void HandleSplitRightClick(global::AwAUI.UI.PointerEvent e)
+    {
+        OnSplitRightRequested?.Invoke();
+    }
+
+    private void HandleRestartClick(global::AwAUI.UI.PointerEvent e)
+    {
+        _ = _terminal.RestartAsync();
+        OnRestartRequested?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleSearchQueryChanged(string query)
+    {
+        State.SearchQuery = query;
+        Invalidate();
+    }
+
+    private void HandleSearchNext()
+    {
+        Invalidate();
+    }
+
+    private void HandleSearchPrevious()
+    {
+        Invalidate();
+    }
+
+    private void HandleSearchClosed()
+    {
+        State.IsSearchOpen = false;
+        Invalidate();
+    }
+
+    private void ConfirmPendingPaste()
+    {
+        var pending = State.PendingPaste;
+        State.PendingPaste = null;
+        pending?.Confirm();
+        Invalidate();
+    }
+
+    private void CancelPendingPaste()
+    {
+        var pending = State.PendingPaste;
+        State.PendingPaste = null;
+        pending?.Cancel();
+        Invalidate();
+    }
+}

@@ -1,0 +1,278 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
+@using Octopus.App.Localization
+
+<div class="aw-engine-picker" data-slot="engine-picker-view">
+    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+        <div style="flex: 1;">
+            <SearchField Value="@State.SearchQuery"
+                         ValueChanged="HandleSearchChanged"
+                         Size="ControlSize.Small"
+                         Placeholder="@AppLangResources.Get(AppLangResourceKind.EnginePickerSearch)" />
+        </div>
+        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnRefreshModels?.Invoke())">
+            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+        </ArcButton>
+    </div>
+
+    @if (State.Engines.Count > 0)
+    {
+        <div class="aw-engine-tabs" data-slot="engine-picker-tabs">
+            @foreach (var engine in State.Engines)
+            {
+                var isSel = string.Equals(engine.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase);
+                <div @key="@engine.Id"
+                     class="@(isSel ? "aw-engine-tab selected" : "aw-engine-tab")"
+                     data-slot="engine-picker-tab"
+                     data-engine-id="@engine.Id"
+                     @onclick="@(_ => HandleSelectEngine(engine.Id))">
+                    <AgentIcon AgentId="@engine.AgentId" AgentName="@engine.Name" Size="18" />
+                </div>
+            }
+        </div>
+    }
+
+    @if (FilteredModels.Count == 0)
+    {
+        <div style="padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
+            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                @AppLangResources.Get(AppLangResourceKind.EnginePickerNoModels)
+            </text>
+            @if (!string.IsNullOrWhiteSpace(State.SearchQuery))
+            {
+                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleUseCustomModelQuery">
+                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@State.SearchQuery</text>
+                </ArcButton>
+            }
+        </div>
+    }
+    else
+    {
+        <div style="height: 210px; overflow: hidden; display: flex; flex-direction: column;" data-slot="engine-picker-model-list">
+            <ItemsRepeater ItemsSource="@FilteredModels"
+                           ItemKey="@ResolveModelKey"
+                           ItemTemplate="@RenderModelRow"
+                           EstimatedItemHeight="36"
+                           Overscan="6"
+                           RowGap="2"
+                           Style="@("flex: 1; width: 100%; height: 100%;")" />
+        </div>
+    }
+
+    @if (State.EffortLabels.Count > 0)
+    {
+        <div style="border-top: 1px solid var(--arc-border-subtle); padding-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+            <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">
+                @AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel)
+            </text>
+            <AwSteppedPillSlider Labels="@State.EffortLabels"
+                                 SelectedIndex="@State.EffortIndex"
+                                 SleekStyle="true"
+                                 SelectedIndexChanged="HandleEffortChanged" />
+        </div>
+    }
+
+    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; padding-top: 4px;">
+        <span class="@(State.FastMode ? "aw-composer-chip active" : "aw-composer-chip")"
+              data-slot="engine-picker-fast-toggle"
+              @onclick="HandleToggleFast">
+            <Icon Document="@ArcIcons.Zap" Size="12px" />
+            <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiFastLabel)</text>
+        </span>
+        <span class="@(State.ThinkingEnabled ? "aw-composer-chip active" : "aw-composer-chip")"
+              data-slot="engine-picker-thinking-toggle"
+              @onclick="HandleToggleThinking">
+            <Icon Document="@ArcIcons.Brain" Size="12px" />
+            <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
+        </span>
+    </div>
+</div>
+
+@code {
+    public AwEnginePickerState State { get; set; } = new();
+
+    public Action<AwEngineModelItem>? OnModelSelected { get; set; }
+
+    public Action<string>? OnCustomModelSelected { get; set; }
+
+    public Action<int>? OnEffortChanged { get; set; }
+
+    public Action<bool>? OnFastModeChanged { get; set; }
+
+    public Action<bool>? OnThinkingChanged { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    private List<AwEngineModelItem> FilteredModels => State.FilteredModels.ToList();
+
+    private static object ResolveModelKey(object? obj) => obj is AwEngineModelItem m ? m.Id : (obj ?? string.Empty);
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+        State.Models.CollectionChanged += HandleCollectionChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.Models.CollectionChanged -= HandleCollectionChanged;
+    }
+
+    private void SyncModels()
+    {
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleSearchChanged(string query)
+    {
+        State.SearchQuery = query ?? string.Empty;
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleSelectEngine(string engineId)
+    {
+        State.SelectedEngineId = engineId;
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleSelectModel(AwEngineModelItem model)
+    {
+        State.SelectModel(model.Id);
+        OnModelSelected?.Invoke(model);
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleTogglePin(string modelId)
+    {
+        State.TogglePin(modelId);
+        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleUseCustomModelQuery(global::AwAUI.UI.PointerEvent e)
+    {
+        var query = State.SearchQuery.Trim();
+        if (!string.IsNullOrEmpty(query))
+        {
+            State.SelectedModelId = query;
+            OnCustomModelSelected?.Invoke(query);
+            Invalidate();
+        }
+    }
+
+    private void HandleEffortChanged(int index)
+    {
+        State.EffortIndex = index;
+        OnEffortChanged?.Invoke(index);
+        Invalidate();
+    }
+
+    private void HandleToggleFast(global::AwAUI.UI.PointerEvent e)
+    {
+        State.FastMode = !State.FastMode;
+        OnFastModeChanged?.Invoke(State.FastMode);
+        Invalidate();
+    }
+
+    private void HandleToggleThinking(global::AwAUI.UI.PointerEvent e)
+    {
+        State.ThinkingEnabled = !State.ThinkingEnabled;
+        OnThinkingChanged?.Invoke(State.ThinkingEnabled);
+        Invalidate();
+    }
+
+    private global::AwAUI.UI.Node RenderModelRow(object? obj)
+    {
+        if (obj is not AwEngineModelItem model)
+        {
+            return new global::AwAUI.UI.Div();
+        }
+
+        var row = new global::AwAUI.UI.Div
+        {
+            Key = model.Id,
+            Class = model.IsSelected ? "aw-mention-row selected" : "aw-mention-row",
+            OnClick = _ => HandleSelectModel(model),
+            Children =
+            [
+                new global::AwAUI.UI.Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:8px;flex:1;min-width:0;",
+                    Children =
+                    [
+                        new ModelIconView { IconKey = model.ModelIconKey ?? ModelIcons.KeyFor(model.Id), Size = 15 },
+                        new global::AwAUI.UI.Div
+                        {
+                            Style = "display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;",
+                            Children = string.IsNullOrWhiteSpace(model.Description)
+                                ? [new global::AwAUI.UI.Text(model.Label) { Style = "font-size:12px;font-weight:500;" }]
+                                :
+                                [
+                                    new global::AwAUI.UI.Text(model.Label) { Style = "font-size:12px;font-weight:500;" },
+                                    new global::AwAUI.UI.Text(model.Description) { Style = "font-size:10.5px;color:var(--arc-text-muted);" },
+                                ],
+                        },
+                    ],
+                },
+                new global::AwAUI.UI.Div
+                {
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:6px;flex-shrink:0;",
+                    Children = BuildModelTrailing(model),
+                },
+            ],
+        };
+        row.Attributes["data-slot"] = "engine-picker-model-row";
+        row.Attributes["data-model-id"] = model.Id;
+        return row;
+    }
+
+    private global::AwAUI.UI.NodeList BuildModelTrailing(AwEngineModelItem model)
+    {
+        var list = new global::AwAUI.UI.NodeList(3);
+        if (!string.IsNullOrWhiteSpace(model.Meta))
+        {
+            list.Add(new global::AwAUI.UI.Text(model.Meta)
+            {
+                Style = "font-family:var(--arc-font-mono);font-size:10px;color:var(--arc-text-muted);",
+            });
+        }
+
+        list.Add(new global::AwA.Arc.Button
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                HandleTogglePin(model.Id);
+            },
+            Children = [new global::AwAUI.UI.Icon(ArcIcons.Star) { Size = "12px" }],
+        });
+
+        if (model.IsSelected)
+        {
+            list.Add(new global::AwAUI.UI.Icon(ArcIcons.Check) { Size = "13px" });
+        }
+
+        return list;
+    }
+}

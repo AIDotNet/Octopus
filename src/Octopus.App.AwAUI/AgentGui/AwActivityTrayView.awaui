@@ -1,0 +1,314 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+@if (State.HasAny)
+{
+    <div class="@TrayClass"
+         data-slot="activity-tray"
+         data-running="@(State.HasRunning ? "true" : "false")"
+         data-muted="@(State.IsMuted ? "true" : "false")"
+         data-failed="@(State.HasFailed ? "true" : "false")"
+         data-expanded="@(State.IsExpanded ? "true" : "false")">
+
+        <!-- Running capsule / tray header -->
+        <div class="aw-activity-tray-header" data-slot="activity-tray-header">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0; cursor: pointer;"
+                 @onclick="HandleToggleExpanded">
+                @if (State.HasRunning)
+                {
+                    <ProgressRing Indeterminate="true" Size="12f" />
+                }
+                else if (State.HasFailed)
+                {
+                    <Icon Document="@ArcIcons.CircleAlert" Size="13px" />
+                }
+                else
+                {
+                    <Icon Document="@ArcIcons.Activity" Size="13px" />
+                }
+
+                <text style="font-size: var(--arc-type-xs); font-weight: 600;" data-slot="activity-tray-title">
+                    @State.Title
+                </text>
+
+                @if (!string.IsNullOrEmpty(State.SummaryText))
+                {
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);" data-slot="activity-tray-summary">
+                        @State.SummaryText
+                    </text>
+                }
+            </div>
+
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;">
+                @if (State.HasBackgroundActivities)
+                {
+                    <div data-slot="activity-tray-clear-all">
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                   Size="ControlSize.Small"
+                                   OnClick="HandleClearAllBackgroundActivities">
+                            <Icon Document="@ArcIcons.Trash2" Size="11px" />
+                            <text style="margin-left: 3px; font-size: 11px;">
+                                @AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayBgTasksClear)
+                            </text>
+                        </ArcButton>
+                    </div>
+                }
+
+                <div data-slot="activity-tray-toggle">
+                    <ArcButton Variant="ButtonVariant.Ghost"
+                               Size="ControlSize.Small"
+                               OnClick="HandleToggleExpanded">
+                        <Icon Document="@(State.IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                    </ArcButton>
+                </div>
+            </div>
+        </div>
+
+        <!-- Expanded unified list -->
+        @if (State.IsExpanded)
+        {
+            <div style="display: flex; flex-direction: column;" data-slot="activity-tray-body">
+                @if (State.HasBackgroundActivities)
+                {
+                    <div data-slot="activity-tray-bg-section">
+                        @foreach (var item in State.BackgroundActivities)
+                        {
+                            <div @key="@item.Id"
+                                 class="@BackgroundRowClass(item)"
+                                 data-slot="activity-bg-row"
+                                 data-activity-id="@item.Id"
+                                 data-state="@(item.State ?? "running")"
+                                 data-muted="@(item.IsMuted ? "true" : "false")"
+                                 data-failed="@(item.IsFailed ? "true" : "false")">
+
+                                <div style="display: flex; flex-direction: row; align-items: flex-start; gap: 7px; flex: 1; min-width: 0;">
+                                    <div style="margin-top: 2px; flex-shrink: 0;">
+                                        @if (item.IsRunning)
+                                        {
+                                            <ProgressRing Indeterminate="true" Size="11f" />
+                                        }
+                                        else if (item.IsFailed)
+                                        {
+                                            <Icon Document="@ArcIcons.CircleAlert" Size="12px" />
+                                        }
+                                        else if (item.IsCompleted)
+                                        {
+                                            <Icon Document="@ArcIcons.CircleCheck" Size="12px" />
+                                        }
+                                        else
+                                        {
+                                            <Icon Document="@ArcIcons.Circle" Size="11px" />
+                                        }
+                                    </div>
+
+                                    <span class="@BackgroundBadgeClass(item)" data-slot="activity-bg-badge">
+                                        @item.Label
+                                    </span>
+
+                                    <div style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0;">
+                                        @if (item.HasTitleAndDetail)
+                                        {
+                                            <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">
+                                                @item.Name
+                                            </text>
+                                        }
+                                        <text style="@BackgroundDetailStyle(item)" data-slot="activity-bg-detail">
+                                            @item.Detail
+                                        </text>
+                                    </div>
+                                </div>
+
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 2px; flex-shrink: 0;">
+                                    <CopyButton Text="@item.Detail"
+                                                Variant="ButtonVariant.Ghost"
+                                                Size="ControlSize.Small"
+                                                OnCopy="@(text => OnCopyDetail?.Invoke(text))" />
+                                    <div data-slot="activity-bg-dismiss" data-activity-id="@item.Id">
+                                        <ArcButton Variant="ButtonVariant.Ghost"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="@(_ => HandleDismissItem(item.Id))">
+                                            <Icon Document="@ArcIcons.X" Size="11px" />
+                                        </ArcButton>
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasSubagents)
+                {
+                    <div data-slot="activity-tray-subagents">
+                        @foreach (var sub in State.Subagents)
+                        {
+                            <div @key="@sub.Id" class="aw-activity-row" data-slot="activity-subagent-row">
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
+                                    <AgentIcon AgentId="@sub.AgentId" AgentName="@sub.Name" Size="14" />
+                                    <text style="font-size: var(--arc-type-xs); font-weight: 600;">@sub.Name</text>
+                                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@sub.StatusText</text>
+                                </div>
+                                @if (sub.IsRunning)
+                                {
+                                    <ProgressRing Indeterminate="true" Size="11f" />
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasBackgroundShells)
+                {
+                    <div data-slot="activity-tray-shells">
+                        @foreach (var shell in State.BackgroundShells)
+                        {
+                            <div @key="@shell.Id"
+                                 class="@(shell.IsFailed ? "aw-activity-row failed" : "aw-activity-row")"
+                                 data-slot="activity-shell-row">
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
+                                    <Icon Document="@ArcIcons.Terminal" Size="12px" />
+                                    <text style="font-family: var(--arc-font-mono); font-size: 11px;">@shell.Command</text>
+                                </div>
+                                <Badge Variant="@(shell.IsFailed ? BadgeVariant.Danger : (shell.IsRunning ? BadgeVariant.Accent : BadgeVariant.Secondary))">
+                                    @shell.StatusText
+                                </Badge>
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasCollabSessions)
+                {
+                    <div data-slot="activity-tray-collab">
+                        @foreach (var collab in State.CollabSessions)
+                        {
+                            <div @key="@collab.Id" class="aw-activity-row" data-slot="activity-collab-row">
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
+                                    <AgentIcon AgentId="@collab.AgentId" AgentName="@collab.Label" Size="14" />
+                                    <text style="font-size: var(--arc-type-xs); font-weight: 500;">@collab.Label</text>
+                                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@collab.StatusText</text>
+                                </div>
+                                @if (collab.IsWaiting)
+                                {
+                                    <Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.AgentGuiStatusWaiting)</Badge>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+
+                @if (State.HasWorkflowTasks)
+                {
+                    <div style="border-top: 1px solid var(--arc-border-subtle);" data-slot="activity-tray-tasks">
+                        <AwAgentTaskListView Tasks="@State.WorkflowTasks" OnFocusOwner="@OnFocusTaskOwner" />
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public AwActivityTrayState State { get; set; } = new();
+
+    public Action<string>? OnDismissBackgroundActivity { get; set; }
+
+    public Action? OnClearBackgroundActivities { get; set; }
+
+    public Action<string>? OnCopyDetail { get; set; }
+
+    public Action<string>? OnFocusTaskOwner { get; set; }
+
+    private string TrayClass
+    {
+        get
+        {
+            if (State.HasFailed)
+            {
+                return "aw-activity-tray failed";
+            }
+
+            return State.IsMuted ? "aw-activity-tray muted" : "aw-activity-tray";
+        }
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+        State.BackgroundActivities.CollectionChanged += HandleCollectionChanged;
+        State.Subagents.CollectionChanged += HandleCollectionChanged;
+        State.BackgroundShells.CollectionChanged += HandleCollectionChanged;
+        State.CollabSessions.CollectionChanged += HandleCollectionChanged;
+        State.WorkflowTasks.CollectionChanged += HandleCollectionChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.BackgroundActivities.CollectionChanged -= HandleCollectionChanged;
+        State.Subagents.CollectionChanged -= HandleCollectionChanged;
+        State.BackgroundShells.CollectionChanged -= HandleCollectionChanged;
+        State.CollabSessions.CollectionChanged -= HandleCollectionChanged;
+        State.WorkflowTasks.CollectionChanged -= HandleCollectionChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        State.NotifyDerivedChanged();
+        Invalidate();
+    }
+
+    private void HandleToggleExpanded(global::AwAUI.UI.PointerEvent e)
+    {
+        State.IsExpanded = !State.IsExpanded;
+        Invalidate();
+    }
+
+    private void HandleDismissItem(string id)
+    {
+        State.DismissBackgroundActivity(id);
+        OnDismissBackgroundActivity?.Invoke(id);
+        Invalidate();
+    }
+
+    private void HandleClearAllBackgroundActivities(global::AwAUI.UI.PointerEvent e)
+    {
+        State.ClearBackgroundActivities();
+        OnClearBackgroundActivities?.Invoke();
+        Invalidate();
+    }
+
+    private static string BackgroundRowClass(AwBackgroundActivityItem item)
+    {
+        if (item.IsFailed) return "aw-activity-row failed";
+        if (item.IsMuted) return "aw-activity-row muted";
+        return "aw-activity-row";
+    }
+
+    private static string BackgroundBadgeClass(AwBackgroundActivityItem item)
+    {
+        if (item.IsFailed) return "aw-bg-activity-badge failed";
+        if (item.IsCompleted) return "aw-bg-activity-badge completed";
+        if (item.IsStopped) return "aw-bg-activity-badge stopped";
+        return "aw-bg-activity-badge";
+    }
+
+    private static string BackgroundDetailStyle(AwBackgroundActivityItem item)
+    {
+        if (item.IsFailed)
+        {
+            return "font-size: 11.5px; color: var(--arc-danger);";
+        }
+
+        return item.IsMuted
+            ? "font-size: 11.5px; color: var(--arc-text-muted);"
+            : "font-size: 11.5px; color: var(--arc-foreground);";
+    }
+}

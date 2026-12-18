@@ -1,0 +1,68 @@
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+<div class="aw-agent-empty" data-slot="agent-conversation-empty">
+    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="32" />
+
+    <text style="font-size: var(--arc-type-lg); font-weight: 600;" data-slot="agent-empty-title">
+        @State.EmptyTitle
+    </text>
+
+    <text style="font-size: var(--arc-type-sm); color: var(--arc-text-muted); text-align: center; max-width: 440px;">
+        @AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyHint)
+    </text>
+
+    @if (State.Composer.CapabilityBadges.Count > 0)
+    {
+        <div class="aw-agent-empty-chips" data-slot="agent-empty-capabilities">
+            @for (var i = 0; i < State.Composer.CapabilityBadges.Count; i++)
+            {
+                var badge = State.Composer.CapabilityBadges[i];
+                <div @key="@($"cap-{i}-{badge}")"
+                     style="padding: 2px 8px; border-radius: 8px; background-color: var(--arc-surface-muted);">
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@badge</text>
+                </div>
+            }
+        </div>
+    }
+
+    @if (State.QuickPrompts.Count > 0)
+    {
+        <div class="aw-agent-empty-chips" style="margin-top: 4px;" data-slot="agent-empty-quick-prompts">
+            @for (var i = 0; i < State.QuickPrompts.Count; i++)
+            {
+                var prompt = State.QuickPrompts[i];
+                <div @key="@($"qp-{i}-{prompt}")" data-slot="agent-quick-prompt-chip">
+                    <ArcButton Variant="ButtonVariant.Secondary"
+                               Size="ControlSize.Small"
+                               OnClick="@(_ => OnQuickPromptSelected?.Invoke(prompt))">
+                        <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@prompt</text>
+                    </ArcButton>
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public Action<string>? OnQuickPromptSelected { get; set; }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+}

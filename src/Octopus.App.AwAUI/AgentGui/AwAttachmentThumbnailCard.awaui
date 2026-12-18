@@ -1,0 +1,32 @@
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+<div class="aw-attachment-thumb" data-slot="attachment-thumbnail-card" data-attachment-id="@Attachment.Id">
+    <Icon Document="@(Attachment.IsImage ? ArcIcons.FileImage : ArcIcons.FileText)" Size="20px" />
+
+    <div class="aw-attachment-thumb-caption">
+        <text style="font-size: 9px; color: #FFFFFF;">@Attachment.Label</text>
+    </div>
+
+    @if (Attachment.CanRemove)
+    {
+        <div style="position: absolute; top: 2px; right: 2px;" data-slot="attachment-thumb-remove">
+            <ArcButton Variant="ButtonVariant.Ghost"
+                       Size="ControlSize.Small"
+                       OnClick="@(_ => OnRemove?.Invoke(Attachment.Id))">
+                <Icon Document="@ArcIcons.X" Size="10px" />
+            </ArcButton>
+        </div>
+    }
+</div>
+
+@code {
+    public AwAttachmentChip Attachment { get; set; } = new("empty", string.Empty);
+
+    public Action<string>? OnRemove { get; set; }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+    }
+}

@@ -1,0 +1,115 @@
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+
+<div class="aw-agent-header" data-slot="agent-conversation-header">
+    <div class="aw-agent-header-left">
+        @if (State.HasCollabParent && !string.IsNullOrWhiteSpace(State.CollabParentLabel))
+        {
+            <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px;" data-slot="agent-header-parent-crumb">
+                <span class="aw-parent-crumb" @onclick="HandleActivateParent">
+                    <Icon Document="@ArcIcons.ArrowUp" Size="11px" />
+                    <text>@State.CollabParentLabel</text>
+                </span>
+                <text style="color: var(--arc-text-muted); opacity: 0.55;">/</text>
+            </div>
+        }
+
+        <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="15" />
+
+        <text style="font-size: var(--arc-type-sm); font-weight: 600;" data-slot="agent-header-name">
+            @State.AgentName
+        </text>
+
+        @if (!string.IsNullOrWhiteSpace(State.AcpProtocolBadgeText))
+        {
+            <span class="aw-acp-pill" data-slot="agent-header-protocol-badge">
+                <text>@State.AcpProtocolBadgeText</text>
+            </span>
+        }
+
+        @if (!string.IsNullOrWhiteSpace(State.WorkingDirectoryName))
+        {
+            <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);">·</text>
+            <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);" data-slot="agent-header-workdir">
+                @State.WorkingDirectoryName
+            </text>
+        }
+
+        @if (State.IsBusy || !string.IsNullOrWhiteSpace(State.StatusText))
+        {
+            <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);">·</text>
+            @if (State.IsBusy)
+            {
+                <ProgressRing Indeterminate="true" Size="11f" />
+            }
+            @if (!string.IsNullOrWhiteSpace(State.StatusText))
+            {
+                <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs);" data-slot="agent-header-status">
+                    @State.StatusText
+                </text>
+            }
+        }
+    </div>
+
+    <div class="aw-agent-header-actions" data-slot="agent-header-actions">
+        @if (Actions is not null)
+        {
+            @Actions
+        }
+        else
+        {
+            @if (OnNewSession is not null)
+            {
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnNewSession?.Invoke())">
+                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
+                        @AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)
+                    </text>
+                </ArcButton>
+            }
+            @if (OnContinueInTerminal is not null)
+            {
+                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                    <Icon Document="@ArcIcons.Terminal" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
+                        @AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)
+                    </text>
+                </ArcButton>
+            }
+        }
+    </div>
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public global::AwAUI.UI.Node? Actions { get; set; }
+
+    public Action? OnActivateCollabParent { get; set; }
+
+    public Action? OnNewSession { get; set; }
+
+    public Action? OnContinueInTerminal { get; set; }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleActivateParent(global::AwAUI.UI.PointerEvent e)
+    {
+        OnActivateCollabParent?.Invoke();
+    }
+}

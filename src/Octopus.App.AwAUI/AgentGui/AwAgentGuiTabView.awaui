@@ -1,0 +1,162 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using Octopus.Core.Common
+@using StreamMark.AwAUI.Extensions
+
+<div class="aw-agent-tab" data-slot="agent-gui-tab-view">
+    <AwAgentConversationHeaderView State="@State"
+                                   Actions="@HeaderActions"
+                                   OnActivateCollabParent="@OnActivateCollabParent"
+                                   OnNewSession="@OnNewSession"
+                                   OnContinueInTerminal="@OnContinueInTerminal" />
+
+    <div class="aw-agent-body" data-slot="agent-gui-body">
+        @if (State.IsEmpty)
+        {
+            <AwAgentConversationEmptyView State="@State" OnQuickPromptSelected="HandleQuickPromptSelected" />
+        }
+        else
+        {
+            <AwAgentTimelineView State="@State"
+                                 MarkdownServices="@MarkdownServices"
+                                 PathExistsCheck="@PathExistsCheck"
+                                 OnLinkClicked="@OnLinkClicked"
+                                 OnReusePrompt="HandleReusePrompt"
+                                 OnOpenDiff="@OnOpenDiff"
+                                 OnCopyMessageText="@OnCopyMessageText"
+                                 OnCopyFilePath="@OnCopyFilePath"
+                                 OnRevealFilePath="@OnRevealFilePath"
+                                 OnOpenFilePath="@OnOpenFilePath" />
+        }
+    </div>
+
+    <div class="aw-agent-dock" data-slot="agent-gui-dock">
+        <AwActivityTrayView State="@State.ActivityTray"
+                            OnDismissBackgroundActivity="@OnDismissBackgroundActivity"
+                            OnClearBackgroundActivities="@OnClearBackgroundActivities"
+                            OnCopyDetail="@OnCopyMessageText"
+                            OnFocusTaskOwner="@OnFocusTaskOwner" />
+
+        <AwAgentQueuedPromptsTrayView State="@State.QueuedPrompts"
+                                      OnResume="@OnResumeQueue"
+                                      OnClear="@OnClearQueue"
+                                      OnSendNow="@OnSendQueuedNow"
+                                      OnEditItem="HandleEditQueuedItem"
+                                      OnRemoveItem="@OnRemoveQueuedItem" />
+
+        <AwAgentComposerView State="@State.Composer"
+                             OnSend="@OnSend"
+                             OnStop="@OnStop"
+                             OnPickAttachment="@OnPickAttachment"
+                             OnOpenFanOutDispatch="@OnOpenFanOutDispatch"
+                             OnEditCustomAgent="@OnEditCustomAgent"
+                             OnCreateCustomAgent="@OnCreateCustomAgent"
+                             OnConfigureCustomAgents="@OnConfigureCustomAgents"
+                             OnVoiceRecordingChanged="@OnVoiceRecordingChanged" />
+    </div>
+
+    <AwAgentScriptPreviewView State="@State.ScriptPreview" />
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public MarkdownServices? MarkdownServices { get; set; }
+
+    public global::AwAUI.UI.Node? HeaderActions { get; set; }
+
+    public Func<string, bool>? PathExistsCheck { get; set; }
+
+    public Action? OnActivateCollabParent { get; set; }
+
+    public Action? OnNewSession { get; set; }
+
+    public Action? OnContinueInTerminal { get; set; }
+
+    public Action<string>? OnQuickPromptSelected { get; set; }
+
+    public Action<string>? OnLinkClicked { get; set; }
+
+    public Action<AwToolCallStep>? OnOpenDiff { get; set; }
+
+    public Action<string>? OnCopyMessageText { get; set; }
+
+    public Action<FilePathReference>? OnCopyFilePath { get; set; }
+
+    public Action<FilePathReference>? OnRevealFilePath { get; set; }
+
+    public Action<FilePathReference>? OnOpenFilePath { get; set; }
+
+    public Action<string>? OnDismissBackgroundActivity { get; set; }
+
+    public Action? OnClearBackgroundActivities { get; set; }
+
+    public Action<string>? OnFocusTaskOwner { get; set; }
+
+    public Action? OnResumeQueue { get; set; }
+
+    public Action? OnClearQueue { get; set; }
+
+    public Action<AwQueuedPromptItem>? OnSendQueuedNow { get; set; }
+
+    public Action<string>? OnRemoveQueuedItem { get; set; }
+
+    public Action<AwComposerSendPayload>? OnSend { get; set; }
+
+    public Action? OnStop { get; set; }
+
+    public Action? OnPickAttachment { get; set; }
+
+    public Action? OnOpenFanOutDispatch { get; set; }
+
+    public Action<string>? OnEditCustomAgent { get; set; }
+
+    public Action? OnCreateCustomAgent { get; set; }
+
+    public Action? OnConfigureCustomAgents { get; set; }
+
+    public Action<bool>? OnVoiceRecordingChanged { get; set; }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+        State.Messages.CollectionChanged += HandleMessagesChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.Messages.CollectionChanged -= HandleMessagesChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleQuickPromptSelected(string prompt)
+    {
+        State.Composer.InputText = prompt;
+        OnQuickPromptSelected?.Invoke(prompt);
+        Invalidate();
+    }
+
+    private void HandleReusePrompt(AwTimelineMessageItem item)
+    {
+        State.Composer.InputText = item.Text;
+        Invalidate();
+    }
+
+    private void HandleEditQueuedItem(AwQueuedPromptItem item)
+    {
+        State.QueuedPrompts.Remove(item.Id);
+        State.Composer.InputText = item.PreviewText;
+        Invalidate();
+    }
+}
