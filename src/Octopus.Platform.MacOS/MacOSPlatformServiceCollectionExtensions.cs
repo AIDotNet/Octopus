@@ -19,6 +19,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<IFileOpener, MacFileOpener>();
         services.AddSingleton<ISystemNotificationService, MacSystemNotificationService>();
         services.AddSingleton<IAppIcon, MacAppIcon>();
+        services.AddSingleton<ISystemAppearance>(_ => new MacSystemAppearance());
         services.AddSingleton<IWindowGlass, MacWindowGlass>();
         services.AddSingleton<INativeViewRedraw, MacNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();

@@ -5,11 +5,11 @@
     @if (Group is null)
     {
         <div class="octo-bots-workspace-empty" data-slot="bot-group-room-empty">
-            <div class="octo-bots-empty-icon-box">
-                <Icon Document="@ArcIcons.Users" Size="18px" />
+            <div class="octo-bots-empty-hero-icon">
+                <Icon Document="@ArcIcons.MessageSquare" Size="22px" />
             </div>
-            <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyTitle)</text>
-            <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 300px;">
+            <text style="font-size: 15px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyTitle)</text>
+            <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 320px;">
                 @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyDescription)
             </text>
         </div>
@@ -40,13 +40,16 @@
                             }
                         }
                     </div>
-                    <text style="font-size: 13.5px; font-weight: 600;">@Group.Name</text>
-                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupMemberCount, Members.Count)</AwA.Arc.Badge>
+                    <text style="font-size: 13px; font-weight: 600;">@Group.Name</text>
+                    <text style="font-size: 12px; color: var(--arc-text-muted);">/</text>
+                    <text style="font-size: 12.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)</text>
                 </div>
 
-                <div class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
-                     @onclick="@(() => ShowInspector = !ShowInspector)">
-                    <Icon Document="@ArcIcons.PanelRight" Size="14px" />
+                <div class="octo-row-inline" style="gap: 4px;">
+                    <div class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                         @onclick="@(() => ShowInspector = !ShowInspector)">
+                        <Icon Document="@ArcIcons.PanelRight" Size="14px" />
+                    </div>
                 </div>
             </div>
 
@@ -54,11 +57,11 @@
                 @if (_messages.Count == 0)
                 {
                     <div class="octo-bots-workspace-empty" data-slot="bot-group-messages-empty">
-                        <div class="octo-bots-empty-icon-box">
-                            <Icon Document="@ArcIcons.Users" Size="18px" />
+                        <div class="octo-bots-empty-hero-icon">
+                            <Icon Document="@ArcIcons.MessageSquare" Size="22px" />
                         </div>
-                        <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle)</text>
-                        <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 320px;">
+                        <text style="font-size: 15px; font-weight: 600; margin-top: 2px;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle)</text>
+                        <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px;">
                             @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyDescription)
                         </text>
                     </div>
@@ -78,16 +81,34 @@
                 }
             </div>
 
-            <div class="octo-bot-composer">
-                <div style="flex: 1;">
+            <!-- Dark Rounded Group Composer Card (1:1 matching 07d-bot-group-room.dark.png) -->
+            <div class="octo-group-composer-shell">
+                <div class="octo-group-composer-card">
                     <AwA.Arc.Input Value="@DraftMessage"
                                    ValueChanged="@(v => DraftMessage = v)"
                                    Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerPlaceholder)"
                                    Size="ControlSize.Small" />
+
+                    <div class="octo-row-between" style="gap: 8px;">
+                        <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;">
+                            <span class="octo-group-reply-badge">
+                                <text>@(AwBotUiHelpers.IsZh ? "仅 @ 时回复 · 输入 @ 指定成员" : "Reply on @mention · Type @ to target")</text>
+                            </span>
+                            <div class="octo-row-inline" style="gap: 4px; color: var(--arc-text-muted); font-size: 12px;">
+                                <Icon Document="@ArcIcons.Shield" Size="12px" />
+                                <text>@(AwBotUiHelpers.IsZh ? "模式: 默认" : "Mode: Default")</text>
+                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                            </div>
+                        </div>
+
+                        <div class="octo-bot-primary-btn"
+                             style="@(string.IsNullOrWhiteSpace(DraftMessage) ? "opacity:0.45;" : "")"
+                             @onclick="OnSend">
+                            <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
+                            <text>@AwBotUiHelpers.L(AppLangResourceKind.AgentGuiSend)</text>
+                        </div>
+                    </div>
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
-                    <Icon Document="@ArcIcons.Send" Size="13px" />
-                </AwA.Arc.Button>
             </div>
         </div>
 

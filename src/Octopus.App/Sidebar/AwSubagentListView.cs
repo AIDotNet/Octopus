@@ -6,7 +6,7 @@ namespace Octopus.App.Sidebar;
 
 /// <summary>
 /// Collapsible subagent list rendered underneath a parent agent session row:
-/// shows running subagent cards plus a single collapsible fold row for finished subagents.
+/// shows running subagent cards with calm PulseDot indicator plus a single collapsible fold row for finished subagents.
 /// 1:1 AwAUI counterpart of <c>SubagentListView</c>.
 /// </summary>
 public sealed class AwSubagentListView : Component
@@ -22,10 +22,12 @@ public sealed class AwSubagentListView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
     }
 
     protected override Node Build()
     {
+        AwSidebarStyles.EnsureRegistered();
         if (Subagents.Count == 0)
         {
             return new Fragment([]);
@@ -51,7 +53,11 @@ public sealed class AwSubagentListView : Component
                 [
                     new Svg(ArcIcons.Check) { Style = "width:11px;height:11px;color:var(--arc-success);" },
                     new Text($"{finished.Count} completed") { Style = "flex:1;" },
-                    new Svg(IsFinishedExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown) { Style = "width:11px;height:11px;" },
+                    new Div
+                    {
+                        Class = IsFinishedExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+                        Children = [new Svg(ArcIcons.ChevronDown) { Style = "width:11px;height:11px;" }],
+                    },
                 ],
             };
             foldRow.Attributes["data-slot"] = "subagents-fold";
@@ -79,7 +85,7 @@ public sealed class AwSubagentListView : Component
     {
         var statusNode = item.Status switch
         {
-            AwSubagentStatus.Running => (Node)new Div { Class = "octopus-status-dot working" },
+            AwSubagentStatus.Running => (Node)AwSidebarStyles.BuildCalmPulseDot(isWaiting: false),
             AwSubagentStatus.Done => new Svg(ArcIcons.Check) { Style = "width:11px;height:11px;color:var(--arc-success);" },
             AwSubagentStatus.Failed => new Svg(ArcIcons.X) { Style = "width:11px;height:11px;color:var(--arc-danger);" },
             _ => new Svg(ArcIcons.Minus) { Style = "width:11px;height:11px;color:var(--arc-text-muted);" },
@@ -108,8 +114,8 @@ public sealed class AwSubagentListView : Component
                     Children =
                     [
                         new Text(item.Detail) { Style = "font-family:var(--arc-font-mono);flex:1;" },
-                        new Text($"{item.ToolCalls} tools") { },
-                        new Text(item.Elapsed) { },
+                        new Text($"{item.ToolCalls} tools"),
+                        new Text(item.Elapsed),
                     ],
                 },
             ],

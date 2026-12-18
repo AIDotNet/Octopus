@@ -2,17 +2,18 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
-/// Compact 28px sidebar session row supporting Agent (<see cref="AgentIcon"/> 16x16 SVG logo),
-/// Terminal, File, Plugin, and WebPreview kinds, ellipsis title overflow, status indicator dot
-/// (running animated / waiting attention / error / exited muted), hover-revealed popout &amp; close
-/// actions, progressive Line 2 metadata, spawned child rows, and nested <see cref="AwSubagentListView"/>.
+/// Compact 24px/28px sidebar session row supporting Agent (<see cref="AgentIcon"/> 15px SVG logo),
+/// Terminal (<c>SquareTerminal</c> 14px), File, Plugin, and WebPreview kinds, full-width ellipsis title
+/// (zero horizontal space reserved for hover actions), Calm Activity Indicators (PulseDot / ShimmerBar),
+/// overlay hover-revealed popout &amp; close actions, progressive Line 2 metadata, spawned child rows,
+/// and nested <see cref="AwSubagentListView"/>.
 /// 1:1 AwAUI counterpart of <c>ItemRowView</c>.
 /// </summary>
 public sealed class AwItemRowView : Component
@@ -42,7 +43,17 @@ public sealed class AwItemRowView : Component
             return new Fragment([]);
         }
 
+        var hasMeta = !string.IsNullOrWhiteSpace(item.HostBadge)
+            || !string.IsNullOrWhiteSpace(item.BranchLabel)
+            || !string.IsNullOrWhiteSpace(item.OriginText)
+            || !string.IsNullOrWhiteSpace(item.SyncStatusText);
+
         var rowClass = "octopus-session-row octopus-session-row-compact";
+        if (hasMeta)
+        {
+            rowClass += " twoline";
+        }
+
         if (IsActive)
         {
             rowClass += " selected";
@@ -54,20 +65,22 @@ public sealed class AwItemRowView : Component
 
         Node iconNode = item.Kind switch
         {
-            ProjectItemKind.Agent => new AgentIcon { AgentId = item.AgentId, AgentName = item.Title, Size = 16 },
-            ProjectItemKind.Terminal => new Svg(ArcIcons.Terminal) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
+            ProjectItemKind.Agent => new AgentIcon { AgentId = item.AgentId, AgentName = item.Title, Size = 15 },
+            ProjectItemKind.Terminal => new Svg(AwSidebarStyles.SquareTerminalIcon) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
             ProjectItemKind.File => new Svg(ArcIcons.FileText) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
             ProjectItemKind.Plugin => new Svg(ArcIcons.LayoutGrid) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
             _ => new Svg(ArcIcons.Globe) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
         };
 
+        var showSubagents = IsSubagentsExpanded || State?.AreSubagentsExpanded(item.Id) == true;
         var statusNodes = new NodeList();
         if (item.Subagents is { Count: > 0 } subagents)
         {
             var runningCount = subagents.Count(static s => s.Status == AwSubagentStatus.Running);
+            var chevronClass = showSubagents ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron";
             var pill = new Div
             {
-                Style = "display:inline-flex;align-items:center;gap:2px;height:17px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:var(--arc-text-secondary);cursor:pointer;flex-shrink:0;",
+                Style = "display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:var(--arc-text-secondary);cursor:pointer;flex-shrink:0;",
                 OnClick = e =>
                 {
                     e.StopPropagation();
@@ -82,6 +95,11 @@ public sealed class AwItemRowView : Component
                             : "width:10px;height:10px;color:var(--arc-success);",
                     },
                     new Text(string.Create(CultureInfo.InvariantCulture, $"{subagents.Count - runningCount}/{subagents.Count}")),
+                    new Div
+                    {
+                        Class = chevronClass,
+                        Children = [new Svg(ArcIcons.ChevronDown) { Style = "width:10px;height:10px;color:var(--arc-text-muted);" }],
+                    },
                 ],
             };
             statusNodes.Add(pill);
@@ -95,19 +113,27 @@ public sealed class AwItemRowView : Component
             });
         }
 
-        if (item.Activity != AwSessionActivity.Idle)
+        // Attention-tiered Calm Activity Indicators
+        switch (item.Activity)
         {
-            var dotClass = item.Activity switch
-            {
-                AwSessionActivity.Working => "octopus-status-dot working",
-                AwSessionActivity.Waiting => "octopus-status-dot waiting",
-                AwSessionActivity.Error => "octopus-status-dot danger",
-                AwSessionActivity.Done => "octopus-status-dot exited",
-                _ => "octopus-status-dot online",
-            };
-            var dot = new Div { Class = dotClass };
-            dot.Attributes["data-activity"] = item.Activity.ToString().ToLowerInvariant();
-            statusNodes.Add(dot);
+            case AwSessionActivity.Working:
+                statusNodes.Add(IsActive
+                    ? AwSidebarStyles.BuildCalmPulseDot(isWaiting: false)
+                    : AwSidebarStyles.BuildCalmShimmerBar());
+                break;
+            case AwSessionActivity.Waiting:
+                statusNodes.Add(AwSidebarStyles.BuildCalmPulseDot(isWaiting: true));
+                break;
+            case AwSessionActivity.Error:
+                var errDot = new Div { Class = "octopus-status-dot danger" };
+                errDot.Attributes["data-activity"] = "error";
+                statusNodes.Add(errDot);
+                break;
+            case AwSessionActivity.Done:
+                var doneDot = new Div { Class = "octopus-status-dot online" };
+                doneDot.Attributes["data-activity"] = "done";
+                statusNodes.Add(doneDot);
+                break;
         }
 
         if (item.IsPinned)
@@ -115,63 +141,28 @@ public sealed class AwItemRowView : Component
             statusNodes.Add(new Svg(ArcIcons.Pin) { Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;" });
         }
 
-        // Hover-revealed compact action buttons (popout + close "x"), matching ItemRowView.axaml
-        var popoutBtn = new Div
-        {
-            Class = "octopus-row-action-btn",
-            OnClick = e =>
-            {
-                e.StopPropagation();
-                State?.RequestPopout(item);
-            },
-            Children = [new Svg(ArcIcons.ExternalLink) { Style = "width:11px;height:11px;" }],
-        };
-        popoutBtn.Attributes["data-slot"] = "session-row-popout";
-
-        var closeBtn = new Div
-        {
-            Class = "octopus-row-action-btn close",
-            OnClick = e =>
-            {
-                e.StopPropagation();
-                State?.CloseSession(item);
-            },
-            Children = [new Svg(ArcIcons.X) { Style = "width:11px;height:11px;" }],
-        };
-        closeBtn.Attributes["data-slot"] = "session-row-close";
-        closeBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.Cancel);
-
-        statusNodes.Add(new Div
-        {
-            Class = "octopus-row-hover-actions",
-            Children = [popoutBtn, closeBtn],
-        });
-
         var titleNode = new Text(item.Title) { Class = "octopus-session-row-title" };
         titleNode.Attributes["title"] = item.Title;
+
+        var line1Children = new NodeList { iconNode, titleNode };
+        if (statusNodes.Count > 0)
+        {
+            line1Children.Add(new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;",
+                Children = statusNodes,
+            });
+        }
 
         var line1 = new Div
         {
             Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;width:100%;",
-            Children =
-            [
-                iconNode,
-                titleNode,
-                new Div
-                {
-                    Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;",
-                    Children = statusNodes,
-                },
-            ],
+            Children = line1Children,
         };
 
         var rowChildren = new NodeList { line1 };
 
         // Progressive Line 2 metadata (host / branch / origin / sync)
-        var hasMeta = !string.IsNullOrWhiteSpace(item.HostBadge)
-            || !string.IsNullOrWhiteSpace(item.BranchLabel)
-            || !string.IsNullOrWhiteSpace(item.OriginText)
-            || !string.IsNullOrWhiteSpace(item.SyncStatusText);
         if (hasMeta)
         {
             var metaNodes = new NodeList();
@@ -211,10 +202,44 @@ public sealed class AwItemRowView : Component
 
             rowChildren.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:22px;min-width:0;overflow:hidden;",
+                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:21px;min-width:0;overflow:hidden;",
                 Children = metaNodes,
             });
         }
+
+        // Overlay hover-revealed action buttons (popout + close "x"): zero permanent horizontal reservation at rest
+        var popoutBtn = new Div
+        {
+            Class = item.IsDetached ? "octopus-row-action-btn detached" : "octopus-row-action-btn",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                State?.RequestPopout(item);
+            },
+            Children = [new Svg(ArcIcons.ExternalLink) { Style = "width:11px;height:11px;" }],
+        };
+        popoutBtn.Attributes["data-slot"] = "session-row-popout";
+
+        var closeLabel = AppLangResources.Get(AppLangResourceKind.CloseItem);
+        var closeBtn = new Div
+        {
+            Class = "octopus-row-action-btn close",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                State?.CloseSession(item);
+            },
+            Children = [new Svg(ArcIcons.X) { Style = "width:11px;height:11px;" }],
+        };
+        closeBtn.Attributes["data-slot"] = "session-row-close";
+        closeBtn.Attributes["title"] = closeLabel;
+        closeBtn.Attributes["aria-label"] = closeLabel;
+
+        rowChildren.Add(new Div
+        {
+            Class = item.IsDetached ? "octopus-row-hover-actions always-visible" : "octopus-row-hover-actions",
+            Children = [popoutBtn, closeBtn],
+        });
 
         var row = new Div
         {
@@ -248,7 +273,6 @@ public sealed class AwItemRowView : Component
             });
         }
 
-        var showSubagents = IsSubagentsExpanded || State?.AreSubagentsExpanded(item.Id) == true;
         if (item.Subagents is { Count: > 0 } subs && showSubagents)
         {
             wrapperChildren.Add(new AwSubagentListView

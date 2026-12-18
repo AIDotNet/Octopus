@@ -151,9 +151,9 @@ public sealed class ShellWorkspaceTests
         Assert.Equal("proj-cloud", sidebar.CurrentProject?.Id);
         Assert.False(sidebar.IsDeviceSwitcherOpen);
 
-        // Collapse sidebar -> hides rail and shows collapsed lead capsule
+        // Collapse sidebar -> ArcSpring.Smooth slides out rail and reveals collapsed lead capsule
         sidebar.ToggleSidebarCollapsed();
-        session.PumpFrames(2);
+        Assert.True(session.PumpUntil(() => FindByAttr(root, "data-slot", "octopus-rail") is null, maxFrames: 60));
         Assert.Null(FindByAttr(root, "data-slot", "octopus-rail"));
         Assert.NotNull(FindByAttr(root, "data-slot", "octopus-collapsed-lead"));
     }

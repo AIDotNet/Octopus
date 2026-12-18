@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using AwA.Arc;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Acp.Protocol;
@@ -422,6 +423,16 @@ public sealed partial class AwToolCallStep : ObservableObject
         DiffLines.Count > 0
         || (DiffOriginal is not null && DiffModified is not null);
 
+    public int AddedLineCount => DiffLines.Count(static l => l.Kind == AwDiffLineKind.Add);
+
+    public int RemovedLineCount => DiffLines.Count(static l => l.Kind == AwDiffLineKind.Remove);
+
+    public bool HasDiffStats => AddedLineCount > 0 || RemovedLineCount > 0;
+
+    public string AddedStatsText => AddedLineCount > 0 ? $"+{AddedLineCount}" : string.Empty;
+
+    public string RemovedStatsText => RemovedLineCount > 0 ? $"-{RemovedLineCount}" : string.Empty;
+
     public string StatusLabel => AppLangResources.Get(Status.ToLowerInvariant() switch
     {
         "done" or "completed" => AppLangResourceKind.AgentGuiToolDone,
@@ -641,6 +652,15 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     private bool _isThinkingExpanded;
 
     [ObservableProperty]
+    private bool _isWorkGroupExpanded;
+
+    [ObservableProperty]
+    private string _liveStatusText = string.Empty;
+
+    [ObservableProperty]
+    private string _liveElapsedText = string.Empty;
+
+    [ObservableProperty]
     private bool _isCollapsedUserTurn;
 
     [ObservableProperty]
@@ -653,6 +673,80 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     public bool HasThinking => !string.IsNullOrWhiteSpace(ThinkingText);
 
     public bool HasToolCalls => ToolCalls.Count > 0;
+
+    public bool HasWorkCluster => HasThinking || HasToolCalls;
+
+    public int TotalWorkSteps => ToolCalls.Count + (HasThinking ? 1 : 0);
+
+    public int FailedWorkSteps => ToolCalls.Count(static t => t.IsFailed);
+
+    public bool HasFailedWorkSteps => FailedWorkSteps > 0;
+
+    public bool IsEffectiveWorkGroupExpanded =>
+        IsWorkGroupExpanded
+        || IsThinkingExpanded
+        || ToolCalls.Any(static t => t.IsExpanded);
+
+    public string WorkGroupHeaderTitle
+    {
+        get
+        {
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            if (IsStreaming && ToolCalls.Any(static t => t.IsRunning))
+            {
+                return isZh ? "工作区" : "Workspace";
+            }
+
+            return isZh ? $"已完成 {TotalWorkSteps} 步" : $"Completed {TotalWorkSteps} steps";
+        }
+    }
+
+    public string WorkGroupHeaderCounts
+    {
+        get
+        {
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var parts = new List<string>(6);
+            foreach (var grp in ToolCalls.GroupBy(static t => string.IsNullOrWhiteSpace(t.Title) ? "Tool" : t.Title.Trim(), StringComparer.OrdinalIgnoreCase))
+            {
+                parts.Add($"{grp.Key} {grp.Count()}");
+            }
+
+            if (HasThinking)
+            {
+                parts.Add(isZh ? "思考 1" : "Thought 1");
+            }
+
+            return parts.Count > 0 ? "· " + string.Join(" · ", parts) : string.Empty;
+        }
+    }
+
+    public string WorkGroupFailedText
+    {
+        get
+        {
+            if (FailedWorkSteps <= 0)
+            {
+                return string.Empty;
+            }
+
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            return isZh ? $"· {FailedWorkSteps} 项失败" : $"· {FailedWorkSteps} failed";
+        }
+    }
+
+    public string EffectiveLiveStatusText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(LiveStatusText))
+            {
+                return LiveStatusText;
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+        }
+    }
 
     public bool HasAttachments => Attachments.Count > 0;
 
@@ -880,6 +974,9 @@ public sealed partial class AwEnginePickerState : ObservableObject
     private string _selectedModelId = string.Empty;
 
     [ObservableProperty]
+    private bool _isFavoritesMode;
+
+    [ObservableProperty]
     private int _effortIndex = 1;
 
     [ObservableProperty]
@@ -901,7 +998,11 @@ public sealed partial class AwEnginePickerState : ObservableObject
             var q = SearchQuery.Trim();
             IEnumerable<AwEngineModelItem> items = Models;
 
-            if (!string.IsNullOrEmpty(SelectedEngineId) && string.IsNullOrEmpty(q))
+            if (IsFavoritesMode && string.IsNullOrEmpty(q))
+            {
+                items = items.Where(static m => m.IsPinned);
+            }
+            else if (!string.IsNullOrEmpty(SelectedEngineId) && string.IsNullOrEmpty(q))
             {
                 items = items.Where(m => string.Equals(m.EngineId, SelectedEngineId, StringComparison.OrdinalIgnoreCase));
             }
@@ -916,6 +1017,12 @@ public sealed partial class AwEnginePickerState : ObservableObject
 
             return items.OrderByDescending(static m => m.IsPinned).ToList();
         }
+    }
+
+    public void ToggleFavorites()
+    {
+        IsFavoritesMode = !IsFavoritesMode;
+        OnPropertyChanged(nameof(FilteredModels));
     }
 
     public bool TogglePin(string modelId)
@@ -1086,6 +1193,15 @@ public sealed partial class AwScriptPreviewState : ObservableObject
 public sealed partial class AwComposerState : ObservableObject
 {
     [ObservableProperty]
+    private string _agentId = "claude";
+
+    [ObservableProperty]
+    private string _agentName = "Claude";
+
+    [ObservableProperty]
+    private string _runningBackendLabel = string.Empty;
+
+    [ObservableProperty]
     private string _inputText = string.Empty;
 
     [ObservableProperty]
@@ -1131,7 +1247,7 @@ public sealed partial class AwComposerState : ObservableObject
     private bool _showThinkingToggle = true;
 
     [ObservableProperty]
-    private bool _supportsVoiceInput = true;
+    private bool _supportsVoiceInput;
 
     [ObservableProperty]
     private bool _isVoiceRecording;
@@ -1143,7 +1259,7 @@ public sealed partial class AwComposerState : ObservableObject
     private string _selectedModeId = "default";
 
     [ObservableProperty]
-    private string _selectedModeLabel = "Agent";
+    private string _selectedModeLabel = "模式";
 
     [ObservableProperty]
     private string? _selectedCustomAgentId;
@@ -1174,6 +1290,9 @@ public sealed partial class AwComposerState : ObservableObject
 
     [ObservableProperty]
     private string _cacheUsageText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetrySpeedText = string.Empty;
 
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
@@ -1218,6 +1337,102 @@ public sealed partial class AwComposerState : ObservableObject
         EffortLabels.Count > 0
             ? EffortLabels[Math.Clamp(SelectedEffortIndex, 0, EffortLabels.Count - 1)]
             : string.Empty;
+
+    public bool ShowSplitEffortInCapsule => ShowEffortSelector && EffortLabels.Count > 1;
+
+    public bool HasRunningBackend => !string.IsNullOrWhiteSpace(RunningBackendLabel);
+
+    public bool IsEffortBar1On => EffortLevelNormalized >= 1;
+
+    public bool IsEffortBar2On => EffortLevelNormalized >= 2;
+
+    public bool IsEffortBar3On => EffortLevelNormalized >= 3;
+
+    public bool IsEffortBar4On => EffortLevelNormalized >= 4;
+
+    private int EffortLevelNormalized
+    {
+        get
+        {
+            if (EffortLabels.Count <= 1)
+            {
+                return 0;
+            }
+
+            var idx = Math.Clamp(SelectedEffortIndex, 0, EffortLabels.Count - 1);
+            return (int)Math.Ceiling((idx + 1) * 4.0 / EffortLabels.Count);
+        }
+    }
+
+    public string ComposerPlaceholder
+    {
+        get
+        {
+            var template = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder);
+            var name = string.IsNullOrWhiteSpace(AgentName) ? "Agent" : AgentName;
+            return template.Contains("{0}", StringComparison.Ordinal)
+                ? string.Format(CultureInfo.CurrentCulture, template, name)
+                : template;
+        }
+    }
+
+    public string ComposerHint => AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHint);
+
+    public string FooterShortcutHint => AppLangResources.Get(
+        OperatingSystem.IsMacOS()
+            ? AppLangResourceKind.AgentGuiComposerFooterShortcutsMac
+            : AppLangResourceKind.AgentGuiComposerFooterShortcutsOther);
+
+    public string FooterTelemetryText
+    {
+        get
+        {
+            var parts = new List<string>(2);
+            if (!string.IsNullOrWhiteSpace(TelemetrySpeedText))
+            {
+                parts.Add(TelemetrySpeedText);
+            }
+
+            if (!string.IsNullOrWhiteSpace(CacheUsageText))
+            {
+                parts.Add(CacheUsageText);
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public bool HasFooterTelemetry => !string.IsNullOrWhiteSpace(FooterTelemetryText);
+
+    public void CycleEffort()
+    {
+        if (EffortLabels.Count <= 1)
+        {
+            return;
+        }
+
+        SelectedEffortIndex = (SelectedEffortIndex + 1) % EffortLabels.Count;
+        EnginePicker.EffortIndex = SelectedEffortIndex;
+        OnPropertyChanged(nameof(SelectedEffortLabel));
+        OnPropertyChanged(nameof(IsEffortBar1On));
+        OnPropertyChanged(nameof(IsEffortBar2On));
+        OnPropertyChanged(nameof(IsEffortBar3On));
+        OnPropertyChanged(nameof(IsEffortBar4On));
+    }
+
+    partial void OnAgentNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(ComposerPlaceholder));
+    }
+
+    partial void OnSelectedEffortIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(SelectedEffortLabel));
+        OnPropertyChanged(nameof(IsEffortBar1On));
+        OnPropertyChanged(nameof(IsEffortBar2On));
+        OnPropertyChanged(nameof(IsEffortBar3On));
+        OnPropertyChanged(nameof(IsEffortBar4On));
+    }
 
     public bool CanSend =>
         IsInputEnabled
@@ -1393,8 +1608,40 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             ? string.Empty
             : Path.GetFileName(WorkingDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
+    [ObservableProperty]
+    private int _impactedFilesCount;
+
+    [ObservableProperty]
+    private int _impactedAdded;
+
+    [ObservableProperty]
+    private int _impactedRemoved;
+
+    public bool HasImpactedFiles => ImpactedFilesCount > 0;
+
+    public bool HasHeaderTelemetry => HasImpactedFiles || !string.IsNullOrWhiteSpace(Composer.ContextUsageText);
+
+    public string ImpactedFilesCountText => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+        ? $"{ImpactedFilesCount} 个文件"
+        : (ImpactedFilesCount == 1 ? "1 file" : $"{ImpactedFilesCount} files");
+
+    public string ImpactedAddedText => ImpactedAdded > 0 ? $"+{ImpactedAdded}" : string.Empty;
+
+    public string ImpactedRemovedText => ImpactedRemoved > 0 ? $"-{ImpactedRemoved}" : string.Empty;
+
     public string EmptyTitle =>
         AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, (object?)AgentName);
+
+    partial void OnAgentIdChanged(string value)
+    {
+        Composer.AgentId = value;
+    }
+
+    partial void OnAgentNameChanged(string value)
+    {
+        Composer.AgentName = value;
+        OnPropertyChanged(nameof(EmptyTitle));
+    }
 }
 
 public enum AwRemoteLifecycleState

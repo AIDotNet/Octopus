@@ -6,7 +6,7 @@
         <div class="octo-bots-right-top" />
         <div class="octo-bot-right-empty">
             <div class="octo-bots-empty-icon-box">
-                <Icon Document="@ArcIcons.Sparkles" Size="18px" />
+                <Icon Document="@ArcIcons.Users" Size="18px" />
             </div>
             <text style="font-size: 13.5px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyTitle)</text>
             <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 240px;">
@@ -17,47 +17,88 @@
     else
     {
         <div class="octo-bots-right-top">
-            <AwA.Arc.SegmentedControl Value="@ActiveTab"
-                                      ValueChanged="@(v => ActiveTab = v)"
-                                      Options="@TabOptions"
-                                      Size="ControlSize.Small" />
+            <div class="octo-right-tab-group">
+                <div class="@(ActiveTab == "overview" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
+                     @onclick="@(() => ActiveTab = "overview")">
+                    <Icon Document="@ArcIcons.Users" Size="13.5px" />
+                    <span class="@(ActiveTab == "overview" ? "" : "octo-right-tab-label-hidden")">
+                        <text>@(AwBotUiHelpers.IsZh ? $"团队 {Members.Count}" : $"Team {Members.Count}")</text>
+                    </span>
+                </div>
+                <div class="@(ActiveTab == "items" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
+                     @onclick="@(() => ActiveTab = "items")">
+                    <Icon Document="@ArcIcons.ListChecks" Size="13.5px" />
+                    <span class="@(ActiveTab == "items" ? "" : "octo-right-tab-label-hidden")">
+                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabItems)</text>
+                    </span>
+                </div>
+                <div class="@(ActiveTab == "settings" ? "octo-right-tab-btn active" : "octo-right-tab-btn")"
+                     @onclick="@(() => ActiveTab = "settings")">
+                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="13.5px" />
+                    <span class="@(ActiveTab == "settings" ? "" : "octo-right-tab-label-hidden")">
+                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTitle)</text>
+                    </span>
+                </div>
+            </div>
         </div>
 
         <div class="octo-bots-right-scroll">
             @if (ActiveTab == "overview")
             {
                 <div class="octo-col" style="gap: 10px;">
-                    <div class="octo-row-between">
-                        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightSectionMembers)</text>
-                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupMemberCount, Members.Count)</AwA.Arc.Badge>
-                    </div>
-
                     @foreach (var member in Members)
                     {
-                        <div @key="@member.Id" class="octo-bot-card" style="padding: 8px 10px;">
-                            <div class="octo-row-between">
-                                <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
-                                    <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
-                                        @AwBotUiHelpers.GetInitial(member.Name)
+                        var capturedMember = member;
+                        var statusKind = AwBotUiHelpers.GetBotStatusKind(capturedMember);
+                        <div @key="@capturedMember.Id" class="octo-group-member-card">
+                            <div class="octo-row-between" style="align-items: flex-start; gap: 8px;">
+                                <div class="octo-row-inline" style="gap: 9px; min-width: 0; align-items: flex-start;">
+                                    <div class="octo-bot-avatar"
+                                         style="@($"width:30px;height:30px;border-radius:8px;font-size:13px;background-color:{AwBotUiHelpers.NormalizeColor(capturedMember.Color)};")">
+                                        @AwBotUiHelpers.GetInitial(capturedMember.Name)
                                     </div>
-                                    <text style="font-size: 12.5px; font-weight: 500;">@member.Name</text>
+                                    <div class="octo-col" style="gap: 2px; min-width: 0;">
+                                        <text style="font-size: 13px; font-weight: 600;">@capturedMember.Name</text>
+                                        <div class="octo-row-inline" style="gap: 5px;">
+                                            <AgentIcon AgentId="@capturedMember.AgentId" AgentName="@capturedMember.AgentId" Size="11" />
+                                            <text style="font-size: 11px; color: var(--arc-text-secondary);">@capturedMember.AgentId</text>
+                                        </div>
+                                        <text style="font-size: 11px; color: var(--arc-text-muted);">@AwBotUiHelpers.FormatHostLabel(capturedMember.HostDeviceKey)</text>
+                                    </div>
                                 </div>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@member.AgentId</AwA.Arc.Badge>
+                                <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                    <div class="@(statusKind == "paused" ? "octo-bot-pip warning" : "octo-bot-pip success")" />
+                                    <text style="font-size: 11px; color: var(--arc-text-secondary);">
+                                        @(capturedMember.IsPaused ? AwBotUiHelpers.L(AppLangResourceKind.BotStatusPaused) : AwBotUiHelpers.L(AppLangResourceKind.BotStatusIdle))
+                                    </text>
+                                </div>
+                            </div>
+
+                            <div class="octo-group-member-actions">
+                                <div class="octo-group-member-action-btn">
+                                    <text>@(AwBotUiHelpers.IsZh ? "@ 提及" : "@ Mention")</text>
+                                </div>
+                                <div class="octo-group-member-action-btn">
+                                    <text>@(AwBotUiHelpers.IsZh ? "查看过程" : "Inspect")</text>
+                                    <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
+                                </div>
                             </div>
                         </div>
                     }
-
-                    <div class="octo-col" style="gap: 5px; margin-top: 4px;">
-                        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightSectionSettings)</text>
-                        <div class="octo-bot-group-box">
-                            <div class="octo-bot-group-row">
-                                <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
-                                <text class="octo-settings-mono">
-                                    @(string.IsNullOrWhiteSpace(Group.SharedDirectory)
-                                        ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)
-                                        : Group.SharedDirectory)
-                                </text>
-                            </div>
+                </div>
+            }
+            else if (ActiveTab == "settings")
+            {
+                <div class="octo-col" style="gap: 8px;">
+                    <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightSectionSettings)</text>
+                    <div class="octo-bot-group-box">
+                        <div class="octo-bot-group-row">
+                            <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                            <text class="octo-settings-mono">
+                                @(string.IsNullOrWhiteSpace(Group.SharedDirectory)
+                                    ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)
+                                    : Group.SharedDirectory)
+                            </text>
                         </div>
                     </div>
                 </div>
@@ -104,12 +145,6 @@
 
     [State]
     private int _langVersion;
-
-    private IReadOnlyList<SegmentedOption> TabOptions =>
-    [
-        new("overview", AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabOverview)),
-        new("items", AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightTabItems)),
-    ];
 
     protected override void OnMount()
     {

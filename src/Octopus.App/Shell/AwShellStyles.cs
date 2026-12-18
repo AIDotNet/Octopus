@@ -3,8 +3,9 @@ using AwAUI.UI;
 namespace Octopus.App.Shell;
 
 /// <summary>
-/// Registers the Arc-aligned workbench shell, overlay, sidebar, dock workspace, detached capsule,
-/// Quick Jump palette, layout customizer, and modal dialog stylesheets once into AwAUI's <see cref="AppStyleSheets"/>.
+/// Registers the Arc-aligned workbench shell, overlay, sidebar, unified dock workspace, launcher popover,
+/// magnetic peek, detached capsule, Quick Jump palette, layout customizer, and modal dialog stylesheets once
+/// into AwAUI's <see cref="AppStyleSheets"/>.
 /// </summary>
 public static class AwShellStyles
 {
@@ -12,6 +13,17 @@ public static class AwShellStyles
     private static int s_registered;
 
     public static string Css => """
+        @keyframes octopus-popover-in {
+            from {
+                opacity: 0;
+                transform: translateY(-4px) scale(0.985);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0px) scale(1);
+            }
+        }
+
         .octopus-overlay-layer {
             position: absolute;
             top: 0;
@@ -34,7 +46,7 @@ public static class AwShellStyles
             background-color: var(--octopus-theme-window-background, var(--arc-surface-muted));
             color: var(--arc-foreground);
             font-family: var(--arc-font-body);
-            font-size: var(--arc-type-base);
+            font-size: var(--arc-type-base, 13px);
         }
 
         .octopus-shell-root:focus,
@@ -42,37 +54,11 @@ public static class AwShellStyles
             outline: none;
         }
 
-        .octopus-titlebar {
-            position: relative;
-            z-index: 20;
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            height: var(--octopus-top-row-height, 38px);
-            min-height: 36px;
-            padding: 0 12px;
-            gap: 8px;
-            background-color: var(--octopus-theme-title-bar-background, var(--arc-surface-muted));
-            border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
-            flex-shrink: 0;
-        }
-
-        .octopus-titlebar-drag {
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            flex: 1;
-            min-width: 0;
-            height: 100%;
-            gap: 6px;
-        }
-
         .octopus-titlebar-actions {
             display: flex;
             flex-direction: row;
             align-items: center;
-            gap: 4px;
+            gap: 2px;
             height: 100%;
             flex-shrink: 0;
         }
@@ -96,35 +82,18 @@ public static class AwShellStyles
             flex-shrink: 0;
         }
 
-        .octopus-titlebar-brand {
-            display: inline-flex;
-            flex-direction: row;
-            align-items: center;
-            gap: 7px;
-            padding: 2px 6px 2px 2px;
-            border-radius: 6px;
-            flex-shrink: 0;
-        }
-
         .octopus-brand-logo {
-            width: 18px;
-            height: 18px;
+            width: var(--octopus-logo-size, 17px);
+            height: var(--octopus-logo-size, 17px);
             border-radius: 4px;
             flex-shrink: 0;
         }
 
         .octopus-titlebar-brand-text {
-            font-size: 13px;
+            font-size: var(--arc-type-sm, 12px);
             font-weight: 600;
             color: var(--arc-foreground);
             white-space: nowrap;
-            flex-shrink: 0;
-        }
-
-        .octopus-titlebar-divider {
-            width: 1px;
-            height: 14px;
-            background-color: var(--arc-border-subtle);
             flex-shrink: 0;
         }
 
@@ -132,12 +101,12 @@ public static class AwShellStyles
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 26px;
-            height: 26px;
-            min-width: 26px;
-            min-height: 26px;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            min-width: var(--octopus-icon-button-size, 24px);
+            min-height: var(--octopus-icon-button-size, 24px);
             padding: 0;
-            border-radius: 6px;
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-text-secondary);
@@ -147,7 +116,6 @@ public static class AwShellStyles
 
         .octopus-titlebar-icon-btn:hover {
             background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
-            border-color: var(--arc-border-subtle);
             color: var(--arc-foreground);
         }
 
@@ -155,14 +123,14 @@ public static class AwShellStyles
             display: inline-flex;
             flex-direction: row;
             align-items: center;
-            height: 26px;
+            height: 24px;
             padding: 0 8px;
             gap: 5px;
-            border-radius: 6px;
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-text-secondary);
-            font-size: 12px;
+            font-size: var(--arc-type-sm, 12px);
             font-weight: 500;
             white-space: nowrap;
             cursor: pointer;
@@ -171,44 +139,16 @@ public static class AwShellStyles
 
         .octopus-titlebar-back-btn:hover {
             background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
-            border-color: var(--arc-border-subtle);
             color: var(--arc-foreground);
         }
 
-        .octopus-titlebar-search {
+        /* ---- Collapsed sidebar lead capsule & left-edge magnetic peek ---- */
+
+        .octopus-collapsed-lead {
             display: inline-flex;
             flex-direction: row;
             align-items: center;
-            height: 26px;
-            padding: 0 8px;
-            gap: 6px;
-            border-radius: 7px;
-            border: 1px solid var(--arc-border-subtle);
-            background-color: var(--arc-surface);
-            color: var(--arc-text-secondary);
-            font-size: 12px;
-            white-space: nowrap;
-            cursor: pointer;
-            flex-shrink: 0;
-        }
-
-        .octopus-titlebar-search:hover {
-            background-color: var(--arc-surface-raised, var(--arc-surface));
-            border-color: var(--arc-border);
-            color: var(--arc-foreground);
-        }
-
-        .octopus-titlebar-kbd {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            padding: 1px 5px;
-            border-radius: 4px;
-            border: 1px solid var(--arc-border-subtle);
-            background-color: var(--arc-surface-muted);
-            color: var(--arc-text-muted);
-            font-size: 10.5px;
-            font-family: var(--arc-font-mono);
+            height: var(--octopus-top-row-height, 34px);
             flex-shrink: 0;
         }
 
@@ -217,20 +157,126 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             height: 26px;
-            gap: 6px;
-            padding: 2px 10px 2px 3px;
+            gap: 5px;
+            margin: 0 6px 0 4px;
+            padding: 0 10px 0 3px;
             border-radius: 999px;
             background-color: var(--octopus-theme-capsule-background, var(--arc-surface));
-            border: 1px solid var(--octopus-theme-capsule-border, var(--arc-border-subtle));
+            border: 1px solid var(--octopus-theme-capsule-border, var(--arc-border));
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.14);
             flex-shrink: 0;
         }
 
         .octopus-collapsed-expand {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             width: 20px;
             height: 20px;
-            min-width: 20px;
-            min-height: 20px;
             border-radius: 999px;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-collapsed-expand:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-collapsed-pip {
+            position: absolute;
+            top: 1px;
+            right: 1px;
+            width: 6px;
+            height: 6px;
+            border-radius: 999px;
+            background-color: var(--arc-warning);
+        }
+
+        .octopus-collapsed-title {
+            font-size: var(--arc-type-sm, 12px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+            max-width: 190px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octopus-collapsed-sep {
+            font-size: var(--arc-type-xs, 11px);
+            color: var(--arc-text-muted);
+            opacity: 0.6;
+        }
+
+        .octopus-collapsed-subtitle {
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            color: var(--arc-text-muted);
+            max-width: 150px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octopus-left-edge-peek-zone {
+            position: absolute;
+            left: 0;
+            top: 42px;
+            bottom: 12px;
+            width: 12px;
+            z-index: 28;
+            display: flex;
+            align-items: center;
+            background-color: transparent;
+        }
+
+        .octopus-left-edge-hint-bar {
+            width: 3px;
+            height: 36px;
+            margin-left: 2px;
+            border-radius: 999px;
+            background-color: transparent;
+            transition: background-color 140ms ease;
+        }
+
+        .octopus-left-edge-peek-zone:hover .octopus-left-edge-hint-bar {
+            background-color: var(--arc-border-strong);
+        }
+
+        .octopus-sidebar-peek-card {
+            position: absolute;
+            left: 8px;
+            top: calc(var(--octopus-top-row-height, 34px) + 6px);
+            bottom: 8px;
+            z-index: 36;
+            display: flex;
+            flex-direction: column;
+            border-radius: 12px;
+            border: 1px solid var(--arc-border);
+            background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+            box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+            overflow: hidden;
+        }
+
+        /* ---- Shell Chrome Islands & Slide Clips ---- */
+
+        .octopus-slide-clip {
+            display: flex;
+            flex-direction: row;
+            height: 100%;
+            flex-shrink: 0;
+            overflow: hidden;
+        }
+
+        .octopus-slide-clip.left-sliding {
+            justify-content: flex-end;
+        }
+
+        .octopus-slide-clip.right-sliding {
+            justify-content: flex-start;
         }
 
         .octopus-chrome-island {
@@ -261,8 +307,8 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            height: var(--octopus-top-row-height, 40px);
-            min-height: 40px;
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
             padding: 0 8px 0 0;
             gap: 8px;
             background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
@@ -279,17 +325,17 @@ public static class AwShellStyles
             border-right: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
         }
 
+        /* SidebarLead: exact 34px compact / 40px comfortable, NO bottom divider border */
         .octopus-sidebar-lead {
             display: flex;
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            height: var(--octopus-top-row-height, 40px);
-            min-height: 40px;
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
             padding: 0 6px 0 0;
             gap: 4px;
             flex-shrink: 0;
-            border-bottom: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
         }
 
         .octopus-sidebar-body {
@@ -323,10 +369,10 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             height: 28px;
-            padding: 0 6px;
+            padding: 0 8px 0 6px;
             margin-left: 4px;
             gap: 6px;
-            border-radius: 7px;
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-foreground);
@@ -337,7 +383,22 @@ public static class AwShellStyles
 
         .octopus-account-capsule:hover {
             background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
-            border-color: var(--arc-border-subtle);
+        }
+
+        .octopus-account-chip {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 7px;
+            border-radius: 999px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-accent);
+            color: var(--arc-accent-strong);
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .octopus-account-avatar-badge {
@@ -378,27 +439,430 @@ public static class AwShellStyles
             background-color: var(--octopus-theme-workspace-background, var(--arc-background));
         }
 
-        .octopus-workspace-toprow {
+        /* ---- Unified Dock Layout & Top-Edge Tab Strip ---- */
+
+        .octopus-workspace-host {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+        }
+
+        .octopus-dock-layout {
+            position: relative;
+            display: flex;
+            flex-direction: row;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octopus-dock-split-row {
+            display: flex;
+            flex-direction: row;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octopus-dock-split-col {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octopus-dock-splitter-v {
+            width: var(--octopus-dock-gap, 3px);
+            min-width: 3px;
+            height: 100%;
+            flex-shrink: 0;
+            cursor: col-resize;
+            background-color: var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-dock-splitter-h {
+            height: var(--octopus-dock-gap, 3px);
+            min-height: 3px;
+            width: 100%;
+            flex-shrink: 0;
+            cursor: row-resize;
+            background-color: var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-dock-splitter-v:hover,
+        .octopus-dock-splitter-v.dragging,
+        .octopus-dock-splitter-h:hover,
+        .octopus-dock-splitter-h.dragging {
+            background-color: var(--arc-accent);
+        }
+
+        .octopus-dock-group {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+        }
+
+        .octopus-dock-strip {
             display: flex;
             flex-direction: row;
             align-items: center;
-            justify-content: space-between;
-            height: var(--octopus-top-row-height, 40px);
-            min-height: 40px;
-            padding: 0 8px 0 6px;
-            gap: 6px;
-            background-color: var(--octopus-theme-title-bar-background, var(--arc-surface-muted));
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
+            padding: 0 6px 0 4px;
+            gap: 2px;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
             border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
             flex-shrink: 0;
         }
+
+        .octopus-dock-tabs-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: var(--arc-dock-tab-gap, 2px);
+            min-width: 0;
+            overflow: hidden;
+            flex-shrink: 1;
+        }
+
+        .octopus-dock-tab {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--arc-dock-tab-height, 26px);
+            max-width: var(--octopus-tab-max-width, 168px);
+            padding: 0 7px;
+            gap: var(--arc-dock-tab-item-gap, 5px);
+            border-radius: var(--octopus-theme-tab-corner-radius, 5px);
+            background-color: transparent;
+            color: var(--octopus-theme-tab-inactive-foreground, var(--arc-text-muted));
+            font-size: var(--arc-dock-tab-font-size, var(--arc-type-sm, 12px));
+            font-weight: 500;
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 100ms ease, color 100ms ease;
+        }
+
+        .octopus-dock-tab:hover {
+            background-color: var(--octopus-theme-tab-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-dock-tab.active {
+            background-color: var(--octopus-theme-tab-active-background, var(--arc-surface-raised));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-dock-tab-title {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .octopus-dock-tab-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 16px;
+            height: 16px;
+            border-radius: 3px;
+            color: var(--arc-text-muted);
+            opacity: 0;
+            flex-shrink: 0;
+            cursor: pointer;
+        }
+
+        .octopus-dock-tab:hover .octopus-dock-tab-close,
+        .octopus-dock-tab-close.visible {
+            opacity: 0.78;
+        }
+
+        .octopus-dock-tab-close:hover {
+            opacity: 1;
+            background-color: var(--arc-border);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-dock-add-btn,
+        .octopus-dock-action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            min-width: var(--octopus-icon-button-size, 24px);
+            min-height: var(--octopus-icon-button-size, 24px);
+            border-radius: var(--arc-radius-control, 6px);
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-dock-add-btn:hover,
+        .octopus-dock-action-btn:hover,
+        .octopus-dock-action-btn.active {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-dock-drag-spacer {
+            flex: 1;
+            min-width: 16px;
+            height: 100%;
+        }
+
+        .octopus-dock-strip-actions {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 2px;
+            height: 100%;
+            flex-shrink: 0;
+        }
+
+        .octopus-dock-body {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            width: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+        }
+
+        .octopus-dock-empty {
+            display: flex;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* ---- Plugin Top-Row Indicator Strip ---- */
+
+        .octopus-indicator-strip {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            margin-right: 2px;
+            flex-shrink: 0;
+        }
+
+        .octopus-indicator-pill {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            height: 22px;
+            padding: 0 6px;
+            border-radius: 999px;
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-indicator-pill:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        /* ---- Floating Menus & 1:1 Launcher Popover ---- */
+
+        .octopus-floating-menu {
+            display: flex;
+            flex-direction: column;
+            padding: 4px;
+            gap: 1px;
+            border-radius: 10px;
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+            animation: octopus-popover-in 120ms ease-out;
+        }
+
+        .octopus-floating-menu-item {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--octopus-launcher-row-height, 26px);
+            padding: 0 8px;
+            gap: 8px;
+            border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            font-size: var(--arc-type-sm, 12px);
+            color: var(--arc-foreground);
+            cursor: pointer;
+        }
+
+        .octopus-floating-menu-item:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-floating-menu-item.disabled {
+            opacity: 0.4;
+            cursor: default;
+        }
+
+        .octopus-menu-divider {
+            height: 1px;
+            margin: 3px 4px;
+            background-color: var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octopus-launcher-popover {
+            display: flex;
+            flex-direction: row;
+            align-items: stretch;
+            border-radius: 10px;
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+            overflow: hidden;
+            animation: octopus-popover-in 120ms ease-out;
+        }
+
+        .octopus-launcher-first {
+            display: flex;
+            flex-direction: column;
+            width: var(--octopus-launcher-first-width, 216px);
+            padding: 4px;
+            gap: 1px;
+            flex-shrink: 0;
+        }
+
+        .octopus-launcher-sub {
+            width: var(--octopus-launcher-sub-width, 312px);
+            max-height: 480px;
+            overflow-y: auto;
+            border-left: 1px solid var(--arc-border-subtle);
+            padding: 10px;
+            flex-shrink: 0;
+        }
+
+        .octopus-agent-launch-embedded {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .octopus-launcher-scope-banner {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 8px;
+            border-radius: var(--arc-radius-control, 6px);
+            background-color: var(--arc-surface-muted);
+        }
+
+        .octopus-launcher-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--octopus-launcher-row-height, 26px);
+            padding: 0 4px 0 8px;
+            gap: 8px;
+            border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            font-size: var(--arc-type-sm, 12px);
+            color: var(--arc-foreground);
+            cursor: pointer;
+        }
+
+        .octopus-launcher-row:hover,
+        .octopus-launcher-row.active {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-launcher-row-label {
+            flex: 1;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-size: var(--arc-type-sm, 12px);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-launcher-shortcut {
+            font-size: var(--arc-type-xs, 11px);
+            color: var(--arc-text-muted);
+            padding-right: 4px;
+            flex-shrink: 0;
+        }
+
+        .octopus-launcher-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 5px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-secondary);
+            font-size: 10px;
+            font-weight: 500;
+            flex-shrink: 0;
+        }
+
+        .octopus-launcher-badge.accent {
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent-strong);
+        }
+
+        .octopus-launcher-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: 4px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+        }
+
+        .octopus-launcher-chevron:hover {
+            background-color: var(--arc-border);
+            color: var(--arc-foreground);
+        }
+
+        /* ---- Right Panel, Banners, Splitters, Status Bar ---- */
 
         .octopus-right-toprow {
             display: flex;
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            height: var(--octopus-top-row-height, 40px);
-            min-height: 40px;
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
             padding: 0 6px 0 10px;
             gap: 6px;
             background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
@@ -432,7 +896,7 @@ public static class AwShellStyles
             background-color: var(--arc-warning-subtle);
             border-top: 1px solid var(--arc-warning);
             color: var(--arc-foreground);
-            font-size: 12px;
+            font-size: var(--arc-type-sm, 12px);
             flex-shrink: 0;
         }
 
@@ -446,7 +910,7 @@ public static class AwShellStyles
             background-color: var(--arc-danger-subtle);
             border-top: 1px solid var(--arc-danger);
             color: var(--arc-danger);
-            font-size: 12px;
+            font-size: var(--arc-type-sm, 12px);
             flex-shrink: 0;
         }
 
@@ -477,8 +941,8 @@ public static class AwShellStyles
         }
 
         .octopus-pane-splitter {
-            width: 4px;
-            min-width: 4px;
+            width: var(--octopus-splitter-width, 3px);
+            min-width: 3px;
             height: 100%;
             flex-shrink: 0;
             cursor: col-resize;
@@ -604,37 +1068,6 @@ public static class AwShellStyles
             background-color: var(--arc-warning-subtle);
         }
 
-        .octopus-workspace-host {
-            position: relative;
-            display: flex;
-            flex-direction: column;
-            flex: 1;
-            min-width: 0;
-            min-height: 0;
-            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
-        }
-
-        .octopus-workspace-strip {
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            height: 32px;
-            padding: 0 8px;
-            gap: 6px;
-            background-color: var(--arc-surface-muted);
-            border-bottom: 1px solid var(--arc-border-subtle);
-            flex-shrink: 0;
-        }
-
-        .octopus-workspace-dock {
-            flex: 1;
-            min-width: 0;
-            min-height: 0;
-            display: flex;
-            flex-direction: column;
-        }
-
         .octopus-statusbar {
             display: flex;
             flex-direction: row;
@@ -642,7 +1075,7 @@ public static class AwShellStyles
             justify-content: space-between;
             height: 24px;
             padding: 0 10px;
-            font-size: 11px;
+            font-size: var(--arc-type-xs, 11px);
             background-color: var(--octopus-theme-status-bar-background, var(--arc-surface-muted));
             color: var(--octopus-theme-status-bar-foreground, var(--arc-text-secondary));
             border-top: 1px solid var(--octopus-theme-status-bar-border, var(--arc-border-subtle));

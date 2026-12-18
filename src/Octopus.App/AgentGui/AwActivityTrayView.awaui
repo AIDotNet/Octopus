@@ -18,15 +18,19 @@
                  @onclick="HandleToggleExpanded">
                 @if (State.HasRunning)
                 {
-                    <ProgressRing Indeterminate="true" Size="12f" />
+                    <span class="aw-activity-dot"></span>
                 }
                 else if (State.HasFailed)
                 {
-                    <Icon Document="@ArcIcons.CircleAlert" Size="13px" />
+                    <span style="display: inline-flex; color: var(--arc-danger);">
+                        <Icon Document="@ArcIcons.CircleAlert" Size="12px" />
+                    </span>
                 }
                 else
                 {
-                    <Icon Document="@ArcIcons.Activity" Size="13px" />
+                    <span style="display: inline-flex; color: var(--arc-success);">
+                        <Icon Document="@ArcIcons.CircleCheck" Size="12px" />
+                    </span>
                 }
 
                 <text style="font-size: var(--arc-type-xs); font-weight: 600; white-space: nowrap; flex-shrink: 0;" data-slot="activity-tray-title">
@@ -36,7 +40,7 @@
                 @if (!string.IsNullOrEmpty(State.SummaryText))
                 {
                     <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;" data-slot="activity-tray-summary">
-                        @State.SummaryText
+                        · @State.SummaryText
                     </text>
                 }
             </div>
@@ -57,11 +61,11 @@
                 }
 
                 <div data-slot="activity-tray-toggle">
-                    <ArcButton Variant="ButtonVariant.Ghost"
-                               Size="ControlSize.Small"
-                               OnClick="HandleToggleExpanded">
-                        <Icon Document="@(State.IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
-                    </ArcButton>
+                    <span class="aw-header-icon-btn icon-only" @onclick="HandleToggleExpanded">
+                        <span class="@(State.IsExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
+                            <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
+                        </span>
+                    </span>
                 </div>
             </div>
         </div>

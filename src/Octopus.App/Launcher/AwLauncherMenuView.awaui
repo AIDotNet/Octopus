@@ -1,45 +1,249 @@
 @namespace Octopus.App.AgentLauncher
+@using Octopus.App.Plugins
+@using Octopus.App.Shell
 
-<div class="octo-settings-card" style="width: 300px;" data-slot="launcher-menu-view">
-    <text style="font-weight: 600;">@AwSettingsText.Bi("快速启动智能体", "Quick Launch Agent")</text>
-    <AwA.Arc.SearchField Value="@Query" ValueChanged="@(v => Query = v)" Placeholder="@AwSettingsText.Bi("过滤智能体…", "Filter agents…")" Size="ControlSize.Small" />
-    <div class="octo-col" style="gap: 2px;">
-        @foreach (var item in FilteredAgents)
+<div class="octopus-launcher-popover" data-slot="launcher-menu-view">
+    <div class="octopus-launcher-first" data-slot="launcher-first-level">
+        @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
         {
-            var captured = item;
-            <div @key="@captured.Id" class="octo-settings-nav-item" @onclick="@(() => OnPickAgent?.Invoke(captured.Id))">
-                <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="18" />
-                <text style="flex: 1;">@captured.Name</text>
-                @if (captured.Acp)
-                {
-                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
-                }
+            <div class="octopus-launcher-scope-banner">
+                <Icon Document="@(IsTargetWorktree ? ArcIcons.GitBranch : ArcIcons.Folder)" Size="12px" />
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; flex: 1;">@WorkspaceScopeText</text>
+            </div>
+            <div class="octopus-menu-divider"></div>
+        }
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-new-terminal"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnNewTerminal?.Invoke())">
+            <Icon Document="@AwShellIcons.SquareTerminal" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.NewTerminal)</text>
+            <text class="octopus-launcher-shortcut">@NewTerminalHint</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-open-file"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenFile?.Invoke())">
+            <Icon Document="@ArcIcons.FileText" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.OpenFileMenu)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-new-web-preview"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnNewWebPreview?.Invoke())">
+            <Icon Document="@ArcIcons.Globe" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.NewWebPreview)</text>
+        </div>
+
+        <div class="octopus-menu-divider"></div>
+
+        @if (EffectiveAgents.Count == 0)
+        {
+            <div style="padding: 6px 8px; display: flex; flex-direction: column; gap: 2px;">
+                <text style="font-size: var(--arc-type-sm, 12px); color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFound)</text>
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFoundHint)</text>
             </div>
         }
+        else
+        {
+            @foreach (var item in EffectiveAgents)
+            {
+                var captured = item;
+                var isExpanded = string.Equals(ExpandedAgentId, captured.Id, StringComparison.Ordinal);
+                <div @key="@captured.Id"
+                     class="@(isExpanded ? "octopus-launcher-row active" : "octopus-launcher-row")"
+                     data-slot="launcher-agent-row"
+                     data-agent-id="@captured.Id"
+                     @onpointerenter="@(() => ExpandAgent(captured))"
+                     @onclick="@(() => OnPickAgent?.Invoke(captured.Id))">
+                    <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="15" />
+                    <text class="octopus-launcher-row-label">@captured.Name</text>
+
+                    @if (!string.IsNullOrWhiteSpace(captured.SourceBadge))
+                    {
+                        <span class="octopus-launcher-badge accent">@captured.SourceBadge</span>
+                    }
+
+                    @if (captured.SupportsAcp)
+                    {
+                        <span class="octopus-launcher-badge">ACP</span>
+                    }
+
+                    @if (captured.IsDefault)
+                    {
+                        <span class="octopus-launcher-badge accent">@AppLangResources.Get(AppLangResourceKind.DefaultBadge)</span>
+                    }
+
+                    <div class="octopus-launcher-chevron"
+                         data-action="launcher-expand-agent"
+                         aria-label="@AppLangResources.Get(AppLangResourceKind.ShowLaunchOptions)"
+                         @onpointerdown="@(e => e.StopPropagation())"
+                         @onclick="@(e => { e.StopPropagation(); ToggleExpandAgent(captured); })">
+                        <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                    </div>
+                </div>
+            }
+        }
+
+        @if (PluginViews is { Count: > 0 } views)
+        {
+            <div class="octopus-menu-divider"></div>
+            @foreach (var view in views)
+            {
+                var capturedView = view;
+                <div @key="@capturedView.ViewId"
+                     class="octopus-launcher-row"
+                     data-slot="launcher-plugin-view"
+                     data-view-id="@capturedView.ViewId"
+                     @onpointerenter="CollapseSubPanel"
+                     @onclick="@(() => OnOpenPluginView?.Invoke(capturedView.ViewId, capturedView.Title))">
+                    <Icon Document="@AwPluginIconCatalog.Resolve(capturedView.IconName)" Size="14px" />
+                    <text class="octopus-launcher-row-label">@capturedView.Title</text>
+                </div>
+            }
+        }
+
+        <div class="octopus-menu-divider"></div>
+
+        @if (CanCreateBranchWorkspace)
+        {
+            <div class="octopus-launcher-row"
+                 data-action="launcher-new-branch"
+                 @onpointerenter="CollapseSubPanel"
+                 @onclick="@(() => OnNewBranchWorkspace?.Invoke())">
+                <Icon Document="@ArcIcons.GitBranch" Size="14px" />
+                <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchMenu)</text>
+            </div>
+        }
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-rescan-agents"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnRescanAgents?.Invoke())">
+            <Icon Document="@ArcIcons.RefreshCw" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.LauncherRescanAgents)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-manage-providers"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenProviderSettings?.Invoke())">
+            <Icon Document="@ArcIcons.Server" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.ProvidersManageMenu)</text>
+        </div>
+
+        <div class="octopus-launcher-row"
+             data-action="launcher-agent-settings"
+             @onpointerenter="CollapseSubPanel"
+             @onclick="@(() => OnOpenAgentSettings?.Invoke())">
+            <Icon Document="@ArcIcons.Settings" Size="14px" />
+            <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.AgentSettingsMenu)</text>
+        </div>
     </div>
+
+    @if (ExpandedAgent is { } activeSubAgent)
+    {
+        <div class="octopus-launcher-sub" data-slot="launcher-sub-panel">
+            <AwAgentLaunchPanel SelectedAgentId="@activeSubAgent.Id"
+                                SelectedAgentName="@activeSubAgent.Name"
+                                Embedded="true"
+                                OnLaunchRequested="@HandleSubPanelLaunch" />
+        </div>
+    }
 </div>
 
 @code {
-    private sealed record LaunchAgentEntry(string Id, string Name, bool Acp);
+    public IReadOnlyList<AwLauncherAgentItem>? Agents { get; set; }
+
+    public IReadOnlyList<AwLauncherPluginViewItem>? PluginViews { get; set; }
+
+    public string? WorkspaceScopeText { get; set; }
+
+    public bool IsTargetWorktree { get; set; }
+
+    public bool CanCreateBranchWorkspace { get; set; } = true;
+
+    public Action? OnNewTerminal { get; set; }
+
+    public Action? OnOpenFile { get; set; }
+
+    public Action? OnNewWebPreview { get; set; }
 
     public Action<string>? OnPickAgent { get; set; }
 
-    [State]
-    private string _query = "";
+    public Action<string, string, string, string>? OnLaunchConfiguredAgent { get; set; }
 
-    private static readonly IReadOnlyList<LaunchAgentEntry> Agents =
+    public Action<string, string>? OnOpenPluginView { get; set; }
+
+    public Action? OnNewBranchWorkspace { get; set; }
+
+    public Action? OnRescanAgents { get; set; }
+
+    public Action? OnOpenProviderSettings { get; set; }
+
+    public Action? OnOpenAgentSettings { get; set; }
+
+    [State]
+    private string _expandedAgentId = "";
+
+    private static readonly IReadOnlyList<AwLauncherAgentItem> FallbackAgents =
     [
-        new("claude", "Claude Code", true),
-        new("codex", "Codex CLI", true),
-        new("gemini", "Gemini CLI", true),
-        new("agy", "Antigravity CLI", true),
-        new("opencode", "OpenCode", true),
+        new("claude", "Claude Code", SupportsAcp: true, IsDefault: true),
+        new("opencode", "OpenCode", SupportsAcp: true),
+        new("codex", "Codex CLI", SupportsAcp: true),
+        new("gemini", "Gemini CLI", SupportsAcp: true),
     ];
 
-    private IEnumerable<LaunchAgentEntry> FilteredAgents => Agents.Where(a =>
-        string.IsNullOrWhiteSpace(Query)
-        || a.Name.Contains(Query, StringComparison.OrdinalIgnoreCase)
-        || a.Id.Contains(Query, StringComparison.OrdinalIgnoreCase));
+    private IReadOnlyList<AwLauncherAgentItem> EffectiveAgents =>
+        Agents is { Count: > 0 } provided ? provided : FallbackAgents;
 
-    protected override void OnMount() => AwSettingsStyles.EnsureRegistered();
+    private AwLauncherAgentItem? ExpandedAgent =>
+        string.IsNullOrEmpty(ExpandedAgentId)
+            ? null
+            : EffectiveAgents.FirstOrDefault(a => string.Equals(a.Id, ExpandedAgentId, StringComparison.Ordinal));
+
+    private static string NewTerminalHint => OperatingSystem.IsMacOS() ? "⌘T" : "Ctrl+T";
+
+    protected override void OnMount()
+    {
+        AwShellStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+
+    private void ExpandAgent(AwLauncherAgentItem agent)
+    {
+        if (!string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal))
+        {
+            ExpandedAgentId = agent.Id;
+        }
+    }
+
+    private void ToggleExpandAgent(AwLauncherAgentItem agent)
+    {
+        ExpandedAgentId = string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal)
+            ? ""
+            : agent.Id;
+    }
+
+    private void CollapseSubPanel()
+    {
+        if (!string.IsNullOrEmpty(ExpandedAgentId))
+        {
+            ExpandedAgentId = "";
+        }
+    }
+
+    private void HandleSubPanelLaunch(string projectId, string agentId, string modelId, string surface)
+    {
+        if (OnLaunchConfiguredAgent is not null)
+        {
+            OnLaunchConfiguredAgent(projectId, agentId, modelId, surface);
+            return;
+        }
+
+        OnPickAgent?.Invoke(agentId);
+    }
 }

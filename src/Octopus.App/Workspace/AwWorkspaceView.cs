@@ -1,21 +1,25 @@
 using AwA.Arc;
 using AwA.Arc.Dock;
+using AwAUI.Platform;
 using AwAUI.UI;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 using ArcButton = AwA.Arc.Button;
 
 namespace Octopus.App.Workspace;
 
 /// <summary>
-/// Multi-tab split workspace host (<c>data-slot="octopus-workspace"</c>) built on <see cref="DockLayout"/>.
-/// Hosts either an active <see cref="AwProjectDockController"/> or <see cref="AwBotDockController"/>,
-/// with a top tab-strip toolbar (<see cref="AwStripAddButton"/>, Split Right, Close Active) and empty states
-/// (<see cref="AwNoProjectView"/> / <see cref="AwEmptyProjectView"/>).
+/// Unified top-edge multi-tab split workspace host (<c>data-slot="octopus-workspace"</c>) built on
+/// <see cref="AwDockLayoutView"/>.
+/// The workspace reaches the window's top edge directly: its tab strip IS the top row (zero duplicate top bar),
+/// hosting optional <see cref="TopLeading"/> (collapsed sidebar lead capsule) and <see cref="TopTrailing"/>
+/// (plugin indicators, RunConfigs play button, right-panel toggle, and window captions).
 /// 1:1 AwAUI counterpart of <c>WorkspaceView</c>.
 /// </summary>
 public sealed class AwWorkspaceView : Component
 {
+    private long _lastCaptionDownMs;
+
     public AwProjectDockController? ProjectDock { get; set; }
 
     public AwBotDockController? BotDock { get; set; }
@@ -26,6 +30,10 @@ public sealed class AwWorkspaceView : Component
 
     public bool ShowTopStrip { get; set; } = true;
 
+    public Node? TopLeading { get; set; }
+
+    public Node? TopTrailing { get; set; }
+
     public Action? OnNewProject { get; set; }
 
     public Action? OnNewTerminal { get; set; }
@@ -33,6 +41,12 @@ public sealed class AwWorkspaceView : Component
     public Action? OnNewAgent { get; set; }
 
     public Action? OnOpenFile { get; set; }
+
+    public Action<DockGroup?, double>? OnAddTabRequested { get; set; }
+
+    public Action? OnDragStart { get; set; }
+
+    public Action? OnTitleDoubleClick { get; set; }
 
     public Action<DockPane?>? OnActivePaneChanged { get; set; }
 
@@ -61,172 +75,268 @@ public sealed class AwWorkspaceView : Component
 
         if (!IsBotMode && !HasProject)
         {
+            var noProjChildren = new NodeList();
+            if (ShowTopStrip)
+            {
+                noProjChildren.Add(BuildNonDockTopStrip(showAddButton: false));
+            }
+
+            noProjChildren.Add(new AwNoProjectView { OnNewProject = OnNewProject });
+
             var noProjHost = new Div
             {
                 Class = "octopus-workspace-host",
-                Children = [new AwNoProjectView { OnNewProject = OnNewProject }],
+                Children = noProjChildren,
             };
             noProjHost.Attributes["data-slot"] = "octopus-workspace";
             return noProjHost;
         }
 
-        var stripLeft = new NodeList
-        {
-            new AwStripAddButton { OnAddTab = () => (OnNewAgent ?? OnNewTerminal)?.Invoke() },
-        };
-
-        var activePane = activeWorkspace?.ActivePane;
-        if (activePane is not null)
-        {
-            stripLeft.Add(new Text(activePane.Title)
-            {
-                Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);",
-            });
-        }
-
-        var stripRight = new NodeList
-        {
-            new ArcButton
-            {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                Disabled = ActivePaneCount == 0,
-                OnClick = _ =>
-                {
-                    if (IsBotMode)
-                    {
-                        BotDock?.SplitRight();
-                    }
-                    else
-                    {
-                        ProjectDock?.SplitRight();
-                    }
-                },
-                Rest = new AttributeDictionary { ["data-action"] = "workspace-split-right" },
-                Children = [new Svg(ArcIcons.Columns2) { Style = "width:13px;height:13px;" }],
-            },
-            new ArcButton
-            {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                Disabled = activePane is null,
-                OnClick = evt =>
-                {
-                    _ = evt;
-                    if (IsBotMode && activePane is not null)
-                    {
-                        _ = BotDock?.CloseTabAsync(activePane.Id);
-                    }
-                    else if (ProjectDock is not null)
-                    {
-                        _ = ProjectDock.CloseActiveAsync();
-                    }
-                },
-                Rest = new AttributeDictionary
-                {
-                    ["data-action"] = "workspace-close-active",
-                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.CloseItem),
-                },
-                Children = [new Svg(ArcIcons.X) { Style = "width:13px;height:13px;" }],
-            },
-        };
-
-        var topStrip = new Div
-        {
-            Class = "octopus-workspace-strip",
-            Children =
-            [
-                new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;", Children = stripLeft },
-                new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:4px;", Children = stripRight },
-            ],
-        };
-        topStrip.Attributes["data-slot"] = "octopus-workspace-strip";
-
-        Node bodyNode;
         if (activeWorkspace is not null && ActivePaneCount > 0)
         {
-            bodyNode = new Div
+            var dockView = new AwDockLayoutView
             {
-                Class = "octopus-workspace-dock",
-                Children =
-                [
-                    new DockLayout
-                    {
-                        Workspace = activeWorkspace,
-                        FloatingMode = DockFloatingMode.Disabled,
-                        ShowDockIndicators = true,
-                        EmptyDocumentContent = new AwEmptyProjectView
-                        {
-                            OnNewTerminal = OnNewTerminal,
-                            OnNewAgent = OnNewAgent,
-                            OnOpenFile = OnOpenFile,
-                        },
-                        OnActivePaneChanged = pane => OnActivePaneChanged?.Invoke(pane),
-                        Class = "w-full h-full",
-                    },
-                ],
+                Workspace = activeWorkspace,
+                TopLeading = TopLeading,
+                TopTrailing = TopTrailing,
+                EmptyContent = new AwEmptyProjectView
+                {
+                    OnNewTerminal = OnNewTerminal,
+                    OnNewAgent = OnNewAgent,
+                    OnOpenFile = OnOpenFile,
+                },
+                OnActivatePane = HandleActivatePane,
+                OnClosePane = HandleClosePane,
+                OnAddTabRequested = HandleAddTabRequested,
+                OnSplitRight = HandleSplitRight,
+                OnSplitDown = HandleSplitDown,
+                OnCloseOtherPanes = HandleCloseOtherPanes,
+                OnCloseAllPanes = HandleCloseAllPanes,
+                OnDragStart = OnDragStart,
+                OnTitleDoubleClick = OnTitleDoubleClick,
             };
-        }
-        else if (IsBotMode)
-        {
-            bodyNode = new Div
+
+            var workspaceRoot = new Div
             {
-                Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:10px;padding:24px;",
-                Children =
-                [
-                    new Svg(ArcIcons.Sparkles) { Style = "width:28px;height:28px;color:var(--arc-accent-strong);" },
-                    new Text(AppLangResources.Get(AppLangResourceKind.BotEmptyTitle))
-                    {
-                        Style = "font-size:var(--arc-type-lg);font-weight:600;",
-                    },
-                    new Text(AppLangResources.Get(AppLangResourceKind.BotEmptyDescription))
-                    {
-                        Style = "font-size:var(--arc-type-sm);color:var(--arc-text-secondary);",
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Primary,
-                        Size = ControlSize.Medium,
-                        OnClick = _ => OnNewAgent?.Invoke(),
-                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.BotNewButton))],
-                    },
-                ],
+                Class = "octopus-workspace-host",
+                Children = [dockView],
             };
+            workspaceRoot.Attributes["data-slot"] = "octopus-workspace";
+            return workspaceRoot;
         }
-        else
-        {
-            bodyNode = new AwEmptyProjectView
+
+        // Empty project or empty bot workspace: keep the unified 34px top row flush at the top edge.
+        var emptyBody = IsBotMode
+            ? BuildEmptyBotBody()
+            : new AwEmptyProjectView
             {
                 OnNewTerminal = OnNewTerminal,
                 OnNewAgent = OnNewAgent,
                 OnOpenFile = OnOpenFile,
             };
-        }
 
-        var workspaceChildren = new NodeList();
+        var children = new NodeList();
         if (ShowTopStrip)
         {
-            workspaceChildren.Add(topStrip);
+            children.Add(BuildNonDockTopStrip(showAddButton: true));
         }
 
-        workspaceChildren.Add(bodyNode);
+        children.Add(emptyBody);
 
-        var workspaceRoot = new Div
+        var root = new Div
         {
             Class = "octopus-workspace-host",
-            Children = workspaceChildren,
+            Children = children,
         };
-        workspaceRoot.Attributes["data-slot"] = "octopus-workspace";
-        return workspaceRoot;
+        root.Attributes["data-slot"] = "octopus-workspace";
+        return root;
     }
 
-    protected override bool PropsEqual(Component other) =>
-        other is AwWorkspaceView o
-        && ReferenceEquals(o.ProjectDock, ProjectDock)
-        && ReferenceEquals(o.BotDock, BotDock)
-        && o.IsBotMode == IsBotMode
-        && o.HasProject == HasProject
-        && o.ShowTopStrip == ShowTopStrip;
+    private Node BuildNonDockTopStrip(bool showAddButton)
+    {
+        var stripChildren = new NodeList();
+        if (TopLeading is not null)
+        {
+            stripChildren.Add(TopLeading);
+        }
+
+        if (showAddButton)
+        {
+            stripChildren.Add(new Div
+            {
+                Class = "octopus-dock-add-btn",
+                Attributes =
+                {
+                    ["data-slot"] = "strip-add-button",
+                    ["data-action"] = "topbar-new-tab",
+                    ["data-window-region"] = "client",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.NewTab),
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    HandleAddTabRequested(null, e.Position.X);
+                },
+                Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
+            });
+        }
+
+        stripChildren.Add(new Div
+        {
+            Class = "octopus-dock-drag-spacer",
+            Attributes =
+            {
+                ["data-slot"] = "octopus-titlebar-drag",
+                ["data-window-region"] = "caption",
+            },
+            OnPointerDown = e =>
+            {
+                if (e.Button != PointerButtons.Left)
+                {
+                    return;
+                }
+
+                var now = Environment.TickCount64;
+                if (now - _lastCaptionDownMs <= 350)
+                {
+                    _lastCaptionDownMs = 0;
+                    OnTitleDoubleClick?.Invoke();
+                    return;
+                }
+
+                _lastCaptionDownMs = now;
+                OnDragStart?.Invoke();
+            },
+        });
+
+        if (TopTrailing is not null)
+        {
+            stripChildren.Add(new Div
+            {
+                Class = "octopus-dock-strip-actions",
+                Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
+                Children = [TopTrailing],
+            });
+        }
+
+        return new Div
+        {
+            Class = "octopus-dock-strip",
+            Attributes = { ["data-slot"] = "octopus-topbar" },
+            Children = stripChildren,
+        };
+    }
+
+    private Node BuildEmptyBotBody() =>
+        new Div
+        {
+            Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:10px;padding:24px;",
+            Children =
+            [
+                new Svg(ArcIcons.Sparkles) { Style = "width:28px;height:28px;color:var(--arc-accent-strong);" },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotEmptyTitle))
+                {
+                    Style = "font-size:var(--arc-type-lg);font-weight:600;",
+                },
+                new Text(AppLangResources.Get(AppLangResourceKind.BotEmptyDescription))
+                {
+                    Style = "font-size:var(--arc-type-sm);color:var(--arc-text-secondary);",
+                },
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Primary,
+                    Size = ControlSize.Medium,
+                    OnClick = _ => OnNewAgent?.Invoke(),
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.BotNewButton))],
+                },
+            ],
+        };
+
+    private void HandleActivatePane(DockPane pane)
+    {
+        if (IsBotMode)
+        {
+            BotDock?.ActivateTab(pane.Id);
+        }
+        else
+        {
+            ProjectDock?.ActivatePane(pane);
+        }
+
+        OnActivePaneChanged?.Invoke(pane);
+    }
+
+    private void HandleClosePane(DockPane pane)
+    {
+        if (IsBotMode)
+        {
+            _ = BotDock?.CloseTabAsync(pane.Id);
+        }
+        else if (ProjectDock is not null)
+        {
+            _ = ProjectDock.CloseTabAsync(pane.Id);
+        }
+    }
+
+    private void HandleAddTabRequested(DockGroup? group, double anchorX)
+    {
+        if (OnAddTabRequested is not null)
+        {
+            OnAddTabRequested(group, anchorX);
+            return;
+        }
+
+        (OnNewAgent ?? OnNewTerminal)?.Invoke();
+    }
+
+    private void HandleSplitRight(DockGroup group)
+    {
+        var paneId = group.ActivePane?.Id;
+        if (IsBotMode)
+        {
+            BotDock?.SplitRight(paneId);
+        }
+        else
+        {
+            ProjectDock?.SplitRight(paneId);
+        }
+    }
+
+    private void HandleSplitDown(DockGroup group)
+    {
+        var paneId = group.ActivePane?.Id;
+        if (IsBotMode)
+        {
+            BotDock?.SplitDown(paneId);
+        }
+        else
+        {
+            ProjectDock?.SplitDown(paneId);
+        }
+    }
+
+    private void HandleCloseOtherPanes(DockGroup group)
+    {
+        var active = group.ActivePane;
+        var toClose = group.Panes.Where(p => p.CanClose && !ReferenceEquals(p, active)).ToArray();
+        foreach (var pane in toClose)
+        {
+            HandleClosePane(pane);
+        }
+    }
+
+    private void HandleCloseAllPanes(DockGroup group)
+    {
+        var toClose = group.Panes.Where(static p => p.CanClose).ToArray();
+        foreach (var pane in toClose)
+        {
+            HandleClosePane(pane);
+        }
+    }
+
+    protected override bool PropsEqual(Component other) => false;
 
     protected override void AdoptProps(Component other)
     {
@@ -262,10 +372,15 @@ public sealed class AwWorkspaceView : Component
         IsBotMode = o.IsBotMode;
         HasProject = o.HasProject;
         ShowTopStrip = o.ShowTopStrip;
+        TopLeading = o.TopLeading;
+        TopTrailing = o.TopTrailing;
         OnNewProject = o.OnNewProject;
         OnNewTerminal = o.OnNewTerminal;
         OnNewAgent = o.OnNewAgent;
         OnOpenFile = o.OnOpenFile;
+        OnAddTabRequested = o.OnAddTabRequested;
+        OnDragStart = o.OnDragStart;
+        OnTitleDoubleClick = o.OnTitleDoubleClick;
         OnActivePaneChanged = o.OnActivePaneChanged;
     }
 }

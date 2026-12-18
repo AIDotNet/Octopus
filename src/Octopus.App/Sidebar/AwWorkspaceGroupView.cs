@@ -1,14 +1,15 @@
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
 /// Collapsible Git worktree / default workspace group header (branch icon, ellipsis branch name,
-/// dirty count pill, task badge, and compact `+` worktree session trigger) and nested session rows.
+/// dirty count pill, task badge, rotating disclosure chevron, and compact `+` worktree session trigger)
+/// and nested session rows.
 /// 1:1 AwAUI counterpart of <c>WorkspaceGroupView</c>.
 /// </summary>
 public sealed class AwWorkspaceGroupView : Component
@@ -47,7 +48,7 @@ public sealed class AwWorkspaceGroupView : Component
             },
             new Text(workspace.DisplayName)
             {
-                Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                Style = "font-size:var(--arc-type-xs, 11px);font-weight:600;color:var(--arc-foreground);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
                 Attributes = { ["title"] = workspace.DisplayName },
             },
         };
@@ -77,9 +78,16 @@ public sealed class AwWorkspaceGroupView : Component
             });
         }
 
-        headerLine1.Add(new Svg(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)
+        headerLine1.Add(new Div
         {
-            Style = "width:12px;height:12px;color:var(--arc-text-muted);flex-shrink:0;",
+            Class = isExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+            Children =
+            [
+                new Svg(ArcIcons.ChevronDown)
+                {
+                    Style = "width:12px;height:12px;color:var(--arc-text-muted);",
+                },
+            ],
         });
 
         var headerRows = new NodeList
@@ -134,7 +142,7 @@ public sealed class AwWorkspaceGroupView : Component
         {
             Class = "octopus-panel-icon-btn",
             OnClick = _ => State?.RequestNewSession(workspace.Id),
-            Children = [new Svg(ArcIcons.Plus) { Style = "width:12px;height:12px;" }],
+            Children = [new Svg(ArcIcons.Plus) { Style = "width:13px;height:13px;" }],
         };
         addSessionBtn.Attributes["data-slot"] = "workspace-add-session";
         addSessionBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.NewItem);
@@ -191,7 +199,7 @@ public sealed class AwWorkspaceGroupView : Component
 
         var root = new Div
         {
-            Style = "display:flex;flex-direction:column;gap:2px;",
+            Style = "display:flex;flex-direction:column;gap:1px;margin:2px 0 4px 0;",
             Children = groupChildren,
         };
         root.Attributes["data-workspace-group"] = workspace.Id;

@@ -2,7 +2,12 @@ using AwAUI.UI;
 
 namespace Octopus.App.Bots;
 
-/// <summary>Registers Arc-aligned static CSS for the Octopus Bots ecosystem, Calendar, Groups, and Channels.</summary>
+/// <summary>
+/// Registers Arc-aligned static CSS for the Octopus Bots ecosystem matching the frozen Avalonia reference 1:1:
+/// BotPanelView sidebar, high-contrast + New Bot CTA, starter template cards, 22x22 rounded-6px avatars with
+/// 8px status dot, 2x2 group avatar clusters, BotRightPanelView with ExplorerTabGroup icon/label pills,
+/// 44x44 rounded-12px identity avatar, Automations grouped card, GroupRoomView, and Calendar.
+/// </summary>
 public static class AwBotsStyles
 {
     public const string SourceName = "octopus:bots/styles.css";
@@ -23,17 +28,65 @@ public static class AwBotsStyles
             font-size: var(--arc-type-base);
         }
 
-        /* ==================== Left Bot Sidebar (1:1 BotPanelView) ==================== */
+        /* ==================== High-Contrast Primary & Secondary Action Controls ==================== */
+        .octo-bot-primary-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            height: 28px;
+            padding: 0 12px;
+            border-radius: 7px;
+            background-color: var(--arc-foreground);
+            color: var(--arc-background);
+            font-size: 12.5px;
+            font-weight: 600;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: opacity 120ms ease, transform 100ms ease;
+        }
+
+        .octo-bot-primary-btn:hover {
+            opacity: 0.9;
+        }
+
+        .octo-bot-primary-btn:active {
+            transform: scale(0.98);
+        }
+
+        .octo-bot-secondary-icon-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 7px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+        }
+
+        .octo-bot-secondary-icon-btn:hover {
+            background-color: var(--arc-surface-muted);
+            border-color: var(--arc-border);
+            color: var(--arc-foreground);
+        }
+
+        /* ==================== Left Bot Sidebar (1:1 BotPanelView — 07a & 07b PNGs) ==================== */
         .octo-bots-sidebar {
             display: flex;
             flex-direction: column;
             width: 244px;
             min-width: 220px;
-            max-width: 260px;
+            max-width: 268px;
             flex-shrink: 0;
             min-height: 0;
-            background-color: var(--arc-surface-muted);
-            border-right: 1px solid var(--arc-border-subtle);
+            background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+            border-right: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
             position: relative;
         }
 
@@ -41,8 +94,7 @@ public static class AwBotsStyles
             display: flex;
             flex-direction: column;
             gap: 6px;
-            padding: 8px 8px 6px 10px;
-            border-bottom: 1px solid var(--arc-border-subtle);
+            padding: 8px 10px 6px 10px;
             flex-shrink: 0;
         }
 
@@ -52,7 +104,8 @@ public static class AwBotsStyles
             align-items: center;
             justify-content: space-between;
             gap: 6px;
-            min-height: 26px;
+            min-height: 24px;
+            padding: 0 2px;
         }
 
         .octo-bots-header-title-wrap {
@@ -64,18 +117,44 @@ public static class AwBotsStyles
         }
 
         .octo-bots-header-title {
-            font-size: 13px;
+            font-size: 14px;
             font-weight: 600;
             color: var(--arc-foreground);
         }
 
         .octo-bots-header-count {
-            font-size: 11px;
+            font-size: 12px;
             color: var(--arc-text-muted);
-            padding: 0 5px;
-            border-radius: 999px;
-            background-color: var(--arc-surface);
-            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-bots-action-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+        }
+
+        .octo-bots-calendar-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 7px;
+            padding: 6px 8px;
+            border-radius: 7px;
+            color: var(--arc-foreground);
+            font-size: 13px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 120ms ease;
+        }
+
+        .octo-bots-calendar-row:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
+        }
+
+        .octo-bots-calendar-row.selected {
+            background-color: var(--octopus-theme-list-active-background, var(--arc-surface));
+            color: var(--arc-foreground);
         }
 
         .octo-bots-icon-btn {
@@ -89,6 +168,7 @@ public static class AwBotsStyles
             background-color: transparent;
             cursor: pointer;
             flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octo-bots-icon-btn:hover {
@@ -97,8 +177,8 @@ public static class AwBotsStyles
         }
 
         .octo-bots-icon-btn.active {
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
+            background-color: var(--arc-surface);
+            color: var(--arc-foreground);
         }
 
         .octo-bots-plus-menu {
@@ -106,7 +186,7 @@ public static class AwBotsStyles
             flex-direction: column;
             gap: 2px;
             padding: 4px;
-            margin-top: 4px;
+            margin-top: 2px;
             border-radius: 8px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border);
@@ -175,15 +255,15 @@ public static class AwBotsStyles
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            padding: 6px;
+            padding: 2px 6px 10px 6px;
             gap: 2px;
         }
 
         .octo-bots-section-caption {
             font-size: 11px;
-            font-weight: 600;
+            font-weight: 500;
             color: var(--arc-text-muted);
-            padding: 6px 6px 2px 6px;
+            padding: 6px 6px 3px 6px;
         }
 
         .octo-bots-category-row {
@@ -209,31 +289,49 @@ public static class AwBotsStyles
             display: flex;
             flex-direction: column;
             gap: 1px;
-            margin-bottom: 2px;
+            margin-bottom: 3px;
         }
 
         .octo-bot-row {
             display: flex;
             flex-direction: row;
             align-items: center;
-            gap: 7px;
-            min-height: 30px;
-            padding: 3px 6px;
-            border-radius: 6px;
+            gap: 6px;
+            min-height: 32px;
+            padding: 4px 6px;
+            border-radius: 7px;
             cursor: pointer;
-            color: var(--arc-text-secondary);
+            color: var(--arc-foreground);
             font-size: 12.5px;
+            transition: background-color 120ms ease;
         }
 
         .octo-bot-row:hover {
-            background-color: var(--arc-surface);
-            color: var(--arc-foreground);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
         }
 
         .octo-bot-row.selected {
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
+            background-color: var(--octopus-theme-list-active-background, var(--arc-surface));
+            color: var(--arc-foreground);
             font-weight: 600;
+        }
+
+        .octo-bot-row-action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: 5px;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octo-bot-row-action:hover {
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
         }
 
         .octo-bot-row-hover-action {
@@ -247,6 +345,7 @@ public static class AwBotsStyles
             opacity: 0;
             cursor: pointer;
             flex-shrink: 0;
+            transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
         }
 
         .octo-bot-row:hover .octo-bot-row-hover-action,
@@ -259,11 +358,11 @@ public static class AwBotsStyles
             color: var(--arc-foreground);
         }
 
-        /* 24x24 Bot avatar with 7px status indicator dot */
+        /* 22x22 rounded-6px Bot avatar with 8px bottom-right status dot (07b PNG) */
         .octo-bot-avatar-wrap {
             position: relative;
-            width: 24px;
-            height: 24px;
+            width: 22px;
+            height: 22px;
             flex-shrink: 0;
         }
 
@@ -271,9 +370,9 @@ public static class AwBotsStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
-            height: 24px;
-            border-radius: 999px;
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
             color: #FFFFFF;
             font-weight: 700;
             font-size: 11px;
@@ -297,15 +396,15 @@ public static class AwBotsStyles
             position: absolute;
             right: -1px;
             bottom: -1px;
-            width: 7px;
-            height: 7px;
+            width: 8px;
+            height: 8px;
             border-radius: 999px;
-            border: 1.5px solid var(--arc-surface-muted);
-            background-color: var(--arc-text-muted);
+            border: 1.5px solid var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+            background-color: var(--arc-success, #22C55E);
         }
 
         .octo-bot-status-dot.running {
-            background-color: var(--arc-success, #16A34A);
+            background-color: var(--arc-success, #22C55E);
         }
 
         .octo-bot-status-dot.paused {
@@ -317,10 +416,10 @@ public static class AwBotsStyles
         }
 
         .octo-bot-status-dot.idle {
-            background-color: var(--arc-text-muted);
+            background-color: var(--arc-success, #22C55E);
         }
 
-        /* 2x2 Mini Member Avatar Cluster for Bot Groups (24x24 rounded box) */
+        /* 2x2 Mini Member Avatar Cluster for Bot Groups (24x24 rounded-6px box) */
         .octo-group-avatar-cluster {
             display: flex;
             flex-direction: row;
@@ -356,19 +455,19 @@ public static class AwBotsStyles
             justify-content: center;
             width: 20px;
             height: 20px;
-            border-radius: 4.5px;
+            border-radius: 5px;
             color: #FFFFFF;
             font-size: 10px;
             font-weight: 700;
         }
 
-        /* Indented child chats / threads with hairline guide rail */
+        /* Indented child chats / threads with hairline 1px guide rail (07b PNG) */
         .octo-bot-children-rail {
             display: flex;
             flex-direction: column;
             gap: 1px;
-            margin-left: 15px;
-            padding-left: 7px;
+            margin-left: 16px;
+            padding-left: 6px;
             border-left: 1px solid var(--arc-border-subtle);
         }
 
@@ -377,23 +476,24 @@ public static class AwBotsStyles
             flex-direction: row;
             align-items: center;
             gap: 6px;
-            min-height: 27px;
-            padding: 3px 6px;
+            min-height: 28px;
+            padding: 4px 6px;
             border-radius: 6px;
             cursor: pointer;
             font-size: 12px;
             color: var(--arc-text-secondary);
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octo-bot-child-row:hover {
-            background-color: var(--arc-surface);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
             color: var(--arc-foreground);
         }
 
         .octo-bot-child-row.selected {
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
-            font-weight: 600;
+            background-color: var(--octopus-theme-list-active-background, var(--arc-surface));
+            color: var(--arc-foreground);
+            font-weight: 500;
         }
 
         .octo-bot-child-icon {
@@ -403,8 +503,8 @@ public static class AwBotsStyles
             width: 18px;
             height: 18px;
             border-radius: 5px;
-            background-color: var(--arc-border-subtle);
-            color: var(--arc-text-secondary);
+            background-color: transparent;
+            color: var(--arc-text-muted);
             flex-shrink: 0;
         }
 
@@ -428,7 +528,7 @@ public static class AwBotsStyles
         }
 
         .octo-bot-pip.success {
-            background-color: var(--arc-success, #16A34A);
+            background-color: var(--arc-success, #22C55E);
         }
 
         .octo-bot-pip.muted {
@@ -451,14 +551,15 @@ public static class AwBotsStyles
             color: var(--arc-accent-strong);
         }
 
+        /* Empty state intro card + starter templates (07a-bots-empty.dark.png) */
         .octo-bots-sidebar-empty {
             display: flex;
             flex-direction: column;
-            align-items: center;
-            text-align: center;
-            gap: 8px;
-            padding: 20px 12px;
-            margin: 8px 4px;
+            align-items: flex-start;
+            text-align: left;
+            gap: 6px;
+            padding: 12px;
+            margin: 4px 4px 6px 4px;
             border-radius: 10px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
@@ -468,11 +569,52 @@ public static class AwBotsStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 34px;
-            height: 34px;
+            width: 32px;
+            height: 32px;
             border-radius: 9px;
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
+        }
+
+        .octo-bots-empty-hero-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 48px;
+            height: 48px;
+            border-radius: 12px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+        }
+
+        .octo-bot-template-card {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 9px;
+            padding: 8px 9px;
+            margin: 0 4px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
+            transition: border-color 140ms ease, background-color 140ms ease;
+        }
+
+        .octo-bot-template-card:hover {
+            border-color: var(--arc-accent);
+        }
+
+        .octo-bot-template-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 7px;
+            color: #FFFFFF;
+            flex-shrink: 0;
         }
 
         .octo-bots-sidebar-footer {
@@ -491,6 +633,7 @@ public static class AwBotsStyles
             flex: 1;
             min-width: 0;
             min-height: 0;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
         }
 
         .octo-bots-topbar {
@@ -499,9 +642,10 @@ public static class AwBotsStyles
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            min-height: 40px;
-            padding: 6px 14px;
-            background-color: var(--arc-surface);
+            height: var(--octopus-top-row-height, 36px);
+            min-height: 36px;
+            padding: 0 14px;
+            background-color: var(--arc-background);
             border-bottom: 1px solid var(--arc-border-subtle);
             flex-shrink: 0;
         }
@@ -514,19 +658,19 @@ public static class AwBotsStyles
             flex: 1;
             min-height: 0;
             padding: 32px;
-            gap: 12px;
+            gap: 10px;
             text-align: center;
         }
 
-        /* ==================== Right Panel (1:1 BotRightPanelView) ==================== */
+        /* ==================== Right Panel (1:1 BotRightPanelView — 07b & 07c PNGs) ==================== */
         .octo-bots-right-panel {
             display: flex;
             flex-direction: column;
             width: 316px;
             flex-shrink: 0;
             min-height: 0;
-            background-color: var(--arc-surface);
-            border-left: 1px solid var(--arc-border-subtle);
+            background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
+            border-left: 1px solid var(--octopus-theme-panel-border, var(--arc-border-subtle));
         }
 
         .octo-bots-right-top {
@@ -534,10 +678,59 @@ public static class AwBotsStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            min-height: 40px;
-            padding: 5px 10px;
-            border-bottom: 1px solid var(--arc-border-subtle);
+            height: var(--octopus-top-row-height, 36px);
+            min-height: 34px;
+            padding: 0 8px;
             flex-shrink: 0;
+        }
+
+        /* Exact ExplorerTabGroup icon-only inactive / icon+label active pill strip (07b & 07c PNGs) */
+        .octo-right-tab-group {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 2px;
+            padding: 2px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-right-tab-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            gap: 5px;
+            height: 24px;
+            padding: 0 7px;
+            border-radius: 6px;
+            background-color: transparent;
+            color: var(--arc-text-muted);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 140ms ease, color 140ms ease;
+        }
+
+        .octo-right-tab-btn:hover {
+            color: var(--arc-foreground);
+        }
+
+        .octo-right-tab-btn.active {
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
+            font-weight: 600;
+            padding: 0 9px;
+        }
+
+        .octo-right-tab-label-hidden {
+            display: inline-block;
+            width: 0;
+            height: 0;
+            overflow: hidden;
+            opacity: 0;
         }
 
         .octo-bots-right-scroll {
@@ -546,8 +739,8 @@ public static class AwBotsStyles
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            padding: 12px;
-            gap: 12px;
+            padding: 10px 12px 20px 12px;
+            gap: 16px;
         }
 
         .octo-bots-identity-header {
@@ -558,7 +751,7 @@ public static class AwBotsStyles
             position: relative;
         }
 
-        /* 44x44 clickable circular avatar with hover pencil overlay */
+        /* 44x44 clickable rounded-12px avatar with hover pencil overlay (07b PNG) */
         .octo-bot-avatar-lg-wrap {
             position: relative;
             width: 44px;
@@ -573,10 +766,10 @@ public static class AwBotsStyles
             justify-content: center;
             width: 44px;
             height: 44px;
-            border-radius: 999px;
+            border-radius: 12px;
             color: #FFFFFF;
             font-weight: 700;
-            font-size: 17px;
+            font-size: 18px;
             overflow: hidden;
             position: relative;
         }
@@ -587,10 +780,11 @@ public static class AwBotsStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            border-radius: 999px;
+            border-radius: 12px;
             background-color: var(--octopus-scrim-medium, #00000070);
             color: #FFFFFF;
             opacity: 0;
+            transition: opacity 120ms ease;
         }
 
         .octo-bot-avatar-lg-wrap:hover .octo-avatar-edit-overlay {
@@ -599,17 +793,17 @@ public static class AwBotsStyles
 
         .octo-bot-status-dot-lg {
             position: absolute;
-            right: 0;
-            bottom: 0;
+            right: -1px;
+            bottom: -1px;
             width: 11px;
             height: 11px;
             border-radius: 999px;
-            border: 2px solid var(--arc-surface);
-            background-color: var(--arc-text-muted);
+            border: 2px solid var(--octopus-theme-panel-background, var(--arc-surface-muted));
+            background-color: var(--arc-success, #22C55E);
         }
 
         .octo-bot-status-dot-lg.running {
-            background-color: var(--arc-success, #16A34A);
+            background-color: var(--arc-success, #22C55E);
         }
 
         .octo-bot-status-dot-lg.paused {
@@ -625,8 +819,8 @@ public static class AwBotsStyles
             flex-direction: column;
             gap: 8px;
             padding: 10px 11px;
-            border-radius: 8px;
-            background-color: var(--arc-surface-muted);
+            border-radius: 10px;
+            background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
         }
 
@@ -635,16 +829,17 @@ public static class AwBotsStyles
             flex-direction: column;
             gap: 8px;
             padding: 10px 11px;
-            border-radius: 8px;
+            border-radius: 10px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
         }
 
+        /* Grouped Settings / Automations card (07b-bot-home.dark.png) */
         .octo-bot-group-box {
             display: flex;
             flex-direction: column;
-            border-radius: 8px;
-            background-color: var(--arc-surface-muted);
+            border-radius: 10px;
+            background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
             overflow: hidden;
         }
@@ -654,10 +849,10 @@ public static class AwBotsStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 8px 10px;
+            gap: 10px;
+            padding: 9px 12px;
             border-bottom: 1px solid var(--arc-border-subtle);
-            font-size: 12px;
+            font-size: 12.5px;
         }
 
         .octo-bot-group-row:last-child {
@@ -666,10 +861,11 @@ public static class AwBotsStyles
 
         .octo-bot-group-row.clickable {
             cursor: pointer;
+            transition: background-color 120ms ease;
         }
 
         .octo-bot-group-row.clickable:hover {
-            background-color: var(--arc-surface);
+            background-color: var(--arc-surface-muted);
         }
 
         .octo-bot-status-pill {
@@ -681,7 +877,7 @@ public static class AwBotsStyles
             border-radius: 999px;
             font-size: 10.5px;
             color: var(--arc-text-secondary);
-            background-color: var(--arc-surface);
+            background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
             flex-shrink: 0;
         }
@@ -692,15 +888,16 @@ public static class AwBotsStyles
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            padding: 7px 9px;
+            padding: 6px 8px;
             border-radius: 6px;
             cursor: pointer;
-            font-size: 12px;
+            font-size: 12.5px;
             color: var(--arc-foreground);
+            transition: background-color 120ms ease;
         }
 
         .octo-bot-file-row:hover {
-            background-color: var(--arc-surface-muted);
+            background-color: var(--arc-surface);
         }
 
         .octo-bot-chat-row {
@@ -709,18 +906,19 @@ public static class AwBotsStyles
             align-items: center;
             gap: 8px;
             padding: 7px 8px;
-            border-radius: 6px;
+            border-radius: 7px;
             cursor: pointer;
             color: var(--arc-foreground);
+            transition: background-color 120ms ease;
         }
 
         .octo-bot-chat-row:hover {
-            background-color: var(--arc-surface-muted);
+            background-color: var(--arc-surface);
         }
 
         .octo-bot-chat-row.selected {
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
+            background-color: var(--arc-surface);
+            color: var(--arc-foreground);
         }
 
         .octo-bot-chat-row:hover .octo-bot-row-hover-action {
@@ -739,7 +937,17 @@ public static class AwBotsStyles
             min-height: 0;
         }
 
-        /* ==================== Chat Stream & Composer ==================== */
+        .octo-bot-workitems-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 8px;
+            padding: 24px 12px 16px 12px;
+        }
+
+        /* ==================== Chat Stream & Group Composer (07d PNG) ==================== */
         .octo-bot-chat-stream {
             display: flex;
             flex-direction: column;
@@ -763,8 +971,8 @@ public static class AwBotsStyles
 
         .octo-bot-bubble.user {
             align-self: flex-end;
-            background-color: var(--arc-accent-subtle);
-            border-color: var(--arc-accent);
+            background-color: var(--arc-surface);
+            border-color: var(--arc-border);
         }
 
         .octo-bot-composer {
@@ -774,11 +982,84 @@ public static class AwBotsStyles
             gap: 8px;
             padding: 10px 14px;
             border-top: 1px solid var(--arc-border-subtle);
-            background-color: var(--arc-surface);
+            background-color: var(--arc-background);
             flex-shrink: 0;
         }
 
-        /* ==================== Calendar & Catalog ==================== */
+        .octo-group-composer-shell {
+            padding: 0 14px 12px 14px;
+            flex-shrink: 0;
+        }
+
+        .octo-group-composer-card {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 10px 12px 8px 12px;
+            border-radius: 10px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+        }
+
+        .octo-group-composer-card input,
+        .octo-group-composer-card .arc-input {
+            background-color: transparent;
+            border-width: 0;
+            box-shadow: none;
+        }
+
+        .octo-group-reply-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 3px 9px;
+            border-radius: 6px;
+            background-color: var(--octopus-warning-tint-background, #2D2410);
+            border: 1px solid var(--octopus-warning-tint-border, #5C4716);
+            color: var(--arc-warning, #F5B82E);
+            font-size: 11.5px;
+            font-weight: 500;
+        }
+
+        .octo-group-member-card {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-group-member-actions {
+            display: flex;
+            flex-direction: row;
+            gap: 6px;
+        }
+
+        .octo-group-member-action-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            gap: 4px;
+            flex: 1;
+            height: 28px;
+            border-radius: 7px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 120ms ease, border-color 120ms ease;
+        }
+
+        .octo-group-member-action-btn:hover {
+            border-color: var(--arc-border);
+            background-color: var(--arc-background);
+        }
+
+        /* ==================== Calendar & Catalog (07f PNG) ==================== */
         .octo-calendar-grid {
             display: flex;
             flex-direction: column;

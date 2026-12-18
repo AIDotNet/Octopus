@@ -14,6 +14,15 @@ public enum AwExplorerTabKind
     Tunnels,
     RunConfigs,
     Plugin,
+    Sessions,
+    Collab,
+    Schedules,
+}
+
+public enum AwExplorerSearchMode
+{
+    Name,
+    Content,
 }
 
 /// <summary>Plugin-contributed panel tab displayed in the right explorer tab bar (#393).</summary>
@@ -247,9 +256,274 @@ public sealed partial class AwTunnelRow : ObservableObject
         : null;
 }
 
+/// <summary>One saved session row displayed inside <see cref="AwSessionsPanelView"/>.</summary>
+public sealed record AwSessionItemRow(
+    string SessionId,
+    string AgentId,
+    string Title,
+    string WhenText,
+    string MetaText,
+    string AccountLabel = "default",
+    string? WorkspaceLabel = null,
+    bool IsWorktree = false,
+    bool IsLive = false);
+
+/// <summary>One agent summary row displayed inside <see cref="AwSessionsPanelView"/>.</summary>
+public sealed record AwSessionAgentRow(
+    string AgentId,
+    string Name,
+    string Summary,
+    int AccountCount = 1,
+    IReadOnlyList<AwSessionItemRow>? Sessions = null);
+
+/// <summary>State backing the Explorer Sessions tab (<see cref="AwSessionsPanelView"/>).</summary>
+public sealed partial class AwSessionsPanelState : ObservableObject
+{
+    [ObservableProperty]
+    public partial int InstalledCount { get; set; }
+
+    [ObservableProperty]
+    public partial int NotInstalledCount { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoading { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsQuietExpanded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsNotInstalledExpanded { get; set; }
+
+    [ObservableProperty]
+    public partial string? SelectedAgentId { get; set; }
+
+    [ObservableProperty]
+    public partial string FilterText { get; set; } = string.Empty;
+
+    public ObservableCollection<AwSessionAgentRow> Agents { get; } = [];
+
+    public ObservableCollection<AwSessionAgentRow> QuietAgents { get; } = [];
+}
+
+/// <summary>One pending approval card in <see cref="AwCollabPanelView"/>.</summary>
+public sealed record AwCollabApprovalRow(
+    string Id,
+    string ChildTitle,
+    string ChildAgentId,
+    string Detail,
+    string? WarningMessage = null);
+
+/// <summary>One task row inside a batch or standalone list in <see cref="AwCollabPanelView"/>.</summary>
+public sealed record AwCollabTaskRow(
+    string TaskId,
+    string Title,
+    string AgentId,
+    string StatusLabel,
+    string? SummaryPreview = null,
+    string? MetricsText = null,
+    bool CanFocus = true,
+    bool CanCancel = false);
+
+/// <summary>One batch card in <see cref="AwCollabPanelView"/>.</summary>
+public sealed record AwCollabBatchRow(
+    string BatchId,
+    string Title,
+    string StateLabel,
+    string ProgressText,
+    string JoinPolicyText,
+    IReadOnlyList<AwCollabTaskRow> Members,
+    string? MetricsText = null);
+
+/// <summary>State backing the Explorer Collab tab (<see cref="AwCollabPanelView"/>).</summary>
+public sealed partial class AwCollabPanelState : ObservableObject
+{
+    [ObservableProperty]
+    public partial int ActiveTaskCount { get; set; }
+
+    [ObservableProperty]
+    public partial int PendingExpectationCount { get; set; }
+
+    [ObservableProperty]
+    public partial int ActiveWakeupCount { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanOpenFanOut { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool CanOpenConvergence { get; set; }
+
+    public ObservableCollection<AwCollabApprovalRow> PendingApprovals { get; } = [];
+
+    public ObservableCollection<AwCollabBatchRow> Batches { get; } = [];
+
+    public ObservableCollection<AwCollabTaskRow> StandaloneTasks { get; } = [];
+
+    public bool IsEmpty => PendingApprovals.Count == 0 && Batches.Count == 0 && StandaloneTasks.Count == 0;
+}
+
+/// <summary>One recent execution row for a scheduled task.</summary>
+public sealed record AwScheduleRunRow(
+    string RunId,
+    string StatusLabel,
+    string TimeText,
+    string? DetailText = null,
+    bool CanOpenSession = false);
+
+/// <summary>One scheduled task card displayed inside <see cref="AwSchedulesPanelView"/>.</summary>
+public sealed partial class AwScheduleRow : ObservableObject
+{
+    public AwScheduleRow(
+        string id,
+        string title,
+        string agentLabel,
+        string triggerSummary,
+        string nextRunSummary,
+        string promptPreview,
+        bool isEnabled = true,
+        string? modelLabel = null,
+        string? timeZoneLabel = null,
+        string? lastStatusLabel = null)
+    {
+        Id = id;
+        Title = title;
+        AgentLabel = agentLabel;
+        TriggerSummary = triggerSummary;
+        NextRunSummary = nextRunSummary;
+        PromptPreview = promptPreview;
+        IsEnabled = isEnabled;
+        ModelLabel = modelLabel;
+        TimeZoneLabel = timeZoneLabel;
+        LastStatusLabel = lastStatusLabel;
+    }
+
+    public string Id { get; }
+
+    public string Title { get; }
+
+    public string AgentLabel { get; }
+
+    public string TriggerSummary { get; }
+
+    public string NextRunSummary { get; }
+
+    public string PromptPreview { get; }
+
+    public string? ModelLabel { get; }
+
+    public string? TimeZoneLabel { get; }
+
+    public string? LastStatusLabel { get; }
+
+    [ObservableProperty]
+    public partial bool IsEnabled { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsRunsExpanded { get; set; }
+
+    public ObservableCollection<AwScheduleRunRow> RecentRuns { get; } = [];
+}
+
+/// <summary>State backing the Explorer Schedules tab (<see cref="AwSchedulesPanelView"/>).</summary>
+public sealed partial class AwSchedulesPanelState : ObservableObject
+{
+    [ObservableProperty]
+    public partial bool IsEditing { get; set; }
+
+    [ObservableProperty]
+    public partial string? EditingId { get; set; }
+
+    [ObservableProperty]
+    public partial string FormTitle { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string FormAgentId { get; set; } = "claude";
+
+    [ObservableProperty]
+    public partial string FormKind { get; set; } = "daily";
+
+    [ObservableProperty]
+    public partial string FormScheduleExpr { get; set; } = "09:00";
+
+    [ObservableProperty]
+    public partial string FormPrompt { get; set; } = string.Empty;
+
+    public ObservableCollection<AwScheduleRow> Schedules { get; } = [];
+
+    public void BeginCreate()
+    {
+        EditingId = null;
+        FormTitle = string.Empty;
+        FormAgentId = "claude";
+        FormKind = "daily";
+        FormScheduleExpr = "09:00";
+        FormPrompt = string.Empty;
+        IsEditing = true;
+    }
+
+    public void BeginEdit(AwScheduleRow row)
+    {
+        EditingId = row.Id;
+        FormTitle = row.Title;
+        FormAgentId = row.AgentLabel;
+        FormScheduleExpr = row.TriggerSummary;
+        FormPrompt = row.PromptPreview;
+        IsEditing = true;
+    }
+
+    public void CancelEdit()
+    {
+        IsEditing = false;
+        EditingId = null;
+    }
+
+    public bool SaveForm()
+    {
+        var title = FormTitle.Trim();
+        var prompt = FormPrompt.Trim();
+        if (title.Length == 0)
+        {
+            return false;
+        }
+
+        var id = EditingId ?? Guid.NewGuid().ToString("N")[..8];
+        var existingIndex = -1;
+        for (var i = 0; i < Schedules.Count; i++)
+        {
+            if (string.Equals(Schedules[i].Id, id, StringComparison.Ordinal))
+            {
+                existingIndex = i;
+                break;
+            }
+        }
+
+        var trigger = string.IsNullOrWhiteSpace(FormScheduleExpr) ? FormKind : $"{FormKind} · {FormScheduleExpr.Trim()}";
+        var row = new AwScheduleRow(
+            id,
+            title,
+            string.IsNullOrWhiteSpace(FormAgentId) ? "claude" : FormAgentId.Trim(),
+            trigger,
+            string.Empty,
+            prompt);
+
+        if (existingIndex >= 0)
+        {
+            Schedules[existingIndex] = row;
+        }
+        else
+        {
+            Schedules.Insert(0, row);
+        }
+
+        IsEditing = false;
+        EditingId = null;
+        return true;
+    }
+}
+
 /// <summary>
-/// Unified state backing <see cref="AwExplorerPanelView"/>: file tree, multi-Git repositories (#362),
-/// global text search, SSH tunnels, run configs, and right-side plugin tab ordering/overflow (#393).
+/// Unified state backing <see cref="AwExplorerPanelView"/>: file tree, integrated name/content search,
+/// multi-Git repositories (#362), past sessions, collab diagnostics, scheduled tasks, SSH tunnels,
+/// run configs, and right-side plugin tab ordering/overflow (#393).
 /// </summary>
 public sealed partial class AwExplorerPanelState : ObservableObject
 {
@@ -266,10 +540,19 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public partial string ProjectPath { get; set; }
 
     [ObservableProperty]
+    public partial string? ProjectName { get; set; }
+
+    [ObservableProperty]
     public partial string? WorkspaceBranchBanner { get; set; }
 
     [ObservableProperty]
+    public partial bool IsWorktreeWorkspace { get; set; }
+
+    [ObservableProperty]
     public partial bool IsRemoteWorkspace { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCloudWorkspace { get; set; }
 
     [ObservableProperty]
     public partial string? RemoteHostLabel { get; set; }
@@ -279,6 +562,15 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     [ObservableProperty]
     public partial string? ActivePluginPanelId { get; set; }
+
+    [ObservableProperty]
+    public partial AwExplorerSearchMode SearchMode { get; set; } = AwExplorerSearchMode.Name;
+
+    [ObservableProperty]
+    public partial bool ShowGitStatus { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowHiddenFiles { get; set; } = true;
 
     [ObservableProperty]
     public partial string FileFilterText { get; set; } = string.Empty;
@@ -291,6 +583,18 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     [ObservableProperty]
     public partial string SearchIncludeGlob { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string SearchExcludeGlob { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string SearchReplaceText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool ShowSearchFilters { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowSearchReplace { get; set; }
 
     [ObservableProperty]
     public partial bool SearchCaseSensitive { get; set; }
@@ -321,9 +625,58 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     public AwRunConfigsState RunConfigs { get; }
 
+    public AwSessionsPanelState Sessions { get; } = new();
+
+    public AwCollabPanelState Collab { get; } = new();
+
+    public AwSchedulesPanelState Schedules { get; } = new();
+
     public bool HasGitRepositories => GitRepositories.Count > 0;
 
     public bool HasMultipleGitRepositories => GitRepositories.Count > 1;
+
+    /// <summary>Total dirty change count across all tracked repositories, shown on the Git tab icon.</summary>
+    public int TotalGitChangeCount
+    {
+        get
+        {
+            var total = 0;
+            foreach (var repo in GitRepositories)
+            {
+                total += repo.TotalChangeCount;
+            }
+
+            return total;
+        }
+    }
+
+    /// <summary>
+    /// True only when displaying a non-default git worktree or a remote/cloud workspace so the default local
+    /// repository never shows a redundant branch banner above the project header.
+    /// </summary>
+    public bool ShouldShowWorkspaceBanner =>
+        IsRemoteWorkspace || (IsWorktreeWorkspace && !string.IsNullOrWhiteSpace(WorkspaceBranchBanner));
+
+    /// <summary>Human-readable project folder title displayed in the Files tab header row.</summary>
+    public string ResolvedProjectName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(ProjectName))
+            {
+                return ProjectName!;
+            }
+
+            var trimmed = ProjectPath.TrimEnd('/', '\\');
+            if (trimmed.Length == 0)
+            {
+                return string.Empty;
+            }
+
+            var leaf = Path.GetFileName(trimmed);
+            return string.IsNullOrWhiteSpace(leaf) ? trimmed : leaf;
+        }
+    }
 
     public void CollapseAllFolders()
     {
@@ -389,8 +742,9 @@ public sealed partial class AwExplorerPanelState : ObservableObject
             return ([], []);
         }
 
-        var builtInCount = 3 + (HasGitRepositories ? 1 : 0) + (ShowTunnelsTab ? 1 : 0);
-        var builtInCollapsedSum = builtInCount * 30.0;
+        // Built-in visible tabs: Files, [Git], Sessions, Collab, Schedules, [Tunnels]
+        var builtInCount = 4 + (HasGitRepositories ? 1 : 0) + (ShowTunnelsTab || Tunnels.Count > 0 ? 1 : 0);
+        var builtInCollapsedSum = builtInCount * 28.0;
         const double builtInMaxGain = 56.0;
         var collapsed = ordered.Select(static p => p.CollapsedWidth).ToArray();
         var gains = ordered.Select(static p => p.ExpandedGain).ToArray();

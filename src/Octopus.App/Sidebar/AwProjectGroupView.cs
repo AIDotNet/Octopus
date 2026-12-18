@@ -1,12 +1,13 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Localization;
 using Octopus.App.Shell;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
 /// Expandable project group folder/capsule rendered inside <see cref="AwProjectRailView"/>.
-/// Shows a 2x2 color preview square when collapsed and a tinted capsule of child project chips when expanded.
+/// Shows a 2x2 color/thumbnail preview square when collapsed and a tinted 40px capsule of child project chips when expanded.
 /// 1:1 AwAUI counterpart of <c>ProjectGroupView</c>.
 /// </summary>
 public sealed class AwProjectGroupView : Component
@@ -37,73 +38,175 @@ public sealed class AwProjectGroupView : Component
         }
 
         var hasActive = Members.Any(m => string.Equals(m.Id, ActiveProjectId, StringComparison.Ordinal));
+        var countText = Members.Count == 1
+            ? AppLangResources.Get(AppLangResourceKind.GroupProjectCountOne)
+            : AppLangResources.Format(AppLangResourceKind.GroupProjectCount, Members.Count);
+        var tip = $"{group.Name} · {countText}";
+
         if (!group.IsExpanded)
         {
             var tiles = new NodeList();
             for (var i = 0; i < 4; i++)
             {
-                var bg = i < Members.Count ? Members[i].BackgroundHex : "var(--arc-surface-muted)";
-                tiles.Add(new Div
+                if (i < Members.Count)
                 {
-                    Style = $"width:10px;height:10px;border-radius:3px;background-color:{bg};",
-                });
+                    var member = Members[i];
+                    var thumb = AwSidebarStyles.TryLoadIconImage(member.IconImagePath, member.Id);
+                    if (thumb is not null)
+                    {
+                        tiles.Add(new Div
+                        {
+                            Class = "octopus-rail-group-preview-cell",
+                            Children =
+                            [
+                                new Image
+                                {
+                                    Source = thumb,
+                                    Alt = member.Name,
+                                    Class = "octopus-rail-chip-img",
+                                },
+                            ],
+                        });
+                    }
+                    else
+                    {
+                        tiles.Add(new Div
+                        {
+                            Class = "octopus-rail-group-preview-cell",
+                            Style = $"background-color:{member.BackgroundHex};",
+                        });
+                    }
+                }
+                else
+                {
+                    tiles.Add(new Div
+                    {
+                        Class = "octopus-rail-group-preview-cell",
+                        Style = "background-color:#8080882E;",
+                    });
+                }
             }
+
+            var folderBg = AwSidebarStyles.WithAlpha(group.TintHex, 0.26);
+            var folderBorder = AwSidebarStyles.WithAlpha(group.TintHex, 0.58);
 
             var folder = new Div
             {
                 Class = hasActive ? "octopus-rail-tile active" : "octopus-rail-tile inactive",
+                Style = $"background-color:{folderBg};",
                 OnClick = _ => OnToggleGroup?.Invoke(group.Id),
-                Style = "padding:3px;",
                 Children =
                 [
                     new Div
                     {
-                        Style = "display:flex;flex-wrap:wrap;width:22px;height:22px;gap:2px;align-items:center;justify-content:center;",
+                        Class = "octopus-rail-group-preview-grid",
                         Children = tiles,
                     },
                 ],
             };
             folder.Attributes["data-project-group"] = group.Id;
-            folder.Attributes["title"] = group.Name;
+            folder.Attributes["title"] = tip;
+            folder.Attributes["aria-label"] = tip;
 
             var slotChildren = new NodeList();
             if (hasActive)
             {
-                slotChildren.Add(new Div { Class = "octopus-rail-active-pill" });
+                slotChildren.Add(new Div { Class = "octopus-rail-slot-ring active" });
+            }
+            else
+            {
+                slotChildren.Add(new Div
+                {
+                    Class = "octopus-rail-slot-ring",
+                    Style = $"border:1px solid {folderBorder};",
+                });
             }
 
             slotChildren.Add(folder);
-            return new Div
+
+            var groupActivity = AggregateActivity(Members);
+            if (groupActivity != AwSessionActivity.Idle)
+            {
+                slotChildren.Add(AwProjectRailView.BuildChipActivityBadge(groupActivity));
+            }
+
+            var slot = new Div
             {
                 Class = "octopus-rail-slot",
                 Children = slotChildren,
             };
+            if (hasActive)
+            {
+                slot.Attributes["data-rail-pill-target"] = "group:" + group.Id;
+            }
+
+            return slot;
         }
 
-        var capsuleChildren = new NodeList
-        {
-            new Div
-            {
-                Class = "octopus-row",
-                Style = "width:30px;height:22px;justify-content:center;",
-                OnClick = _ => OnToggleGroup?.Invoke(group.Id),
-                Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:14px;height:14px;color:{group.TintHex};" }],
-            },
-        };
+        var capsuleBg = AwSidebarStyles.WithAlpha(group.TintHex, 0.14);
+        var capsuleBorder = AwSidebarStyles.WithAlpha(group.TintHex, 0.52);
 
+        var headerBtn = new Div
+        {
+            Class = "octopus-rail-group-header",
+            OnClick = _ => OnToggleGroup?.Invoke(group.Id),
+            Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:{group.TintHex};" }],
+        };
+        headerBtn.Attributes["title"] = tip;
+        headerBtn.Attributes["aria-label"] = tip;
+
+        var capsuleChildren = new NodeList { headerBtn };
         foreach (var member in Members)
         {
-            capsuleChildren.Add(AwProjectRailView.BuildProjectChip(member, string.Equals(member.Id, ActiveProjectId, StringComparison.Ordinal), OnSelectProject));
+            var isMemberActive = string.Equals(member.Id, ActiveProjectId, StringComparison.Ordinal);
+            capsuleChildren.Add(AwProjectRailView.BuildProjectSlot(member, isMemberActive, OnSelectProject));
         }
 
         var capsule = new Div
         {
             Class = "octopus-rail-group-capsule",
+            Style = $"background-color:{capsuleBg};border:1px solid {capsuleBorder};",
             Children = capsuleChildren,
         };
         capsule.Attributes["data-project-group"] = group.Id;
         capsule.Attributes["data-expanded"] = "true";
         return capsule;
+    }
+
+    private static AwSessionActivity AggregateActivity(IReadOnlyList<AwProjectChipItem> members)
+    {
+        var hasError = false;
+        var hasWorking = false;
+        var hasDone = false;
+        foreach (var m in members)
+        {
+            switch (m.Activity)
+            {
+                case AwSessionActivity.Waiting:
+                    return AwSessionActivity.Waiting;
+                case AwSessionActivity.Error:
+                    hasError = true;
+                    break;
+                case AwSessionActivity.Working:
+                    hasWorking = true;
+                    break;
+                case AwSessionActivity.Done:
+                    hasDone = true;
+                    break;
+            }
+        }
+
+        if (hasError)
+        {
+            return AwSessionActivity.Error;
+        }
+
+        if (hasWorking)
+        {
+            return AwSessionActivity.Working;
+        }
+
+        return hasDone ? AwSessionActivity.Done : AwSessionActivity.Idle;
     }
 
     protected override bool PropsEqual(Component other) =>

@@ -1,42 +1,70 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
 @using Octopus.App.Localization
 
 <div class="aw-engine-picker" data-slot="engine-picker-view">
-    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
-        <div style="flex: 1;">
-            <SearchField Value="@State.SearchQuery"
-                         ValueChanged="HandleSearchChanged"
-                         Size="ControlSize.Small"
-                         Placeholder="@AppLangResources.Get(AppLangResourceKind.EnginePickerSearch)" />
+    <!-- Section 1: Frameless top search bar with bottom hairline divider -->
+    <div class="aw-engine-search-bar" data-slot="engine-picker-search-bar">
+        <Icon Document="@ArcIcons.Search" Size="15px" />
+        <div class="aw-engine-search-host">
+            <ArcInput Value="@State.SearchQuery"
+                      ValueChanged="HandleSearchChanged"
+                      Size="ControlSize.Small"
+                      Placeholder="@AppLangResources.Get(AppLangResourceKind.EnginePickerSearch)" />
         </div>
-        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnRefreshModels?.Invoke())">
+        <span class="aw-engine-icon-action"
+              data-slot="engine-picker-refresh"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerRefresh)"
+              @onclick="@(_ => OnRefreshModels?.Invoke())">
             <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
-        </ArcButton>
+        </span>
     </div>
 
-    @if (State.Engines.Count > 0)
-    {
-        <div class="aw-engine-tabs" data-slot="engine-picker-tabs">
+    <!-- Section 2: Horizontal category & agent icon bar (★ | Agent Icons... | +) -->
+    <div class="aw-engine-bar" data-slot="engine-picker-tabs">
+        <span class="@(State.IsFavoritesMode ? "aw-engine-tab selected" : "aw-engine-tab")"
+              data-slot="engine-picker-favorites"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerFavorites)"
+              @onclick="HandleToggleFavorites">
+            <Icon Document="@ArcIcons.Star" Size="16px" />
+        </span>
+
+        <div class="aw-engine-tabs">
             @foreach (var engine in State.Engines)
             {
-                var isSel = string.Equals(engine.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase);
-                <div @key="@engine.Id"
+                var capturedEngine = engine;
+                var isSel = !State.IsFavoritesMode
+                    && string.Equals(capturedEngine.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase);
+                <div @key="@capturedEngine.Id"
                      class="@(isSel ? "aw-engine-tab selected" : "aw-engine-tab")"
                      data-slot="engine-picker-tab"
-                     data-engine-id="@engine.Id"
-                     @onclick="@(_ => HandleSelectEngine(engine.Id))">
-                    <AgentIcon AgentId="@engine.AgentId" AgentName="@engine.Name" Size="18" />
+                     data-engine-id="@capturedEngine.Id"
+                     title="@capturedEngine.Name"
+                     @onclick="@(_ => HandleSelectEngine(capturedEngine.Id))">
+                    <AgentIcon AgentId="@capturedEngine.AgentId" AgentName="@capturedEngine.Name" Size="18" />
+                    @if (capturedEngine.IsRunning)
+                    {
+                        <span class="aw-engine-running-dot"></span>
+                    }
                 </div>
             }
         </div>
-    }
 
+        <span class="aw-engine-icon-action"
+              data-slot="engine-picker-add-provider"
+              title="@AppLangResources.Get(AppLangResourceKind.EnginePickerAddProvider)"
+              @onclick="@(_ => OnAddProviderRequested?.Invoke())">
+            <Icon Document="@ArcIcons.Plus" Size="16px" />
+        </span>
+    </div>
+
+    <!-- Section 3: Model list with hover-revealed favorite star & inline checkmark -->
     @if (FilteredModels.Count == 0)
     {
-        <div style="padding: 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
+        <div style="padding: 18px 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
             <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
                 @AppLangResources.Get(AppLangResourceKind.EnginePickerNoModels)
             </text>
@@ -51,23 +79,28 @@
     }
     else
     {
-        <div style="height: 210px; overflow: hidden; display: flex; flex-direction: column;" data-slot="engine-picker-model-list">
+        <div style="max-height: 250px; height: @(Math.Min(250, Math.Max(110, FilteredModels.Count * 36 + 8)))px; padding: 0 6px 8px 6px; overflow: hidden; display: flex; flex-direction: column;"
+             data-slot="engine-picker-model-list">
             <ItemsRepeater ItemsSource="@FilteredModels"
                            ItemKey="@ResolveModelKey"
                            ItemTemplate="@RenderModelRow"
-                           EstimatedItemHeight="36"
+                           EstimatedItemHeight="34"
                            Overscan="6"
-                           RowGap="2"
+                           RowGap="1"
                            Style="@("flex: 1; width: 100%; height: 100%;")" />
         </div>
     }
 
-    @if (State.EffortLabels.Count > 0)
+    <!-- Section 4: Reasoning effort slider -->
+    @if (ShowEffortSlider && State.EffortLabels.Count > 0)
     {
-        <div style="border-top: 1px solid var(--arc-border-subtle); padding-top: 8px; display: flex; flex-direction: column; gap: 6px;">
-            <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">
-                @AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel)
-            </text>
+        <div class="aw-engine-effort-section" data-slot="engine-picker-effort">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 7px;">
+                <ModelIconView IconKey="@EffortHeaderIconKey" Size="15" />
+                <text style="font-size: 12px; font-weight: 500; color: var(--arc-text-secondary);">
+                    @EffortHeaderLabel
+                </text>
+            </div>
             <AwSteppedPillSlider Labels="@State.EffortLabels"
                                  SelectedIndex="@State.EffortIndex"
                                  SleekStyle="true"
@@ -75,24 +108,71 @@
         </div>
     }
 
-    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; padding-top: 4px;">
-        <span class="@(State.FastMode ? "aw-composer-chip active" : "aw-composer-chip")"
-              data-slot="engine-picker-fast-toggle"
-              @onclick="HandleToggleFast">
-            <Icon Document="@ArcIcons.Zap" Size="12px" />
-            <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiFastLabel)</text>
-        </span>
-        <span class="@(State.ThinkingEnabled ? "aw-composer-chip active" : "aw-composer-chip")"
-              data-slot="engine-picker-thinking-toggle"
-              @onclick="HandleToggleThinking">
-            <Icon Document="@ArcIcons.Brain" Size="12px" />
-            <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
-        </span>
-    </div>
+    <!-- Inline Permission segmented overlay when expanded from footer -->
+    @if (IsPermissionsOpen && PermissionStops is { Count: > 0 })
+    {
+        <div class="aw-engine-sub-overlay" data-slot="engine-picker-permission-overlay">
+            <AwPermissionSegmentedPanel Stops="@PermissionStops"
+                                        SelectedId="@SelectedPermissionId"
+                                        SelectedIdChanged="HandlePermissionPicked" />
+        </div>
+    }
+
+    <!-- Section 5: Footer bar (Fast / Thinking toggles on left | Permission selector on right) -->
+    @if (ShowFooterBar)
+    {
+        <div class="aw-engine-footer" data-slot="engine-picker-footer">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                @if (ShowFastToggle)
+                {
+                    <span class="@(State.FastMode ? "aw-engine-footer-pill fast-on" : "aw-engine-footer-pill")"
+                          data-slot="engine-picker-fast-toggle"
+                          @onclick="HandleToggleFast">
+                        <Icon Document="@ArcIcons.Zap" Size="12px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiFastLabel)</text>
+                    </span>
+                }
+                @if (ShowThinkingToggle)
+                {
+                    <span class="@(State.ThinkingEnabled ? "aw-engine-footer-pill active" : "aw-engine-footer-pill")"
+                          data-slot="engine-picker-thinking-toggle"
+                          @onclick="HandleToggleThinking">
+                        <Icon Document="@ArcIcons.Brain" Size="12px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
+                    </span>
+                }
+            </div>
+
+            @if (ShowPermissionSelector && PermissionStops is { Count: > 0 })
+            {
+                <span class="@PermissionBtnClass"
+                      data-slot="engine-picker-permission-trigger"
+                      @onclick="HandleTogglePermissions">
+                    <span style="@PermissionIconColorStyle">
+                        <Icon Document="@(IsPermissionDanger ? ArcIcons.TriangleAlert : ArcIcons.Lock)" Size="13px" />
+                    </span>
+                    <text>@SelectedPermissionLabel</text>
+                    <Icon Document="@(IsPermissionsOpen ? ArcIcons.ChevronDown : ArcIcons.ChevronUp)" Size="11px" />
+                </span>
+            }
+        </div>
+    }
 </div>
 
 @code {
     public AwEnginePickerState State { get; set; } = new();
+
+    public bool ShowEffortSlider { get; set; } = true;
+
+    public bool ShowFastToggle { get; set; } = true;
+
+    public bool ShowThinkingToggle { get; set; } = true;
+
+    public bool ShowPermissionSelector { get; set; } = true;
+
+    public IReadOnlyList<AwPermissionStop>? PermissionStops { get; set; }
+
+    public string SelectedPermissionId { get; set; } = "default";
 
     public Action<AwEngineModelItem>? OnModelSelected { get; set; }
 
@@ -104,9 +184,66 @@
 
     public Action<bool>? OnThinkingChanged { get; set; }
 
+    public Action<string>? OnPermissionSelected { get; set; }
+
     public Action? OnRefreshModels { get; set; }
 
+    public Action? OnAddProviderRequested { get; set; }
+
+    [State]
+    private bool _isPermissionsOpen;
+
     private List<AwEngineModelItem> FilteredModels => State.FilteredModels.ToList();
+
+    private bool ShowFooterBar =>
+        ShowFastToggle
+        || ShowThinkingToggle
+        || (ShowPermissionSelector && PermissionStops is { Count: > 0 });
+
+    private AwPermissionStop? CurrentPermissionStop =>
+        PermissionStops?.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
+        ?? PermissionStops?.FirstOrDefault();
+
+    private bool IsPermissionDanger => CurrentPermissionStop?.IsDanger ?? false;
+
+    private string SelectedPermissionLabel =>
+        CurrentPermissionStop?.Label ?? AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault);
+
+    private string PermissionBtnClass
+    {
+        get
+        {
+            if (IsPermissionDanger)
+            {
+                return IsPermissionsOpen ? "aw-engine-perm-btn danger open" : "aw-engine-perm-btn danger";
+            }
+
+            return IsPermissionsOpen ? "aw-engine-perm-btn open" : "aw-engine-perm-btn";
+        }
+    }
+
+    private string PermissionIconColorStyle =>
+        IsPermissionDanger
+            ? "display:inline-flex;color:var(--arc-danger);"
+            : "display:inline-flex;color:var(--arc-success);";
+
+    private string EffortHeaderLabel
+    {
+        get
+        {
+            var sel = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
+            return sel?.Label ?? AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
+        }
+    }
+
+    private string EffortHeaderIconKey
+    {
+        get
+        {
+            var sel = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
+            return sel?.ModelIconKey ?? ModelIcons.KeyFor(State.SelectedModelId) ?? string.Empty;
+        }
+    }
 
     private static object ResolveModelKey(object? obj) => obj is AwEngineModelItem m ? m.Id : (obj ?? string.Empty);
 
@@ -123,33 +260,32 @@
         State.Models.CollectionChanged -= HandleCollectionChanged;
     }
 
-    private void SyncModels()
-    {
-    }
-
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        SyncModels();
         Invalidate();
     }
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        SyncModels();
         Invalidate();
     }
 
     private void HandleSearchChanged(string query)
     {
         State.SearchQuery = query ?? string.Empty;
-        SyncModels();
+        Invalidate();
+    }
+
+    private void HandleToggleFavorites(global::AwAUI.UI.PointerEvent e)
+    {
+        State.ToggleFavorites();
         Invalidate();
     }
 
     private void HandleSelectEngine(string engineId)
     {
+        State.IsFavoritesMode = false;
         State.SelectedEngineId = engineId;
-        SyncModels();
         Invalidate();
     }
 
@@ -157,14 +293,12 @@
     {
         State.SelectModel(model.Id);
         OnModelSelected?.Invoke(model);
-        SyncModels();
         Invalidate();
     }
 
     private void HandleTogglePin(string modelId)
     {
         State.TogglePin(modelId);
-        SyncModels();
         Invalidate();
     }
 
@@ -200,6 +334,20 @@
         Invalidate();
     }
 
+    private void HandleTogglePermissions(global::AwAUI.UI.PointerEvent e)
+    {
+        IsPermissionsOpen = !IsPermissionsOpen;
+        Invalidate();
+    }
+
+    private void HandlePermissionPicked(string permissionId)
+    {
+        SelectedPermissionId = permissionId;
+        IsPermissionsOpen = false;
+        OnPermissionSelected?.Invoke(permissionId);
+        Invalidate();
+    }
+
     private global::AwAUI.UI.Node RenderModelRow(object? obj)
     {
         if (obj is not AwEngineModelItem model)
@@ -207,35 +355,63 @@
             return new global::AwAUI.UI.Div();
         }
 
+        var labelRowChildren = new global::AwAUI.UI.NodeList(2)
+        {
+            new global::AwAUI.UI.Text(model.Label)
+            {
+                Style = "font-size:13px;font-weight:500;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+            },
+        };
+
+        if (model.IsSelected)
+        {
+            labelRowChildren.Add(new global::AwAUI.UI.Span
+            {
+                Style = "display:inline-flex;color:var(--arc-text-secondary);flex-shrink:0;",
+                Children = [new global::AwAUI.UI.Icon(ArcIcons.Check) { Size = "13px" }],
+            });
+        }
+
+        var textColChildren = new global::AwAUI.UI.NodeList(2)
+        {
+            new global::AwAUI.UI.Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;gap:7px;min-width:0;",
+                Children = labelRowChildren,
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(model.Description))
+        {
+            textColChildren.Add(new global::AwAUI.UI.Text(model.Description)
+            {
+                Style = "font-size:10.5px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+            });
+        }
+
         var row = new global::AwAUI.UI.Div
         {
             Key = model.Id,
-            Class = model.IsSelected ? "aw-mention-row selected" : "aw-mention-row",
+            Class = "aw-engine-model-row",
             OnClick = _ => HandleSelectModel(model),
             Children =
             [
                 new global::AwAUI.UI.Div
                 {
-                    Style = "display:flex;flex-direction:row;align-items:center;gap:8px;flex:1;min-width:0;",
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:9px;flex:1;min-width:0;",
                     Children =
                     [
-                        new ModelIconView { IconKey = model.ModelIconKey ?? ModelIcons.KeyFor(model.Id), Size = 15 },
+                        new ModelIconView { IconKey = model.ModelIconKey ?? ModelIcons.KeyFor(model.Id), Size = 16 },
                         new global::AwAUI.UI.Div
                         {
                             Style = "display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;",
-                            Children = string.IsNullOrWhiteSpace(model.Description)
-                                ? [new global::AwAUI.UI.Text(model.Label) { Style = "font-size:12px;font-weight:500;" }]
-                                :
-                                [
-                                    new global::AwAUI.UI.Text(model.Label) { Style = "font-size:12px;font-weight:500;" },
-                                    new global::AwAUI.UI.Text(model.Description) { Style = "font-size:10.5px;color:var(--arc-text-muted);" },
-                                ],
+                            Children = textColChildren,
                         },
                     ],
                 },
                 new global::AwAUI.UI.Div
                 {
-                    Style = "display:flex;flex-direction:row;align-items:center;gap:6px;flex-shrink:0;",
+                    Style = "display:flex;flex-direction:row;align-items:center;gap:5px;flex-shrink:0;",
                     Children = BuildModelTrailing(model),
                 },
             ],
@@ -247,31 +423,33 @@
 
     private global::AwAUI.UI.NodeList BuildModelTrailing(AwEngineModelItem model)
     {
-        var list = new global::AwAUI.UI.NodeList(3);
+        var list = new global::AwAUI.UI.NodeList(2);
         if (!string.IsNullOrWhiteSpace(model.Meta))
         {
-            list.Add(new global::AwAUI.UI.Text(model.Meta)
+            list.Add(new global::AwAUI.UI.Div
             {
-                Style = "font-family:var(--arc-font-mono);font-size:10px;color:var(--arc-text-muted);",
+                Style = "padding:1px 6px;border-radius:999px;background-color:var(--arc-surface-muted);",
+                Children =
+                [
+                    new global::AwAUI.UI.Text(model.Meta)
+                    {
+                        Style = "font-family:var(--arc-font-mono);font-size:10px;color:var(--arc-text-muted);",
+                    },
+                ],
             });
         }
 
-        list.Add(new global::AwA.Arc.Button
+        var starBtn = new global::AwAUI.UI.Span
         {
-            Variant = ButtonVariant.Ghost,
-            Size = ControlSize.Small,
+            Class = model.IsPinned ? "aw-engine-model-star pinned" : "aw-engine-model-star",
             OnClick = e =>
             {
                 e.StopPropagation();
                 HandleTogglePin(model.Id);
             },
-            Children = [new global::AwAUI.UI.Icon(ArcIcons.Star) { Size = "12px" }],
-        });
-
-        if (model.IsSelected)
-        {
-            list.Add(new global::AwAUI.UI.Icon(ArcIcons.Check) { Size = "13px" });
-        }
+            Children = [new global::AwAUI.UI.Icon(ArcIcons.Star) { Size = "13px" }],
+        };
+        list.Add(starBtn);
 
         return list;
     }

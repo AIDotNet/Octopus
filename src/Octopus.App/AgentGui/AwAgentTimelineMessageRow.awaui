@@ -10,224 +10,258 @@
     <ContextMenu Items="@ContextMenuItems">
         @if (Item.Kind == AwTimelineItemKind.User)
         {
-            <div class="aw-user-bubble" data-slot="timeline-user-message">
-                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;">
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
-                        <Icon Document="@ArcIcons.User" Size="13px" />
-                        <text style="font-size: var(--arc-type-xs); font-weight: 600;">
-                            @(string.IsNullOrWhiteSpace(Item.AuthorName) ? "You" : Item.AuthorName)
-                        </text>
-                        @if (!string.IsNullOrWhiteSpace(Item.TimestampText))
+            <div class="aw-user-turn">
+                <div class="aw-user-bubble" data-slot="timeline-user-message">
+                    @if (Item.HasAttachments)
+                    {
+                        <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;" data-slot="timeline-user-attachments">
+                            @foreach (var chip in Item.Attachments)
+                            {
+                                <div @key="@chip.Id">
+                                    @if (chip.HasThumbnail)
+                                    {
+                                        <AwAttachmentThumbnailCard Attachment="@(chip with { CanRemove = false })" />
+                                    }
+                                    else
+                                    {
+                                        <Badge Variant="BadgeVariant.Secondary">@chip.Label</Badge>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
+                        @{
+                            var segments = AwMentionHighlighter.Parse(DisplayUserText);
+                        }
+                        @for (var i = 0; i < segments.Count; i++)
                         {
-                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@Item.TimestampText</text>
+                            var seg = segments[i];
+                            @if (seg.IsMention)
+                            {
+                                <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
+                            }
+                            else
+                            {
+                                <text @key="@($"t-{i}")" style="font-size: var(--arc-type-sm, 13px); line-height: 1.48; white-space: pre-wrap;">@seg.Text</text>
+                            }
                         }
                     </div>
-                    <div class="aw-msg-hover-actions">
-                        @if (Item.CanCollapseUserTurn)
-                        {
-                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleUserCollapse">
-                                <text style="font-size: 10.5px;">
-                                    @AppLangResources.Get(Item.IsCollapsedUserTurn ? AppLangResourceKind.AgentGuiUserTurnExpand : AppLangResourceKind.AgentGuiUserTurnCollapse)
-                                </text>
-                            </ArcButton>
-                        }
-                        <CopyButton Text="@Item.Text" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                        @if (OnReusePrompt is not null)
-                        {
-                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnReusePrompt?.Invoke(Item))">
-                                <Icon Document="@ArcIcons.Reply" Size="12px" />
-                            </ArcButton>
-                        }
-                    </div>
+
+                    @if (Item.CanCollapseUserTurn)
+                    {
+                        <div style="display: flex; flex-direction: row; justify-content: flex-end;">
+                            <span style="font-size: 11px; color: var(--arc-accent-strong); cursor: pointer;" @onclick="HandleToggleUserCollapse">
+                                @AppLangResources.Get(Item.IsCollapsedUserTurn ? AppLangResourceKind.AgentGuiUserTurnExpand : AppLangResourceKind.AgentGuiUserTurnCollapse)
+                            </span>
+                        </div>
+                    }
                 </div>
 
-                @if (Item.HasAttachments)
-                {
-                    <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;" data-slot="timeline-user-attachments">
-                        @foreach (var chip in Item.Attachments)
-                        {
-                            <div @key="@chip.Id">
-                                @if (chip.HasThumbnail)
-                                {
-                                    <AwAttachmentThumbnailCard Attachment="@(chip with { CanRemove = false })" />
-                                }
-                                else
-                                {
-                                    <Badge Variant="BadgeVariant.Secondary">@chip.Label</Badge>
-                                }
-                            </div>
-                        }
-                    </div>
-                }
-
-                <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
-                    @{
-                        var segments = AwMentionHighlighter.Parse(DisplayUserText);
-                    }
-                    @for (var i = 0; i < segments.Count; i++)
+                <div class="aw-user-turn-actions">
+                    @if (OnReusePrompt is not null)
                     {
-                        var seg = segments[i];
-                        @if (seg.IsMention)
-                        {
-                            <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
-                        }
-                        else
-                        {
-                            <text @key="@($"t-{i}")" style="font-size: var(--arc-type-base); white-space: pre-wrap;">@seg.Text</text>
-                        }
+                        <span class="aw-msg-ghost-btn"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiReusePrompt)"
+                              @onclick="@(_ => OnReusePrompt?.Invoke(Item))">
+                            <Icon Document="@ArcIcons.Pencil" Size="11px" />
+                        </span>
                     }
+                    <CopyButton Text="@Item.Text" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
                 </div>
             </div>
         }
         else if (Item.Kind == AwTimelineItemKind.Assistant)
         {
             <div class="aw-assistant-block" data-slot="timeline-assistant-message">
-                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;">
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
-                        <AgentIcon AgentId="@Item.AgentId" AgentName="@Item.AuthorName" Size="16" />
-                        <text style="font-size: var(--arc-type-xs); font-weight: 600;">@Item.AuthorName</text>
-                        @if (Item.IsStreaming)
-                        {
-                            <ProgressRing Indeterminate="true" Size="10f" />
-                        }
-                        @if (!string.IsNullOrWhiteSpace(Item.TimestampText))
-                        {
-                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@Item.TimestampText</text>
-                        }
-                    </div>
-                    <div class="aw-msg-hover-actions">
-                        <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
-                    </div>
-                </div>
-
-                @if (Item.HasThinking)
+                @if (Item.HasWorkCluster)
                 {
-                    <div class="aw-thinking-card" data-slot="timeline-thinking-block" data-expanded="@(Item.IsThinkingExpanded ? "true" : "false")">
-                        <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; cursor: pointer;"
-                             @onclick="HandleToggleThinking">
-                            <Icon Document="@ArcIcons.Brain" Size="12px" />
-                            <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">
-                                @AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)
-                            </text>
-                            <Icon Document="@(Item.IsThinkingExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
-                        </div>
-                        @if (Item.IsThinkingExpanded)
-                        {
-                            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted); white-space: pre-wrap;"
-                                  data-slot="timeline-thinking-text">
-                                @Item.ThinkingText
-                            </text>
-                        }
-                    </div>
-                }
-
-                @if (Item.HasToolCalls)
-                {
-                    <div style="display: flex; flex-direction: column; gap: 4px;" data-slot="timeline-tool-calls">
-                        @foreach (var tool in Item.ToolCalls)
-                        {
-                            <div @key="@tool.Id"
-                                 class="@(tool.IsFailed ? "aw-tool-card failed" : "aw-tool-card")"
-                                 data-slot="timeline-tool-card"
-                                 data-tool-id="@tool.Id"
-                                 data-expanded="@(tool.IsExpanded ? "true" : "false")">
-                                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer;"
-                                     @onclick="@(_ => HandleToggleTool(tool))">
-                                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                                        @if (tool.IsRunning)
-                                        {
-                                            <ProgressRing Indeterminate="true" Size="11f" />
-                                        }
-                                        else if (tool.IsFailed)
-                                        {
-                                            <Icon Document="@ArcIcons.CircleAlert" Size="12px" />
-                                        }
-                                        else if (tool.IsDone)
-                                        {
-                                            <Icon Document="@ArcIcons.CircleCheck" Size="12px" />
-                                        }
-                                        else
-                                        {
-                                            <Icon Document="@ArcIcons.Wrench" Size="12px" />
-                                        }
-                                        <text style="font-size: var(--arc-type-xs); font-weight: 600; white-space: nowrap; flex-shrink: 0;">@tool.Title</text>
-                                        @if (!string.IsNullOrWhiteSpace(tool.Target))
-                                        {
-                                            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
-                                                @tool.Target
-                                            </text>
-                                        }
-                                    </div>
-                                    <div style="display: flex; flex-direction: row; align-items: center; gap: 4px;">
-                                        <Badge Variant="@(tool.IsFailed ? BadgeVariant.Danger : (tool.IsDone ? BadgeVariant.Success : BadgeVariant.Accent))">
-                                            @tool.StatusLabel
-                                        </Badge>
-                                        <Icon Document="@(tool.IsExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
-                                    </div>
-                                </div>
-
-                                @if (tool.IsExpanded)
+                    var groupExpanded = Item.IsEffectiveWorkGroupExpanded;
+                    <div class="aw-work-group"
+                         data-slot="timeline-work-group"
+                         data-expanded="@(groupExpanded ? "true" : "false")">
+                        <div class="aw-work-group-header" @onclick="HandleToggleWorkGroup">
+                            <div class="aw-work-group-header-left">
+                                <text class="aw-work-group-title">@Item.WorkGroupHeaderTitle</text>
+                                @if (!string.IsNullOrEmpty(Item.WorkGroupHeaderCounts))
                                 {
-                                    <div style="display: flex; flex-direction: column; gap: 6px; padding-top: 4px;" data-slot="timeline-tool-details">
-                                        @if (!string.IsNullOrWhiteSpace(tool.CommandPreview))
+                                    <text class="aw-work-group-counts">@Item.WorkGroupHeaderCounts</text>
+                                }
+                            </div>
+                            <div class="aw-work-group-header-right">
+                                @if (Item.HasFailedWorkSteps)
+                                {
+                                    <text class="aw-work-group-failed">@Item.WorkGroupFailedText</text>
+                                }
+                                <span class="@(groupExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                </span>
+                            </div>
+                        </div>
+
+                        @if (groupExpanded)
+                        {
+                            <div class="aw-work-steps-rail" data-slot="timeline-tool-calls">
+                                @if (Item.HasThinking)
+                                {
+                                    <div class="aw-work-step-row"
+                                         data-slot="timeline-thinking-block"
+                                         data-expanded="@(Item.IsThinkingExpanded ? "true" : "false")">
+                                        <div class="aw-work-step-line" @onclick="HandleToggleThinking">
+                                            <div class="aw-work-step-left">
+                                                <span class="aw-work-step-mark">
+                                                    <Icon Document="@(Item.IsThinkingExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="11px" />
+                                                </span>
+                                                <text class="aw-work-step-verb">
+                                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)
+                                                </text>
+                                                <text class="aw-work-step-target prose">
+                                                    @GetSingleLinePreview(Item.ThinkingText)
+                                                </text>
+                                            </div>
+                                        </div>
+
+                                        @if (Item.IsThinkingExpanded)
                                         {
-                                            <div class="aw-tool-output">
-                                                <text>$ @tool.CommandPreview</text>
+                                            <div class="aw-tool-detail-rail">
+                                                <text style="font-size: 12px; line-height: 1.5; color: var(--arc-text-secondary); white-space: pre-wrap;"
+                                                      data-slot="timeline-thinking-text">
+                                                    @Item.ThinkingText
+                                                </text>
                                             </div>
                                         }
-                                        @if (tool.HasTerminalOutput)
-                                        {
-                                            <div class="aw-tool-output" data-slot="timeline-tool-stdout">
-                                                <text>@tool.TerminalOutput</text>
-                                            </div>
-                                        }
-                                        @if (tool.HasStderrOutput)
-                                        {
-                                            <div style="display: flex; flex-direction: column; gap: 4px;">
-                                                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleToggleStderr(tool))">
-                                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)
-                                                </ArcButton>
-                                                @if (tool.ShowStderr)
+                                    </div>
+                                }
+
+                                @foreach (var tool in Item.ToolCalls)
+                                {
+                                    var capturedTool = tool;
+                                    <div @key="@capturedTool.Id"
+                                         class="aw-work-step-row"
+                                         data-slot="timeline-tool-card"
+                                         data-tool-id="@capturedTool.Id"
+                                         data-expanded="@(capturedTool.IsExpanded ? "true" : "false")">
+                                        <div class="aw-work-step-line" @onclick="@(_ => HandleToggleTool(capturedTool))">
+                                            <div class="aw-work-step-left">
+                                                <span class="@ToolMarkClass(capturedTool)">
+                                                    @if (capturedTool.IsRunning)
+                                                    {
+                                                        <ProgressRing Indeterminate="true" Size="10f" />
+                                                    }
+                                                    else if (capturedTool.IsFailed)
+                                                    {
+                                                        <Icon Document="@ArcIcons.X" Size="11px" />
+                                                    }
+                                                    else if (capturedTool.IsDone)
+                                                    {
+                                                        <Icon Document="@ArcIcons.Check" Size="11px" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
+                                                    }
+                                                </span>
+                                                <text class="@(capturedTool.IsFailed ? "aw-work-step-verb failed" : "aw-work-step-verb")">@capturedTool.Title</text>
+                                                @if (!string.IsNullOrWhiteSpace(capturedTool.Target))
                                                 {
-                                                    <div class="aw-tool-output" style="color: var(--octopus-console-danger-soft);">
-                                                        <text>@tool.StderrOutput</text>
-                                                    </div>
+                                                    <text class="@(capturedTool.IsFailed ? "aw-work-step-target failed" : "aw-work-step-target")">
+                                                        @capturedTool.Target
+                                                    </text>
                                                 }
                                             </div>
-                                        }
-                                        @if (tool.HasDiff)
-                                        {
-                                            <div class="aw-diff-box" data-slot="timeline-tool-diff">
-                                                @if (!string.IsNullOrWhiteSpace(tool.DiffFilePath))
+
+                                            <div class="aw-work-step-right">
+                                                @if (capturedTool.HasDiffStats)
                                                 {
-                                                    <div style="padding: 4px 8px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle); display: flex; flex-direction: row; justify-content: space-between; align-items: center;">
-                                                        <text style="font-family: var(--arc-font-mono); font-size: 11px;">@tool.DiffFilePath</text>
-                                                        @if (OnOpenDiff is not null)
+                                                    @if (capturedTool.AddedLineCount > 0)
+                                                    {
+                                                        <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-success);">@capturedTool.AddedStatsText</text>
+                                                    }
+                                                    @if (capturedTool.RemovedLineCount > 0)
+                                                    {
+                                                        <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-danger);">@capturedTool.RemovedStatsText</text>
+                                                    }
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(capturedTool.DurationText))
+                                                {
+                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); opacity: 0.78;">@capturedTool.DurationText</text>
+                                                }
+                                                @if (capturedTool.HasTerminalOutput || !string.IsNullOrWhiteSpace(capturedTool.CommandPreview))
+                                                {
+                                                    <span class="aw-work-step-copy" @onclick="@(e => { e.StopPropagation(); OnCopyMessageText?.Invoke(capturedTool.HasTerminalOutput ? capturedTool.TerminalOutput : capturedTool.CommandPreview); })">
+                                                        <CopyButton Text="@(capturedTool.HasTerminalOutput ? capturedTool.TerminalOutput : capturedTool.CommandPreview)"
+                                                                    Variant="ButtonVariant.Ghost"
+                                                                    Size="ControlSize.Small" />
+                                                    </span>
+                                                }
+                                            </div>
+                                        </div>
+
+                                        @if (capturedTool.IsExpanded)
+                                        {
+                                            <div class="aw-tool-detail-rail" data-slot="timeline-tool-details">
+                                                @if (!string.IsNullOrWhiteSpace(capturedTool.CommandPreview))
+                                                {
+                                                    <div class="aw-tool-output">
+                                                        <text>$ @capturedTool.CommandPreview</text>
+                                                    </div>
+                                                }
+                                                @if (capturedTool.HasTerminalOutput)
+                                                {
+                                                    <div class="aw-tool-output" data-slot="timeline-tool-stdout">
+                                                        <text>@capturedTool.TerminalOutput</text>
+                                                    </div>
+                                                }
+                                                @if (capturedTool.HasStderrOutput)
+                                                {
+                                                    <div style="display: flex; flex-direction: column; gap: 4px;">
+                                                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleToggleStderr(capturedTool))">
+                                                            @AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)
+                                                        </ArcButton>
+                                                        @if (capturedTool.ShowStderr)
                                                         {
-                                                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenDiff?.Invoke(tool))">
-                                                                @AppLangResources.Get(AppLangResourceKind.AgentGuiOpenDiff)
-                                                            </ArcButton>
+                                                            <div class="aw-tool-output" style="color: var(--octopus-console-danger-soft);">
+                                                                <text>@capturedTool.StderrOutput</text>
+                                                            </div>
                                                         }
                                                     </div>
                                                 }
-                                                @if (tool.DiffLines.Count > 0)
+                                                @if (capturedTool.HasDiff)
                                                 {
-                                                    @for (var di = 0; di < tool.DiffLines.Count; di++)
-                                                    {
-                                                        var line = tool.DiffLines[di];
-                                                        <div @key="@($"dl-{di}")" class="@DiffLineClass(line.Kind)">
-                                                            <text>@line.Text</text>
-                                                        </div>
-                                                    }
-                                                }
-                                                else if (tool.DiffOriginal is not null && tool.DiffModified is not null)
-                                                {
-                                                    <div style="height: 180px;">
-                                                        <DiffEditor OriginalText="@tool.DiffOriginal"
-                                                                    ModifiedText="@tool.DiffModified"
-                                                                    LanguageId="@("plaintext")"
-                                                                    RenderSideBySide="false"
-                                                                    IsReadOnly="true" />
+                                                    <div class="aw-diff-box" data-slot="timeline-tool-diff">
+                                                        @if (!string.IsNullOrWhiteSpace(capturedTool.DiffFilePath))
+                                                        {
+                                                            <div style="padding: 4px 8px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle); display: flex; flex-direction: row; justify-content: space-between; align-items: center;">
+                                                                <text style="font-family: var(--arc-font-mono); font-size: 11px;">@capturedTool.DiffFilePath</text>
+                                                                @if (OnOpenDiff is not null)
+                                                                {
+                                                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenDiff?.Invoke(capturedTool))">
+                                                                        @AppLangResources.Get(AppLangResourceKind.AgentGuiOpenDiff)
+                                                                    </ArcButton>
+                                                                }
+                                                            </div>
+                                                        }
+                                                        @if (capturedTool.DiffLines.Count > 0)
+                                                        {
+                                                            @for (var di = 0; di < capturedTool.DiffLines.Count; di++)
+                                                            {
+                                                                var line = capturedTool.DiffLines[di];
+                                                                <div @key="@($"dl-{di}")" class="@DiffLineClass(line.Kind)">
+                                                                    <text>@line.Text</text>
+                                                                </div>
+                                                            }
+                                                        }
+                                                        else if (capturedTool.DiffOriginal is not null && capturedTool.DiffModified is not null)
+                                                        {
+                                                            <div style="height: 180px;">
+                                                                <DiffEditor OriginalText="@capturedTool.DiffOriginal"
+                                                                            ModifiedText="@capturedTool.DiffModified"
+                                                                            LanguageId="@("plaintext")"
+                                                                            RenderSideBySide="false"
+                                                                            IsReadOnly="true" />
+                                                            </div>
+                                                        }
                                                     </div>
                                                 }
                                             </div>
@@ -250,6 +284,45 @@
                                   IsPaced="true"
                                   OpensLinks="false"
                                   OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
+                    </div>
+                }
+
+                @if (Item.IsStreaming)
+                {
+                    <div class="aw-live-status-pill" data-slot="timeline-live-status">
+                        <ProgressRing Indeterminate="true" Size="11f" />
+                        <text>@Item.EffectiveLiveStatusText</text>
+                        @if (!string.IsNullOrWhiteSpace(Item.LiveElapsedText))
+                        {
+                            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Item.LiveElapsedText</text>
+                        }
+                    </div>
+                }
+                else if (!string.IsNullOrWhiteSpace(Item.MarkdownText))
+                {
+                    <div class="aw-assistant-actions" data-slot="timeline-assistant-actions">
+                        <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                        <span class="aw-msg-ghost-btn"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiCopyAsMarkdown)"
+                              @onclick="@(_ => OnCopyMessageText?.Invoke(Item.MarkdownText))">
+                            <Icon Document="@ArcIcons.FileCode2" Size="12px" />
+                        </span>
+                        @if (OnRetryTurn is not null)
+                        {
+                            <span class="aw-msg-ghost-btn"
+                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRetry)"
+                                  @onclick="@(_ => OnRetryTurn?.Invoke(Item))">
+                                <Icon Document="@ArcIcons.RotateCw" Size="11.5px" />
+                            </span>
+                        }
+                        @if (OnForkTurn is not null)
+                        {
+                            <span class="aw-msg-ghost-btn"
+                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn)"
+                                  @onclick="@(_ => OnForkTurn?.Invoke(Item))">
+                                <Icon Document="@ArcIcons.GitBranch" Size="11.5px" />
+                            </span>
+                        }
                     </div>
                 }
             </div>
@@ -335,7 +408,7 @@
                         {
                             <ArcInput Value="@approval.FreeTextAnswer"
                                       ValueChanged="@(val => HandleFreeTextChanged(approval, val))"
-                                      Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder)"
+                                      Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiQuestionSubmit)"
                                       Size="ControlSize.Small" />
                         }
                     </div>
@@ -409,6 +482,10 @@
 
     public Action<AwTimelineMessageItem>? OnReusePrompt { get; set; }
 
+    public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
+
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
     public Action<string>? OnCopyMessageText { get; set; }
@@ -455,8 +532,29 @@
         Invalidate();
     }
 
+    private void HandleToggleWorkGroup(global::AwAUI.UI.PointerEvent e)
+    {
+        var currentlyExpanded = Item.IsEffectiveWorkGroupExpanded;
+        if (currentlyExpanded)
+        {
+            Item.IsWorkGroupExpanded = false;
+            Item.IsThinkingExpanded = false;
+            foreach (var tool in Item.ToolCalls)
+            {
+                tool.IsExpanded = false;
+            }
+        }
+        else
+        {
+            Item.IsWorkGroupExpanded = true;
+        }
+
+        Invalidate();
+    }
+
     private void HandleToggleThinking(global::AwAUI.UI.PointerEvent e)
     {
+        Item.IsWorkGroupExpanded = true;
         Item.IsThinkingExpanded = !Item.IsThinkingExpanded;
         Invalidate();
     }
@@ -469,6 +567,7 @@
 
     private void HandleToggleTool(AwToolCallStep tool)
     {
+        Item.IsWorkGroupExpanded = true;
         tool.IsExpanded = !tool.IsExpanded;
         Invalidate();
     }
@@ -530,6 +629,26 @@
         approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel);
         approval.OnReject?.Invoke(approval);
         Invalidate();
+    }
+
+    private static string GetSingleLinePreview(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = text.Trim();
+        var nl = trimmed.IndexOfAny(['\r', '\n']);
+        var line = nl >= 0 ? trimmed[..nl] : trimmed;
+        return line.Length > 120 ? line[..120] + "…" : line;
+    }
+
+    private static string ToolMarkClass(AwToolCallStep tool)
+    {
+        if (tool.IsFailed) return "aw-work-step-mark failed";
+        if (tool.IsDone) return "aw-work-step-mark done";
+        return "aw-work-step-mark";
     }
 
     private static string DiffLineClass(AwDiffLineKind kind) => kind switch

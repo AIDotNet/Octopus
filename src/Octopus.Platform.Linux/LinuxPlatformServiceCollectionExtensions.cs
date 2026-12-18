@@ -19,6 +19,7 @@ public static class LinuxPlatformServiceCollectionExtensions
         services.AddSingleton<IFileOpener, LinuxFileOpener>();
         services.AddSingleton<ISystemNotificationService, NoSystemNotificationService>();
         services.AddSingleton<IAppIcon, NoAppIcon>();
+        services.AddSingleton<ISystemAppearance>(_ => new LinuxSystemAppearance());
         services.AddSingleton<IWindowGlass, NoWindowGlass>();
         services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory>(_ => new UnsupportedWebViewFactory(

@@ -3,6 +3,7 @@ using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Core.Settings;
+using Octopus.Platform;
 using Octopus.Plugins.Themes;
 using Octopus.Storage;
 
@@ -64,6 +65,8 @@ public sealed class AwThemeService : IDisposable
 
     private readonly ISettingsStore _settings;
     private readonly IAppearancePreference? _appearancePreference;
+    private readonly ISystemAppearance? _systemAppearance;
+    private readonly Action<Action>? _dispatchToUi;
     private ComposedTheme? _pluginLightTheme;
     private ComposedTheme? _pluginDarkTheme;
     private AwWindowGlassRuntime _glassRuntime = AwWindowGlassRuntime.Default;
@@ -71,15 +74,28 @@ public sealed class AwThemeService : IDisposable
     private string _appliedStreamRevealUnit;
     private bool _disposed;
 
-    public AwThemeService(ISettingsStore settings, IAppearancePreference? appearancePreference = null)
+    public AwThemeService(
+        ISettingsStore settings,
+        IAppearancePreference? appearancePreference = null,
+        ISystemAppearance? systemAppearance = null,
+        Action<Action>? dispatchToUi = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _appearancePreference = appearancePreference;
+        _systemAppearance = systemAppearance;
+        _dispatchToUi = dispatchToUi;
         var appearance = _settings.Current.Appearance;
         _appliedStreamRevealEffect = StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect);
         _appliedStreamRevealUnit = StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit);
 
-        _appearancePreference?.PrefersDarkChanged += OnSystemAppearanceChanged;
+        if (_appearancePreference is not null)
+        {
+            _appearancePreference.PrefersDarkChanged += OnAppearancePreferenceChanged;
+        }
+        else
+        {
+            _systemAppearance?.PrefersDarkChanged += OnSystemAppearanceChanged;
+        }
     }
 
     /// <summary>Persisted theme mode (<c>system</c>, <c>light</c>, or <c>dark</c>).</summary>
@@ -332,7 +348,14 @@ public sealed class AwThemeService : IDisposable
         }
 
         _disposed = true;
-        _appearancePreference?.PrefersDarkChanged -= OnSystemAppearanceChanged;
+        if (_appearancePreference is not null)
+        {
+            _appearancePreference.PrefersDarkChanged -= OnAppearancePreferenceChanged;
+        }
+        else
+        {
+            _systemAppearance?.PrefersDarkChanged -= OnSystemAppearanceChanged;
+        }
     }
 
     public static string NormalizeThemeMode(string? theme) => theme?.Trim().ToLowerInvariant() switch
@@ -404,7 +427,14 @@ public sealed class AwThemeService : IDisposable
         sb.Append(":root {\n");
         foreach (var (name, value) in allOverrides)
         {
-            if (CoreArcInlineOverrideKeys.Contains(name))
+            // Keep color overrides scoped to ArcThemeManager inline state so light/dark switches never
+            // leave stale colors in :root, while publishing typography, control sizing, and all
+            // --octopus-* / --arc-dock-* tokens into :root so every window and portal inherits them.
+            if (CoreArcInlineOverrideKeys.Contains(name)
+                && !name.StartsWith("--arc-type-", StringComparison.Ordinal)
+                && !name.StartsWith("--arc-font-", StringComparison.Ordinal)
+                && !name.StartsWith("--arc-control-", StringComparison.Ordinal)
+                && !name.StartsWith("--arc-btn-px-", StringComparison.Ordinal))
             {
                 continue;
             }
@@ -420,16 +450,43 @@ public sealed class AwThemeService : IDisposable
     {
         "light" => ArcAppearance.Light,
         "dark" => ArcAppearance.Dark,
-        _ => _appearancePreference?.PrefersDark == true ? ArcAppearance.Dark : ArcAppearance.Light,
+        _ => (_appearancePreference?.PrefersDark ?? _systemAppearance?.PrefersDark ?? false)
+            ? ArcAppearance.Dark
+            : ArcAppearance.Light,
     };
 
-    private void OnSystemAppearanceChanged(bool prefersDark)
+    private void OnAppearancePreferenceChanged(bool prefersDark)
     {
+        _ = prefersDark;
         if (_disposed || !string.Equals(ThemeMode, "system", StringComparison.Ordinal))
         {
             return;
         }
 
         ApplyCurrent();
+    }
+
+    private void OnSystemAppearanceChanged(bool prefersDark)
+    {
+        _ = prefersDark;
+        if (_disposed || !string.Equals(ThemeMode, "system", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (_dispatchToUi is not null)
+        {
+            _dispatchToUi(() =>
+            {
+                if (!_disposed && string.Equals(ThemeMode, "system", StringComparison.Ordinal))
+                {
+                    ApplyCurrent();
+                }
+            });
+        }
+        else
+        {
+            ApplyCurrent();
+        }
     }
 }

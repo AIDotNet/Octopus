@@ -218,6 +218,53 @@ public sealed class AwProjectDockController : IDisposable
         return ok;
     }
 
+    /// <summary>
+    /// Moves the target pane into a new split group below. When the pane is alone in its group,
+    /// creates a new terminal via the configured factory and splits it downward.
+    /// </summary>
+    public bool SplitDown(string? paneId = null)
+    {
+        var pane = !string.IsNullOrEmpty(paneId) && _panes.TryGetValue(paneId, out var byId)
+            ? byId
+            : Workspace.ActivePane;
+        if (pane is null)
+        {
+            return false;
+        }
+
+        var group = Workspace.FindGroupContaining(pane);
+        if (group is null)
+        {
+            return false;
+        }
+
+        if (group.Panes.Count > 1)
+        {
+            var split = Workspace.SplitGroup(group, pane, DockDropZone.Bottom, 0.5);
+            if (split)
+            {
+                ActivatePane(pane);
+            }
+
+            return split;
+        }
+
+        var created = _newTerminalFactory?.Invoke();
+        if (created is null)
+        {
+            return false;
+        }
+
+        var newPane = OpenItem(created, activate: false, targetGroup: group);
+        var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Bottom, 0.5);
+        if (ok)
+        {
+            ActivatePane(newPane);
+        }
+
+        return ok;
+    }
+
     public bool SelectTab(int oneBasedNumber)
     {
         var group = Workspace.ActivePane is { } active ? Workspace.FindGroupContaining(active) : Workspace.AllGroups().FirstOrDefault();

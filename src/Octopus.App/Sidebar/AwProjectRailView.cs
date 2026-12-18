@@ -1,52 +1,110 @@
 using System.Globalization;
 using AwA.Arc;
+using AwA.Arc.Motion;
 using AwAUI;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
-/// Leftmost 48px vertical icon rail (<c>data-slot="octopus-rail"</c>):
-/// scrollable 32x32 rounded-8px project tiles with left active indicator pill + New Project,
-/// separator + Bots entry button (active highlight when <c>IsBotMode</c>) + Plugin Marketplace button,
-/// and bottom-aligned Settings gear + Account / Remote Devices switcher button.
+/// Leftmost 46px/54px vertical icon rail (<c>data-slot="octopus-rail"</c>):
+/// Top fixed section (circular Device Switcher badge + Bot entry chip + divider),
+/// middle scrollable project list (chips, collapsible/expandable group capsules, gliding spring active pill,
+/// "+" New Project and FolderInput Import External ghost icon buttons),
+/// and bottom utility dock ("..." hover-expanding overflow drawer, pinned Plugin Marketplace, and Settings gear).
 /// 1:1 AwAUI counterpart of <c>ProjectRailView</c>.
 /// </summary>
 public sealed class AwProjectRailView : Component
 {
+    private const double ActivePillHeight = 22.0;
+    private static readonly SpringSpec SwitchSpring = SpringSpec.FromVisual(0.28, 0.15);
+    private static readonly TimeSpan OverflowCloseDelay = TimeSpan.FromMilliseconds(220);
+    private static readonly string[] FallbackBotPalette = ["#0EA5E9", "#6366F1", "#10B981", "#F59E0B"];
+
+    private readonly Ref<Element> _entriesHostRef = new();
+    private readonly Ref<Element> _activePillRef = new();
+    private MotionValue? _activePillY;
+    private IDisposable? _overflowCloseHandle;
+    private bool _activePillPlaced;
+    private double _activePillTargetY;
+    private string? _lastActiveSelectionKey;
+    private bool _pillSyncScheduled;
+
     public AwSidebarState? State { get; set; }
 
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
+        _activePillY = new MotionValue(0.0)
+        {
+            OnUpdate = ApplyPillY,
+        };
+        _activePillPlaced = false;
+        _lastActiveSelectionKey = null;
+
         State?.Changed += OnStateChanged;
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        SchedulePillSync();
     }
 
     protected override void OnUnmount()
     {
         State?.Changed -= OnStateChanged;
+
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        CancelOverflowCloseTimer();
+        _activePillY?.Dispose();
+        _activePillY = null;
+        _activePillPlaced = false;
+        _lastActiveSelectionKey = null;
+        _pillSyncScheduled = false;
     }
 
-    private void OnStateChanged(object? sender, EventArgs e) => Invalidate();
+    private void OnStateChanged(object? sender, EventArgs e)
+    {
+        Invalidate();
+        SchedulePillSync();
+    }
+
+    private void OnLanguageChanged(object? sender, string e) => Invalidate();
 
     protected override Node Build()
     {
         AwSidebarStyles.EnsureRegistered();
         var state = State;
 
-        // 1. Top scrollable project tiles + New Project "+" button
+        // 1. TOP fixed section: circular Device Switcher badge + Bot entry chip + fine divider
+        var topChildren = new NodeList
+        {
+            BuildDeviceSwitcherSlot(state),
+            BuildBotEntrySlot(state),
+            new Div { Class = "octopus-rail-divider" },
+        };
+
+        // 2. MIDDLE scrollable project list + gliding spring active pill + "+" & Import External
         var projectEntries = new NodeList();
+        var activeProjectId = state is not null && !state.IsBotMode && !state.IsPluginMarketplaceActive
+            ? state.CurrentProject?.Id
+            : null;
+        var hasVisibleActiveTarget = false;
+
         if (state is not null)
         {
             var visibleProjects = state.VisibleProjectsForCurrentDevice();
             var ungrouped = visibleProjects.Where(static p => string.IsNullOrEmpty(p.GroupId)).ToList();
             foreach (var proj in ungrouped)
             {
-                var isActive = !state.IsBotMode && string.Equals(proj.Id, state.CurrentProject?.Id, StringComparison.Ordinal);
+                var isActive = string.Equals(proj.Id, activeProjectId, StringComparison.Ordinal);
+                if (isActive)
+                {
+                    hasVisibleActiveTarget = true;
+                }
+
                 projectEntries.Add(BuildProjectSlot(proj, isActive, state.SelectProject));
             }
 
@@ -58,11 +116,16 @@ public sealed class AwProjectRailView : Component
                     continue;
                 }
 
+                if (activeProjectId is not null && members.Any(m => string.Equals(m.Id, activeProjectId, StringComparison.Ordinal)))
+                {
+                    hasVisibleActiveTarget = true;
+                }
+
                 projectEntries.Add(new AwProjectGroupView
                 {
                     Group = group,
                     Members = members,
-                    ActiveProjectId = state.IsBotMode ? null : state.CurrentProject?.Id,
+                    ActiveProjectId = activeProjectId,
                     OnToggleGroup = state.ToggleGroupExpanded,
                     OnSelectProject = state.SelectProject,
                 });
@@ -74,153 +137,55 @@ public sealed class AwProjectRailView : Component
         {
             Class = "octopus-rail-icon-btn",
             OnClick = _ => state?.RequestNewProject(),
-            Children = [new Svg(ArcIcons.Plus) { Style = "width:16px;height:16px;" }],
+            Children = [new Svg(ArcIcons.Plus) { Style = "width:var(--octopus-top-icon-size, 14px);height:var(--octopus-top-icon-size, 14px);" }],
         };
         newProjectBtn.Attributes["data-slot"] = "rail-new-project-btn";
         newProjectBtn.Attributes["title"] = newProjectLabel;
         newProjectBtn.Attributes["aria-label"] = newProjectLabel;
-        projectEntries.Add(WrapInSlot(newProjectBtn, isActive: false));
+        projectEntries.Add(newProjectBtn);
 
-        // 2. Separator + Bots button + Plugin Marketplace button
-        var midSection = new NodeList
-        {
-            new Div { Class = "octopus-rail-divider" },
-        };
-
-        var botActive = state?.IsBotMode == true;
-        var hasBots = (state?.BotCount ?? 0) > 0;
-        var botTooltip = AppLangResources.Get(AppLangResourceKind.BotRailTooltip);
-        var botClass = "octopus-rail-tile bot-chip";
-        if (hasBots)
-        {
-            botClass += " has-bots";
-        }
-
-        if (botActive)
-        {
-            botClass += " active";
-        }
-
-        var botChip = new Div
-        {
-            Class = botClass,
-            OnClick = _ => state?.EnterBotMode(),
-            Children = [new Svg(AwSidebarStyles.BotIcon) { Style = "width:16px;height:16px;" }],
-        };
-        botChip.Attributes["data-slot"] = "rail-bot-chip";
-        botChip.Attributes["title"] = botTooltip;
-        botChip.Attributes["aria-label"] = botTooltip;
-        if (botActive)
-        {
-            botChip.Attributes["data-active"] = "true";
-        }
-
-        midSection.Add(WrapInSlot(botChip, isActive: botActive));
-
-        var marketplaceActive = state?.IsPluginMarketplaceActive == true;
-        var marketplaceTooltip = AppLangResources.Get(AppLangResourceKind.PluginMarketplace);
-        var marketplaceBtn = new Div
-        {
-            Class = marketplaceActive ? "octopus-rail-icon-btn active" : "octopus-rail-icon-btn",
-            OnClick = _ => state?.RequestPluginMarketplace(),
-            Children = [new Svg(AwSidebarStyles.BlocksIcon) { Style = "width:16px;height:16px;" }],
-        };
-        marketplaceBtn.Attributes["data-slot"] = "rail-marketplace-btn";
-        marketplaceBtn.Attributes["title"] = marketplaceTooltip;
-        marketplaceBtn.Attributes["aria-label"] = marketplaceTooltip;
-        if (marketplaceActive)
-        {
-            marketplaceBtn.Attributes["data-active"] = "true";
-        }
-
-        midSection.Add(WrapInSlot(marketplaceBtn, isActive: marketplaceActive));
-
-        // 3. Bottom-aligned utility dock (margin-top: auto): Overflow hidden projects + Settings + Account/Remote Devices
-        var bottomChildren = new NodeList
-        {
-            new Div { Class = "octopus-rail-divider" },
-        };
-
-        var hiddenProjects = state?.HiddenProjectsForCurrentDevice() ?? [];
-        if (hiddenProjects.Count > 0)
-        {
-            var overflowBtn = new Div
-            {
-                Class = state?.IsOverflowOpen == true ? "octopus-rail-icon-btn active" : "octopus-rail-icon-btn",
-                OnClick = _ => state?.ToggleOverflow(),
-                Children = [new Svg(ArcIcons.Ellipsis) { Style = "width:15px;height:15px;" }],
-            };
-            overflowBtn.Attributes["data-slot"] = "rail-overflow-btn";
-            overflowBtn.Attributes["title"] = $"{hiddenProjects.Count}";
-            bottomChildren.Add(overflowBtn);
-
-            if (state?.IsOverflowOpen == true)
-            {
-                foreach (var hidden in hiddenProjects)
-                {
-                    bottomChildren.Add(BuildProjectSlot(hidden, false, state.SelectProject));
-                }
-            }
-        }
-
-        var settingsLabel = AppLangResources.Get(AppLangResourceKind.Settings);
-        var settingsBtn = new Div
+        var importLabel = AppLangResources.Get(AppLangResourceKind.ExternalImportTooltip);
+        var importBtn = new Div
         {
             Class = "octopus-rail-icon-btn",
-            OnClick = _ => state?.RequestSettings(),
-            Children = [new Svg(ArcIcons.Settings) { Style = "width:16px;height:16px;" }],
+            OnClick = _ => state?.RequestImportExternal(),
+            Children = [new Svg(AwSidebarStyles.FolderInputIcon) { Style = "width:var(--octopus-top-icon-size, 14px);height:var(--octopus-top-icon-size, 14px);" }],
         };
-        settingsBtn.Attributes["data-slot"] = "rail-settings-btn";
-        settingsBtn.Attributes["title"] = settingsLabel;
-        settingsBtn.Attributes["aria-label"] = settingsLabel;
-        bottomChildren.Add(settingsBtn);
+        importBtn.Attributes["data-slot"] = "rail-import-external-btn";
+        importBtn.Attributes["title"] = importLabel;
+        importBtn.Attributes["aria-label"] = importLabel;
+        projectEntries.Add(importBtn);
 
-        // Account / Remote Devices badge button
-        var currentDevice = state?.CurrentDevice;
-        var deviceContent = BuildDeviceAvatarContent(currentDevice);
-        var deviceStatusClass = currentDevice?.Status switch
+        // Single gliding spring active pill inside RailEntriesHost
+        var currentPillY = _activePillY?.Peek() ?? 0.0;
+        var pillClass = hasVisibleActiveTarget ? "octopus-rail-active-pill" : "octopus-rail-active-pill hidden";
+        var activePill = new Div
         {
-            AwDeviceConnectionStatus.Online => "octopus-status-dot online",
-            AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
-            AwDeviceConnectionStatus.SshReady => "octopus-status-dot working",
-            _ => "octopus-status-dot offline",
+            Ref = _activePillRef,
+            Class = pillClass,
+            Style = FormattableString.Invariant($"transform:translateY({currentPillY:0.##}px);"),
         };
-        var deviceTip = currentDevice is not null
-            ? $"{currentDevice.Name} · {currentDevice.StatusText}"
-            : AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader);
-        var deviceChildren = new NodeList
-        {
-            deviceContent,
-            new Div
-            {
-                Class = "octopus-rail-badge-pip",
-                Children = [new Div { Class = deviceStatusClass }],
-            },
-        };
-        var otherWaiting = state?.Devices
-            .Where(d => !string.Equals(d.Id, state.ActiveDeviceId, StringComparison.Ordinal))
-            .Sum(static d => d.WaitingCount) ?? 0;
-        if (otherWaiting > 0)
-        {
-            deviceChildren.Add(new Div
-            {
-                Class = "octopus-rail-count-badge",
-                Children = [new Text(otherWaiting > 9 ? "9+" : otherWaiting.ToString(CultureInfo.InvariantCulture))],
-            });
-        }
+        activePill.Attributes["data-slot"] = "rail-active-pill";
 
-        var deviceBadge = new Div
+        var entriesHost = new Div
         {
-            Class = "octopus-rail-tile round",
-            Style = $"background-color:{currentDevice?.BackgroundHex ?? "#3B82F6"};color:#FFFFFF;",
-            OnClick = _ => state?.RequestAccount(),
-            Children = deviceChildren,
+            Ref = _entriesHostRef,
+            Class = "octopus-rail-entries-host",
+            Children =
+            [
+                activePill,
+                new Div
+                {
+                    Class = "octopus-rail-entries-stack",
+                    Children = projectEntries,
+                },
+            ],
         };
-        deviceBadge.Attributes["data-slot"] = "rail-device-badge";
-        deviceBadge.Attributes["data-account-btn"] = "true";
-        deviceBadge.Attributes["title"] = deviceTip;
-        deviceBadge.Attributes["aria-label"] = deviceTip;
-        bottomChildren.Add(WrapInSlot(deviceBadge, isActive: state?.IsDeviceSwitcherOpen == true));
+
+        // 3. BOTTOM utility dock: subtle divider + "..." hover overflow drawer + pinned Marketplace + Settings
+        var bottomChildren = BuildBottomDock(state);
+
+        SchedulePillSync();
 
         var rail = new Div
         {
@@ -229,13 +194,13 @@ public sealed class AwProjectRailView : Component
             [
                 new Div
                 {
-                    Class = "octopus-rail-projects-scroll",
-                    Children = projectEntries,
+                    Class = "octopus-rail-top",
+                    Children = topChildren,
                 },
                 new Div
                 {
-                    Class = "octopus-rail-section",
-                    Children = midSection,
+                    Class = "octopus-rail-projects-scroll",
+                    Children = [entriesHost],
                 },
                 new Div
                 {
@@ -248,59 +213,562 @@ public sealed class AwProjectRailView : Component
         return rail;
     }
 
-    internal static Div BuildProjectSlot(AwProjectChipItem project, bool isActive, Action<string>? onSelect)
+    private Div BuildDeviceSwitcherSlot(AwSidebarState? state)
     {
-        var chip = BuildProjectChip(project, isActive, onSelect);
-        return WrapInSlot(chip, isActive);
-    }
+        var currentDevice = state?.CurrentDevice;
+        var deviceImage = currentDevice is not null
+            ? AwSidebarStyles.TryLoadIconImage(currentDevice.IconImagePath, "device-" + currentDevice.Id)
+            : null;
+        var deviceContent = BuildDeviceAvatarContent(currentDevice, deviceImage);
 
-    internal static Div BuildProjectChip(AwProjectChipItem project, bool isActive, Action<string>? onSelect)
-    {
-        Node iconNode;
-        if (project.Pixel is { } pixel)
+        var statusDotClass = currentDevice?.Status switch
         {
-            iconNode = new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White };
+            AwDeviceConnectionStatus.Online => "octopus-status-dot online",
+            AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
+            AwDeviceConnectionStatus.SshReady => "octopus-status-dot",
+            _ => "octopus-status-dot offline",
+        };
+        var statusDotStyle = currentDevice?.Status switch
+        {
+            AwDeviceConnectionStatus.SshReady => "background-color:var(--arc-accent);",
+            AwDeviceConnectionStatus.Offline => "opacity:0.55;",
+            _ => string.Empty,
+        };
+
+        var deviceTip = currentDevice is not null
+            ? $"{currentDevice.Name} · {currentDevice.StatusText}"
+            : AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader);
+        var badgeBg = deviceImage is not null
+            ? "transparent"
+            : (currentDevice?.BackgroundHex ?? "#6366F1");
+        var badgeOpacity = currentDevice?.Status == AwDeviceConnectionStatus.Offline ? "opacity:0.58;" : string.Empty;
+
+        var deviceBtn = new Div
+        {
+            Class = "octopus-rail-tile round",
+            Style = $"background-color:{badgeBg};color:#FFFFFF;{badgeOpacity}",
+            OnClick = _ => state?.RequestAccount(),
+            Children = [deviceContent],
+        };
+        deviceBtn.Attributes["data-slot"] = "rail-device-badge";
+        deviceBtn.Attributes["data-account-btn"] = "true";
+        deviceBtn.Attributes["title"] = deviceTip;
+        deviceBtn.Attributes["aria-label"] = deviceTip;
+
+        var slotChildren = new NodeList
+        {
+            new Div { Class = "octopus-rail-slot-ring round" },
+            deviceBtn,
+            // Bottom-right status dot
+            new Div
+            {
+                Class = "octopus-rail-device-status-pip",
+                Children = [new Div { Class = statusDotClass, Style = statusDotStyle }],
+            },
+        };
+
+        // Bottom-left corner: signed-in account avatar / session-ended "!" / chevron switcher cue
+        if (state?.IsAccountSessionEnded == true)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-device-account-corner ended",
+                Children = [new Text("!")],
+            });
+        }
+        else if (!string.IsNullOrWhiteSpace(state?.AccountAvatarPath) || !string.IsNullOrWhiteSpace(state?.AccountInitial))
+        {
+            var acctImg = AwSidebarStyles.TryLoadIconImage(state?.AccountAvatarPath);
+            Node acctContent = acctImg is not null
+                ? new Image { Source = acctImg, Alt = state?.AccountInitial ?? "", Class = "octopus-rail-chip-img" }
+                : new Text(state?.AccountInitial ?? "?");
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-device-account-corner",
+                Children = [acctContent],
+            });
         }
         else
         {
-            iconNode = new Text(project.Initial) { Style = "font-size:12px;font-weight:700;color:#FFFFFF;" };
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-device-chevron-corner",
+                Children = [new Svg(ArcIcons.ChevronDown) { Style = "width:8px;height:8px;" }],
+            });
         }
 
-        var children = new NodeList { iconNode };
+        // Top-right: cross-device attention badge (waiting count or working ring on other devices)
+        var otherDevices = state?.Devices
+            .Where(d => !string.Equals(d.Id, state.ActiveDeviceId, StringComparison.Ordinal))
+            .ToList();
+        var otherWaiting = otherDevices?.Sum(static d => d.WaitingCount) ?? 0;
+        var otherWorking = otherDevices?.Any(static d => d.IsWorking) == true;
+        if (otherWaiting > 0)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-count-badge",
+                Children = [new Text(otherWaiting > 9 ? "9+" : otherWaiting.ToString(CultureInfo.InvariantCulture))],
+            });
+        }
+        else if (otherWorking)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-status-badge",
+                Style = "right:-1px;top:-1px;bottom:auto;",
+                Children = [AwSidebarStyles.BuildCalmRing(10)],
+            });
+        }
+
+        return new Div
+        {
+            Class = "octopus-rail-slot",
+            Children = slotChildren,
+        };
+    }
+
+    private Div BuildBotEntrySlot(AwSidebarState? state)
+    {
+        var botActive = state is not null && state.IsBotMode && !state.IsPluginMarketplaceActive;
+        var effectiveBotCount = Math.Max(state?.BotCount ?? 0, state?.BotAvatars.Count ?? 0);
+        var hasBots = effectiveBotCount > 0;
+        var botTooltip = AppLangResources.Get(AppLangResourceKind.BotRailTooltip);
+
+        var ringClass = botActive
+            ? "octopus-rail-slot-ring active"
+            : hasBots
+                ? "octopus-rail-slot-ring bot-idle"
+                : "octopus-rail-slot-ring bot-dashed";
+
+        var botClass = "octopus-rail-tile bot-chip";
+        if (hasBots)
+        {
+            botClass += " has-bots";
+        }
+
+        if (botActive)
+        {
+            botClass += " active";
+        }
+
+        Node botContent;
+        if (!hasBots)
+        {
+            botContent = new Svg(AwSidebarStyles.BotIcon)
+            {
+                Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);",
+            };
+        }
+        else if (effectiveBotCount == 1)
+        {
+            var single = state is { BotAvatars.Count: > 0 }
+                ? state.BotAvatars[0]
+                : new AwBotRailAvatar("bot-1", "Bot", FallbackBotPalette[0]);
+            botContent = BuildSingleBotAvatar(single);
+        }
+        else
+        {
+            botContent = BuildBotAvatarGrid(state, effectiveBotCount);
+        }
+
+        var botChip = new Div
+        {
+            Class = botClass,
+            OnClick = _ => state?.EnterBotMode(),
+            Children = [botContent],
+        };
+        botChip.Attributes["data-slot"] = "rail-bot-chip";
+        botChip.Attributes["title"] = botTooltip;
+        botChip.Attributes["aria-label"] = botTooltip;
+        if (botActive)
+        {
+            botChip.Attributes["data-active"] = "true";
+        }
+
+        var slotChildren = new NodeList
+        {
+            new Div { Class = ringClass },
+            botChip,
+        };
+
+        var attention = state?.BotAttentionCount ?? 0;
+        if (attention > 0)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-count-badge",
+                Children = [new Text(attention > 9 ? "9+" : attention.ToString(CultureInfo.InvariantCulture))],
+            });
+        }
+        else if (state?.IsBotWorking == true)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-status-badge",
+                Style = "right:-1px;bottom:-1px;",
+                Children = [AwSidebarStyles.BuildCalmRing(10)],
+            });
+        }
+
+        return new Div
+        {
+            Class = "octopus-rail-slot",
+            Children = slotChildren,
+        };
+    }
+
+    private static Node BuildSingleBotAvatar(AwBotRailAvatar bot)
+    {
+        var image = AwSidebarStyles.TryLoadIconImage(bot.IconImagePath, "bot-" + bot.Id);
+        if (image is not null)
+        {
+            return new Image
+            {
+                Source = image,
+                Alt = bot.Name,
+                Class = "octopus-rail-chip-img",
+            };
+        }
+
+        var lucide = AwSidebarStyles.ResolveProjectLucideIcon(bot.LucideIconName);
+        Node inner = lucide is not null
+            ? new Svg(lucide) { Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;" }
+            : new Text(bot.Initial) { Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;" };
+
+        return new Div
+        {
+            Style = $"display:flex;align-items:center;justify-content:center;width:100%;height:100%;background-color:{bot.BackgroundHex};border-radius:var(--arc-radius-panel, 8px);",
+            Children = [inner],
+        };
+    }
+
+    private static Div BuildBotAvatarGrid(AwSidebarState? state, int count)
+    {
+        var tiles = new NodeList();
+        var avatars = state?.BotAvatars ?? [];
+        var shown = Math.Min(4, count);
+
+        for (var i = 0; i < shown; i++)
+        {
+            var bot = i < avatars.Count
+                ? avatars[i]
+                : new AwBotRailAvatar($"bot-{i + 1}", $"B{i + 1}", FallbackBotPalette[i % FallbackBotPalette.Length]);
+            var img = AwSidebarStyles.TryLoadIconImage(bot.IconImagePath, "bot-" + bot.Id);
+            if (img is not null)
+            {
+                tiles.Add(new Div
+                {
+                    Class = "octopus-rail-bot-mini",
+                    Children = [new Image { Source = img, Alt = bot.Name, Class = "octopus-rail-chip-img" }],
+                });
+            }
+            else
+            {
+                var lucide = AwSidebarStyles.ResolveProjectLucideIcon(bot.LucideIconName);
+                Node inner = lucide is not null
+                    ? new Svg(lucide) { Style = "width:8px;height:8px;color:#FFFFFF;" }
+                    : new Text(bot.Initial);
+                tiles.Add(new Div
+                {
+                    Class = "octopus-rail-bot-mini",
+                    Style = $"background-color:{bot.BackgroundHex};",
+                    Children = [inner],
+                });
+            }
+        }
+
+        return new Div
+        {
+            Class = "octopus-rail-bot-grid",
+            Children = tiles,
+        };
+    }
+
+    private NodeList BuildBottomDock(AwSidebarState? state)
+    {
+        var bottomChildren = new NodeList
+        {
+            new Div { Class = "octopus-rail-divider subtle" },
+        };
+
+        var hiddenProjects = state?.HiddenProjectsForCurrentDevice() ?? [];
+        var showPinnedMarketplace = state?.ShowPinnedMarketplace == true;
+        var showMarketplaceInOverflow = !showPinnedMarketplace;
+        var showOverflowDock = hiddenProjects.Count > 0 || showMarketplaceInOverflow;
+        var isOverflowOpen = state?.IsOverflowOpen == true;
+        var upgradeCount = state?.PluginMarketplaceUpgradeCount ?? 0;
+        var upgradeBadgeText = upgradeCount > 99 ? "99+" : upgradeCount.ToString(CultureInfo.InvariantCulture);
+
+        if (showOverflowDock)
+        {
+            var hasHiddenAttention = hiddenProjects.Any(static p => p.Activity == AwSessionActivity.Waiting);
+            var isHiddenWorking = hiddenProjects.Any(static p => p.Activity == AwSessionActivity.Working);
+            var showOverflowDot = !isOverflowOpen && (hasHiddenAttention || (showMarketplaceInOverflow && upgradeCount > 0));
+            var showHiddenWorking = !isOverflowOpen && !hasHiddenAttention && isHiddenWorking;
+            var showHiddenCount = !isOverflowOpen && hiddenProjects.Count > 0 && !showOverflowDot && !showHiddenWorking;
+
+            var handleChildren = new NodeList
+            {
+                new Svg(ArcIcons.Ellipsis) { Style = "width:16px;height:16px;" },
+            };
+            if (showOverflowDot)
+            {
+                handleChildren.Add(new Div { Class = "octopus-rail-overflow-dot" });
+            }
+            else if (showHiddenWorking)
+            {
+                handleChildren.Add(new Div
+                {
+                    Class = "octopus-rail-status-badge",
+                    Style = "width:12px;height:12px;right:1px;top:1px;bottom:auto;background-color:var(--arc-surface-muted);border:0;",
+                    Children = [AwSidebarStyles.BuildCalmRing(9)],
+                });
+            }
+            else if (showHiddenCount)
+            {
+                handleChildren.Add(new Div
+                {
+                    Class = "octopus-rail-overflow-count",
+                    Children = [new Text(hiddenProjects.Count > 9 ? "9+" : hiddenProjects.Count.ToString(CultureInfo.InvariantCulture))],
+                });
+            }
+
+            var overflowTip = AppLangResources.Get(AppLangResourceKind.RailOverflowMore);
+            var handleBtn = new Div
+            {
+                Class = "octopus-rail-overflow-handle",
+                OnClick = _ => state?.ToggleOverflow(),
+                Children = handleChildren,
+            };
+            handleBtn.Attributes["data-slot"] = "rail-overflow-btn";
+            handleBtn.Attributes["title"] = overflowTip;
+            handleBtn.Attributes["aria-label"] = overflowTip;
+
+            var trayChildren = new NodeList();
+            if (hiddenProjects.Count > 0 && state is not null)
+            {
+                foreach (var hidden in hiddenProjects)
+                {
+                    trayChildren.Add(BuildProjectSlot(hidden, isActive: false, state.SelectProject));
+                }
+            }
+
+            if (hiddenProjects.Count > 0 && showMarketplaceInOverflow)
+            {
+                trayChildren.Add(new Div
+                {
+                    Style = "width:22px;height:1px;background-color:var(--arc-border-subtle);flex-shrink:0;",
+                });
+            }
+
+            if (showMarketplaceInOverflow)
+            {
+                trayChildren.Add(BuildMarketplaceSlot(state, isPinnedSlot: false, upgradeCount, upgradeBadgeText));
+            }
+
+            var capsule = new Div
+            {
+                Class = isOverflowOpen ? "octopus-rail-overflow-capsule open" : "octopus-rail-overflow-capsule",
+                OnPointerEnter = _ =>
+                {
+                    CancelOverflowCloseTimer();
+                    state?.SetOverflowOpen(true);
+                },
+                OnPointerLeave = _ => ScheduleOverflowClose(state),
+                Children =
+                [
+                    handleBtn,
+                    new Div
+                    {
+                        Class = "octopus-rail-overflow-tray",
+                        Children = trayChildren,
+                    },
+                ],
+            };
+            capsule.Attributes["data-slot"] = "rail-overflow-dock";
+            bottomChildren.Add(capsule);
+        }
+
+        if (showPinnedMarketplace)
+        {
+            bottomChildren.Add(BuildMarketplaceSlot(state, isPinnedSlot: true, upgradeCount, upgradeBadgeText));
+        }
+
+        var settingsLabel = AppLangResources.Get(AppLangResourceKind.Settings);
+        var settingsBtn = new Div
+        {
+            Class = "octopus-rail-icon-btn",
+            OnClick = _ => state?.RequestSettings(),
+            Children = [new Svg(ArcIcons.Settings) { Style = "width:var(--octopus-top-icon-size, 14px);height:var(--octopus-top-icon-size, 14px);" }],
+        };
+        settingsBtn.Attributes["data-slot"] = "rail-settings-btn";
+        settingsBtn.Attributes["title"] = settingsLabel;
+        settingsBtn.Attributes["aria-label"] = settingsLabel;
+        bottomChildren.Add(settingsBtn);
+
+        return bottomChildren;
+    }
+
+    private static Div BuildMarketplaceSlot(AwSidebarState? state, bool isPinnedSlot, int upgradeCount, string upgradeBadgeText)
+    {
+        var marketplaceActive = state?.IsPluginMarketplaceActive == true;
+        var isPinned = state?.IsPluginMarketplacePinned == true;
+        var marketplaceTooltip = AppLangResources.Get(AppLangResourceKind.PluginMarketplace);
+        var pinTooltip = AppLangResources.Get(
+            isPinned ? AppLangResourceKind.UnpinPluginMarketplace : AppLangResourceKind.PinPluginMarketplace);
+
+        var marketplaceBtn = new Div
+        {
+            Class = marketplaceActive ? "octopus-rail-util-btn active" : "octopus-rail-util-btn",
+            OnClick = _ => state?.RequestPluginMarketplace(),
+            Children = [new Svg(AwSidebarStyles.BlocksIcon) { Style = "width:17px;height:17px;" }],
+        };
+        marketplaceBtn.Attributes["data-slot"] = "rail-marketplace-btn";
+        marketplaceBtn.Attributes["title"] = marketplaceTooltip;
+        marketplaceBtn.Attributes["aria-label"] = marketplaceTooltip;
+        if (marketplaceActive)
+        {
+            marketplaceBtn.Attributes["data-active"] = "true";
+        }
+
+        var pinBtn = new Div
+        {
+            Class = isPinned ? "octopus-rail-pin-mini pinned" : "octopus-rail-pin-mini",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                state?.TogglePluginMarketplacePinned();
+            },
+            Children = [new Svg(isPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin) { Style = "width:9px;height:9px;" }],
+        };
+        pinBtn.Attributes["data-slot"] = "rail-marketplace-pin";
+        pinBtn.Attributes["title"] = pinTooltip;
+        pinBtn.Attributes["aria-label"] = pinTooltip;
+
+        var slotChildren = new NodeList();
+        if (isPinnedSlot && marketplaceActive)
+        {
+            slotChildren.Add(new Div { Class = "octopus-rail-pinned-active-bar" });
+        }
+
+        slotChildren.Add(marketplaceBtn);
+
+        if (upgradeCount > 0)
+        {
+            slotChildren.Add(new Div
+            {
+                Class = "octopus-rail-upgrade-badge",
+                Children = [new Text(upgradeBadgeText)],
+            });
+        }
+
+        slotChildren.Add(pinBtn);
+
+        return new Div
+        {
+            Class = isPinnedSlot ? "octopus-rail-pinned-slot" : "octopus-rail-slot",
+            Style = isPinnedSlot ? string.Empty : "width:38px;height:38px;",
+            Children = slotChildren,
+        };
+    }
+
+    internal static Div BuildProjectSlot(AwProjectChipItem project, bool isActive, Action<string>? onSelect)
+    {
+        var image = AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
+        var chip = BuildProjectChip(project, isActive, onSelect, image);
+
+        var slotChildren = new NodeList();
+        if (isActive)
+        {
+            slotChildren.Add(new Div { Class = "octopus-rail-slot-ring active" });
+        }
+        else if (image is null)
+        {
+            // Neutral backing behind inactive solid-color tiles so capsule tint never bleeds through.
+            slotChildren.Add(new Div { Class = "octopus-rail-dim-backdrop" });
+        }
+
+        slotChildren.Add(chip);
+
         if (project.Activity != AwSessionActivity.Idle)
         {
-            var dotClass = project.Activity switch
-            {
-                AwSessionActivity.Waiting => "octopus-status-dot waiting",
-                AwSessionActivity.Working => "octopus-status-dot working",
-                AwSessionActivity.Error => "octopus-status-dot danger",
-                _ => "octopus-status-dot online",
-            };
-            children.Add(new Div
-            {
-                Class = "octopus-rail-badge-pip",
-                Children = [new Div { Class = dotClass }],
-            });
+            slotChildren.Add(BuildChipActivityBadge(project.Activity));
         }
 
         if (project.UnreadCount > 0)
         {
-            children.Add(new Div
+            slotChildren.Add(new Div
             {
-                Class = "octopus-rail-count-badge",
-                Children = [new Text(project.UnreadCount > 9 ? "9+" : project.UnreadCount.ToString(CultureInfo.InvariantCulture))],
+                Class = "octopus-rail-plugin-badge",
+                Children = [new Text(project.UnreadCount > 99 ? "99+" : project.UnreadCount.ToString(CultureInfo.InvariantCulture))],
             });
         }
 
+        var slot = new Div
+        {
+            Class = "octopus-rail-slot",
+            Children = slotChildren,
+        };
+        if (isActive)
+        {
+            slot.Attributes["data-rail-pill-target"] = "chip:" + project.Id;
+        }
+
+        return slot;
+    }
+
+    internal static Div BuildProjectChip(
+        AwProjectChipItem project,
+        bool isActive,
+        Action<string>? onSelect,
+        ImageSource? preloadedImage = null)
+    {
+        var image = preloadedImage ?? AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
+        Node iconNode;
+        if (image is not null)
+        {
+            iconNode = new Image
+            {
+                Source = image,
+                Alt = project.Name,
+                Class = "octopus-rail-chip-img",
+            };
+        }
+        else if (project.Pixel is { } pixel)
+        {
+            iconNode = new PixelIconView { Icon = pixel, Size = 20, Foreground = Color.White };
+        }
+        else if (AwSidebarStyles.ResolveProjectLucideIcon(project.LucideIconName) is { } lucideSvg)
+        {
+            iconNode = new Svg(lucideSvg)
+            {
+                Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;",
+            };
+        }
+        else
+        {
+            iconNode = new Text(project.Initial)
+            {
+                Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;",
+            };
+        }
+
+        var bg = image is not null ? "transparent" : project.BackgroundHex;
+        var chipClass = isActive || image is not null
+            ? "octopus-rail-tile active"
+            : "octopus-rail-tile inactive";
+        var tip = string.IsNullOrWhiteSpace(project.Path) ? project.Name : $"{project.Name}\n{project.Path}";
+
         var chip = new Div
         {
-            Class = isActive ? "octopus-rail-tile active" : "octopus-rail-tile inactive",
-            Style = $"background-color:{project.BackgroundHex};color:#FFFFFF;",
+            Class = chipClass,
+            Style = $"background-color:{bg};color:#FFFFFF;",
             OnClick = _ => onSelect?.Invoke(project.Id),
-            Children = children,
+            Children = [iconNode],
         };
         chip.Attributes["data-project-chip"] = project.Id;
-        chip.Attributes["title"] = project.Name;
+        chip.Attributes["title"] = tip;
         chip.Attributes["aria-label"] = project.Name;
         if (isActive)
         {
@@ -310,37 +778,186 @@ public sealed class AwProjectRailView : Component
         return chip;
     }
 
-    private static Div WrapInSlot(Node tile, bool isActive)
+    internal static Div BuildChipActivityBadge(AwSessionActivity activity)
     {
-        var children = new NodeList();
-        if (isActive)
+        Node inner = activity switch
         {
-            var pill = new Div { Class = "octopus-rail-active-pill" };
-            pill.Attributes["data-slot"] = "rail-active-pill";
-            children.Add(pill);
-        }
-
-        children.Add(tile);
+            AwSessionActivity.Working => AwSidebarStyles.BuildCalmRing(10),
+            AwSessionActivity.Waiting => new Div { Class = "octopus-status-dot waiting" },
+            AwSessionActivity.Error => new Div { Class = "octopus-status-dot danger" },
+            _ => new Div { Class = "octopus-status-dot online" },
+        };
         return new Div
         {
-            Class = "octopus-rail-slot",
-            Children = children,
+            Class = "octopus-rail-status-badge",
+            Children = [inner],
         };
     }
 
-    private static Node BuildDeviceAvatarContent(AwDeviceEntry? device)
+    private static Node BuildDeviceAvatarContent(AwDeviceEntry? device, ImageSource? image)
     {
+        if (image is not null)
+        {
+            return new Image
+            {
+                Source = image,
+                Alt = device?.Name ?? string.Empty,
+                Class = "octopus-rail-chip-img",
+            };
+        }
+
         if (device?.Pixel is { } pixel)
         {
-            return new PixelIconView { Icon = pixel, Size = 17, Foreground = Color.White };
+            return new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White };
+        }
+
+        if (AwSidebarStyles.ResolveProjectLucideIcon(device?.EffectiveLucideIconName) is { } explicitSvg)
+        {
+            return new Svg(explicitSvg)
+            {
+                Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;",
+            };
         }
 
         if (device is null)
         {
-            return new Svg(ArcIcons.User) { Style = "width:15px;height:15px;color:#FFFFFF;" };
+            return new Svg(ArcIcons.User) { Style = "width:14px;height:14px;color:#FFFFFF;" };
         }
 
-        return new Text(device.Initial) { Style = "font-size:12px;font-weight:700;color:#FFFFFF;" };
+        // Default Lucide icons matching Avalonia's DeviceEntryViewModel when uncustomized
+        var defaultSvg = device.Kind switch
+        {
+            AwDeviceKind.Local => AwSidebarStyles.LaptopIcon,
+            AwDeviceKind.Cloud => ArcIcons.Cloud,
+            AwDeviceKind.Ssh => ArcIcons.Terminal,
+            _ => ArcIcons.Monitor,
+        };
+        return new Svg(defaultSvg)
+        {
+            Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;",
+        };
+    }
+
+    private void SchedulePillSync()
+    {
+        if (!IsMounted || _pillSyncScheduled || Root is null)
+        {
+            return;
+        }
+
+        _pillSyncScheduled = true;
+        Root.RequestAfterLayout(SyncActivePillAfterLayout);
+    }
+
+    private void SyncActivePillAfterLayout()
+    {
+        _pillSyncScheduled = false;
+        if (!IsMounted || _activePillY is not { } pillY)
+        {
+            return;
+        }
+
+        var hostEl = _entriesHostRef.Current;
+        var pillEl = _activePillRef.Current;
+        if (hostEl is null || pillEl is null)
+        {
+            return;
+        }
+
+        var target = FindPillTargetElement(hostEl);
+        if (target is null)
+        {
+            pillEl.SetStyleOverride("opacity", "0");
+            _activePillPlaced = false;
+            _lastActiveSelectionKey = null;
+            return;
+        }
+
+        var (targetEl, key) = target.Value;
+        var hostRect = hostEl.GetBoundingRect();
+        var targetRect = targetEl.GetBoundingRect();
+        if (targetRect.Height <= 0)
+        {
+            return;
+        }
+
+        var targetY = Math.Round((targetRect.Y - hostRect.Y) + (targetRect.Height - ActivePillHeight) / 2.0);
+        var keyChanged = !string.Equals(_lastActiveSelectionKey, key, StringComparison.Ordinal);
+        _lastActiveSelectionKey = key;
+        pillEl.SetStyleOverride("opacity", "1");
+
+        var shouldGlide = keyChanged
+            && _activePillPlaced
+            && Math.Abs(targetY - _activePillTargetY) > 0.5
+            && ArcThemeManager.MotionLevel == ArcMotionLevel.Full;
+
+        _activePillTargetY = targetY;
+        if (shouldGlide)
+        {
+            pillY.AnimateTo(Root?.Clock, targetY, SwitchSpring);
+        }
+        else if (!_activePillPlaced || (Math.Abs(pillY.Peek() - targetY) > 0.5 && !pillY.IsAnimating))
+        {
+            pillY.Jump(targetY);
+        }
+
+        _activePillPlaced = true;
+    }
+
+    private void ApplyPillY(double y)
+    {
+        if (_activePillRef.Current is { } pillEl)
+        {
+            pillEl.SetStyleOverride("transform", FormattableString.Invariant($"translateY({y:0.##}px)"));
+        }
+    }
+
+    private static (Element Element, string Key)? FindPillTargetElement(Element root)
+    {
+        if (root.GetAttribute("data-rail-pill-target") is { Length: > 0 } key)
+        {
+            return (root, key);
+        }
+
+        var children = root.ElementChildren;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var match = FindPillTargetElement(children[i]);
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private void ScheduleOverflowClose(AwSidebarState? state)
+    {
+        CancelOverflowCloseTimer();
+        if (state is null || !state.IsOverflowOpen)
+        {
+            return;
+        }
+
+        if (Root?.Clock is { } clock)
+        {
+            _overflowCloseHandle = clock.Schedule(OverflowCloseDelay, () =>
+            {
+                _overflowCloseHandle = null;
+                state.SetOverflowOpen(false);
+            });
+        }
+        else
+        {
+            state.SetOverflowOpen(false);
+        }
+    }
+
+    private void CancelOverflowCloseTimer()
+    {
+        _overflowCloseHandle?.Dispose();
+        _overflowCloseHandle = null;
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -361,6 +978,10 @@ public sealed class AwProjectRailView : Component
             {
                 State.Changed += OnStateChanged;
             }
+
+            _activePillPlaced = false;
+            _lastActiveSelectionKey = null;
+            SchedulePillSync();
         }
     }
 }

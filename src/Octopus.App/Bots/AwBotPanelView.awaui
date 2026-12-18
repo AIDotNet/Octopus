@@ -14,7 +14,7 @@
 }
 
 <div class="octo-bots-sidebar" data-slot="bot-panel-view" data-bot-count="@bots.Count" data-lang="@LangVersion" data-rev="@Revision">
-    <!-- Compact Sidebar Header -->
+    <!-- Top Header + Primary Action Row + Pinned Calendar + Search (07a & 07b PNGs) -->
     <div class="octo-bots-sidebar-header">
         <div class="octo-bots-header-row">
             <div class="octo-bots-header-title-wrap">
@@ -24,24 +24,45 @@
                     <text class="octo-bots-header-count">@($"{bots.Count}")</text>
                 }
             </div>
-            <div class="octo-row-inline" style="gap: 2px;">
-                @if (hasAnyContent)
-                {
-                    <div class="@(ShowSearch ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
-                         data-slot="bot-panel-search-toggle"
-                         @onclick="ToggleSearch">
-                        <Icon Document="@ArcIcons.Search" Size="13px" />
-                    </div>
-                }
-                <div class="@(ShowPlusMenu ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
-                     data-slot="bot-panel-plus-btn"
-                     @onclick="TogglePlusMenu">
-                    <Icon Document="@ArcIcons.Plus" Size="14px" />
-                </div>
+            <div class="octo-bots-icon-btn"
+                 data-slot="bot-panel-back-projects"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BackToProjects)"
+                 @onclick="@(_ => OnBackToProjects?.Invoke())">
+                <Icon Document="@ArcIcons.LayoutGrid" Size="14px" />
             </div>
         </div>
 
-        <!-- Subtle '+' Action Menu (New Bot / New Group / Import Bot) -->
+        <!-- Always-at-top high-contrast "+ 新建 Bot" + 3 compact 28x28 secondary icon buttons -->
+        <div class="octo-bots-action-row" data-slot="bot-panel-action-row">
+            <div class="octo-bot-primary-btn"
+                 style="flex: 1;"
+                 data-slot="bot-panel-new-bot-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)"
+                 @onclick="TriggerNewBot">
+                <Icon Document="@ArcIcons.Plus" Size="14px" />
+                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</text>
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-new-group-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewButton)"
+                 @onclick="TriggerNewGroup">
+                <Icon Document="@ArcIcons.Users" Size="14px" />
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-new-category-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotCategoryNewButton)"
+                 @onclick="TriggerNewCategory">
+                <Icon Document="@AwBotIcons.Tags" Size="14px" />
+            </div>
+            <div class="octo-bot-secondary-icon-btn"
+                 data-slot="bot-panel-import-btn"
+                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotImportFromLinkButton)"
+                 @onclick="TriggerImportBot">
+                <Icon Document="@ArcIcons.Link2" Size="14px" />
+            </div>
+        </div>
+
+        <!-- Optional '+' Action Menu preserved for programmatic TogglePlusMenu callers -->
         @if (ShowPlusMenu)
         {
             <div class="octo-bots-plus-menu" data-slot="bot-panel-plus-menu">
@@ -63,8 +84,19 @@
             </div>
         }
 
-        <!-- Optional Search Input (only shown when toggled) -->
-        @if (ShowSearch && hasAnyContent)
+        <!-- Pinned Bot Task Calendar full-width row (07b & 07f PNGs) -->
+        @if (bots.Count > 0)
+        {
+            <div class="@(activeMode == "calendar" ? "octo-bots-calendar-row selected" : "octo-bots-calendar-row")"
+                 data-bot-nav="calendar"
+                 @onclick="HandleOpenCalendar">
+                <Icon Document="@AwBotIcons.CalendarRange" Size="14px" />
+                <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarTitle)</text>
+            </div>
+        }
+
+        <!-- SearchField (always shown when at least one bot or group exists, 07b PNG) -->
+        @if (hasAnyContent)
         {
             <AwA.Arc.SearchField Value="@SearchQuery"
                                  ValueChanged="@(v => SearchQuery = v)"
@@ -72,7 +104,7 @@
                                  Size="ControlSize.Small" />
         }
 
-        <!-- Compact Host Filter (only shown when remote/cloud bots actually exist) -->
+        <!-- Compact Host Filter (only shown when remote/cloud bots exist) -->
         @if (hasRemoteBots)
         {
             <div class="octo-bots-host-pills" data-slot="bot-panel-host-filter">
@@ -92,30 +124,54 @@
         }
     </div>
 
-    <!-- Scrollable Tree Area -->
+    <!-- Scrollable Tree Area or Empty Intro + Starter Templates -->
     <div class="octo-bots-tree">
         @if (!hasAnyContent)
         {
-            <!-- Clean Empty State matching Avalonia BotPanelView -->
+            <!-- Empty state intro card + starter template cards (07a-bots-empty.dark.png) -->
             <div class="octo-bots-sidebar-empty" data-slot="bot-panel-empty">
                 <div class="octo-bots-empty-icon-box">
-                    <Icon Document="@ArcIcons.Sparkles" Size="17px" />
+                    <Icon Document="@AwBotIcons.Bot" Size="17px" />
                 </div>
-                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);">
+                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground); margin-top: 2px;">
                     @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyTitle)
                 </text>
-                <text style="font-size: 11.5px; color: var(--arc-text-secondary);">
+                <text style="font-size: 11.5px; line-height: 1.45; color: var(--arc-text-muted);">
                     @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyDescription)
                 </text>
-                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => TriggerNewBot())">
-                    <Icon Document="@ArcIcons.Plus" Size="13px" />
-                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotNewButton)</span>
-                </AwA.Arc.Button>
+            </div>
+
+            <text class="octo-bots-section-caption" style="padding: 6px 6px 4px 6px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotEmptyTemplatesHeading)
+            </text>
+
+            <div class="octo-col" style="gap: 6px;" data-slot="bot-panel-templates">
+                @foreach (var tpl in StarterTemplates)
+                {
+                    var capturedTpl = tpl;
+                    <div @key="@capturedTpl.Id"
+                         class="octo-bot-template-card"
+                         data-template-id="@capturedTpl.Id"
+                         @onclick="@(_ => HandleTemplateClicked(capturedTpl))">
+                        <div class="octo-bot-template-icon"
+                             style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedTpl.Color)};")">
+                            <Icon Document="@ResolveTemplateIcon(capturedTpl.IconName)" Size="14px" />
+                        </div>
+                        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+                            <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultName : capturedTpl.EnglishName)
+                            </text>
+                            <text style="font-size: 11px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                @(AwBotUiHelpers.IsZh ? capturedTpl.DefaultSoulZh : capturedTpl.DefaultSoulEn)
+                            </text>
+                        </div>
+                    </div>
+                }
             </div>
         }
         else
         {
-            <!-- Bot Groups Section -->
+            <!-- Bot Groups Section (群组) -->
             @if (groups.Count > 0)
             {
                 <div class="octo-col" style="gap: 2px; margin-bottom: 4px;" data-slot="bot-panel-groups">
@@ -133,7 +189,7 @@
                                 <div class="octo-row-inline"
                                      style="flex: 1; min-width: 0; gap: 7px;"
                                      @onclick="@(() => HandleGroupClick(capturedGroup.Id))">
-                                    <!-- 2x2 Mini Member Avatar Cluster (24x24 rounded box) -->
+                                    <!-- 2x2 Mini Member Avatar Cluster (24x24 rounded-6px box) -->
                                     <div class="octo-group-avatar-cluster" data-slot="group-avatar-cluster">
                                         @if (memberBots.Count == 0)
                                         {
@@ -161,7 +217,9 @@
                                     </div>
 
                                     <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                                        <text style="font-size: 12.5px; font-weight: 600;">@capturedGroup.Name</text>
+                                        <text style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                            @capturedGroup.Name
+                                        </text>
                                         <text style="font-size: 10.5px; color: var(--arc-text-muted);">
                                             @AwBotUiHelpers.Format(AppLangResourceKind.BotGroupMemberCount, capturedGroup.MemberBotIds.Count)
                                         </text>
@@ -171,13 +229,16 @@
                                     {
                                         <AwA.Arc.Badge Variant="BadgeVariant.Warning">@($"{capturedGroup.PendingApprovals}")</AwA.Arc.Badge>
                                     }
-                                    <Icon Document="@(groupExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="12px" />
+                                    <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                        <Icon Document="@(groupExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                                    </span>
                                 </div>
 
-                                <div class="octo-bot-row-hover-action"
+                                <div class="octo-bot-row-action"
                                      data-action="new-group-thread"
+                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNewThread)"
                                      @onclick="@(() => HandleNewGroupThread(capturedGroup.Id))">
-                                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                    <Icon Document="@ArcIcons.Plus" Size="13px" />
                                 </div>
                             </div>
 
@@ -187,9 +248,9 @@
                                     <div class="@(groupSelected && string.IsNullOrEmpty(SelectedThreadId) ? "octo-bot-child-row selected" : "octo-bot-child-row")"
                                          @onclick="@(() => SelectGroupRoom(capturedGroup.Id, ""))">
                                         <div class="octo-bot-child-icon">
-                                            <Icon Document="@ArcIcons.MessageSquare" Size="10px" />
+                                            <Icon Document="@ArcIcons.MessageSquare" Size="11px" />
                                         </div>
-                                        <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)</text>
+                                        <text style="flex: 1; font-weight: 500;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupMainRoom)</text>
                                     </div>
 
                                     @foreach (var thread in threads)
@@ -200,7 +261,7 @@
                                              class="@(threadSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
                                              @onclick="@(() => SelectGroupRoom(capturedGroup.Id, capturedThread.Id))">
                                             <div class="octo-bot-child-icon">
-                                                <Icon Document="@ArcIcons.Hash" Size="10px" />
+                                                <Icon Document="@ArcIcons.Hash" Size="11px" />
                                             </div>
                                             <text style="flex: 1;">@capturedThread.Title</text>
                                         </div>
@@ -219,7 +280,7 @@
                 </div>
             }
 
-            <!-- Bots Section (grouped by category when categories exist) -->
+            <!-- Bots Section -->
             @if (groups.Count > 0 && filteredBots.Count > 0)
             {
                 <text class="octo-bots-section-caption">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupSectionBots)</text>
@@ -240,7 +301,7 @@
                             <Icon Document="@ArcIcons.Folder" Size="12px" />
                             <text style="flex: 1;">@capturedSection.Category</text>
                             <text style="font-size: 10.5px;">@($"{capturedSection.Bots.Count}")</text>
-                            <Icon Document="@(catExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="11px" />
+                            <Icon Document="@(catExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
                         </div>
                     }
 
@@ -260,7 +321,7 @@
                                     <div class="octo-row-inline"
                                          style="flex: 1; min-width: 0; gap: 7px;"
                                          @onclick="@(() => HandleBotClick(capturedBot))">
-                                        <!-- 24x24 circular colored avatar + 7px status dot -->
+                                        <!-- 22x22 rounded-6px avatar + 8px bottom-right status dot (07b PNG) -->
                                         <div class="octo-bot-avatar-wrap">
                                             <div class="octo-bot-avatar"
                                                  style="@($"background-color:{AwBotUiHelpers.NormalizeColor(capturedBot.Color)};")">
@@ -270,7 +331,9 @@
                                         </div>
 
                                         <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 4px;">
-                                            <text style="font-size: 12.5px; font-weight: 600;">@capturedBot.Name</text>
+                                            <text style="font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                @capturedBot.Name
+                                            </text>
                                             @if (capturedBot.IsPaused)
                                             {
                                                 <text class="octo-bot-inline-tag">@AwBotUiHelpers.L(AppLangResourceKind.BotPausedTag)</text>
@@ -285,18 +348,21 @@
                                         {
                                             <div class="octo-bot-pip accent" />
                                         }
-                                        <Icon Document="@(botExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="12px" />
+                                        <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                            <Icon Document="@(botExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
+                                        </span>
                                     </div>
 
-                                    <!-- Hover '+' button to start a new chat -->
-                                    <div class="octo-bot-row-hover-action"
+                                    <!-- Quick '+' new chat button -->
+                                    <div class="octo-bot-row-action"
                                          data-action="new-bot-chat"
+                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotNewChat)"
                                          @onclick="@(() => HandleNewChat(capturedBot.Id))">
-                                        <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                        <Icon Document="@ArcIcons.Plus" Size="13px" />
                                     </div>
                                 </div>
 
-                                <!-- Expandable Chat / Session Child Rows -->
+                                <!-- Expandable Chat / Session Child Rows with 1px left guide rail -->
                                 @if (botExpanded)
                                 {
                                     <div class="octo-bot-children-rail">
@@ -304,16 +370,34 @@
                                         {
                                             var capturedChat = chat;
                                             var chatSelected = botSelected && string.Equals(selectedChatId, capturedChat.Id, StringComparison.Ordinal);
+                                            var chatTitle = string.IsNullOrWhiteSpace(capturedChat.DisplayTitle)
+                                                ? "Home Chat"
+                                                : capturedChat.DisplayTitle;
+                                            var chatSubtitle = !string.IsNullOrWhiteSpace(capturedChat.Subtitle)
+                                                ? capturedChat.Subtitle
+                                                : (capturedChat.Kind == BotChatKind.Home
+                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, capturedBot.Name)
+                                                    : null);
                                             <div @key="@capturedChat.Id"
                                                  class="@(chatSelected ? "octo-bot-child-row selected" : "octo-bot-child-row")"
                                                  data-chat-id="@capturedChat.Id">
                                                 <div class="octo-row-inline"
-                                                     style="flex: 1; min-width: 0; gap: 6px;"
+                                                     style="flex: 1; min-width: 0; gap: 6px; align-items: center;"
                                                      @onclick="@(() => HandleSelectChat(capturedBot.Id, capturedChat.Id))">
                                                     <div class="octo-bot-child-icon">
-                                                        <Icon Document="@(capturedChat.Kind == BotChatKind.Home ? ArcIcons.Sparkles : ArcIcons.MessageSquare)" Size="10px" />
+                                                        <Icon Document="@(capturedChat.Kind == BotChatKind.Home ? AwBotIcons.Home : ArcIcons.MessageSquare)" Size="11.5px" />
                                                     </div>
-                                                    <text style="flex: 1; font-size: 12px;">@(string.IsNullOrWhiteSpace(capturedChat.DisplayTitle) ? AwBotUiHelpers.L(AppLangResourceKind.BotRightTabHome) : capturedChat.DisplayTitle)</text>
+                                                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                                                        <text style="font-size: 12px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                            @chatTitle
+                                                        </text>
+                                                        @if (!string.IsNullOrWhiteSpace(chatSubtitle))
+                                                        {
+                                                            <text style="font-size: 10.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                                @chatSubtitle
+                                                            </text>
+                                                        }
+                                                    </div>
                                                     @if (capturedChat.Status == BotChatStatus.NeedsYou)
                                                     {
                                                         <div class="octo-bot-pip warning" />
@@ -321,6 +405,12 @@
                                                     else if (capturedChat.Status == BotChatStatus.Working)
                                                     {
                                                         <div class="octo-bot-pip accent" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <text style="font-size: 10.5px; color: var(--arc-text-muted); flex-shrink: 0;">
+                                                            @AwBotUiHelpers.FormatRelativeTime(capturedChat.LastActivityAt)
+                                                        </text>
                                                     }
                                                 </div>
 
@@ -348,19 +438,14 @@
         }
     </div>
 
-    <!-- Sticky Bottom Footer: Bot Calendar + Connectors -->
+    <!-- Subtle Bottom Footer preserving quick Connectors navigation -->
     <div class="octo-bots-sidebar-footer" data-slot="bot-panel-footer">
-        <div class="@(activeMode == "calendar" ? "octo-bot-row selected" : "octo-bot-row")"
-             data-bot-nav="calendar"
-             @onclick="HandleOpenCalendar">
-            <Icon Document="@ArcIcons.Calendar" Size="14px" />
-            <text style="flex: 1; font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarTitle)</text>
-        </div>
         <div class="@(activeMode == "connectors" ? "octo-bot-row selected" : "octo-bot-row")"
+             style="min-height: 28px; padding: 3px 8px;"
              data-bot-nav="connectors"
              @onclick="HandleOpenConnectors">
-            <Icon Document="@ArcIcons.Link2" Size="14px" />
-            <text style="flex: 1; font-size: 12.5px;">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors)</text>
+            <Icon Document="@AwBotIcons.Plug" Size="13px" />
+            <text style="flex: 1; font-size: 12px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabConnectors)</text>
         </div>
     </div>
 </div>
@@ -387,7 +472,10 @@
     public Action? OnOpenAuthorizedRoots { get; set; }
     public Action? OnNewBotRequested { get; set; }
     public Action? OnNewGroupRequested { get; set; }
+    public Action? OnNewCategoryRequested { get; set; }
     public Action? OnImportBotRequested { get; set; }
+    public Action? OnBackToProjects { get; set; }
+    public Action<BotTemplateDefinition>? OnSelectTemplate { get; set; }
 
     [State]
     private string _hostFilter = "all";
@@ -411,10 +499,13 @@
     private int _revision;
 
     private readonly HashSet<string> _collapsedBotIds = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _expandedGroupIds = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _collapsedGroupIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _collapsedCategories = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, List<LocalGroupThread>> _localGroupThreads = new(StringComparer.Ordinal);
     private AwBotRuntimeBridge? _subscribedBridge;
+
+    private static IReadOnlyList<BotTemplateDefinition> StarterTemplates =>
+        BotCatalog.Templates.Where(static t => !string.Equals(t.Id, "blank", StringComparison.OrdinalIgnoreCase)).ToList();
 
     private IReadOnlyList<BotDefinition> EffectiveBots => Bridge is not null ? Bridge.Bots : Bots;
     private IReadOnlyList<AwBotGroupEntry> EffectiveGroups => Bridge is not null ? Bridge.Groups : Groups;
@@ -455,6 +546,14 @@
             SearchQuery = "";
         }
     }
+
+    private static SvgDocument ResolveTemplateIcon(string iconName) => iconName switch
+    {
+        "GitPullRequest" => AwBotIcons.GitPullRequest,
+        "Activity" => ArcIcons.Activity,
+        "CalendarClock" => AwBotIcons.CalendarClock,
+        _ => ArcIcons.Sparkles,
+    };
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
@@ -500,7 +599,7 @@
     private bool IsBotExpanded(BotDefinition bot) =>
         bot.IsExpanded && !_collapsedBotIds.Contains(bot.Id);
 
-    private bool IsGroupExpanded(string groupId) => _expandedGroupIds.Contains(groupId);
+    private bool IsGroupExpanded(string groupId) => !_collapsedGroupIds.Contains(groupId);
 
     private bool IsCategoryExpanded(string category) => !_collapsedCategories.Contains(category);
 
@@ -546,16 +645,16 @@
     {
         if (string.Equals(EffectiveSelectedGroupId, groupId, StringComparison.Ordinal) && EffectiveActiveMode == "group")
         {
-            if (!_expandedGroupIds.Add(groupId))
+            if (!_collapsedGroupIds.Add(groupId))
             {
-                _expandedGroupIds.Remove(groupId);
+                _collapsedGroupIds.Remove(groupId);
             }
 
             Revision++;
         }
         else
         {
-            _expandedGroupIds.Add(groupId);
+            _collapsedGroupIds.Remove(groupId);
             SelectedThreadId = "";
             if (OnSelectGroup is not null)
             {
@@ -583,7 +682,7 @@
 
     private void HandleNewGroupThread(string groupId)
     {
-        _expandedGroupIds.Add(groupId);
+        _collapsedGroupIds.Remove(groupId);
         if (OnNewGroupThread is not null)
         {
             OnNewGroupThread.Invoke(groupId);
@@ -665,6 +764,18 @@
 
     private void HandleOpenConnectors() => OnOpenConnectors?.Invoke();
 
+    private void HandleTemplateClicked(BotTemplateDefinition tpl)
+    {
+        if (OnSelectTemplate is not null)
+        {
+            OnSelectTemplate.Invoke(tpl);
+        }
+        else
+        {
+            TriggerNewBot();
+        }
+    }
+
     private void TriggerNewBot()
     {
         ShowPlusMenu = false;
@@ -675,6 +786,12 @@
     {
         ShowPlusMenu = false;
         OnNewGroupRequested?.Invoke();
+    }
+
+    private void TriggerNewCategory()
+    {
+        ShowPlusMenu = false;
+        OnNewCategoryRequested?.Invoke();
     }
 
     private void TriggerImportBot()

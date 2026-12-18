@@ -191,6 +191,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public IAgentCatalog AgentCatalog => _agentCatalog;
 
+    public IAgentScanner? AgentScanner => _agentScanner;
+
     public AgentCustomizationService CustomizationService => _customizations;
 
     public AwThemeService ThemeService => _themeService;
@@ -274,6 +276,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
     public bool IsLauncherOpen { get; private set; }
 
     public bool IsAgentLaunchPanelOpen { get; private set; }
+
+    public bool IsRunConfigsOpen { get; private set; }
 
     public string LauncherAgentId { get; private set; } = "claude";
 
@@ -1003,6 +1007,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var fullRoot = Path.GetFullPath(effectiveRoot);
         ExplorerState.ProjectPath = fullRoot;
+        ExplorerState.ProjectName = _projects.Current?.Name ?? Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
         // 1. Discover Git repositories (root repo + immediate nested child repos for multi-repo support #362).
         var repoRoots = await DiscoverGitRepositoryRootsAsync(fullRoot, cancellationToken).ConfigureAwait(false);
@@ -1190,6 +1195,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         IsLauncherOpen = true;
         IsAccountMenuOpen = false;
+        IsRunConfigsOpen = false;
         NotifyStateChanged();
     }
 
@@ -1203,6 +1209,61 @@ public sealed class AwWorkbenchRuntime : IDisposable
         IsLauncherOpen = false;
         IsAgentLaunchPanelOpen = false;
         NotifyStateChanged();
+    }
+
+    public void ToggleRunConfigs()
+    {
+        IsRunConfigsOpen = !IsRunConfigsOpen;
+        if (IsRunConfigsOpen)
+        {
+            IsLauncherOpen = false;
+            IsAccountMenuOpen = false;
+        }
+
+        NotifyStateChanged();
+    }
+
+    public void CloseRunConfigs()
+    {
+        if (!IsRunConfigsOpen)
+        {
+            return;
+        }
+
+        IsRunConfigsOpen = false;
+        NotifyStateChanged();
+    }
+
+    public async Task RescanAgentsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_agentScanner is null)
+        {
+            return;
+        }
+
+        await _agentScanner.ScanAsync(cancellationToken).ConfigureAwait(false);
+        RunOnUi(NotifyStateChanged);
+    }
+
+    public async Task PromptAndOpenFileAsync(CancellationToken cancellationToken = default)
+    {
+        if (!_platformServices.StoragePicker.IsSupported)
+        {
+            return;
+        }
+
+        var file = await _platformServices.StoragePicker.OpenFileAsync(
+            new AwAUI.Platform.FilePickerOptions
+            {
+                Title = AppLangResources.Get(AppLangResourceKind.OpenFileMenu),
+                AllowMultiple = false,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (file?.Path is { Length: > 0 } path)
+        {
+            RunOnUi(() => OpenFileTab(path));
+        }
     }
 
     public void OpenAgentLaunchPanel(string agentId)
@@ -2510,15 +2571,24 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
             SidebarState.SetProjects(chips, groups);
             SidebarState.BotCount = Bots.Count;
+            SidebarState.SetBotAvatars(Bots
+                .Take(4)
+                .Select(static b => new AwBotRailAvatar(
+                    b.Id,
+                    b.Name,
+                    string.IsNullOrWhiteSpace(b.Color) ? "#5B5BD6" : b.Color,
+                    LucideIconName: b.Icon)));
 
             if (_projects.Current is { } current)
             {
                 SidebarState.ActiveProjectId = current.Id;
                 SidebarState.ActiveSessionId = current.ActiveItemId;
+                ExplorerState.ProjectName = current.Name;
                 ActiveProjectDock = GetOrCreateProjectDock(current);
             }
             else
             {
+                ExplorerState.ProjectName = string.Empty;
                 ActiveProjectDock = null;
             }
         }
@@ -2548,6 +2618,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SidebarState.SettingsRequested += OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested += OnSidebarPluginMarketplaceRequested;
         SidebarState.AccountRequested += OnSidebarAccountRequested;
+        SidebarState.RunConfigsRequested += OnSidebarRunConfigsRequested;
+        SidebarState.ProjectRenamed += OnSidebarProjectRenamed;
 
         ExplorerState.RunConfigs.OnStartConfiguration = OnRunConfigStartRequested;
         ExplorerState.RunConfigs.OnStopConfiguration = OnRunConfigStopRequested;
@@ -2593,6 +2665,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SidebarState.SettingsRequested -= OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested -= OnSidebarPluginMarketplaceRequested;
         SidebarState.AccountRequested -= OnSidebarAccountRequested;
+        SidebarState.RunConfigsRequested -= OnSidebarRunConfigsRequested;
+        SidebarState.ProjectRenamed -= OnSidebarProjectRenamed;
 
         ExplorerState.RunConfigs.OnStartConfiguration = null;
         ExplorerState.RunConfigs.OnStopConfiguration = null;
@@ -2772,6 +2846,28 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         SyncAccountState();
+        NotifyStateChanged();
+    }
+
+    private void OnSidebarRunConfigsRequested(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        ToggleRunConfigs();
+    }
+
+    private void OnSidebarProjectRenamed(object? sender, (string ProjectId, string NewName) rename)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(rename.ProjectId) || string.IsNullOrWhiteSpace(rename.NewName))
+        {
+            return;
+        }
+
+        _projects.RenameProject(rename.ProjectId, rename.NewName);
+        SyncFromProjectService();
         NotifyStateChanged();
     }
 

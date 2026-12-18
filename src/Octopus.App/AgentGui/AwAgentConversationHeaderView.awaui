@@ -1,5 +1,4 @@
 @using System.ComponentModel
-@using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Localization
 
 <div class="aw-agent-header" data-slot="agent-conversation-header">
@@ -11,11 +10,11 @@
                     <Icon Document="@ArcIcons.ArrowUp" Size="11px" />
                     <text>@State.CollabParentLabel</text>
                 </span>
-                <text style="color: var(--arc-text-muted); opacity: 0.55;">/</text>
+                <text class="aw-agent-header-dot">/</text>
             </div>
         }
 
-        <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="16" />
+        <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="15" />
 
         <text class="aw-agent-header-title" data-slot="agent-header-name">
             @State.AgentName
@@ -23,29 +22,33 @@
 
         @if (!string.IsNullOrWhiteSpace(State.AcpProtocolBadgeText))
         {
-            <span class="aw-acp-pill" data-slot="agent-header-protocol-badge">
+            <span class="aw-acp-pill" data-slot="agent-header-protocol-badge" title="@State.SourceLabel">
                 <text>@State.AcpProtocolBadgeText</text>
             </span>
         }
 
         @if (!string.IsNullOrWhiteSpace(State.WorkingDirectoryName))
         {
-            <span class="aw-header-branch-pill" data-slot="agent-header-workdir" title="@State.WorkingDirectory">
-                <Icon Document="@ArcIcons.GitBranch" Size="11px" />
-                <text style="overflow: hidden; text-overflow: ellipsis;">@State.WorkingDirectoryName</text>
-            </span>
+            <text class="aw-agent-header-dot">·</text>
+            <text class="aw-agent-header-muted"
+                  style="max-width: 160px; flex-shrink: 1;"
+                  data-slot="agent-header-workdir"
+                  title="@State.WorkingDirectory">
+                @State.WorkingDirectoryName
+            </text>
         }
 
         @if (State.IsBusy || !string.IsNullOrWhiteSpace(State.StatusText))
         {
-            <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; flex-shrink: 0;">
+            <text class="aw-agent-header-dot">·</text>
+            <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; min-width: 0; flex-shrink: 1;">
                 @if (State.IsBusy)
                 {
-                    <ProgressRing Indeterminate="true" Size="11f" />
+                    <ProgressRing Indeterminate="true" Size="10f" />
                 }
                 @if (!string.IsNullOrWhiteSpace(State.StatusText))
                 {
-                    <text style="color: var(--arc-text-muted); font-size: var(--arc-type-xs); white-space: nowrap;" data-slot="agent-header-status">
+                    <text class="aw-agent-header-muted" data-slot="agent-header-status">
                         @State.StatusText
                     </text>
                 }
@@ -54,73 +57,118 @@
     </div>
 
     <div class="aw-agent-header-actions" data-slot="agent-header-actions">
-        @if (!string.IsNullOrWhiteSpace(State.Composer.ContextUsageText))
-        {
-            <span class="aw-composer-context-pill" data-slot="agent-header-context-meter" title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContextUsage)">
-                <Icon Document="@ArcIcons.Gauge" Size="11px" />
-                <text>@State.Composer.ContextUsageText</text>
-            </span>
-        }
-
         @if (Actions is not null)
         {
             @Actions
         }
-        else if (HasAnyRightAction)
+        else
         {
-            <div class="aw-header-capsule" data-slot="agent-header-capsule">
-                @if (OnOpenHistory is not null)
-                {
-                    <span class="aw-header-icon-btn"
-                          data-slot="agent-header-history"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistory)"
-                          @onclick="@(_ => OnOpenHistory?.Invoke())">
-                        <Icon Document="@ArcIcons.Clock" Size="12px" />
-                    </span>
-                }
-                @if (OnExportConversation is not null)
-                {
-                    <span class="aw-header-icon-btn"
-                          data-slot="agent-header-export"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
-                          @onclick="@(_ => OnExportConversation?.Invoke())">
-                        <Icon Document="@ArcIcons.Download" Size="12px" />
-                    </span>
-                }
-                @if (OnNewSession is not null)
-                {
-                    <span class="aw-header-icon-btn"
-                          data-slot="agent-header-new-session"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
-                          @onclick="@(_ => OnNewSession?.Invoke())">
-                        <Icon Document="@ArcIcons.Plus" Size="12px" />
-                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)</text>
-                    </span>
-                }
-                @if (OnContinueInTerminal is not null)
-                {
-                    @if (OnNewSession is not null)
+            @if (State.HasHeaderTelemetry)
+            {
+                <div class="aw-header-capsule" data-slot="agent-header-telemetry-capsule">
+                    @if (State.HasImpactedFiles)
+                    {
+                        <span class="aw-header-telemetry-chip" data-slot="agent-header-impacted-files">
+                            <Icon Document="@ArcIcons.FileText" Size="11.5px" />
+                            <text>@State.ImpactedFilesCountText</text>
+                            @if (State.ImpactedAdded > 0)
+                            {
+                                <text class="aw-header-telemetry-mono" style="color: var(--arc-success);">@State.ImpactedAddedText</text>
+                            }
+                            @if (State.ImpactedRemoved > 0)
+                            {
+                                <text class="aw-header-telemetry-mono" style="color: var(--arc-danger);">@State.ImpactedRemovedText</text>
+                            }
+                        </span>
+                    }
+
+                    @if (State.HasImpactedFiles && !string.IsNullOrWhiteSpace(State.Composer.ContextUsageText))
                     {
                         <span class="aw-header-capsule-sep"></span>
                     }
+
+                    @if (!string.IsNullOrWhiteSpace(State.Composer.ContextUsageText))
+                    {
+                        <span class="aw-header-telemetry-chip"
+                              data-slot="agent-header-context-meter"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContextUsage)">
+                            <Icon Document="@ArcIcons.Gauge" Size="11.5px" />
+                            <text class="aw-header-telemetry-mono">@State.Composer.ContextUsageText</text>
+                        </span>
+                    }
+                </div>
+            }
+
+            @if (HasAnyCapsuleAction)
+            {
+                <div class="aw-header-capsule" data-slot="agent-header-capsule">
+                    @if (OnOpenHistory is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-history"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistory)"
+                              @onclick="@(_ => OnOpenHistory?.Invoke())">
+                            <Icon Document="@ArcIcons.Clock" Size="12px" />
+                        </span>
+                    }
+                    @if (OnExportConversation is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-export"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
+                              @onclick="@(_ => OnExportConversation?.Invoke())">
+                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                        </span>
+                    }
+                    @if (OnOpenCollab is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-collab"
+                              @onclick="@(_ => OnOpenCollab?.Invoke())">
+                            <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                        </span>
+                    }
+                    @if (OnOpenPlan is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-plan"
+                              @onclick="@(_ => OnOpenPlan?.Invoke())">
+                            <Icon Document="@ArcIcons.ListChecks" Size="12px" />
+                        </span>
+                    }
+                    @if (OnNewSession is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-new-session"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
+                              @onclick="@(_ => OnNewSession?.Invoke())">
+                            <Icon Document="@ArcIcons.SquarePen" Size="12px" />
+                        </span>
+                    }
+                    @if (OnDetachSession is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-detach"
+                              @onclick="@(_ => OnDetachSession?.Invoke())">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                        </span>
+                    }
+                </div>
+            }
+
+            @if (OnContinueInTerminal is not null)
+            {
+                <div class="aw-header-capsule" data-slot="agent-header-terminal-capsule">
                     <span class="aw-header-icon-btn"
+                          style="padding: 0 7px;"
                           data-slot="agent-header-terminal"
                           title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)"
                           @onclick="@(_ => OnContinueInTerminal?.Invoke())">
                         <Icon Document="@ArcIcons.Terminal" Size="12px" />
                         <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
                     </span>
-                }
-                @if (OnDetachSession is not null)
-                {
-                    <span class="aw-header-capsule-sep"></span>
-                    <span class="aw-header-icon-btn"
-                          data-slot="agent-header-detach"
-                          @onclick="@(_ => OnDetachSession?.Invoke())">
-                        <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
-                    </span>
-                }
-            </div>
+                </div>
+            }
         }
     </div>
 </div>
@@ -140,13 +188,18 @@
 
     public Action? OnExportConversation { get; set; }
 
+    public Action? OnOpenCollab { get; set; }
+
+    public Action? OnOpenPlan { get; set; }
+
     public Action? OnDetachSession { get; set; }
 
-    private bool HasAnyRightAction =>
+    private bool HasAnyCapsuleAction =>
         OnOpenHistory is not null
         || OnExportConversation is not null
+        || OnOpenCollab is not null
+        || OnOpenPlan is not null
         || OnNewSession is not null
-        || OnContinueInTerminal is not null
         || OnDetachSession is not null;
 
     protected override void OnMount()

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common.Icons;
+using Octopus.App.Localization;
 using Octopus.Core.Projects;
 using Octopus.Core.Settings;
 
@@ -38,6 +39,18 @@ public enum AwSubagentStatus
     Interrupted,
 }
 
+public sealed record AwBotRailAvatar(
+    string Id,
+    string Name,
+    string BackgroundHex = "#6366F1",
+    string? IconImagePath = null,
+    string? LucideIconName = null)
+{
+    public string Initial => string.IsNullOrWhiteSpace(Name)
+        ? "?"
+        : char.ConvertFromUtf32(char.ConvertToUtf32(Name.Trim(), 0)).ToUpperInvariant();
+}
+
 public sealed record AwDeviceEntry(
     string Id,
     string Name,
@@ -48,21 +61,62 @@ public sealed record AwDeviceEntry(
     string? PixelIconId = null,
     int ProjectCount = 0,
     int WaitingCount = 0,
-    bool IsWorking = false)
+    bool IsWorking = false,
+    string? IconImagePath = null,
+    string? LucideIconName = null,
+    bool IsDone = false)
 {
-    public string Initial => string.IsNullOrWhiteSpace(Name) ? "?" : Name.Trim()[..1].ToUpperInvariant();
+    public string Initial => string.IsNullOrWhiteSpace(Name)
+        ? "?"
+        : char.ConvertFromUtf32(char.ConvertToUtf32(Name.Trim(), 0)).ToUpperInvariant();
 
-    public PixelIcon? Pixel => string.IsNullOrWhiteSpace(PixelIconId)
-        ? null
-        : PixelIcons.All.FirstOrDefault(p => string.Equals(p.Id, PixelIconId, StringComparison.OrdinalIgnoreCase));
+    public PixelIcon? Pixel => ResolvePixelIcon(PixelIconId);
 
-    public string StatusText => Status switch
+    public string? EffectiveLucideIconName =>
+        !string.IsNullOrWhiteSpace(LucideIconName)
+            ? LucideIconName
+            : (!string.IsNullOrWhiteSpace(PixelIconId)
+               && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+               && Pixel is null
+                ? PixelIconId
+                : null);
+
+    public string StatusText
     {
-        AwDeviceConnectionStatus.Online => "Online",
-        AwDeviceConnectionStatus.Connecting => "Connecting",
-        AwDeviceConnectionStatus.SshReady => "SSH",
-        _ => "Offline",
-    };
+        get
+        {
+            if (Kind == AwDeviceKind.Local)
+            {
+                return AppLangResources.Get(AppLangResourceKind.DeviceStatusLocal);
+            }
+
+            return Status switch
+            {
+                AwDeviceConnectionStatus.Online => Kind == AwDeviceKind.Cloud
+                    ? AppLangResources.Get(AppLangResourceKind.AccountCloudStateRunning)
+                    : AppLangResources.Get(AppLangResourceKind.DeviceStatusLan),
+                AwDeviceConnectionStatus.Connecting => AppLangResources.Get(AppLangResourceKind.DeviceStatusConnecting),
+                AwDeviceConnectionStatus.SshReady => AppLangResources.Get(AppLangResourceKind.DeviceStatusSsh),
+                _ => AppLangResources.Get(AppLangResourceKind.DeviceStatusOffline),
+            };
+        }
+    }
+
+    internal static PixelIcon? ResolvePixelIcon(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored))
+        {
+            return null;
+        }
+
+        if (PixelIcons.Parse(stored) is { } prefixed)
+        {
+            return prefixed;
+        }
+
+        return PixelIcons.Find(stored)
+            ?? PixelIcons.All.FirstOrDefault(p => string.Equals(p.Id, stored, StringComparison.OrdinalIgnoreCase));
+    }
 }
 
 public sealed record AwSubagentItem(
@@ -118,13 +172,23 @@ public sealed record AwProjectChipItem(
     string? GroupId = null,
     bool IsHidden = false,
     AwSessionActivity Activity = AwSessionActivity.Idle,
-    int UnreadCount = 0)
+    int UnreadCount = 0,
+    string? IconImagePath = null,
+    int RunConfigCount = 0,
+    string? SandboxBadge = null)
 {
-    public string Initial => string.IsNullOrWhiteSpace(Name) ? "?" : Name.Trim()[..1].ToUpperInvariant();
+    public string Initial => string.IsNullOrWhiteSpace(Name)
+        ? "?"
+        : char.ConvertFromUtf32(char.ConvertToUtf32(Name.Trim(), 0)).ToUpperInvariant();
 
-    public PixelIcon? Pixel => string.IsNullOrWhiteSpace(PixelIconId)
-        ? null
-        : PixelIcons.All.FirstOrDefault(p => string.Equals(p.Id, PixelIconId, StringComparison.OrdinalIgnoreCase));
+    public PixelIcon? Pixel => AwDeviceEntry.ResolvePixelIcon(PixelIconId);
+
+    public string? LucideIconName =>
+        !string.IsNullOrWhiteSpace(PixelIconId)
+        && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+        && Pixel is null
+            ? PixelIconId
+            : null;
 }
 
 public sealed record AwProjectGroupItem(
@@ -156,6 +220,7 @@ public sealed partial class AwSidebarState : ObservableObject
     private readonly List<AwDeviceEntry> _devices = [];
     private readonly List<AwProjectChipItem> _projects = [];
     private readonly List<AwProjectGroupItem> _groups = [];
+    private readonly List<AwBotRailAvatar> _botAvatars = [];
     private readonly Dictionary<string, List<AwWorkspaceGroupItem>> _workspacesByProject = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<AwSessionRowItem>> _sessionsByProject = new(StringComparer.Ordinal);
     private readonly HashSet<string> _expandedSubagentRows = new(StringComparer.Ordinal);
@@ -172,6 +237,12 @@ public sealed partial class AwSidebarState : ObservableObject
 
     [ObservableProperty]
     private bool _isPluginMarketplaceActive;
+
+    [ObservableProperty]
+    private bool _isPluginMarketplacePinned;
+
+    [ObservableProperty]
+    private int _pluginMarketplaceUpgradeCount;
 
     [ObservableProperty]
     private bool _isDeviceSwitcherOpen;
@@ -206,11 +277,28 @@ public sealed partial class AwSidebarState : ObservableObject
     [ObservableProperty]
     private int _botCount;
 
+    [ObservableProperty]
+    private int _botAttentionCount;
+
+    [ObservableProperty]
+    private bool _isBotWorking;
+
+    [ObservableProperty]
+    private string? _accountInitial;
+
+    [ObservableProperty]
+    private string? _accountAvatarPath;
+
+    [ObservableProperty]
+    private bool _isAccountSessionEnded;
+
     public IReadOnlyList<AwDeviceEntry> Devices => _devices;
 
     public IReadOnlyList<AwProjectChipItem> Projects => _projects;
 
     public IReadOnlyList<AwProjectGroupItem> Groups => _groups;
+
+    public IReadOnlyList<AwBotRailAvatar> BotAvatars => _botAvatars;
 
     public IReadOnlyList<AwTeamSpaceOption> TeamSpaces => _teamSpaces;
 
@@ -223,6 +311,12 @@ public sealed partial class AwSidebarState : ObservableObject
     public AwProjectChipItem? CurrentProject =>
         _projects.FirstOrDefault(p => string.Equals(p.Id, ActiveProjectId, StringComparison.Ordinal))
         ?? VisibleProjectsForCurrentDevice().FirstOrDefault();
+
+    public bool ShowPinnedMarketplace => IsPluginMarketplacePinned || IsPluginMarketplaceActive;
+
+    public bool ShowMarketplaceInOverflow => !ShowPinnedMarketplace;
+
+    public bool ShowOverflowDock => HiddenProjectsForCurrentDevice().Count > 0 || ShowMarketplaceInOverflow;
 
     public event EventHandler? Changed;
 
@@ -238,9 +332,19 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler? NewProjectRequested;
 
+    public event EventHandler? ImportExternalRequested;
+
     public event EventHandler? NewWorkspaceRequested;
 
     public event EventHandler<string?>? NewSessionRequested;
+
+    public event EventHandler? RunConfigsRequested;
+
+    public event EventHandler? FanOutDispatchRequested;
+
+    public event EventHandler? WorktreeConvergenceRequested;
+
+    public event EventHandler<(string ProjectId, string NewName)>? ProjectRenamed;
 
     public event EventHandler? SettingsRequested;
 
@@ -282,6 +386,19 @@ public sealed partial class AwSidebarState : ObservableObject
         NotifyChanged();
     }
 
+    public void SetBotAvatars(IEnumerable<AwBotRailAvatar> avatars)
+    {
+        ArgumentNullException.ThrowIfNull(avatars);
+        _botAvatars.Clear();
+        _botAvatars.AddRange(avatars.Take(4));
+        if (_botAvatars.Count > BotCount)
+        {
+            BotCount = _botAvatars.Count;
+        }
+
+        NotifyChanged();
+    }
+
     public void AddProject(AwProjectChipItem project, bool select = true)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -294,6 +411,30 @@ public sealed partial class AwSidebarState : ObservableObject
 
         NotifyChanged();
     }
+
+    public void RenameProject(string projectId, string newName)
+    {
+        var trimmed = newName?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return;
+        }
+
+        var idx = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
+        if (idx < 0 || string.Equals(_projects[idx].Name, trimmed, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _projects[idx] = _projects[idx] with { Name = trimmed };
+        NotifyChanged();
+        ProjectRenamed?.Invoke(this, (projectId, trimmed));
+    }
+
+    public AwProjectGroupItem? GetProjectGroup(string? groupId) =>
+        string.IsNullOrWhiteSpace(groupId)
+            ? null
+            : _groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal));
 
     public void SetProjectWorkspaces(string projectId, IEnumerable<AwWorkspaceGroupItem> workspaces)
     {
@@ -437,6 +578,12 @@ public sealed partial class AwSidebarState : ObservableObject
         PluginMarketplaceRequested?.Invoke(this, EventArgs.Empty);
     }
 
+    public void TogglePluginMarketplacePinned()
+    {
+        IsPluginMarketplacePinned = !IsPluginMarketplacePinned;
+        NotifyChanged();
+    }
+
     public void RequestAccount()
     {
         ToggleDeviceSwitcher();
@@ -463,6 +610,17 @@ public sealed partial class AwSidebarState : ObservableObject
     public void ToggleOverflow()
     {
         IsOverflowOpen = !IsOverflowOpen;
+        NotifyChanged();
+    }
+
+    public void SetOverflowOpen(bool open)
+    {
+        if (IsOverflowOpen == open)
+        {
+            return;
+        }
+
+        IsOverflowOpen = open;
         NotifyChanged();
     }
 
@@ -557,9 +715,17 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public void RequestNewProject() => NewProjectRequested?.Invoke(this, EventArgs.Empty);
 
+    public void RequestImportExternal() => ImportExternalRequested?.Invoke(this, EventArgs.Empty);
+
     public void RequestNewWorkspace() => NewWorkspaceRequested?.Invoke(this, EventArgs.Empty);
 
     public void RequestNewSession(string? workspaceId = null) => NewSessionRequested?.Invoke(this, workspaceId);
+
+    public void RequestRunConfigs() => RunConfigsRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestFanOutDispatch() => FanOutDispatchRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestWorktreeConvergence() => WorktreeConvergenceRequested?.Invoke(this, EventArgs.Empty);
 
     public void RequestSettings() => SettingsRequested?.Invoke(this, EventArgs.Empty);
 

@@ -3,24 +3,97 @@ using AwAUI.UI;
 using Octopus.App.Common.Icons;
 using Octopus.App.Files;
 using Octopus.App.Localization;
+using ArcButton = AwA.Arc.Button;
+using ArcInput = AwA.Arc.Input;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
 
 /// <summary>
-/// File tree view with compact filter bar, refresh &amp; collapse-all toolbar icons, crisp 24px tree rows,
-/// real <see cref="FileIconView"/> icons, indentation guides, Git status color dots (M/A/D/U),
-/// context menu actions, and drag-file-to-session support (#407).
+/// 1:1 Avalonia <c>FilesTabView</c> + <c>SearchControlsView</c> + <c>FileTreeView</c>:
+/// project title row with 6 compact 24x24 action icons, Name/Content segmented control with inline search &amp;
+/// content options, and crisp 23px tree rows with 150ms chevron rotation, colorful <see cref="FileIconView"/>,
+/// Git status dots/letters, context menu actions, and drag-file-to-session support (#407).
 /// </summary>
 public sealed class AwFileTreeView : Component
 {
     public IReadOnlyList<AwFileTreeNode> RootNodes { get; set; } = [];
 
+    public string ProjectName { get; set; } = string.Empty;
+
+    public string ProjectPath { get; set; } = string.Empty;
+
+    public bool IsGitRepository { get; set; }
+
+    public bool ShowGitStatus { get; set; } = true;
+
+    public bool ShowHiddenFiles { get; set; } = true;
+
+    public bool CanLocateActiveFile { get; set; }
+
+    public AwExplorerSearchMode SearchMode { get; set; } = AwExplorerSearchMode.Name;
+
     public string FilterText { get; set; } = string.Empty;
+
+    public string ContentQuery { get; set; } = string.Empty;
+
+    public string ContentIncludeGlob { get; set; } = string.Empty;
+
+    public string ContentExcludeGlob { get; set; } = string.Empty;
+
+    public string ContentReplaceText { get; set; } = string.Empty;
+
+    public bool ContentCaseSensitive { get; set; }
+
+    public bool ContentWholeWord { get; set; }
+
+    public bool ContentUseRegex { get; set; }
+
+    public bool ShowContentFilters { get; set; }
+
+    public bool ShowContentReplace { get; set; }
+
+    public IReadOnlyList<AwSearchResultGroup> ContentResults { get; set; } = [];
 
     public string? SelectedPath { get; set; }
 
+    public Action<AwExplorerSearchMode>? OnSearchModeChanged { get; set; }
+
+    public Action<bool>? OnToggleGitStatus { get; set; }
+
+    public Action<bool>? OnToggleHiddenFiles { get; set; }
+
+    public Action? OnUploadFiles { get; set; }
+
+    public Action? OnLocateActiveFile { get; set; }
+
+    public Action? OnRevealProject { get; set; }
+
     public Action<string>? OnFilterChanged { get; set; }
+
+    public Action<string>? OnContentQueryChanged { get; set; }
+
+    public Action<string>? OnContentIncludeGlobChanged { get; set; }
+
+    public Action<string>? OnContentExcludeGlobChanged { get; set; }
+
+    public Action<string>? OnContentReplaceTextChanged { get; set; }
+
+    public Action<bool>? OnContentShowFiltersChanged { get; set; }
+
+    public Action<bool>? OnContentShowReplaceChanged { get; set; }
+
+    public Action<bool>? OnContentCaseSensitiveChanged { get; set; }
+
+    public Action<bool>? OnContentWholeWordChanged { get; set; }
+
+    public Action<bool>? OnContentUseRegexChanged { get; set; }
+
+    public Action<string>? OnContentSearchSubmitted { get; set; }
+
+    public Action<string>? OnContentReplaceAllRequested { get; set; }
+
+    public Action<AwSearchResultMatch>? OnContentMatchClicked { get; set; }
 
     public Action<AwFileTreeNode>? OnNodeSelected { get; set; }
 
@@ -49,90 +122,27 @@ public sealed class AwFileTreeView : Component
     protected override Node Build()
     {
         AwExplorerStyles.EnsureRegistered();
-        var flatRows = new List<AwFileTreeNode>();
-        CollectVisibleNodes(RootNodes, FilterText.Trim(), flatRows);
+        var isContentMode = SearchMode == AwExplorerSearchMode.Content;
+        var isContentResultsActive = isContentMode && !string.IsNullOrWhiteSpace(ContentQuery);
+        var isNameResultsActive = !isContentMode && !string.IsNullOrWhiteSpace(FilterText);
 
-        var rows = new NodeList();
-        foreach (var node in flatRows)
-        {
-            rows.Add(BuildNodeRow(node));
-        }
-
-        var collapseTip = AppLangResources.Get(AppLangResourceKind.ExplorerCollapseAll);
-        var refreshTip = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh);
-
-        var collapseBtn = new Div
-        {
-            Class = "octopus-explorer-icon-btn",
-            OnClick = _ => HandleCollapseAll(),
-            Attributes =
-            {
-                ["data-slot"] = "file-tree-collapse-all",
-                ["title"] = collapseTip,
-                ["aria-label"] = collapseTip,
-            },
-            Children = [new Icon { Document = ArcIcons.ChevronsDownUp, Size = "13px" }],
-        };
-
-        var refreshBtn = new Div
-        {
-            Class = "octopus-explorer-icon-btn",
-            OnClick = _ => OnRefresh?.Invoke(),
-            Attributes =
-            {
-                ["data-slot"] = "file-tree-refresh",
-                ["title"] = refreshTip,
-                ["aria-label"] = refreshTip,
-            },
-            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
-        };
+        var bodyNode = isContentResultsActive
+            ? BuildInlineContentResults()
+            : BuildTreeOrNameSearchResults(isNameResultsActive);
 
         return new Div
         {
-            Attributes = { ["data-slot"] = "file-tree-view" },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px 8px; gap: 6px; min-height: 0;",
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-view",
+                ["data-search-mode"] = isContentMode ? "content" : "name",
+            },
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
             Children =
             {
-                new Div
-                {
-                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
-                    Children =
-                    {
-                        new SearchField
-                        {
-                            Size = ControlSize.Small,
-                            Value = FilterText,
-                            Placeholder = AppLangResources.Get(AppLangResourceKind.ExplorerSearchNamePlaceholder),
-                            ValueChanged = v => OnFilterChanged?.Invoke(v),
-                            Class = "flex-1",
-                            Rest = new AttributeDictionary { ["data-slot"] = "file-tree-filter" },
-                        },
-                        collapseBtn,
-                        refreshBtn,
-                    },
-                },
-                new ScrollArea
-                {
-                    Orientation = ScrollOrientation.Vertical,
-                    ShowFadeMask = false,
-                    Class = "flex-1 min-h-0",
-                    Children = new NodeList
-                    {
-                        rows.Count == 0
-                            ? new EmptyState
-                            {
-                                Icon = ArcIcons.Folder,
-                                Description = string.IsNullOrWhiteSpace(FilterText)
-                                    ? AppLangResources.Get(AppLangResourceKind.ExplorerNoProjectHint)
-                                    : AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches),
-                            }
-                            : new Div
-                            {
-                                Style = "display: flex; flex-direction: column; gap: 1px;",
-                                Children = rows,
-                            },
-                    },
-                },
+                BuildHeaderRow(),
+                BuildSearchControls(isContentMode),
+                bodyNode,
             },
         };
     }
@@ -143,9 +153,44 @@ public sealed class AwFileTreeView : Component
     {
         var o = (AwFileTreeView)other;
         RootNodes = o.RootNodes;
+        ProjectName = o.ProjectName;
+        ProjectPath = o.ProjectPath;
+        IsGitRepository = o.IsGitRepository;
+        ShowGitStatus = o.ShowGitStatus;
+        ShowHiddenFiles = o.ShowHiddenFiles;
+        CanLocateActiveFile = o.CanLocateActiveFile;
+        SearchMode = o.SearchMode;
         FilterText = o.FilterText;
+        ContentQuery = o.ContentQuery;
+        ContentIncludeGlob = o.ContentIncludeGlob;
+        ContentExcludeGlob = o.ContentExcludeGlob;
+        ContentReplaceText = o.ContentReplaceText;
+        ContentCaseSensitive = o.ContentCaseSensitive;
+        ContentWholeWord = o.ContentWholeWord;
+        ContentUseRegex = o.ContentUseRegex;
+        ShowContentFilters = o.ShowContentFilters;
+        ShowContentReplace = o.ShowContentReplace;
+        ContentResults = o.ContentResults;
         SelectedPath = o.SelectedPath;
+        OnSearchModeChanged = o.OnSearchModeChanged;
+        OnToggleGitStatus = o.OnToggleGitStatus;
+        OnToggleHiddenFiles = o.OnToggleHiddenFiles;
+        OnUploadFiles = o.OnUploadFiles;
+        OnLocateActiveFile = o.OnLocateActiveFile;
+        OnRevealProject = o.OnRevealProject;
         OnFilterChanged = o.OnFilterChanged;
+        OnContentQueryChanged = o.OnContentQueryChanged;
+        OnContentIncludeGlobChanged = o.OnContentIncludeGlobChanged;
+        OnContentExcludeGlobChanged = o.OnContentExcludeGlobChanged;
+        OnContentReplaceTextChanged = o.OnContentReplaceTextChanged;
+        OnContentShowFiltersChanged = o.OnContentShowFiltersChanged;
+        OnContentShowReplaceChanged = o.OnContentShowReplaceChanged;
+        OnContentCaseSensitiveChanged = o.OnContentCaseSensitiveChanged;
+        OnContentWholeWordChanged = o.OnContentWholeWordChanged;
+        OnContentUseRegexChanged = o.OnContentUseRegexChanged;
+        OnContentSearchSubmitted = o.OnContentSearchSubmitted;
+        OnContentReplaceAllRequested = o.OnContentReplaceAllRequested;
+        OnContentMatchClicked = o.OnContentMatchClicked;
         OnNodeSelected = o.OnNodeSelected;
         OnOpenFile = o.OnOpenFile;
         OnPreviewHtml = o.OnPreviewHtml;
@@ -155,6 +200,509 @@ public sealed class AwFileTreeView : Component
         OnDragToSession = o.OnDragToSession;
         OnRefresh = o.OnRefresh;
         OnCollapseAll = o.OnCollapseAll;
+    }
+
+    private Node BuildHeaderRow()
+    {
+        var title = !string.IsNullOrWhiteSpace(ProjectName)
+            ? ProjectName
+            : ResolveTitleFromPath(ProjectPath);
+
+        var gitStatusTip = AppLangResources.Get(AppLangResourceKind.ExplorerShowGitStatus);
+        var uploadTip = AppLangResources.Get(AppLangResourceKind.ExplorerUploadFilesMenu);
+        var locateTip = AppLangResources.Get(AppLangResourceKind.ExplorerLocateActiveFile);
+        var collapseTip = AppLangResources.Get(AppLangResourceKind.ExplorerCollapseAll);
+        var refreshTip = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh);
+        var moreTip = AppLangResources.Get(AppLangResourceKind.ExplorerMore);
+
+        var actions = new NodeList();
+
+        if (IsGitRepository)
+        {
+            actions.Add(new Div
+            {
+                Class = ShowGitStatus ? "octopus-explorer-icon-btn active" : "octopus-explorer-icon-btn",
+                OnClick = _ =>
+                {
+                    if (OnToggleGitStatus is not null)
+                    {
+                        OnToggleGitStatus(!ShowGitStatus);
+                    }
+                    else
+                    {
+                        ShowGitStatus = !ShowGitStatus;
+                        Invalidate();
+                    }
+                },
+                Attributes =
+                {
+                    ["data-slot"] = "file-tree-git-status-toggle",
+                    ["title"] = gitStatusTip,
+                    ["aria-label"] = gitStatusTip,
+                },
+                Children = [new Icon { Document = ArcIcons.GitBranch, Size = "14px" }],
+            });
+        }
+
+        actions.Add(new Div
+        {
+            Class = "octopus-explorer-icon-btn",
+            OnClick = _ => OnUploadFiles?.Invoke(),
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-upload",
+                ["title"] = uploadTip,
+                ["aria-label"] = uploadTip,
+            },
+            Children = [new Icon { Document = ArcIcons.Upload, Size = "14px" }],
+        });
+
+        actions.Add(new Div
+        {
+            Class = CanLocateActiveFile ? "octopus-explorer-icon-btn" : "octopus-explorer-icon-btn disabled",
+            OnClick = _ =>
+            {
+                if (CanLocateActiveFile)
+                {
+                    OnLocateActiveFile?.Invoke();
+                }
+            },
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-locate",
+                ["title"] = locateTip,
+                ["aria-label"] = locateTip,
+            },
+            Children = [new Icon { Document = AwExplorerIcons.LocateFixed, Size = "14px" }],
+        });
+
+        actions.Add(new Div
+        {
+            Class = "octopus-explorer-icon-btn",
+            OnClick = _ => HandleCollapseAll(),
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-collapse-all",
+                ["title"] = collapseTip,
+                ["aria-label"] = collapseTip,
+            },
+            Children = [new Icon { Document = AwExplorerIcons.ListCollapse, Size = "14px" }],
+        });
+
+        actions.Add(new Div
+        {
+            Class = "octopus-explorer-icon-btn",
+            OnClick = _ => OnRefresh?.Invoke(),
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-refresh",
+                ["title"] = refreshTip,
+                ["aria-label"] = refreshTip,
+            },
+            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "14px" }],
+        });
+
+        var moreItems = new List<ArcMenuItem>
+        {
+            new(
+                Id: "toggle-hidden",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerShowHidden),
+                Icon: ShowHiddenFiles ? ArcIcons.Eye : ArcIcons.EyeOff,
+                OnClick: () =>
+                {
+                    if (OnToggleHiddenFiles is not null)
+                    {
+                        OnToggleHiddenFiles(!ShowHiddenFiles);
+                    }
+                    else
+                    {
+                        ShowHiddenFiles = !ShowHiddenFiles;
+                        Invalidate();
+                    }
+                }),
+            new(
+                Id: "collapse-all",
+                Label: collapseTip,
+                Icon: AwExplorerIcons.ListCollapse,
+                OnClick: HandleCollapseAll),
+            new(
+                Id: "reveal-project",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerRevealProject),
+                Icon: ArcIcons.FolderOpen,
+                OnClick: () => OnRevealProject?.Invoke()),
+        };
+
+        actions.Add(new DropdownMenu
+        {
+            Trigger = new Div
+            {
+                Class = "octopus-explorer-icon-btn",
+                Attributes =
+                {
+                    ["data-slot"] = "file-tree-more",
+                    ["title"] = moreTip,
+                    ["aria-label"] = moreTip,
+                },
+                Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+            },
+            Items = moreItems,
+        });
+
+        return new Div
+        {
+            Class = "octopus-explorer-header",
+            Attributes = { ["data-slot"] = "file-tree-header" },
+            Children =
+            {
+                new Span
+                {
+                    Class = "octopus-explorer-project-title",
+                    Attributes = { ["title"] = string.IsNullOrWhiteSpace(ProjectPath) ? title : ProjectPath },
+                    Children = { new Text(title) },
+                },
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 0; flex-shrink: 0;",
+                    Children = actions,
+                },
+            },
+        };
+    }
+
+    private Node BuildSearchControls(bool isContentMode)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var nameLabel = AppLangResources.Get(AppLangResourceKind.ExplorerSearchByName);
+        var contentLabel = AppLangResources.Get(AppLangResourceKind.ExplorerSearchByContent);
+
+        var segmented = new Div
+        {
+            Class = "octopus-explorer-segmented",
+            Attributes = { ["data-slot"] = "explorer-search-mode" },
+            Children =
+            {
+                new Div
+                {
+                    Class = !isContentMode ? "octopus-explorer-segmented-item active" : "octopus-explorer-segmented-item",
+                    Attributes = { ["data-slot"] = "explorer-search-mode-name" },
+                    OnClick = _ => SwitchSearchMode(AwExplorerSearchMode.Name),
+                    Children = { new Text(nameLabel) },
+                },
+                new Div
+                {
+                    Class = isContentMode ? "octopus-explorer-segmented-item active" : "octopus-explorer-segmented-item",
+                    Attributes = { ["data-slot"] = "explorer-search-mode-content" },
+                    OnClick = _ => SwitchSearchMode(AwExplorerSearchMode.Content),
+                    Children = { new Text(contentLabel) },
+                },
+            },
+        };
+
+        var searchField = new SearchField
+        {
+            Size = ControlSize.Small,
+            Value = isContentMode ? ContentQuery : FilterText,
+            Placeholder = AppLangResources.Get(isContentMode
+                ? AppLangResourceKind.ExplorerSearchContentPlaceholder
+                : AppLangResourceKind.ExplorerSearchNamePlaceholder),
+            ValueChanged = v =>
+            {
+                if (isContentMode)
+                {
+                    ContentQuery = v;
+                    OnContentQueryChanged?.Invoke(v);
+                    OnContentSearchSubmitted?.Invoke(v);
+                }
+                else
+                {
+                    FilterText = v;
+                    OnFilterChanged?.Invoke(v);
+                }
+
+                Invalidate();
+            },
+            OnSubmit = v =>
+            {
+                if (isContentMode)
+                {
+                    OnContentSearchSubmitted?.Invoke(v);
+                }
+            },
+            Rest = new AttributeDictionary { ["data-slot"] = isContentMode ? "search-query-input" : "file-tree-filter" },
+        };
+
+        var stackChildren = new NodeList { segmented, searchField };
+
+        if (isContentMode)
+        {
+            stackChildren.Add(BuildContentOptionsRow(isZh));
+
+            if (ShowContentFilters)
+            {
+                stackChildren.Add(new Div
+                {
+                    Style = "display: flex; flex-direction: column; gap: 4px;",
+                    Children =
+                    {
+                        new ArcInput
+                        {
+                            Size = ControlSize.Small,
+                            Value = ContentIncludeGlob,
+                            Placeholder = isZh ? "包含文件 (如 *.cs)" : "Files to include (e.g. *.cs)",
+                            ValueChanged = v =>
+                            {
+                                ContentIncludeGlob = v;
+                                OnContentIncludeGlobChanged?.Invoke(v);
+                            },
+                        },
+                        new ArcInput
+                        {
+                            Size = ControlSize.Small,
+                            Value = ContentExcludeGlob,
+                            Placeholder = isZh ? "排除文件 (如 bin/**)" : "Files to exclude (e.g. bin/**)",
+                            ValueChanged = v =>
+                            {
+                                ContentExcludeGlob = v;
+                                OnContentExcludeGlobChanged?.Invoke(v);
+                            },
+                        },
+                    },
+                });
+            }
+
+            if (ShowContentReplace)
+            {
+                stackChildren.Add(new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+                    Children =
+                    {
+                        new ArcInput
+                        {
+                            Size = ControlSize.Small,
+                            Value = ContentReplaceText,
+                            Placeholder = isZh ? "替换为…" : "Replace with…",
+                            ValueChanged = v =>
+                            {
+                                ContentReplaceText = v;
+                                OnContentReplaceTextChanged?.Invoke(v);
+                            },
+                            Class = "flex-1",
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Primary,
+                            Size = ControlSize.Small,
+                            Disabled = string.IsNullOrWhiteSpace(ContentQuery) || ContentResults.Count == 0,
+                            OnClick = _ => OnContentReplaceAllRequested?.Invoke(ContentReplaceText),
+                            Children = new NodeList { new Text(isZh ? "全部替换" : "Replace all") },
+                        },
+                    },
+                });
+            }
+        }
+
+        return new Div
+        {
+            Class = "octopus-explorer-search-stack",
+            Children = stackChildren,
+        };
+    }
+
+    private Node BuildContentOptionsRow(bool isZh)
+    {
+        return new Div
+        {
+            Class = "octopus-search-options-row",
+            Attributes = { ["data-slot"] = "file-tree-content-options" },
+            Children =
+            {
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 2px;",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = ContentCaseSensitive ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-case-toggle",
+                                ["title"] = isZh ? "区分大小写" : "Match Case",
+                            },
+                            OnClick = _ =>
+                            {
+                                var next = !ContentCaseSensitive;
+                                ContentCaseSensitive = next;
+                                OnContentCaseSensitiveChanged?.Invoke(next);
+                                Invalidate();
+                            },
+                            Children = [new Text("Aa")],
+                        },
+                        new Div
+                        {
+                            Class = ContentWholeWord ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-word-toggle",
+                                ["title"] = isZh ? "全词匹配" : "Match Whole Word",
+                            },
+                            OnClick = _ =>
+                            {
+                                var next = !ContentWholeWord;
+                                ContentWholeWord = next;
+                                OnContentWholeWordChanged?.Invoke(next);
+                                Invalidate();
+                            },
+                            Children =
+                            [
+                                new Span
+                                {
+                                    Style = "text-decoration: underline;",
+                                    Children = { new Text("ab") },
+                                },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = ContentUseRegex ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-regex-toggle",
+                                ["title"] = isZh ? "使用正则表达式" : "Use Regular Expression",
+                            },
+                            OnClick = _ =>
+                            {
+                                var next = !ContentUseRegex;
+                                ContentUseRegex = next;
+                                OnContentUseRegexChanged?.Invoke(next);
+                                Invalidate();
+                            },
+                            Children = [new Text(".*")],
+                        },
+                    },
+                },
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 2px;",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = ShowContentFilters ? "octopus-explorer-icon-btn active" : "octopus-explorer-icon-btn",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-filters-toggle",
+                                ["title"] = isZh ? "文件筛选" : "Filter files",
+                            },
+                            OnClick = _ =>
+                            {
+                                var next = !ShowContentFilters;
+                                ShowContentFilters = next;
+                                OnContentShowFiltersChanged?.Invoke(next);
+                                Invalidate();
+                            },
+                            Children = [new Icon { Document = ArcIcons.Filter, Size = "13px" }],
+                        },
+                        new Div
+                        {
+                            Class = ShowContentReplace ? "octopus-explorer-icon-btn active" : "octopus-explorer-icon-btn",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-replace-toggle",
+                                ["title"] = isZh ? "跨文件替换" : "Toggle replace",
+                            },
+                            OnClick = _ =>
+                            {
+                                var next = !ShowContentReplace;
+                                ShowContentReplace = next;
+                                OnContentShowReplaceChanged?.Invoke(next);
+                                Invalidate();
+                            },
+                            Children = [new Icon { Document = ArcIcons.ReplaceAll, Size = "13px" }],
+                        },
+                    },
+                },
+            },
+        };
+    }
+
+    private Node BuildInlineContentResults() => new AwSearchPanelView
+    {
+        ResultsOnly = true,
+        Query = ContentQuery,
+        IncludeGlob = ContentIncludeGlob,
+        ExcludeGlob = ContentExcludeGlob,
+        ReplaceText = ContentReplaceText,
+        ShowFilters = ShowContentFilters,
+        ShowReplace = ShowContentReplace,
+        CaseSensitive = ContentCaseSensitive,
+        WholeWord = ContentWholeWord,
+        UseRegex = ContentUseRegex,
+        Results = ContentResults,
+        OnMatchClicked = OnContentMatchClicked,
+    };
+
+    private Node BuildTreeOrNameSearchResults(bool isNameSearchActive)
+    {
+        var flatRows = new List<AwFileTreeNode>();
+        CollectVisibleNodes(RootNodes, isNameSearchActive ? FilterText.Trim() : string.Empty, ShowHiddenFiles, flatRows);
+
+        var rows = new NodeList();
+        foreach (var node in flatRows)
+        {
+            rows.Add(isNameSearchActive ? BuildNameSearchRow(node) : BuildNodeRow(node));
+        }
+
+        return new ScrollArea
+        {
+            Orientation = ScrollOrientation.Vertical,
+            ShowFadeMask = false,
+            Class = "flex-1 min-h-0",
+            Children = new NodeList
+            {
+                rows.Count == 0
+                    ? new Div
+                    {
+                        Class = "octopus-ex-empty-wrap",
+                        Children =
+                        {
+                            new Div
+                            {
+                                Class = "octopus-ex-empty-icon",
+                                Children = { new Icon { Document = ArcIcons.Folder, Size = "18px" } },
+                            },
+                            new Span
+                            {
+                                Class = "octopus-ex-empty-desc",
+                                Children =
+                                {
+                                    new Text(isNameSearchActive
+                                        ? AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches)
+                                        : AppLangResources.Get(AppLangResourceKind.ExplorerNoProjectHint)),
+                                },
+                            },
+                        },
+                    }
+                    : new Div
+                    {
+                        Style = "display: flex; flex-direction: column; padding: 0 4px 8px 4px; gap: 1px;",
+                        Children = rows,
+                    },
+            },
+        };
+    }
+
+    private void SwitchSearchMode(AwExplorerSearchMode mode)
+    {
+        if (SearchMode == mode)
+        {
+            return;
+        }
+
+        SearchMode = mode;
+        OnSearchModeChanged?.Invoke(mode);
+        Invalidate();
     }
 
     private void HandleCollapseAll()
@@ -184,12 +732,69 @@ public sealed class AwFileTreeView : Component
         }
     }
 
+    private Node BuildNameSearchRow(AwFileTreeNode node)
+    {
+        var isSelected = string.Equals(SelectedPath, node.FullPath, StringComparison.Ordinal);
+        var normalized = node.RelativePath.Replace('\\', '/');
+        var slash = normalized.LastIndexOf('/');
+        var dirPath = slash > 0 ? normalized[..slash] : string.Empty;
+
+        var children = new NodeList
+        {
+            new FileIconView
+            {
+                IconKey = FileIcons.KeyFor(node.Name, node.IsDirectory, isExpanded: false),
+                Size = 14,
+            },
+            new Span
+            {
+                Style = "font-size: var(--arc-type-sm, 12px); color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 0; max-width: 155px;",
+                Attributes = { ["title"] = node.RelativePath },
+                Children = { new Text(node.Name) },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(dirPath))
+        {
+            children.Add(new Span
+            {
+                Class = "octopus-tree-subpath",
+                Style = "flex: 1;",
+                Attributes = { ["title"] = dirPath },
+                Children = { new Text(dirPath) },
+            });
+        }
+
+        var row = new Div
+        {
+            Key = $"name-{node.FullPath}",
+            Class = isSelected ? "octopus-file-tree-row selected" : "octopus-file-tree-row",
+            Attributes =
+            {
+                ["data-slot"] = "file-tree-row",
+                ["data-path"] = node.RelativePath,
+                ["data-draggable"] = "true",
+                ["data-kind"] = node.IsDirectory ? "dir" : "file",
+            },
+            OnClick = _ =>
+            {
+                OnNodeSelected?.Invoke(node);
+                if (!node.IsDirectory)
+                {
+                    OnOpenFile?.Invoke(node);
+                }
+            },
+            Children = children,
+        };
+
+        return WrapWithContextMenu(node, row);
+    }
+
     private Node BuildNodeRow(AwFileTreeNode node)
     {
         var isSelected = string.Equals(SelectedPath, node.FullPath, StringComparison.Ordinal);
         var rowChildren = new NodeList();
 
-        // Crisp vertical indentation guides matching desktop tree depth
         var depth = Math.Max(0, node.Depth);
         for (var i = 0; i < depth; i++)
         {
@@ -198,48 +803,76 @@ public sealed class AwFileTreeView : Component
 
         if (node.IsDirectory)
         {
-            rowChildren.Add(new Icon
+            rowChildren.Add(new Div
             {
-                Document = node.IsExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight,
-                Size = "12px",
+                Class = node.IsExpanded ? "octopus-tree-chevron expanded" : "octopus-tree-chevron",
+                Children = { new Icon { Document = ArcIcons.ChevronRight, Size = "12px" } },
             });
         }
         else
         {
-            rowChildren.Add(new Span { Style = "width: 12px; flex-shrink: 0;" });
+            rowChildren.Add(new Span { Style = "width: 14px; flex-shrink: 0;" });
         }
 
         rowChildren.Add(new FileIconView
         {
             IconKey = FileIcons.KeyFor(node.Name, node.IsDirectory, node.IsExpanded),
-            Size = 15,
+            Size = 14,
         });
+
+        var nameClass = "octopus-tree-name";
+        if (node.Name.StartsWith('.'))
+        {
+            nameClass += " hidden-entry";
+        }
+        else if (ShowGitStatus && !node.IsDirectory && !string.IsNullOrWhiteSpace(node.GitStatusLetter))
+        {
+            nameClass += node.GitStatusLetter switch
+            {
+                "A" or "U" => " git-add",
+                "D" => " git-del",
+                "R" => " git-ren",
+                _ => " git-mod",
+            };
+        }
 
         rowChildren.Add(new Span
         {
-            Class = "octopus-tree-name",
+            Class = nameClass,
             Attributes = { ["title"] = node.RelativePath },
             Children = { new Text(node.Name) },
         });
 
-        if (!string.IsNullOrWhiteSpace(node.GitStatusLetter))
+        if (ShowGitStatus)
         {
-            var tone = node.GitStatusLetter switch
+            if (node.IsDirectory)
             {
-                "A" or "U" => "add",
-                "D" => "del",
-                _ => "mod",
-            };
-            rowChildren.Add(new Div
+                var dirTone = ResolveDirectoryGitDotTone(node);
+                if (dirTone is not null)
+                {
+                    rowChildren.Add(new Div
+                    {
+                        Class = $"octopus-git-dot {dirTone}",
+                        Attributes = { ["data-git-dot"] = dirTone },
+                    });
+                }
+            }
+            else if (!string.IsNullOrWhiteSpace(node.GitStatusLetter))
             {
-                Class = $"octopus-git-status-pill {tone}",
-                Attributes = { ["data-git-status"] = node.GitStatusLetter! },
-                Children =
-                [
-                    new Div { Class = $"octopus-git-dot {tone}" },
-                    new Text(node.GitStatusLetter!),
-                ],
-            });
+                var tone = node.GitStatusLetter switch
+                {
+                    "A" or "U" => "add",
+                    "D" => "del",
+                    "R" => "ren",
+                    _ => "mod",
+                };
+                rowChildren.Add(new Div
+                {
+                    Class = $"octopus-git-status-pill {tone}",
+                    Attributes = { ["data-git-status"] = node.GitStatusLetter! },
+                    Children = [new Text(node.GitStatusLetter!)],
+                });
+            }
         }
 
         var row = new Div
@@ -268,9 +901,9 @@ public sealed class AwFileTreeView : Component
             },
             OnPointerDown = e =>
             {
+                _ = e;
                 if (OnDragToSession is not null)
                 {
-                    // Expose drag payload so workspace drop targets can attach files to chat sessions (#407).
                     var payload = new AwFileDragPayload(node.FullPath, node.RelativePath, node.IsDirectory);
                     OnNodeSelected?.Invoke(node);
                     _ = payload;
@@ -279,6 +912,11 @@ public sealed class AwFileTreeView : Component
             Children = rowChildren,
         };
 
+        return WrapWithContextMenu(node, row);
+    }
+
+    private Node WrapWithContextMenu(AwFileTreeNode node, Node row)
+    {
         var menuItems = new List<ArcMenuItem>
         {
             new(
@@ -322,19 +960,73 @@ public sealed class AwFileTreeView : Component
         };
     }
 
+    private static string? ResolveDirectoryGitDotTone(AwFileTreeNode directory)
+    {
+        if (!string.IsNullOrWhiteSpace(directory.GitStatusLetter))
+        {
+            return MapTone(directory.GitStatusLetter);
+        }
+
+        string? best = null;
+        foreach (var child in directory.Children)
+        {
+            var tone = child.IsDirectory
+                ? ResolveDirectoryGitDotTone(child)
+                : (!string.IsNullOrWhiteSpace(child.GitStatusLetter) ? MapTone(child.GitStatusLetter) : null);
+            if (tone is null)
+            {
+                continue;
+            }
+
+            if (string.Equals(tone, "mod", StringComparison.Ordinal))
+            {
+                return "mod";
+            }
+
+            best ??= tone;
+        }
+
+        return best;
+
+        static string MapTone(string letter) => letter switch
+        {
+            "A" or "U" => "add",
+            "D" => "del",
+            _ => "mod",
+        };
+    }
+
+    private static string ResolveTitleFromPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles);
+        }
+
+        var trimmed = path.TrimEnd('/', '\\');
+        var leaf = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(leaf) ? trimmed : leaf;
+    }
+
     private static void CollectVisibleNodes(
         IReadOnlyList<AwFileTreeNode> nodes,
         string filter,
+        bool showHidden,
         List<AwFileTreeNode> output)
     {
         foreach (var node in nodes)
         {
+            if (!showHidden && node.Name.StartsWith('.'))
+            {
+                continue;
+            }
+
             if (filter.Length == 0)
             {
                 output.Add(node);
                 if (node.IsDirectory && node.IsExpanded && node.Children.Count > 0)
                 {
-                    CollectVisibleNodes(node.Children, filter, output);
+                    CollectVisibleNodes(node.Children, filter, showHidden, output);
                 }
             }
             else
@@ -348,7 +1040,7 @@ public sealed class AwFileTreeView : Component
 
                 if (node.Children.Count > 0)
                 {
-                    CollectVisibleNodes(node.Children, filter, output);
+                    CollectVisibleNodes(node.Children, filter, showHidden, output);
                 }
             }
         }

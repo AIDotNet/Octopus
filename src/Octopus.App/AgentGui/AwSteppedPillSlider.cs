@@ -62,8 +62,8 @@ public sealed class AwSteppedPillSlider : Component
 
         var trackChildren = new NodeList(count + 1);
         var fillStyle = afterburner
-            ? $"position:absolute;left:0;top:0;bottom:0;width:{fillPct}%;border-radius:999px;background-color:var(--octopus-brand-accent-tint);"
-            : $"position:absolute;left:0;top:0;bottom:0;width:{fillPct}%;border-radius:999px;background-color:var(--arc-accent-subtle);";
+            ? $"position:absolute;left:0;top:0;bottom:0;width:{fillPct}%;border-radius:999px;background:linear-gradient(90deg, var(--arc-accent), var(--octopus-brand-accent, var(--arc-accent-strong)));"
+            : $"position:absolute;left:0;top:0;bottom:0;width:{fillPct}%;border-radius:999px;background:linear-gradient(90deg, var(--arc-accent-subtle), var(--arc-accent));";
         trackChildren.Add(new Div { Style = fillStyle });
 
         for (var i = 0; i < count; i++)
@@ -101,8 +101,8 @@ public sealed class AwSteppedPillSlider : Component
         }
 
         var trackClass = afterburner
-            ? "aw-stepped-slider-track max-afterburner"
-            : "aw-stepped-slider-track";
+            ? (SleekStyle ? "aw-stepped-slider-track sleek max-afterburner" : "aw-stepped-slider-track max-afterburner")
+            : (SleekStyle ? "aw-stepped-slider-track sleek" : "aw-stepped-slider-track");
 
         var track = new Div
         {

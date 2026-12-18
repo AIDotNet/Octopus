@@ -12,6 +12,7 @@
 
     <div class="aw-composer-card" data-slot="composer-card" style="position: relative;">
         <AwThemeInputGlowOverlay EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
+
         @if (State.HasAttachments)
         {
             <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
@@ -55,32 +56,24 @@
             </div>
         }
 
-        <div data-slot="composer-input-host">
+        <div class="aw-composer-input-host" data-slot="composer-input-host">
             <ArcTextarea Value="@State.InputText"
                          ValueChanged="HandleInputChanged"
-                         Rows="3"
+                         Rows="2"
                          Disabled="@(!State.IsInputEnabled)"
-                         Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder)" />
+                         Placeholder="@State.ComposerPlaceholder" />
         </div>
 
         <div class="aw-composer-toolbar" data-slot="composer-toolbar">
             <div class="aw-composer-toolbar-left">
-                @if (State.SupportsSlashCommands)
+                @if (State.SupportsImageAttachments)
                 {
-                    <div data-slot="composer-slash-btn">
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleSlashPicker">
-                            <Icon Document="@ArcIcons.Command" Size="13px" />
-                        </ArcButton>
-                    </div>
-                }
-
-                @if (State.SupportsFileMentions)
-                {
-                    <div data-slot="composer-mention-btn">
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleMentionPicker">
-                            <Icon Document="@ArcIcons.AtSign" Size="13px" />
-                        </ArcButton>
-                    </div>
+                    <span class="aw-composer-icon-btn"
+                          data-slot="composer-attach-btn"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiAttachImage)"
+                          @onclick="HandlePickAttachment">
+                        <Icon Document="@ArcIcons.Image" Size="14px" />
+                    </span>
                 }
 
                 @if (State.HasSessionMention)
@@ -93,37 +86,105 @@
                     </span>
                 }
 
-                @if (State.SupportsImageAttachments)
-                {
-                    <div data-slot="composer-attach-btn">
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandlePickAttachment">
-                            <Icon Document="@ArcIcons.Image" Size="13px" />
-                        </ArcButton>
-                    </div>
-                }
-
                 @if (State.ShowFanOutDispatch)
                 {
-                    <div data-slot="composer-fanout-btn">
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenFanOutDispatch?.Invoke())">
-                            <Icon Document="@ArcIcons.GitBranch" Size="13px" />
-                        </ArcButton>
-                    </div>
+                    <span class="aw-composer-icon-btn"
+                          data-slot="composer-fanout-btn"
+                          title="@AppLangResources.Get(AppLangResourceKind.CollabFanOutTip)"
+                          @onclick="@(_ => OnOpenFanOutDispatch?.Invoke())">
+                        <Icon Document="@ArcIcons.GitBranch" Size="14px" />
+                    </span>
                 }
 
+                <!-- Unified Split Engine/Model + Inline Effort Capsule (01, 02, 03a PNGs) -->
+                <div class="@(IsEnginePickerOpen ? "aw-split-model-capsule open" : "aw-split-model-capsule")"
+                     data-slot="composer-engine-capsule">
+                    <Popover Open="@IsEnginePickerOpen" OpenChanged="HandleEnginePickerOpenChanged">
+                        <PopoverTrigger>
+                            <span class="@(IsEnginePickerOpen ? "aw-split-capsule-part open" : "aw-split-capsule-part")"
+                                  data-slot="composer-model-trigger"
+                                  title="@State.SelectedModelLabel">
+                                <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="13" />
+                                <text style="max-width: 190px; overflow: hidden; text-overflow: ellipsis;">
+                                    @(State.ShowModelSelector && !string.IsNullOrWhiteSpace(State.SelectedModelLabel)
+                                        ? State.SelectedModelLabel
+                                        : State.AgentName)
+                                </text>
+                                @if (State.HasRunningBackend)
+                                {
+                                    <span style="padding: 0 5px; border-radius: 999px; background-color: var(--arc-accent-subtle); color: var(--arc-accent-strong); font-size: 9.5px; font-weight: 600;">
+                                        @State.RunningBackendLabel
+                                    </span>
+                                }
+                                @if (State.FastMode)
+                                {
+                                    <span style="display: inline-flex; color: var(--octopus-engine-fast-on-icon, var(--arc-warning));">
+                                        <Icon Document="@ArcIcons.Zap" Size="11px" />
+                                    </span>
+                                }
+                                @if (State.IsPermissionDanger)
+                                {
+                                    <span style="display: inline-flex; color: var(--arc-danger);">
+                                        <Icon Document="@ArcIcons.TriangleAlert" Size="11px" />
+                                    </span>
+                                }
+                                <span style="display: inline-flex; opacity: 0.65;">
+                                    <Icon Document="@(IsEnginePickerOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                </span>
+                            </span>
+                        </PopoverTrigger>
+                        <PopoverContent>
+                            <AwEnginePickerView State="@State.EnginePicker"
+                                                ShowEffortSlider="@State.ShowEffortSelector"
+                                                ShowFastToggle="@State.ShowFastToggle"
+                                                ShowThinkingToggle="@State.ShowThinkingToggle"
+                                                ShowPermissionSelector="@State.ShowPermissionSelector"
+                                                PermissionStops="@State.PermissionStops"
+                                                SelectedPermissionId="@State.SelectedPermissionId"
+                                                OnModelSelected="HandleModelSelected"
+                                                OnCustomModelSelected="HandleCustomModelSelected"
+                                                OnEffortChanged="HandleEffortSelected"
+                                                OnFastModeChanged="HandleFastChanged"
+                                                OnThinkingChanged="HandleThinkingChanged"
+                                                OnPermissionSelected="HandlePermissionSelected"
+                                                OnAddProviderRequested="@OnOpenSettings" />
+                        </PopoverContent>
+                    </Popover>
+
+                    @if (State.ShowSplitEffortInCapsule)
+                    {
+                        <span class="aw-split-capsule-sep"></span>
+                        <span class="aw-split-capsule-part"
+                              data-slot="composer-effort-trigger"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel)"
+                              @onclick="HandleCycleEffortClick">
+                            <span class="aw-effort-bars">
+                                <span class="@(State.IsEffortBar1On ? "aw-effort-bar on" : "aw-effort-bar")" style="height: 4px;"></span>
+                                <span class="@(State.IsEffortBar2On ? "aw-effort-bar on" : "aw-effort-bar")" style="height: 6px;"></span>
+                                <span class="@(State.IsEffortBar3On ? "aw-effort-bar on" : "aw-effort-bar")" style="height: 8px;"></span>
+                                <span class="@(State.IsEffortBar4On ? "aw-effort-bar on" : "aw-effort-bar")" style="height: 10px;"></span>
+                            </span>
+                            <text style="color: var(--arc-text-secondary); font-weight: 500;">@State.SelectedEffortLabel</text>
+                        </span>
+                    }
+                </div>
+
+                <!-- Compact Mode / Custom Agent Chip ([Layers 模式 v]) -->
                 @if (State.ShowAgentPicker)
                 {
                     <Popover Open="@IsModePickerOpen" OpenChanged="HandleModePickerOpenChanged">
                         <PopoverTrigger>
-                            <span class="@(IsModePickerOpen ? "aw-composer-chip active" : "aw-composer-chip")"
+                            <span class="@(IsModePickerOpen ? "aw-composer-chip open" : "aw-composer-chip")"
                                   data-slot="composer-mode-trigger">
                                 <Icon Document="@ArcIcons.Layers" Size="12px" />
                                 <text>@State.SelectedModeLabel</text>
-                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                <span style="display: inline-flex; opacity: 0.65;">
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                </span>
                             </span>
                         </PopoverTrigger>
                         <PopoverContent>
-                            <div style="width: 240px; display: flex; flex-direction: column; gap: 4px; padding: 6px;" data-slot="composer-mode-popover">
+                            <div style="width: 240px; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
                                 @if (State.ShowModeSelector && State.ModeChoices.Count > 0)
                                 {
                                     <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
@@ -131,19 +192,20 @@
                                     </text>
                                     @foreach (var choice in State.ModeChoices)
                                     {
-                                        <div @key="@choice.Id"
-                                             class="@(choice.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                        var capturedChoice = choice;
+                                        <div @key="@capturedChoice.Id"
+                                             class="@(capturedChoice.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
                                              data-slot="composer-mode-choice"
-                                             data-choice-id="@choice.Id"
-                                             @onclick="@(_ => HandleSelectMode(choice.Id))">
+                                             data-choice-id="@capturedChoice.Id"
+                                             @onclick="@(_ => HandleSelectMode(capturedChoice.Id))">
                                             <div style="display: flex; flex-direction: column; gap: 1px;">
-                                                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@choice.Label</text>
-                                                @if (choice.HasDescription)
+                                                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedChoice.Label</text>
+                                                @if (capturedChoice.HasDescription)
                                                 {
-                                                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">@choice.Description</text>
+                                                    <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedChoice.Description</text>
                                                 }
                                             </div>
-                                            @if (choice.IsSelected)
+                                            @if (capturedChoice.IsSelected)
                                             {
                                                 <Icon Document="@ArcIcons.Check" Size="12px" />
                                             }
@@ -159,22 +221,23 @@
                                     </text>
                                     @foreach (var agent in State.CustomAgentChoices)
                                     {
-                                        <div @key="@agent.Id"
+                                        var capturedAgent = agent;
+                                        <div @key="@capturedAgent.Id"
                                              style="display: flex; flex-direction: row; align-items: center; gap: 4px;"
                                              data-slot="composer-custom-agent-row"
-                                             data-agent-id="@agent.Id">
-                                            <div class="@(agent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
+                                             data-agent-id="@capturedAgent.Id">
+                                            <div class="@(capturedAgent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
                                                  style="flex: 1;"
-                                                 @onclick="@(_ => HandleSelectCustomAgent(agent.Id))">
-                                                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@agent.Label</text>
-                                                @if (agent.IsSelected)
+                                                 @onclick="@(_ => HandleSelectCustomAgent(capturedAgent.Id))">
+                                                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedAgent.Label</text>
+                                                @if (capturedAgent.IsSelected)
                                                 {
                                                     <Icon Document="@ArcIcons.Check" Size="12px" />
                                                 }
                                             </div>
                                             <ArcButton Variant="ButtonVariant.Ghost"
                                                        Size="ControlSize.Small"
-                                                       OnClick="@(_ => OnEditCustomAgent?.Invoke(agent.Id))">
+                                                       OnClick="@(_ => OnEditCustomAgent?.Invoke(capturedAgent.Id))">
                                                 <Icon Document="@ArcIcons.Pencil" Size="11px" />
                                             </ArcButton>
                                         </div>
@@ -204,97 +267,11 @@
                     </Popover>
                 }
 
-                @if (State.ShowPermissionSelector)
-                {
-                    <Popover Open="@IsPermissionPickerOpen" OpenChanged="HandlePermissionPickerOpenChanged">
-                        <PopoverTrigger>
-                            <span class="@PermissionChipClass" data-slot="composer-permission-trigger">
-                                <Icon Document="@(State.IsPermissionDanger ? ArcIcons.TriangleAlert : ArcIcons.Shield)" Size="12px" />
-                                <text>@State.SelectedPermissionStop.Label</text>
-                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
-                            </span>
-                        </PopoverTrigger>
-                        <PopoverContent>
-                            <div style="width: 260px; padding: 10px;" data-slot="composer-permission-popover">
-                                <AwPermissionSegmentedPanel Stops="@State.PermissionStops"
-                                                            SelectedId="@State.SelectedPermissionId"
-                                                            SelectedIdChanged="HandlePermissionSelected" />
-                            </div>
-                        </PopoverContent>
-                    </Popover>
-                }
-
-                @if (State.ShowModelSelector)
-                {
-                    <Popover Open="@IsEnginePickerOpen" OpenChanged="HandleEnginePickerOpenChanged">
-                        <PopoverTrigger>
-                            <span class="@(IsEnginePickerOpen ? "aw-composer-chip active" : "aw-composer-chip")"
-                                  data-slot="composer-model-trigger">
-                                <ModelIconView IconKey="@State.SelectedModelIconKey" Size="13" />
-                                <text>@State.SelectedModelLabel</text>
-                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
-                            </span>
-                        </PopoverTrigger>
-                        <PopoverContent>
-                            <AwEnginePickerView State="@State.EnginePicker"
-                                                OnModelSelected="HandleModelSelected"
-                                                OnCustomModelSelected="HandleCustomModelSelected"
-                                                OnEffortChanged="HandleEffortSelected"
-                                                OnFastModeChanged="HandleFastChanged"
-                                                OnThinkingChanged="HandleThinkingChanged" />
-                        </PopoverContent>
-                    </Popover>
-                }
-
-                @if (State.ShowEffortSelector && State.EffortLabels.Count > 0)
-                {
-                    <Popover Open="@IsEffortPickerOpen" OpenChanged="HandleEffortPickerOpenChanged">
-                        <PopoverTrigger>
-                            <span class="@(IsEffortPickerOpen ? "aw-composer-chip active" : "aw-composer-chip")"
-                                  data-slot="composer-effort-trigger">
-                                <Icon Document="@ArcIcons.Gauge" Size="12px" />
-                                <text>@State.SelectedEffortLabel</text>
-                                <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
-                            </span>
-                        </PopoverTrigger>
-                        <PopoverContent>
-                            <div style="width: 240px; padding: 10px; display: flex; flex-direction: column; gap: 8px;" data-slot="composer-effort-popover">
-                                <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">
-                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel)
-                                </text>
-                                <AwSteppedPillSlider Labels="@State.EffortLabels"
-                                                     SelectedIndex="@State.SelectedEffortIndex"
-                                                     SelectedIndexChanged="HandleEffortSelected" />
-                            </div>
-                        </PopoverContent>
-                    </Popover>
-                }
-
-                @if (State.ShowFastToggle)
-                {
-                    <span class="@(State.FastMode ? "aw-composer-chip active" : "aw-composer-chip")"
-                          data-slot="composer-fast-toggle"
-                          @onclick="HandleToggleFastClick">
-                        <Icon Document="@ArcIcons.Zap" Size="12px" />
-                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiFastLabel)</text>
-                    </span>
-                }
-
-                @if (State.ShowThinkingToggle)
-                {
-                    <span class="@(State.ThinkingEnabled ? "aw-composer-chip active" : "aw-composer-chip")"
-                          data-slot="composer-thinking-toggle"
-                          @onclick="HandleToggleThinkingClick">
-                        <Icon Document="@ArcIcons.Brain" Size="12px" />
-                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
-                    </span>
-                }
-
                 @if (State.ShowCustomOptionsButton)
                 {
                     <Popover Open="@IsCustomOptionsOpen" OpenChanged="HandleCustomOptionsOpenChanged">
                         <PopoverTrigger>
-                            <span class="@(IsCustomOptionsOpen ? "aw-composer-chip active" : "aw-composer-chip")"
+                            <span class="@(IsCustomOptionsOpen ? "aw-composer-chip open" : "aw-composer-chip")"
                                   data-slot="composer-custom-options-trigger">
                                 <Icon Document="@ArcIcons.SlidersHorizontal" Size="12px" />
                                 <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)</text>
@@ -304,24 +281,26 @@
                             <div style="width: 260px; padding: 8px; display: flex; flex-direction: column; gap: 6px;" data-slot="composer-custom-options-popover">
                                 @foreach (var opt in State.CustomConfigOptions)
                                 {
-                                    <div @key="@opt.Id" style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--arc-border-subtle);">
+                                    var capturedOpt = opt;
+                                    <div @key="@capturedOpt.Id" style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--arc-border-subtle);">
                                         <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;">
-                                            <text style="font-size: var(--arc-type-xs); font-weight: 500;">@opt.Name</text>
-                                            @if (opt.IsBoolean)
+                                            <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedOpt.Name</text>
+                                            @if (capturedOpt.IsBoolean)
                                             {
-                                                <Switch Checked="@opt.BoolValue" CheckedChanged="@(val => HandleCustomBoolChanged(opt, val))" />
+                                                <Switch Checked="@capturedOpt.BoolValue" CheckedChanged="@(val => HandleCustomBoolChanged(capturedOpt, val))" />
                                             }
                                         </div>
-                                        @if (opt.IsSelect)
+                                        @if (capturedOpt.IsSelect)
                                         {
                                             <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;">
-                                                @foreach (var choice in opt.Choices)
+                                                @foreach (var choice in capturedOpt.Choices)
                                                 {
-                                                    var isSel = string.Equals(opt.SelectedChoiceId, choice.Id, StringComparison.Ordinal);
-                                                    <span @key="@choice.Id"
+                                                    var capturedChoice = choice;
+                                                    var isSel = string.Equals(capturedOpt.SelectedChoiceId, capturedChoice.Id, StringComparison.Ordinal);
+                                                    <span @key="@capturedChoice.Id"
                                                           class="@(isSel ? "aw-composer-chip active" : "aw-composer-chip")"
-                                                          @onclick="@(_ => HandleCustomSelectChanged(opt, choice.Id))">
-                                                        @choice.Label
+                                                          @onclick="@(_ => HandleCustomSelectChanged(capturedOpt, capturedChoice.Id))">
+                                                        @capturedChoice.Label
                                                     </span>
                                                 }
                                             </div>
@@ -335,53 +314,63 @@
             </div>
 
             <div class="aw-composer-toolbar-right">
-                @if (!string.IsNullOrWhiteSpace(State.ContextUsageText))
+                @if (!State.IsTurnActive)
                 {
-                    <span class="aw-composer-context-pill"
-                          data-slot="composer-context-ring"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContextUsage)">
-                        <ProgressRing Value="0.35f" Size="12f" />
-                        <text>@State.ContextUsageText</text>
-                    </span>
+                    <text class="aw-composer-inline-hint" data-slot="composer-inline-hint">@State.ComposerHint</text>
                 }
 
                 @if (State.SupportsVoiceInput)
                 {
-                    <div data-slot="composer-voice-btn">
-                        <ArcButton Variant="@(State.IsVoiceRecording ? ButtonVariant.Danger : ButtonVariant.Ghost)"
-                                   Size="ControlSize.Small"
-                                   OnClick="HandleToggleVoice">
-                            <Icon Document="@ArcIcons.Mic" Size="13px" />
-                        </ArcButton>
-                    </div>
+                    <span class="aw-composer-icon-btn"
+                          data-slot="composer-voice-btn"
+                          @onclick="HandleToggleVoice">
+                        <Icon Document="@ArcIcons.Mic" Size="13px" />
+                    </span>
                 }
 
-                <div data-slot="composer-send-btn">
-                    <ArcButton Variant="@(State.IsTurnActive ? ButtonVariant.Danger : ButtonVariant.Primary)"
-                               Size="ControlSize.Small"
-                               Disabled="@(!State.IsTurnActive && !State.CanSend)"
-                               OnClick="HandleSendOrStop">
-                        @if (State.IsTurnActive)
-                        {
-                            <Icon Document="@ArcIcons.Square" Size="12px" />
-                        }
-                        else
-                        {
-                            <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
-                        }
-                    </ArcButton>
+                <div class="@SendButtonClass"
+                     data-slot="composer-send-btn"
+                     title="@AppLangResources.Get(State.IsTurnActive ? AppLangResourceKind.AgentGuiStop : AppLangResourceKind.AgentGuiSend)"
+                     @onclick="HandleSendOrStop">
+                    @if (State.IsTurnActive)
+                    {
+                        <Icon Document="@ArcIcons.Square" Size="11px" />
+                    }
+                    else
+                    {
+                        <Icon Document="@ArcIcons.ArrowUp" Size="14px" />
+                    }
                 </div>
             </div>
         </div>
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(State.ContextUsageText) || !string.IsNullOrWhiteSpace(State.CacheUsageText))
-    {
-        <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 4px;" data-slot="composer-footer-metrics">
-            <text style="font-size: 11px; color: var(--arc-text-muted);">@State.ContextUsageText</text>
-            <text style="font-size: 11px; color: var(--arc-text-muted);">@State.CacheUsageText</text>
+    <!-- Minimal Frameless Composer Footer Strip (01, 02, 03a PNGs) -->
+    <div class="aw-composer-footer" data-slot="composer-footer-metrics">
+        @if (State.HasFooterTelemetry || !string.IsNullOrWhiteSpace(State.ContextUsageText))
+        {
+            <span class="aw-composer-footer-metric"
+                  data-slot="composer-context-ring"
+                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryTitle)">
+                <Icon Document="@ArcIcons.Zap" Size="10.5px" />
+                <text>@(State.HasFooterTelemetry ? State.FooterTelemetryText : State.ContextUsageText)</text>
+            </span>
+        }
+        else
+        {
+            <span></span>
+        }
+
+        <div class="aw-composer-footer-right">
+            <text class="aw-composer-footer-shortcut">@State.FooterShortcutHint</text>
+            <span class="aw-composer-footer-gear"
+                  data-slot="composer-settings-btn"
+                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)"
+                  @onclick="@(_ => OnOpenSettings?.Invoke())">
+                <Icon Document="@ArcIcons.Settings" Size="12px" />
+            </span>
         </div>
-    }
+    </div>
 </div>
 
 @code {
@@ -405,31 +394,27 @@
 
     public Action<bool>? OnVoiceRecordingChanged { get; set; }
 
-    [State]
-    private bool _isModePickerOpen;
+    public Action? OnOpenSettings { get; set; }
 
     [State]
-    private bool _isPermissionPickerOpen;
+    private bool _isModePickerOpen;
 
     [State]
     private bool _isEnginePickerOpen;
 
     [State]
-    private bool _isEffortPickerOpen;
-
-    [State]
     private bool _isCustomOptionsOpen;
 
-    private string PermissionChipClass
+    private string SendButtonClass
     {
         get
         {
-            if (State.IsPermissionDanger)
+            if (State.IsTurnActive)
             {
-                return "aw-composer-chip danger";
+                return "aw-composer-send-btn stopping";
             }
 
-            return IsPermissionPickerOpen ? "aw-composer-chip active" : "aw-composer-chip";
+            return State.CanSend ? "aw-composer-send-btn" : "aw-composer-send-btn disabled";
         }
     }
 
@@ -566,34 +551,6 @@
         Invalidate();
     }
 
-    private void HandleToggleSlashPicker(global::AwAUI.UI.PointerEvent e)
-    {
-        if (State.MentionPicker.Mode == AwMentionPickerMode.SlashCommand)
-        {
-            State.MentionPicker.Close();
-        }
-        else
-        {
-            State.MentionPicker.OpenSlashCommands();
-        }
-
-        Invalidate();
-    }
-
-    private void HandleToggleMentionPicker(global::AwAUI.UI.PointerEvent e)
-    {
-        if (State.MentionPicker.Mode == AwMentionPickerMode.Mention)
-        {
-            State.MentionPicker.Close();
-        }
-        else
-        {
-            State.MentionPicker.OpenMention();
-        }
-
-        Invalidate();
-    }
-
     private void HandleToggleRouteMode(global::AwAUI.UI.PointerEvent e)
     {
         State.IsDirectRelayMode = !State.IsDirectRelayMode;
@@ -607,11 +564,7 @@
 
     private void HandleModePickerOpenChanged(bool open) => IsModePickerOpen = open;
 
-    private void HandlePermissionPickerOpenChanged(bool open) => IsPermissionPickerOpen = open;
-
     private void HandleEnginePickerOpenChanged(bool open) => IsEnginePickerOpen = open;
-
-    private void HandleEffortPickerOpenChanged(bool open) => IsEffortPickerOpen = open;
 
     private void HandleCustomOptionsOpenChanged(bool open) => IsCustomOptionsOpen = open;
 
@@ -644,7 +597,6 @@
     private void HandlePermissionSelected(string id)
     {
         State.SelectPermission(id);
-        IsPermissionPickerOpen = false;
         Invalidate();
     }
 
@@ -673,6 +625,12 @@
         Invalidate();
     }
 
+    private void HandleCycleEffortClick(global::AwAUI.UI.PointerEvent e)
+    {
+        State.CycleEffort();
+        Invalidate();
+    }
+
     private void HandleFastChanged(bool fast)
     {
         State.FastMode = fast;
@@ -685,16 +643,6 @@
         State.ThinkingEnabled = thinking;
         State.EnginePicker.ThinkingEnabled = thinking;
         Invalidate();
-    }
-
-    private void HandleToggleFastClick(global::AwAUI.UI.PointerEvent e)
-    {
-        HandleFastChanged(!State.FastMode);
-    }
-
-    private void HandleToggleThinkingClick(global::AwAUI.UI.PointerEvent e)
-    {
-        HandleThinkingChanged(!State.ThinkingEnabled);
     }
 
     private void HandleCustomBoolChanged(AwCustomConfigOption opt, bool value)

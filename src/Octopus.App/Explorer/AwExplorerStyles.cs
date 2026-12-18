@@ -3,9 +3,10 @@ using AwAUI.UI;
 namespace Octopus.App.Explorer;
 
 /// <summary>
-/// Registers Arc-aligned CSS styles for the right Explorer panel: 40px top tab strip,
-/// 24px file tree rows with indentation guides &amp; Git status indicators, multi-repo Git cards,
-/// and grouped search results with match highlighting.
+/// Registers 1:1 Avalonia-parity CSS styles for the right Explorer panel: borderless top tab strip with
+/// dark pill switcher and Git change count badge, project header + 6 action icons, Name/Content segmented
+/// control, 23px file tree rows with 150ms chevron rotation and Git status dots, refined Git/Sessions/Collab/
+/// Schedules/Tunnels views, and subtle tab-switch transitions.
 /// </summary>
 public static class AwExplorerStyles
 {
@@ -25,19 +26,36 @@ public static class AwExplorerStyles
             color: var(--arc-foreground);
         }
 
+        /* Top tab strip: flush with panel background, no bottom divider line */
         .octopus-explorer-tabbar {
             display: flex;
             flex-direction: row;
             align-items: center;
-            height: 40px;
-            min-height: 40px;
-            padding: 0 8px;
-            gap: 3px;
-            border-bottom: 1px solid var(--arc-border-subtle);
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
+            padding: 0 6px 0 8px;
+            gap: 4px;
             flex-wrap: nowrap;
             overflow: hidden;
             flex-shrink: 0;
             box-sizing: border-box;
+            background-color: transparent;
+        }
+
+        .octopus-explorer-tab-track {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 28px;
+            padding: 2px;
+            gap: 2px;
+            border-radius: 6px;
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+            min-width: 0;
+            overflow: hidden;
+            flex-shrink: 1;
         }
 
         .octopus-explorer-tab-btn {
@@ -45,41 +63,147 @@ public static class AwExplorerStyles
             flex-direction: row;
             align-items: center;
             justify-content: center;
-            gap: 5px;
-            height: 26px;
-            padding: 0 8px;
-            border-radius: 6px;
+            gap: 4px;
+            height: 24px;
+            min-height: 24px;
+            min-width: 24px;
+            padding: 0 6px;
+            border-radius: 5px;
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-text-secondary);
-            font-size: 12px;
+            font-size: 11.5px;
             font-weight: 500;
             white-space: nowrap;
             cursor: pointer;
             flex-shrink: 0;
+            box-sizing: border-box;
             transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
         }
 
         .octopus-explorer-tab-btn:hover {
-            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
             color: var(--arc-foreground);
         }
 
         .octopus-explorer-tab-btn.active {
+            padding: 0 8px;
             background-color: var(--arc-surface);
             border-color: var(--arc-border-subtle);
             color: var(--arc-foreground);
             font-weight: 600;
         }
 
+        .octopus-explorer-tab-count {
+            font-size: 11px;
+            font-weight: 600;
+            line-height: 1;
+            color: var(--arc-text-secondary);
+        }
+
+        .octopus-explorer-tab-btn.active .octopus-explorer-tab-count {
+            color: var(--arc-foreground);
+        }
+
+        /* Subtle opacity + slide reveal on tab switches */
+        @keyframes octopus-explorer-tab-enter {
+            from {
+                opacity: 0;
+                transform: translateY(3px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .octopus-explorer-stage {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            overflow: hidden;
+        }
+
+        .octopus-explorer-stage-pane {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            animation: octopus-explorer-tab-enter 160ms cubic-bezier(0.2, 0, 0, 1);
+        }
+
+        /* Workspace banner (only shown for worktrees or remote/cloud workspaces) */
+        .octopus-ws-banner {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            margin: 2px 8px 4px 8px;
+            padding: 5px 8px;
+            border-radius: var(--arc-radius-control, 6px);
+            background-color: var(--arc-accent-subtle);
+            border: 1px solid transparent;
+            flex-shrink: 0;
+        }
+
+        .octopus-ws-banner.peer {
+            border-color: var(--arc-border);
+        }
+
+        .octopus-ws-banner.cloud {
+            background-color: var(--octopus-cloud-subtle, var(--arc-accent-subtle));
+            border-color: var(--octopus-cloud-border, var(--arc-border));
+        }
+
+        /* Shared Explorer header row & compact 24x24 ghost icon buttons */
+        .octopus-explorer-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            height: var(--octopus-explorer-header-height, 26px);
+            min-height: var(--octopus-explorer-header-height, 26px);
+            padding: 0 6px 0 10px;
+            gap: 6px;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octopus-explorer-project-title {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octopus-explorer-caption {
+            font-size: var(--arc-type-xs, 11.5px);
+            font-weight: 500;
+            color: var(--arc-text-secondary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octopus-explorer-hint {
+            font-size: var(--arc-type-xs, 11px);
+            color: var(--arc-text-muted);
+        }
+
         .octopus-explorer-icon-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
-            height: 24px;
-            min-width: 24px;
-            min-height: 24px;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            min-width: var(--octopus-icon-button-size, 24px);
+            min-height: var(--octopus-icon-button-size, 24px);
             padding: 0;
             border-radius: 6px;
             border: 1px solid transparent;
@@ -87,27 +211,98 @@ public static class AwExplorerStyles
             color: var(--arc-text-secondary);
             cursor: pointer;
             flex-shrink: 0;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
         }
 
         .octopus-explorer-icon-btn:hover {
-            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-explorer-icon-btn.active {
+            background-color: var(--arc-background);
             border-color: var(--arc-border-subtle);
             color: var(--arc-foreground);
         }
 
-        /* File Tree 24px rows & indentation guides */
+        .octopus-explorer-icon-btn.disabled {
+            opacity: 0.45;
+            cursor: default;
+        }
+
+        .octopus-explorer-icon-btn.disabled:hover {
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+        }
+
+        /* Name / Content segmented control directly below project title row */
+        .octopus-explorer-search-stack {
+            display: flex;
+            flex-direction: column;
+            gap: var(--octopus-explorer-search-spacing, 4px);
+            margin: 2px 8px 4px 8px;
+            flex-shrink: 0;
+        }
+
+        .octopus-explorer-segmented {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            width: 100%;
+            height: 30px;
+            padding: 2px;
+            gap: 2px;
+            border-radius: 6px;
+            background-color: transparent;
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+        }
+
+        .octopus-explorer-segmented-item {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            height: 24px;
+            padding: 0 10px;
+            border-radius: 5px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--arc-text-muted);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            user-select: none;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+        }
+
+        .octopus-explorer-segmented-item:hover {
+            color: var(--arc-foreground);
+        }
+
+        .octopus-explorer-segmented-item.active {
+            background-color: var(--arc-background);
+            border-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-weight: 500;
+        }
+
+        /* File Tree 23px rows, 150ms chevron rotation, indentation guides & Git dots */
         .octopus-file-tree-row {
             display: flex;
             flex-direction: row;
             align-items: center;
-            height: 24px;
-            min-height: 24px;
+            height: var(--octopus-file-tree-row-height, 23px);
+            min-height: var(--octopus-file-tree-row-height, 23px);
             padding: 0 6px;
             gap: 4px;
-            border-radius: 5px;
+            border-radius: 4px;
             cursor: pointer;
-            color: var(--arc-text-secondary);
+            color: var(--arc-foreground);
             user-select: none;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octopus-file-tree-row:hover {
@@ -116,33 +311,87 @@ public static class AwExplorerStyles
         }
 
         .octopus-file-tree-row.selected {
-            background-color: var(--octopus-theme-list-active-background, var(--arc-accent-subtle));
+            background-color: var(--octopus-theme-list-active-background, var(--arc-border));
             color: var(--octopus-theme-list-active-foreground, var(--arc-foreground));
+        }
+
+        .octopus-tree-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+            transform: rotate(0deg);
+            transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+        }
+
+        .octopus-tree-chevron.expanded {
+            transform: rotate(90deg);
+        }
+
+        .octopus-disclosure-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 12px;
+            height: 12px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+            transform: rotate(0deg);
+            transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
+        }
+
+        .octopus-disclosure-chevron.expanded {
+            transform: rotate(180deg);
         }
 
         .octopus-tree-indent-guide {
             width: 12px;
-            height: 24px;
+            height: var(--octopus-file-tree-row-height, 23px);
             border-left: 1px solid var(--arc-border-subtle);
-            margin-left: 5px;
-            opacity: 0.65;
+            margin-left: 6px;
+            opacity: 0.5;
             flex-shrink: 0;
         }
 
         .octopus-tree-name {
             flex: 1;
             min-width: 0;
-            font-size: 12.5px;
+            font-size: var(--arc-type-sm, 12px);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
+        }
+
+        .octopus-tree-name.hidden-entry {
+            color: var(--arc-text-secondary);
+        }
+
+        .octopus-tree-name.git-mod { color: var(--arc-warning); }
+        .octopus-tree-name.git-add { color: var(--arc-success); }
+        .octopus-tree-name.git-del { color: var(--arc-danger); }
+        .octopus-tree-name.git-ren { color: var(--arc-accent); }
+
+        .octopus-tree-subpath {
+            font-size: var(--arc-type-xs, 11px);
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            margin-left: 4px;
+            flex-shrink: 1;
+            min-width: 0;
         }
 
         .octopus-git-status-pill {
             display: inline-flex;
             flex-direction: row;
             align-items: center;
+            justify-content: center;
             gap: 4px;
+            min-width: 16px;
             font-family: var(--arc-font-mono);
             font-size: 10.5px;
             font-weight: 700;
@@ -152,45 +401,120 @@ public static class AwExplorerStyles
         .octopus-git-status-pill.mod { color: var(--arc-warning); }
         .octopus-git-status-pill.add { color: var(--arc-success); }
         .octopus-git-status-pill.del { color: var(--arc-danger); }
+        .octopus-git-status-pill.ren { color: var(--arc-accent); }
 
         .octopus-git-dot {
             width: 6px;
             height: 6px;
             border-radius: 999px;
             flex-shrink: 0;
+            margin-right: 4px;
         }
 
         .octopus-git-dot.mod { background-color: var(--arc-warning); }
         .octopus-git-dot.add { background-color: var(--arc-success); }
         .octopus-git-dot.del { background-color: var(--arc-danger); }
 
-        /* Git multi-repo cards */
-        .octopus-git-card {
+        /* Git panel: flush Avalonia GitTabView styling */
+        .octopus-git-repo-block {
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            padding: 8px 10px;
-            border-radius: 8px;
-            background-color: var(--arc-surface);
-            border: 1px solid var(--arc-border-subtle);
+            gap: 4px;
+            padding-bottom: 6px;
         }
 
-        .octopus-git-change-row {
+        .octopus-git-repo-block.multi {
+            border-bottom: 1px solid var(--arc-border-subtle);
+            margin-bottom: 4px;
+        }
+
+        .octopus-git-branch-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            height: 24px;
+            padding: 0 6px;
+            border-radius: 5px;
+            border: 0;
+            background-color: transparent;
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-sm, 12px);
+            font-weight: 600;
+            cursor: pointer;
+            min-width: 0;
+            max-width: 170px;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-git-branch-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-git-section-divider {
+            border-top: 1px solid var(--arc-border-subtle);
+            margin-top: 2px;
+            padding-top: 3px;
+        }
+
+        .octopus-git-section-header {
             display: flex;
             flex-direction: row;
             align-items: center;
-            height: 24px;
-            min-height: 24px;
-            padding: 0 5px;
+            height: var(--octopus-git-group-height, 23px);
+            padding: 0 6px;
             gap: 5px;
             border-radius: 5px;
             cursor: pointer;
-            color: var(--arc-text-secondary);
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-git-section-header:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-git-count-pill {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 18px;
+            height: 16px;
+            padding: 0 5px;
+            border-radius: 999px;
+            background-color: var(--arc-border-subtle);
+            font-size: 10.5px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+        }
+
+        .octopus-git-change-row {
+            position: relative;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--octopus-git-row-height, 22px);
+            min-height: var(--octopus-git-row-height, 22px);
+            padding: 0 6px 0 8px;
+            gap: 5px;
+            border-radius: 5px;
+            cursor: pointer;
+            color: var(--arc-foreground);
+            transition: background-color 120ms ease;
         }
 
         .octopus-git-change-row:hover {
             background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
-            color: var(--arc-foreground);
+        }
+
+        .octopus-git-change-row .octopus-tree-name {
+            flex: 0 1 auto;
+            max-width: 72%;
+        }
+
+        .octopus-git-change-row .octopus-tree-subpath {
+            flex: 1 1 0;
+            min-width: 0;
+            max-width: none;
         }
 
         .octopus-git-row-actions {
@@ -198,30 +522,45 @@ public static class AwExplorerStyles
             flex-direction: row;
             align-items: center;
             gap: 2px;
-            opacity: 0.72;
+            opacity: 0;
+            pointer-events: none;
             flex-shrink: 0;
+            transition: opacity 100ms ease;
         }
 
-        .octopus-git-change-row:hover .octopus-git-row-actions {
+        .octopus-git-change-row .octopus-git-row-actions {
+            position: absolute;
+            right: 22px;
+            top: 1px;
+            bottom: 1px;
+            padding: 0 4px;
+            border-radius: 4px;
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
+        }
+
+        .octopus-git-change-row:hover .octopus-git-row-actions,
+        .octopus-git-section-header:hover .octopus-git-row-actions {
             opacity: 1;
+            pointer-events: auto;
         }
 
         .octopus-git-inline-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 19px;
-            height: 19px;
+            width: var(--octopus-git-action-size, 20px);
+            height: var(--octopus-git-action-size, 20px);
             border-radius: 4px;
             border: 0;
             background-color: transparent;
-            color: var(--arc-text-muted);
+            color: var(--arc-text-secondary);
             cursor: pointer;
             flex-shrink: 0;
+            transition: background-color 100ms ease, color 100ms ease;
         }
 
         .octopus-git-inline-btn:hover {
-            background-color: var(--arc-surface-muted);
+            background-color: var(--arc-border);
             color: var(--arc-foreground);
         }
 
@@ -230,59 +569,200 @@ public static class AwExplorerStyles
             color: var(--arc-danger);
         }
 
-        /* Search panel */
+        /* Search options & results */
+        .octopus-search-options-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 4px;
+            min-height: 24px;
+        }
+
         .octopus-search-toggle {
             display: inline-flex;
             align-items: center;
             justify-content: center;
             height: 24px;
-            min-width: 26px;
-            padding: 0 6px;
+            min-width: 24px;
+            padding: 0 5px;
             border-radius: 5px;
-            border: 1px solid var(--arc-border-subtle);
-            background-color: var(--arc-surface);
+            border: 1px solid transparent;
+            background-color: transparent;
             color: var(--arc-text-secondary);
             font-family: var(--arc-font-mono);
             font-size: 11px;
             font-weight: 600;
             cursor: pointer;
             flex-shrink: 0;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
         }
 
         .octopus-search-toggle:hover {
-            border-color: var(--arc-border);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
             color: var(--arc-foreground);
         }
 
         .octopus-search-toggle.active {
-            background-color: var(--arc-accent-subtle);
-            border-color: var(--arc-accent);
+            background-color: var(--arc-surface);
+            border-color: var(--arc-border-subtle);
             color: var(--arc-accent-strong);
+        }
+
+        .octopus-search-match-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--octopus-search-match-height, 20px);
+            min-height: var(--octopus-search-match-height, 20px);
+            padding: 0 6px;
+            gap: 8px;
+            border-radius: 4px;
+            cursor: pointer;
+            color: var(--arc-text-secondary);
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-search-match-row:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
         }
 
         .octopus-search-line-badge {
             display: inline-flex;
             align-items: center;
-            justify-content: center;
+            justify-content: flex-end;
             min-width: 26px;
-            height: 17px;
-            padding: 0 4px;
-            border-radius: 4px;
-            background-color: var(--arc-surface);
-            border: 1px solid var(--arc-border-subtle);
             font-family: var(--arc-font-mono);
-            font-size: 10px;
+            font-size: 10.5px;
             color: var(--arc-text-muted);
             flex-shrink: 0;
         }
 
         .octopus-search-highlight {
-            padding: 0 2px;
-            border-radius: 3px;
+            color: var(--arc-foreground);
+            font-weight: 700;
             background-color: var(--octopus-warning-tint-background);
-            color: var(--arc-warning);
-            font-weight: 600;
+            border-radius: 2px;
+            padding: 0 1px;
         }
+
+        /* Sessions / Collab / Schedules / Tunnels shared surfaces */
+        .octopus-ex-row-btn {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            width: 100%;
+            padding: 5px 8px;
+            gap: 6px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 0;
+            background-color: transparent;
+            color: var(--arc-foreground);
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-ex-row-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-ex-empty-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 36px 20px 20px 20px;
+            gap: 8px;
+        }
+
+        .octopus-ex-empty-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 36px;
+            height: 36px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-muted);
+            margin-bottom: 4px;
+        }
+
+        .octopus-ex-empty-title {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--arc-foreground);
+        }
+
+        .octopus-ex-empty-desc {
+            font-size: 11.5px;
+            line-height: 1.5;
+            color: var(--arc-text-muted);
+            max-width: 220px;
+        }
+
+        .octopus-collab-metrics {
+            display: flex;
+            flex-direction: row;
+            align-items: stretch;
+            margin: 6px 8px 0 8px;
+            padding: 8px 10px;
+            gap: 8px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface);
+            flex-shrink: 0;
+        }
+
+        .octopus-collab-metric-col {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .octopus-collab-card,
+        .octopus-schedule-card {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 10px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface);
+        }
+
+        .octopus-schedule-card.paused {
+            opacity: 0.72;
+        }
+
+        .octopus-ex-chip {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 6px;
+            border-radius: 999px;
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface-muted);
+            font-size: 10.5px;
+            color: var(--arc-text-secondary);
+        }
+
+        .octopus-tunnel-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 999px;
+            background-color: var(--arc-text-muted);
+            flex-shrink: 0;
+        }
+
+        .octopus-tunnel-dot.running { background-color: var(--arc-success); }
+        .octopus-tunnel-dot.busy { background-color: var(--arc-warning); }
+        .octopus-tunnel-dot.failed { background-color: var(--arc-danger); }
         """;
 
     public static void EnsureRegistered()

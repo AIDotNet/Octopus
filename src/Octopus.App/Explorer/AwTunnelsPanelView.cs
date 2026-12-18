@@ -1,11 +1,15 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
 
-/// <summary>SSH tunnels panel displaying port-forwarding specs, live status, start/stop controls, and preview links.</summary>
+/// <summary>
+/// 1:1 Avalonia <c>TunnelsTabView</c>: SSH tunnels panel displaying port-forwarding specs, live state dot,
+/// start/stop switch/button controls, and localhost preview links.
+/// </summary>
 public sealed class AwTunnelsPanelView : Component
 {
     public IReadOnlyList<AwTunnelRow> Tunnels { get; set; } = [];
@@ -18,15 +22,21 @@ public sealed class AwTunnelsPanelView : Component
 
     public Action<AwTunnelRow>? OnDeleteTunnel { get; set; }
 
+    protected override void OnMount()
+    {
+        AwExplorerStyles.EnsureRegistered();
+    }
+
     protected override Node Build()
     {
+        AwExplorerStyles.EnsureRegistered();
         var rows = new NodeList();
         foreach (var row in Tunnels)
         {
             var captured = row;
             var actions = new Div
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
                 Children =
                 {
                     new ArcButton
@@ -63,80 +73,69 @@ public sealed class AwTunnelsPanelView : Component
                 });
             }
 
-            rows.Add(new Card
+            rows.Add(new Div
             {
                 Key = row.Spec.Id,
-                Rest = new AttributeDictionary { ["data-slot"] = "tunnel-row-card" },
-                Children = new NodeList
+                Class = "octopus-collab-card",
+                Attributes = { ["data-slot"] = "tunnel-row-card" },
+                Children =
                 {
                     new Div
                     {
-                        Style = "display: flex; flex-direction: column; gap: 4px; padding: 8px 10px;",
+                        Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
                         Children =
                         {
                             new Div
                             {
-                                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; flex: 1;",
                                 Children =
                                 {
-                                    new Div
+                                    new Div { Class = row.IsRunning ? "octopus-tunnel-dot running" : "octopus-tunnel-dot" },
+                                    new Span
                                     {
-                                        Style = "display: flex; flex-direction: row; align-items: center; gap: 6px;",
-                                        Children =
-                                        {
-                                            new Span
-                                            {
-                                                Style = "font-size: var(--arc-type-sm); font-weight: 600;",
-                                                Children = { new Text(string.IsNullOrWhiteSpace(row.Spec.Name) ? row.Spec.Id : row.Spec.Name) },
-                                            },
-                                            new Badge
-                                            {
-                                                Variant = row.IsRunning ? BadgeVariant.Success : BadgeVariant.Outline,
-                                                ShowDot = row.IsRunning,
-                                                Children = new NodeList { new Text(row.StatusText) },
-                                            },
-                                        },
+                                        Class = "octopus-tree-name",
+                                        Style = "font-weight: 500;",
+                                        Children = { new Text(string.IsNullOrWhiteSpace(row.Spec.Name) ? row.Spec.Id : row.Spec.Name) },
                                     },
-                                    actions,
                                 },
                             },
-                            new Span
-                            {
-                                Style = "font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-secondary);",
-                                Children = { new Text(row.MappingLabel) },
-                            },
+                            actions,
                         },
+                    },
+                    new Span
+                    {
+                        Class = "octopus-explorer-hint",
+                        Style = "font-family: var(--arc-font-mono); padding-left: 14px;",
+                        Children = { new Text(row.MappingLabel) },
                     },
                 },
             });
         }
 
+        var addTip = AppLangResources.Get(AppLangResourceKind.TunnelsNew);
+
         return new Div
         {
             Attributes = { ["data-slot"] = "tunnels-panel-view" },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px; gap: 8px;",
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
             Children =
             {
                 new Div
                 {
-                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between;",
+                    Class = "octopus-explorer-header",
                     Children =
                     {
                         new Span
                         {
-                            Style = "font-size: var(--arc-type-sm); font-weight: 600;",
-                            Children = { new Text("SSH Tunnels") },
+                            Class = "octopus-explorer-project-title",
+                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels)) },
                         },
-                        new ArcButton
+                        new Div
                         {
-                            Variant = ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes = { ["title"] = addTip, ["aria-label"] = addTip },
                             OnClick = _ => OnAddTunnel?.Invoke(),
-                            Children = new NodeList
-                            {
-                                new Icon { Document = ArcIcons.Plus, Size = "12px" },
-                                new Span { Style = "margin-left: 4px;", Children = { new Text("Add") } },
-                            },
+                            Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
                         },
                     },
                 },
@@ -144,19 +143,37 @@ public sealed class AwTunnelsPanelView : Component
                 {
                     Orientation = ScrollOrientation.Vertical,
                     ShowFadeMask = false,
-                    Class = "flex-1",
+                    Class = "flex-1 min-h-0",
                     Children = new NodeList
                     {
                         rows.Count == 0
-                            ? new EmptyState
+                            ? new Div
                             {
-                                Icon = ArcIcons.Server,
-                                Title = "No SSH tunnels",
-                                Description = "Forward remote ports to localhost to preview remote dev servers.",
+                                Class = "octopus-ex-empty-wrap",
+                                Children =
+                                {
+                                    new Div
+                                    {
+                                        Class = "octopus-ex-empty-icon",
+                                        Children = { new Icon { Document = AwExplorerIcons.Waypoints, Size = "18px" } },
+                                    },
+                                    new Span
+                                    {
+                                        Class = "octopus-ex-empty-title",
+                                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.TunnelsEmptyTitle)) },
+                                    },
+                                    new ArcButton
+                                    {
+                                        Variant = ButtonVariant.Secondary,
+                                        Size = ControlSize.Small,
+                                        OnClick = _ => OnAddTunnel?.Invoke(),
+                                        Children = new NodeList { new Text(addTip) },
+                                    },
+                                },
                             }
                             : new Div
                             {
-                                Style = "display: flex; flex-direction: column; gap: 6px;",
+                                Style = "display: flex; flex-direction: column; gap: 6px; padding: 6px 8px;",
                                 Children = rows,
                             },
                     },

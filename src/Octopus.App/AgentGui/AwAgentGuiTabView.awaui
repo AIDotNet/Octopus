@@ -7,6 +7,10 @@
     <AwAgentConversationHeaderView State="@State"
                                    Actions="@HeaderActions"
                                    OnActivateCollabParent="@OnActivateCollabParent"
+                                   OnOpenHistory="@OnOpenHistory"
+                                   OnExportConversation="@OnExportConversation"
+                                   OnOpenCollab="@OnOpenCollab"
+                                   OnOpenPlan="@OnOpenPlan"
                                    OnNewSession="@OnNewSession"
                                    OnContinueInTerminal="@OnContinueInTerminal" />
 
@@ -52,7 +56,8 @@
                              OnEditCustomAgent="@OnEditCustomAgent"
                              OnCreateCustomAgent="@OnCreateCustomAgent"
                              OnConfigureCustomAgents="@OnConfigureCustomAgents"
-                             OnVoiceRecordingChanged="@OnVoiceRecordingChanged" />
+                             OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
+                             OnOpenSettings="@OnOpenSettings" />
     </div>
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
@@ -72,6 +77,16 @@
     public Action? OnNewSession { get; set; }
 
     public Action? OnContinueInTerminal { get; set; }
+
+    public Action? OnOpenHistory { get; set; }
+
+    public Action? OnExportConversation { get; set; }
+
+    public Action? OnOpenCollab { get; set; }
+
+    public Action? OnOpenPlan { get; set; }
+
+    public Action? OnOpenSettings { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
 

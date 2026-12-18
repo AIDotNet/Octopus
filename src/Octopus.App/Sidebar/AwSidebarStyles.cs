@@ -1,18 +1,25 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using AwA.Arc;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Composition;
+using Octopus.Platform;
 
 namespace Octopus.App.Sidebar;
 
 /// <summary>
-/// Registers Arc-aligned CSS styles and cached Lucide SVG icons for the Sidebar ecosystem
-/// (48px vertical icon rail, left active indicator pill, compact 28px session rows, hover actions,
-/// collapsible worktree headers with dirty count pills, and status indicators).
+/// Registers Arc-aligned CSS styles, cached Lucide SVG icons, cached thumbnail image resolution,
+/// and calm activity indicator helpers for the Sidebar ecosystem (1:1 Avalonia parity).
 /// </summary>
 public static class AwSidebarStyles
 {
     public const string SourceName = "octopus:sidebar/styles.css";
 
     private static int s_registered;
+    private static readonly ConcurrentDictionary<string, CachedIconEntry> IconCache = new(StringComparer.Ordinal);
+
+    private readonly record struct CachedIconEntry(long WriteTicksUtc, ImageSource? Source);
 
     /// <summary>Lucide <c>bot</c> vector icon matching Avalonia's <c>ProjectRailView</c>.</summary>
     public static SvgDocument BotIcon { get; } = SvgDocument.Parse(
@@ -36,43 +43,380 @@ public static class AwSidebarStyles
         </svg>
         """);
 
+    /// <summary>Lucide <c>folder-input</c> vector icon matching Avalonia's Import External button.</summary>
+    public static SvgDocument FolderInputIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 9V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H20a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-1" />
+          <path d="M2 13h10" />
+          <path d="m9 16 3-3-3-3" />
+        </svg>
+        """);
+
+    /// <summary>Lucide <c>git-fork</c> vector icon matching Avalonia's Fan-out Dispatch button.</summary>
+    public static SvgDocument GitForkIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="18" r="3" />
+          <circle cx="6" cy="6" r="3" />
+          <circle cx="18" cy="6" r="3" />
+          <path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" />
+          <path d="M12 12v3" />
+        </svg>
+        """);
+
+    /// <summary>Lucide <c>git-merge</c> vector icon matching Avalonia's Worktree Convergence button.</summary>
+    public static SvgDocument GitMergeIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="18" cy="18" r="3" />
+          <circle cx="6" cy="6" r="3" />
+          <path d="M6 21V9a9 9 0 0 0 9 9" />
+        </svg>
+        """);
+
+    /// <summary>Lucide <c>square-terminal</c> vector icon matching Avalonia's terminal session row icon.</summary>
+    public static SvgDocument SquareTerminalIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m7 11 2-2-2-2" />
+          <path d="M11 13h4" />
+          <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+        </svg>
+        """);
+
+    /// <summary>Lucide <c>laptop</c> vector icon matching Avalonia's local device badge default.</summary>
+    public static SvgDocument LaptopIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z" />
+          <path d="M20.054 15.987H3.946" />
+        </svg>
+        """);
+
+    /// <summary>Lucide <c>pin-off</c> vector icon.</summary>
+    public static SvgDocument PinOffIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 17v5" />
+          <path d="M15 9.34V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H7.89" />
+          <path d="m2 2 20 20" />
+          <path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11" />
+        </svg>
+        """);
+
+    private static SvgDocument RocketIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+          <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+          <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+          <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+        </svg>
+        """);
+
+    private static SvgDocument Gamepad2Icon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="6" x2="10" y1="11" y2="11" />
+          <line x1="8" x2="8" y1="9" y2="13" />
+          <line x1="15" x2="15.01" y1="12" y2="12" />
+          <line x1="18" x2="18.01" y1="10" y2="10" />
+          <path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z" />
+        </svg>
+        """);
+
+    private static SvgDocument FlaskConicalIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2" />
+          <path d="M6.453 15h11.094" />
+          <path d="M8.5 2h7" />
+        </svg>
+        """);
+
+    private static SvgDocument PuzzleIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />
+        </svg>
+        """);
+
+    private static SvgDocument LeafIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z" />
+          <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12" />
+        </svg>
+        """);
+
+    private static SvgDocument FlameIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+        </svg>
+        """);
+
+    /// <summary>Resolves a Lucide icon name stored on a project, device, or bot to a cached <see cref="SvgDocument"/>.</summary>
+    public static SvgDocument? ResolveProjectLucideIcon(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        return name.Trim() switch
+        {
+            "Code" or "code" => ArcIcons.Code,
+            "Terminal" or "terminal" => ArcIcons.Terminal,
+            "SquareTerminal" or "square-terminal" => SquareTerminalIcon,
+            "Globe" or "globe" => ArcIcons.Globe,
+            "Server" or "server" => ArcIcons.Server,
+            "Database" or "database" => ArcIcons.Database,
+            "Cloud" or "cloud" => ArcIcons.Cloud,
+            "Smartphone" or "smartphone" => ArcIcons.Smartphone,
+            "Monitor" or "monitor" => ArcIcons.Monitor,
+            "Laptop" or "laptop" => LaptopIcon,
+            "Cpu" or "cpu" => ArcIcons.Cpu,
+            "Bot" or "bot" => BotIcon,
+            "Brain" or "brain" => ArcIcons.Brain,
+            "Sparkles" or "sparkles" => ArcIcons.Sparkles,
+            "Rocket" or "rocket" => RocketIcon,
+            "Zap" or "zap" => ArcIcons.Zap,
+            "Flame" or "flame" => FlameIcon,
+            "Star" or "star" => ArcIcons.Star,
+            "Heart" or "heart" => ArcIcons.Heart,
+            "Gamepad2" or "gamepad-2" => Gamepad2Icon,
+            "Music" or "music" => ArcIcons.Music,
+            "Camera" or "camera" => ArcIcons.Camera,
+            "BookOpen" or "book-open" => ArcIcons.BookOpen,
+            "FileText" or "file-text" => ArcIcons.FileText,
+            "Package" or "package" => ArcIcons.Package,
+            "Puzzle" or "puzzle" => PuzzleIcon,
+            "Wrench" or "wrench" => ArcIcons.Wrench,
+            "FlaskConical" or "flask-conical" => FlaskConicalIcon,
+            "Shield" or "shield" => ArcIcons.Shield,
+            "Leaf" or "leaf" => LeafIcon,
+            "Folder" or "folder" => ArcIcons.Folder,
+            "FolderOpen" or "folder-open" => ArcIcons.FolderOpen,
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Safely loads a cached custom project/device/bot thumbnail image from disk.
+    /// Never probes the user's real <c>~/.octopus</c> directory when <see cref="AwAppHost"/> is uninitialized (e.g. unit tests).
+    /// </summary>
+    public static ImageSource? TryLoadIconImage(string? explicitPath, string? entityId = null)
+    {
+        var resolvedPath = ResolveIconFilePath(explicitPath, entityId);
+        if (string.IsNullOrEmpty(resolvedPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!File.Exists(resolvedPath))
+            {
+                IconCache.TryRemove(resolvedPath, out _);
+                return null;
+            }
+
+            var ticks = File.GetLastWriteTimeUtc(resolvedPath).Ticks;
+            if (IconCache.TryGetValue(resolvedPath, out var cached) && cached.WriteTicksUtc == ticks)
+            {
+                return cached.Source;
+            }
+
+            var bytes = File.ReadAllBytes(resolvedPath);
+            if (bytes.Length == 0)
+            {
+                return null;
+            }
+
+            var cacheKey = string.Create(CultureInfo.InvariantCulture, $"sidebar-icon:{resolvedPath}:{ticks}");
+            var source = ImageSource.FromBytes(bytes, cacheKey);
+            IconCache[resolvedPath] = new CachedIconEntry(ticks, source);
+            return source;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static string? ResolveIconFilePath(string? explicitPath, string? entityId)
+    {
+        var dataDir = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IAppPaths>()?.DataDirectory : null;
+
+        if (!string.IsNullOrWhiteSpace(explicitPath))
+        {
+            if (Path.IsPathRooted(explicitPath))
+            {
+                return explicitPath;
+            }
+
+            if (!string.IsNullOrWhiteSpace(dataDir))
+            {
+                return Path.Combine(dataDir, "project-icons", explicitPath);
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(entityId) && !string.IsNullOrWhiteSpace(dataDir))
+        {
+            var iconsDir = Path.Combine(dataDir, "project-icons");
+            var png = Path.Combine(iconsDir, entityId + ".png");
+            if (File.Exists(png))
+            {
+                return png;
+            }
+
+            var jpg = Path.Combine(iconsDir, entityId + ".jpg");
+            if (File.Exists(jpg))
+            {
+                return jpg;
+            }
+
+            var webp = Path.Combine(iconsDir, entityId + ".webp");
+            if (File.Exists(webp))
+            {
+                return webp;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Converts a <c>#RRGGBB</c> hex color into <c>#RRGGBBAA</c> with the requested opacity (0..1).</summary>
+    public static string WithAlpha(string? hex, double alpha)
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return "#6366F124";
+        }
+
+        var trimmed = hex.Trim();
+        if (trimmed.StartsWith('#') && trimmed.Length == 7)
+        {
+            var a = (byte)Math.Clamp((int)Math.Round(alpha * 255.0), 0, 255);
+            return string.Create(CultureInfo.InvariantCulture, $"{trimmed}{a:X2}");
+        }
+
+        if (trimmed.StartsWith('#') && trimmed.Length == 9)
+        {
+            var a = (byte)Math.Clamp((int)Math.Round(alpha * 255.0), 0, 255);
+            return string.Create(CultureInfo.InvariantCulture, $"{trimmed[..7]}{a:X2}");
+        }
+
+        return trimmed;
+    }
+
+    public static bool IsReducedMotion => ArcThemeManager.MotionLevel == ArcMotionLevel.Reduced;
+
+    public static Div BuildCalmRing(int sizePx = 10)
+    {
+        var cls = IsReducedMotion ? "octopus-calm-ring reduced-motion" : "octopus-calm-ring";
+        return new Div
+        {
+            Class = cls,
+            Style = FormattableString.Invariant($"width:{sizePx}px;height:{sizePx}px;"),
+        };
+    }
+
+    public static Div BuildCalmPulseDot(bool isWaiting = false)
+    {
+        var cls = isWaiting ? "octopus-calm-pulse-dot waiting" : "octopus-calm-pulse-dot";
+        if (IsReducedMotion)
+        {
+            cls += " reduced-motion";
+        }
+
+        var dot = new Div
+        {
+            Class = cls,
+            Children =
+            [
+                new Div { Class = "octopus-calm-pulse-halo" },
+                new Div { Class = "octopus-calm-pulse-core" },
+            ],
+        };
+        dot.Attributes["data-activity"] = isWaiting ? "waiting" : "working";
+        return dot;
+    }
+
+    public static Div BuildCalmShimmerBar()
+    {
+        var cls = IsReducedMotion ? "octopus-calm-shimmer-bar reduced-motion" : "octopus-calm-shimmer-bar";
+        var bar = new Div
+        {
+            Class = cls,
+            Children = [new Div { Class = "octopus-calm-shimmer-glow" }],
+        };
+        bar.Attributes["data-activity"] = "working";
+        return bar;
+    }
+
     public static string Css => """
+        /* ===================================================================== */
+        /* Project Rail (46px compact / 54px comfortable via AwUiDensityMetrics) */
+        /* ===================================================================== */
         .octopus-rail-column {
             display: flex;
             flex-direction: column;
             align-items: center;
-            width: var(--octopus-rail-width, 48px);
-            min-width: 48px;
-            max-width: 48px;
+            width: var(--octopus-rail-width, 46px);
+            min-width: var(--octopus-rail-width, 46px);
+            max-width: var(--octopus-rail-width, 46px);
             height: 100%;
-            padding: 8px 0;
-            gap: 6px;
+            padding: 0;
+            gap: 0;
             background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--octopus-theme-activity-bar-border, var(--arc-border-subtle));
             flex-shrink: 0;
             box-sizing: border-box;
+            overflow: hidden;
         }
 
-        .octopus-rail-section {
+        .octopus-rail-top {
             display: flex;
             flex-direction: column;
             align-items: center;
             width: 100%;
-            gap: 4px;
+            margin: 6px 0 2px 0;
+            gap: 6px;
             flex-shrink: 0;
         }
 
         .octopus-rail-projects-scroll {
+            position: relative;
             display: flex;
             flex-direction: column;
             align-items: center;
             width: 100%;
-            gap: 4px;
             flex: 1;
             min-height: 0;
             overflow-y: auto;
             overflow-x: hidden;
-            padding: 2px 0;
+        }
+
+        .octopus-rail-entries-host {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            min-height: 100%;
+        }
+
+        .octopus-rail-entries-stack {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            padding: var(--octopus-rail-margin, 6px 0 4px 0);
+            gap: var(--octopus-rail-spacing, 2px);
+            box-sizing: border-box;
         }
 
         .octopus-rail-bottom {
@@ -82,16 +426,21 @@ public static class AwSidebarStyles
             width: 100%;
             gap: 4px;
             margin-top: auto;
-            padding-top: 6px;
+            padding: 4px 0 8px 0;
             flex-shrink: 0;
+            z-index: 20;
         }
 
         .octopus-rail-divider {
             width: 24px;
             height: 1px;
-            background-color: var(--arc-border-subtle);
-            margin: 2px 0;
+            background-color: var(--arc-border);
             flex-shrink: 0;
+        }
+
+        .octopus-rail-divider.subtle {
+            background-color: var(--arc-border-subtle);
+            margin-bottom: 2px;
         }
 
         .octopus-rail-slot {
@@ -99,19 +448,61 @@ public static class AwSidebarStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 48px;
-            height: 36px;
+            width: var(--octopus-project-slot-size, 36px);
+            height: var(--octopus-project-slot-size, 36px);
             flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-slot-ring {
+            position: absolute;
+            inset: 0;
+            border-radius: var(--arc-radius-panel, 8px);
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-slot-ring.round {
+            border-radius: 999px;
+            border: 1.5px solid var(--arc-border);
+        }
+
+        .octopus-rail-slot-ring.active {
+            border: 2px solid var(--arc-accent);
+        }
+
+        .octopus-rail-slot-ring.bot-dashed {
+            border: 1.5px dashed var(--arc-border);
+            border-radius: 7px;
+        }
+
+        .octopus-rail-slot-ring.bot-idle {
+            border: 1.5px solid var(--arc-border);
         }
 
         .octopus-rail-active-pill {
             position: absolute;
             left: 0;
-            top: 8px;
-            width: 2.5px;
-            height: 20px;
+            top: 0;
+            width: 3px;
+            height: 22px;
             border-radius: 0 3px 3px 0;
             background-color: var(--arc-accent);
+            pointer-events: none;
+            z-index: 5;
+            will-change: transform;
+        }
+
+        .octopus-rail-active-pill.hidden {
+            opacity: 0;
+        }
+
+        .octopus-rail-dim-backdrop {
+            position: absolute;
+            width: var(--octopus-project-chip-size, 28px);
+            height: var(--octopus-project-chip-size, 28px);
+            border-radius: var(--arc-radius-panel, 8px);
+            background-color: var(--arc-surface-muted);
             pointer-events: none;
         }
 
@@ -120,16 +511,17 @@ public static class AwSidebarStyles
             display: flex;
             align-items: center;
             justify-content: center;
-            width: 32px;
-            height: 32px;
-            border-radius: 8px;
-            border: 1px solid transparent;
+            width: var(--octopus-project-chip-size, 28px);
+            height: var(--octopus-project-chip-size, 28px);
+            border-radius: var(--arc-radius-panel, 8px);
+            border: 0;
             background-color: var(--arc-surface);
             color: var(--arc-foreground);
             cursor: pointer;
             flex-shrink: 0;
             box-sizing: border-box;
-            transition: opacity 120ms ease, border-color 120ms ease, background-color 120ms ease;
+            overflow: hidden;
+            transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
         }
 
         .octopus-rail-tile.inactive {
@@ -138,78 +530,364 @@ public static class AwSidebarStyles
 
         .octopus-rail-tile:hover {
             opacity: 1;
-            border-color: var(--arc-border);
+            transform: scale(1.06);
+        }
+
+        .octopus-rail-tile:active {
+            transform: scale(0.94);
         }
 
         .octopus-rail-tile.active {
             opacity: 1;
-            border: 2px solid var(--arc-accent);
         }
 
         .octopus-rail-tile.round {
             border-radius: 999px;
-            border: 1.5px solid var(--arc-border);
+        }
+
+        .octopus-rail-tile.round:hover {
+            transform: scale(1.04);
         }
 
         .octopus-rail-tile.bot-chip {
-            border: 1.5px dashed var(--arc-border);
             background-color: transparent;
-            color: var(--arc-text-secondary);
-        }
-
-        .octopus-rail-tile.bot-chip.has-bots {
-            border-style: solid;
-            background-color: var(--arc-surface);
-            color: var(--arc-foreground);
+            color: var(--arc-text-muted);
         }
 
         .octopus-rail-tile.bot-chip:hover {
-            border-color: var(--arc-accent);
-            color: var(--arc-foreground);
-            background-color: var(--arc-surface);
+            background-color: var(--arc-border-subtle);
+            color: var(--arc-accent-strong);
         }
 
         .octopus-rail-tile.bot-chip.active {
-            border: 2px solid var(--arc-accent);
             background-color: var(--arc-accent-subtle);
             color: var(--arc-accent-strong);
         }
 
+        .octopus-rail-tile.bot-chip.has-bots,
+        .octopus-rail-tile.bot-chip.has-bots:hover,
+        .octopus-rail-tile.bot-chip.has-bots.active {
+            background-color: transparent;
+            color: var(--arc-foreground);
+        }
+
+        .octopus-rail-bot-grid {
+            display: flex;
+            flex-wrap: wrap;
+            width: 100%;
+            height: 100%;
+            padding: 2px;
+            gap: 2px;
+            box-sizing: border-box;
+            background-color: var(--arc-surface);
+            border-radius: var(--arc-radius-panel, 8px);
+            align-content: flex-start;
+        }
+
+        .octopus-rail-bot-mini {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: calc(50% - 1px);
+            height: calc(50% - 1px);
+            border-radius: 3px;
+            overflow: hidden;
+            color: #FFFFFF;
+            font-size: 8px;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .octopus-rail-chip-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        /* Group folder & expanded capsule */
+        .octopus-rail-group-capsule {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: var(--octopus-group-capsule-width, 40px);
+            padding: 2px 0;
+            gap: 2px;
+            border-radius: 12px;
+            box-sizing: border-box;
+            flex-shrink: 0;
+            transition: background-color 160ms ease, border-color 160ms ease;
+        }
+
+        .octopus-rail-group-header {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: var(--octopus-project-chip-size, 28px);
+            height: var(--octopus-group-header-height, 22px);
+            border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            cursor: pointer;
+            background-color: transparent;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-rail-group-header:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-rail-group-preview-grid {
+            display: flex;
+            flex-wrap: wrap;
+            width: var(--octopus-group-preview-size, 20px);
+            height: var(--octopus-group-preview-size, 20px);
+            gap: 2px;
+            align-items: center;
+            justify-content: center;
+            align-content: center;
+        }
+
+        .octopus-rail-group-preview-cell {
+            width: calc(50% - 1px);
+            height: calc(50% - 1px);
+            border-radius: 3px;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        /* Rail ghost icon buttons (+, FolderInput, Settings) */
         .octopus-rail-icon-btn {
             position: relative;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 32px;
-            height: 32px;
-            border-radius: 8px;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-text-secondary);
             cursor: pointer;
             flex-shrink: 0;
+            box-sizing: border-box;
             transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
         }
 
         .octopus-rail-icon-btn:hover {
-            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
-            border-color: var(--arc-border-subtle);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
             color: var(--arc-foreground);
         }
 
         .octopus-rail-icon-btn.active {
             background-color: var(--arc-accent-subtle);
-            border-color: var(--arc-border-subtle);
             color: var(--arc-accent-strong);
         }
 
-        .octopus-rail-badge-pip {
+        /* Bottom-left utility buttons (Plugin Marketplace, Overflow "...") */
+        .octopus-rail-util-btn {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 34px;
+            border-radius: 8px;
+            border: 0;
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 150ms ease, color 150ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .octopus-rail-util-btn:hover {
+            background-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            transform: translateY(-1px) scale(1.05);
+        }
+
+        .octopus-rail-util-btn:active {
+            transform: scale(0.94);
+        }
+
+        .octopus-rail-util-btn.active {
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent-strong);
+        }
+
+        .octopus-rail-overflow-capsule {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 42px;
+            min-height: 28px;
+            padding: 1px 0;
+            border-radius: 11px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            box-sizing: border-box;
+            transition: background-color 220ms ease, border-color 220ms ease, padding 200ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 240ms ease;
+        }
+
+        .octopus-rail-overflow-capsule.open {
+            background-color: var(--arc-surface);
+            border-color: var(--arc-border);
+            padding: 3px 2px 5px 2px;
+            box-shadow: 0 6px 18px 0 #1F000000;
+        }
+
+        .octopus-rail-overflow-handle {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 34px;
+            height: 26px;
+            border-radius: 7px;
+            border: 0;
+            background-color: transparent;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 150ms ease, color 150ms ease, opacity 180ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .octopus-rail-overflow-handle:hover {
+            background-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            transform: translateY(-1px);
+        }
+
+        .octopus-rail-overflow-capsule.open .octopus-rail-overflow-handle {
+            opacity: 0.65;
+        }
+
+        .octopus-rail-overflow-tray {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            gap: 5px;
+            overflow: hidden;
+            max-height: 0;
+            opacity: 0;
+            transform: translateY(8px) scale(0.92);
+            pointer-events: none;
+            transition: max-height 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1), margin-top 200ms ease;
+        }
+
+        .octopus-rail-overflow-capsule.open .octopus-rail-overflow-tray {
+            max-height: 280px;
+            opacity: 1;
+            margin-top: 2px;
+            transform: translateY(0) scale(1);
+            pointer-events: auto;
+        }
+
+        .octopus-rail-pin-mini {
             position: absolute;
-            right: -2px;
-            bottom: -2px;
-            width: 11px;
-            height: 11px;
+            right: -1px;
+            top: -1px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 15px;
+            height: 15px;
             border-radius: 999px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 160ms ease;
+        }
+
+        .octopus-rail-pin-mini:hover {
+            border-color: var(--arc-accent);
+            color: var(--arc-accent-strong);
+            transform: scale(1.14);
+        }
+
+        .octopus-rail-pin-mini.pinned {
+            background-color: var(--arc-accent);
+            border-color: var(--arc-accent);
+            color: #FFFFFF;
+        }
+
+        .octopus-rail-pinned-slot {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 40px;
+            height: 36px;
+            flex-shrink: 0;
+        }
+
+        .octopus-rail-pinned-slot .octopus-rail-pin-mini {
+            opacity: 0;
+            transform: scale(0.75);
+        }
+
+        .octopus-rail-pinned-slot:hover .octopus-rail-pin-mini {
+            opacity: 1;
+            transform: scale(1);
+        }
+
+        .octopus-rail-pinned-active-bar {
+            position: absolute;
+            left: -3px;
+            top: 9px;
+            width: 3px;
+            height: 18px;
+            border-radius: 0 3px 3px 0;
+            background-color: var(--arc-accent);
+            pointer-events: none;
+        }
+
+        .octopus-rail-upgrade-badge {
+            position: absolute;
+            left: 0;
+            top: -1px;
+            min-width: 14px;
+            height: 14px;
+            padding: 0 3px;
+            border-radius: 7px;
+            background-color: var(--arc-accent);
+            border: 1px solid var(--arc-surface);
+            color: #FFFFFF;
+            font-size: 9px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        /* Rail corner badges */
+        .octopus-rail-status-badge {
+            position: absolute;
+            right: 1px;
+            bottom: 1px;
+            width: var(--octopus-status-badge-size, 14px);
+            height: var(--octopus-status-badge-size, 14px);
+            border-radius: var(--octopus-status-badge-corner, 7px);
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-device-status-pip {
+            position: absolute;
+            right: 1px;
+            bottom: 1px;
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
             background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
             display: flex;
             align-items: center;
@@ -217,57 +895,293 @@ public static class AwSidebarStyles
             pointer-events: none;
         }
 
+        .octopus-rail-device-chevron-corner {
+            position: absolute;
+            left: 1px;
+            bottom: 1px;
+            width: 13px;
+            height: 13px;
+            border-radius: 6.5px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+            color: var(--arc-text-secondary);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-device-account-corner {
+            position: absolute;
+            left: -1px;
+            bottom: -1px;
+            width: 17px;
+            height: 17px;
+            border-radius: 8.5px;
+            background-color: var(--arc-accent);
+            border: 1.5px solid var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
+            color: #FFFFFF;
+            font-size: 9px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            overflow: hidden;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-device-account-corner.ended {
+            width: 15px;
+            height: 15px;
+            border-radius: 7.5px;
+            background-color: var(--arc-danger);
+        }
+
         .octopus-rail-count-badge {
             position: absolute;
-            right: -3px;
-            top: -3px;
-            min-width: 15px;
-            height: 15px;
+            right: -1px;
+            top: -1px;
+            min-width: 16px;
+            height: 16px;
             padding: 0 3px;
-            border-radius: 999px;
+            border-radius: 8px;
             background-color: var(--arc-warning);
             color: var(--octopus-warning-badge-foreground, #1C1405);
-            font-size: 9px;
+            font-size: 9.5px;
             font-weight: 700;
             display: flex;
             align-items: center;
             justify-content: center;
             border: 1.5px solid var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
             pointer-events: none;
+            box-sizing: border-box;
         }
 
-        /* Project Panel header & compact 28px session rows */
-        .octopus-panel-header {
+        .octopus-rail-plugin-badge {
+            position: absolute;
+            right: -2px;
+            top: -2px;
+            min-width: 15px;
+            height: 15px;
+            padding: 0 3px;
+            border-radius: 8px;
+            background-color: var(--arc-accent);
+            color: #FFFFFF;
+            font-size: 9px;
+            font-weight: 700;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border: 1px solid var(--arc-background);
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-overflow-dot {
+            position: absolute;
+            right: 3px;
+            top: 3px;
+            width: 6px;
+            height: 6px;
+            border-radius: 999px;
+            background-color: var(--arc-accent);
+            pointer-events: none;
+        }
+
+        .octopus-rail-overflow-count {
+            position: absolute;
+            right: 1px;
+            top: 0;
+            min-width: 14px;
+            height: 14px;
+            padding: 0 3px;
+            border-radius: 7px;
+            background-color: var(--arc-border);
+            border: 1px solid var(--arc-surface-muted);
+            color: var(--arc-text-secondary);
+            font-size: 9px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+            box-sizing: border-box;
+        }
+
+        /* ===================================================================== */
+        /* Project Panel (1:1 parity with ProjectPanelView.axaml)                */
+        /* ===================================================================== */
+        .octopus-project-panel {
+            padding: 0;
+            gap: 0;
+            background-color: transparent;
+        }
+
+        .octopus-panel-device-row {
             display: flex;
             flex-direction: row;
             align-items: center;
-            justify-content: space-between;
-            gap: 6px;
-            padding: 2px 2px 2px 4px;
-            min-height: 28px;
+            margin: 8px 10px 0 10px;
+            gap: 4px;
             flex-shrink: 0;
         }
 
-        .octopus-panel-project-meta {
+        .octopus-panel-device-echo {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            padding: 3px 6px;
+            min-width: 0;
+            max-width: 100%;
+            border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            background-color: transparent;
+            cursor: pointer;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-panel-device-echo:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-panel-group-row {
             display: flex;
-            flex-direction: column;
-            gap: 1px;
-            padding: 0 4px 2px 4px;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            margin: var(--octopus-panel-group-margin, 5px 10px -2px 11px);
             min-width: 0;
             flex-shrink: 0;
         }
 
-        .octopus-panel-project-name {
-            font-size: 13.5px;
-            font-weight: 600;
-            color: var(--arc-foreground);
+        .octopus-panel-group-name {
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            color: var(--arc-text-secondary);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
+        .octopus-panel-name-host {
+            margin: var(--octopus-panel-name-margin, 5px 6px 1px 6px);
+            flex-shrink: 0;
+        }
+
+        .octopus-project-name-btn {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            width: 100%;
+            height: var(--octopus-panel-name-height, 26px);
+            padding: var(--octopus-panel-name-padding, 0 3px 0 4px);
+            gap: 4px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid transparent;
+            background-color: transparent;
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, border-color 120ms ease;
+        }
+
+        .octopus-project-name-btn:hover {
+            background-color: var(--arc-border-subtle);
+        }
+
+        .octopus-panel-project-name {
+            font-size: var(--arc-type-base, 13px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+            flex: 1;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octopus-project-name-pencil {
+            width: 12px;
+            height: 12px;
+            color: var(--arc-text-muted);
+            margin-right: 2px;
+            flex-shrink: 0;
+            opacity: 0;
+            transition: opacity 120ms ease;
+        }
+
+        .octopus-project-name-btn:hover .octopus-project-name-pencil {
+            opacity: 0.85;
+        }
+
+        .octopus-project-name-editor {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            width: 100%;
+            height: var(--octopus-panel-name-height, 26px);
+            padding: var(--octopus-panel-name-padding, 0 3px 0 4px);
+            gap: 4px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid var(--arc-accent);
+            background-color: var(--arc-surface);
+            box-sizing: border-box;
+        }
+
+        .octopus-project-name-input {
+            flex: 1;
+            min-width: 0;
+            height: 20px;
+            padding: 0;
+            border: 0;
+            outline: none;
+            background-color: transparent;
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-base, 13px);
+            font-weight: 600;
+        }
+
+        .octopus-inline-action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: var(--octopus-panel-name-action-size, 20px);
+            height: var(--octopus-panel-name-action-size, 20px);
+            border-radius: var(--arc-radius-control, 5px);
+            border: 0;
+            background-color: transparent;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-inline-action-btn:hover {
+            background-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-inline-action-btn.primary {
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent-strong);
+        }
+
+        .octopus-inline-action-btn.primary:hover {
+            background-color: var(--arc-accent);
+            color: var(--arc-accent-foreground, #FFFFFF);
+        }
+
+        .octopus-panel-path-block {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            margin: var(--octopus-panel-path-margin, 1px 10px 5px 11px);
+            min-width: 0;
+            flex-shrink: 0;
+        }
+
         .octopus-panel-project-path {
-            font-size: 11px;
+            font-size: var(--arc-type-xs, 11px);
             font-family: var(--arc-font-mono);
             color: var(--arc-text-muted);
             white-space: nowrap;
@@ -275,26 +1189,141 @@ public static class AwSidebarStyles
             text-overflow: ellipsis;
         }
 
+        .octopus-panel-pills-row {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px 6px;
+        }
+
+        .octopus-panel-run-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 6px;
+            border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            background-color: transparent;
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-panel-run-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-panel-search-wrap {
+            margin: var(--octopus-panel-search-margin, 0 6px 4px 6px);
+            flex-shrink: 0;
+        }
+
+        .octopus-panel-search-field {
+            width: 100%;
+        }
+
+        /* 3-Segment Status Filter Pill Bar (neutral surface active pill matching Avalonia) */
+        .octopus-panel-status-filter {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            height: 26px;
+            margin: 0 10px 6px 10px;
+            padding: 2px;
+            gap: 2px;
+            border-radius: 7px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+            flex-shrink: 0;
+        }
+
+        .octopus-panel-status-filter .octopus-status-filter-pill {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            flex: 1;
+            height: 100%;
+            gap: 4px;
+            padding: 0 4px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--arc-text-secondary);
+            background-color: transparent;
+            cursor: pointer;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octopus-panel-status-filter .octopus-status-filter-pill:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-panel-status-filter .octopus-status-filter-pill.active {
+            background-color: var(--arc-surface);
+            color: var(--arc-foreground);
+            font-weight: 600;
+        }
+
+        .octopus-status-filter-count {
+            font-size: 10px;
+            color: var(--arc-text-muted);
+        }
+
+        .octopus-panel-list-inner {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            margin: var(--octopus-panel-list-margin, 0 4px 6px 4px);
+        }
+
+        .octopus-panel-section-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 2px;
+            min-height: 24px;
+            margin: var(--octopus-panel-header-margin, 2px 0 0 6px);
+            flex-shrink: 0;
+        }
+
+        .octopus-panel-section-title {
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            color: var(--arc-text-secondary);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            min-width: 0;
+        }
+
         .octopus-panel-icon-btn {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
-            height: 24px;
-            min-width: 24px;
-            min-height: 24px;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            min-width: var(--octopus-icon-button-size, 24px);
+            min-height: var(--octopus-icon-button-size, 24px);
             padding: 0;
-            border-radius: 6px;
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-text-secondary);
             cursor: pointer;
             flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octopus-panel-icon-btn:hover {
-            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
-            border-color: var(--arc-border-subtle);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
             color: var(--arc-foreground);
         }
 
@@ -305,18 +1334,19 @@ public static class AwSidebarStyles
             gap: 4px;
             height: 22px;
             padding: 0 6px;
-            border-radius: 5px;
+            border-radius: var(--arc-radius-control, 6px);
             border: 1px solid transparent;
             background-color: transparent;
             color: var(--arc-accent-strong);
-            font-size: 11px;
+            font-size: var(--arc-type-xs, 11px);
             font-weight: 600;
             cursor: pointer;
             flex-shrink: 0;
+            transition: background-color 120ms ease;
         }
 
         .octopus-panel-branch-btn:hover {
-            background-color: var(--arc-accent-subtle);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
         }
 
         .octopus-panel-empty {
@@ -326,17 +1356,21 @@ public static class AwSidebarStyles
             justify-content: center;
             text-align: center;
             gap: 8px;
-            padding: 20px 12px;
+            padding: 16px 12px;
+            margin: 4px 6px;
             border-radius: 8px;
             background-color: var(--arc-surface);
             border: 1px dashed var(--arc-border-subtle);
         }
 
+        /* ===================================================================== */
+        /* Workspace Group & Compact Session Rows (zero space theft on hover)    */
+        /* ===================================================================== */
         .octopus-ws-header {
             display: flex;
             flex-direction: row;
             align-items: center;
-            gap: 3px;
+            gap: 2px;
             min-height: 28px;
         }
 
@@ -357,14 +1391,23 @@ public static class AwSidebarStyles
         }
 
         .octopus-session-row-compact {
-            min-height: 28px;
-            padding: 4px 6px;
+            position: relative;
+            min-height: var(--octopus-item-row-height, 24px);
+            padding: 2px 6px;
             gap: 2px;
             border-radius: var(--octopus-theme-row-corner-radius, 6px);
+            justify-content: center;
+            box-sizing: border-box;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octopus-session-row-compact.twoline {
+            min-height: 38px;
+            padding: 4px 6px;
         }
 
         .octopus-session-row-title {
-            font-size: 12.5px;
+            font-size: var(--arc-type-sm, 12px);
             color: inherit;
             flex: 1;
             min-width: 0;
@@ -373,19 +1416,33 @@ public static class AwSidebarStyles
             text-overflow: ellipsis;
         }
 
+        /* Overlay hover actions: zero permanent horizontal space reserved at rest */
         .octopus-row-hover-actions {
+            position: absolute;
+            right: 4px;
+            top: 50%;
+            transform: translateY(-50%);
             display: inline-flex;
             flex-direction: row;
             align-items: center;
             gap: 2px;
+            padding-left: 10px;
+            border-radius: 0 5px 5px 0;
+            background: linear-gradient(90deg, transparent 0%, var(--octopus-theme-list-hover-background, var(--arc-surface)) 28%);
             opacity: 0;
+            pointer-events: none;
             transition: opacity 120ms ease;
-            flex-shrink: 0;
+            z-index: 3;
+        }
+
+        .octopus-session-row.selected .octopus-row-hover-actions {
+            background: linear-gradient(90deg, transparent 0%, var(--octopus-theme-list-active-background, var(--arc-surface)) 28%);
         }
 
         .octopus-session-row:hover .octopus-row-hover-actions,
-        .octopus-session-row.selected .octopus-row-hover-actions {
-            opacity: 0.9;
+        .octopus-row-hover-actions.always-visible {
+            opacity: 1;
+            pointer-events: auto;
         }
 
         .octopus-row-action-btn {
@@ -400,17 +1457,119 @@ public static class AwSidebarStyles
             color: var(--arc-text-muted);
             cursor: pointer;
             flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octopus-row-action-btn:hover {
             background-color: var(--arc-accent-subtle);
             color: var(--arc-accent-strong);
-            opacity: 1;
+        }
+
+        .octopus-row-action-btn.detached {
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent-strong);
         }
 
         .octopus-row-action-btn.close:hover {
             background-color: var(--octopus-danger-tint-background);
             color: var(--arc-danger);
+        }
+
+        /* Smooth rotating disclosure chevron (0deg collapsed -> 180deg expanded) */
+        .octopus-disclosure-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            transform: rotate(0deg);
+            transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+        }
+
+        .octopus-disclosure-chevron.expanded {
+            transform: rotate(180deg);
+        }
+
+        /* ===================================================================== */
+        /* Calm Activity Indicators (PulseDot, ShimmerBar, Ring)                 */
+        /* ===================================================================== */
+        .octopus-calm-ring {
+            border-radius: 999px;
+            border: 1.5px solid var(--arc-border-subtle);
+            border-top-color: var(--arc-accent);
+            border-right-color: var(--arc-accent);
+            box-sizing: border-box;
+            flex-shrink: 0;
+            animation: octopus-calm-spin 1.15s linear infinite;
+        }
+
+        .octopus-calm-ring.reduced-motion {
+            animation: none;
+        }
+
+        .octopus-calm-pulse-dot {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 12px;
+            height: 12px;
+            flex-shrink: 0;
+        }
+
+        .octopus-calm-pulse-halo {
+            position: absolute;
+            width: 11px;
+            height: 11px;
+            border-radius: 999px;
+            background-color: var(--arc-accent);
+            opacity: 0.25;
+            animation: octopus-calm-halo 1.8s ease-in-out infinite;
+        }
+
+        .octopus-calm-pulse-core {
+            position: relative;
+            width: 6px;
+            height: 6px;
+            border-radius: 999px;
+            background-color: var(--arc-accent);
+        }
+
+        .octopus-calm-pulse-dot.waiting .octopus-calm-pulse-halo,
+        .octopus-calm-pulse-dot.waiting .octopus-calm-pulse-core {
+            background-color: var(--arc-warning);
+        }
+
+        .octopus-calm-pulse-dot.reduced-motion .octopus-calm-pulse-halo {
+            animation: none;
+            opacity: 0.22;
+        }
+
+        .octopus-calm-shimmer-bar {
+            position: relative;
+            width: 16px;
+            height: 5px;
+            border-radius: 999px;
+            background-color: var(--arc-border-subtle);
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .octopus-calm-shimmer-glow {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 8px;
+            height: 5px;
+            border-radius: 999px;
+            background-color: var(--arc-accent);
+            opacity: 0.85;
+            animation: octopus-calm-shimmer 1.65s ease-in-out infinite;
+        }
+
+        .octopus-calm-shimmer-bar.reduced-motion .octopus-calm-shimmer-glow {
+            animation: none;
+            left: 4px;
+            opacity: 0.65;
         }
 
         .octopus-status-dot.working {
@@ -421,6 +1580,23 @@ public static class AwSidebarStyles
         .octopus-status-dot.exited {
             background-color: var(--arc-text-muted);
             opacity: 0.55;
+        }
+
+        @keyframes octopus-calm-spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        @keyframes octopus-calm-halo {
+            0% { transform: scale(0.55); opacity: 0.45; }
+            60% { transform: scale(1.05); opacity: 0.08; }
+            100% { transform: scale(0.55); opacity: 0.45; }
+        }
+
+        @keyframes octopus-calm-shimmer {
+            0% { transform: translateX(-6px); opacity: 0.45; }
+            50% { transform: translateX(10px); opacity: 0.95; }
+            100% { transform: translateX(-6px); opacity: 0.45; }
         }
 
         @keyframes octopus-pulse-dot {

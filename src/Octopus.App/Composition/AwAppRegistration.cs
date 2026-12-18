@@ -98,7 +98,9 @@ internal static class AwAppRegistration
 
         services.AddSingleton(static sp => new AwThemeService(
             sp.GetRequiredService<ISettingsStore>(),
-            sp.GetRequiredService<AwPlatformServices>().AppearancePreference));
+            sp.GetRequiredService<AwPlatformServices>().AppearancePreference,
+            sp.GetService<ISystemAppearance>(),
+            action => sp.GetRequiredService<AwPlatformServices>().Dispatcher.Post(action)));
 
         services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();

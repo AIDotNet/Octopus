@@ -26,10 +26,12 @@
                     <Icon Document="@ArcIcons.Download" Size="13px" />
                     <span>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarExportIcs)</span>
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnCreateScheduleRequested?.Invoke())">
+                <div class="octo-bot-primary-btn"
+                     style="height: 30px; padding: 0 13px;"
+                     @onclick="@(_ => OnCreateScheduleRequested?.Invoke())">
                     <Icon Document="@ArcIcons.Plus" Size="13px" />
-                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)</span>
-                </AwA.Arc.Button>
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)</text>
+                </div>
             </div>
         </div>
 
@@ -58,9 +60,17 @@
             {
                 @if (snapshot.ScheduledTasks.Count == 0)
                 {
-                    <AwA.Arc.EmptyState Icon="@ArcIcons.Calendar"
-                                        Title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyTitle)"
-                                        Description="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyDescription)" />
+                    <div class="octo-bots-workspace-empty" data-slot="bot-calendar-empty">
+                        <div class="octo-bots-empty-hero-icon">
+                            <Icon Document="@ArcIcons.Calendar" Size="22px" />
+                        </div>
+                        <text style="font-size: 14.5px; font-weight: 600; margin-top: 2px;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyTitle)
+                        </text>
+                        <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px; line-height: 1.5;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyDescription)
+                        </text>
+                    </div>
                 }
                 else
                 {
@@ -142,9 +152,17 @@
             {
                 @if (snapshot.ScheduledTasks.Count == 0)
                 {
-                    <AwA.Arc.EmptyState Icon="@ArcIcons.Calendar"
-                                        Title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyTitle)"
-                                        Description="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyDescription)" />
+                    <div class="octo-bots-workspace-empty" data-slot="bot-calendar-empty">
+                        <div class="octo-bots-empty-hero-icon">
+                            <Icon Document="@ArcIcons.Calendar" Size="22px" />
+                        </div>
+                        <text style="font-size: 14.5px; font-weight: 600; margin-top: 2px;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyTitle)
+                        </text>
+                        <text style="font-size: 12px; color: var(--arc-text-muted); max-width: 340px; line-height: 1.5;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotCalendarEmptyDescription)
+                        </text>
+                    </div>
                 }
                 else
                 {

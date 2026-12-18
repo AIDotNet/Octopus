@@ -80,6 +80,8 @@ public sealed class AwBotDockController : IDisposable
 
     public bool SplitRight(string? paneId = null) => _inner.SplitRight(paneId);
 
+    public bool SplitDown(string? paneId = null) => _inner.SplitDown(paneId);
+
     public Task<bool> CloseTabAsync(string itemId, bool force = false) => _inner.CloseTabAsync(itemId, force);
 
     public Node? DetachToWindow(string itemId, Node placeholder) => _inner.DetachToWindow(itemId, placeholder);
