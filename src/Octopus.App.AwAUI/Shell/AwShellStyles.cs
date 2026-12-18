@@ -488,15 +488,16 @@ public static class AwShellStyles
             display: flex;
             flex-direction: column;
             align-items: center;
-            justify-content: space-between;
             width: var(--octopus-rail-width, 48px);
             min-width: 48px;
+            max-width: 48px;
             height: 100%;
-            padding: 8px 6px;
+            padding: 8px 0;
             gap: 6px;
             background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--octopus-theme-activity-bar-border, var(--arc-border-subtle));
             flex-shrink: 0;
+            box-sizing: border-box;
         }
 
         .octopus-rail-chip {

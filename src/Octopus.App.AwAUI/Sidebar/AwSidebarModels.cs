@@ -449,6 +449,17 @@ public sealed partial class AwSidebarState : ObservableObject
         NotifyChanged();
     }
 
+    public void CloseDeviceSwitcher()
+    {
+        if (!IsDeviceSwitcherOpen)
+        {
+            return;
+        }
+
+        IsDeviceSwitcherOpen = false;
+        NotifyChanged();
+    }
+
     public void ToggleOverflow()
     {
         IsOverflowOpen = !IsOverflowOpen;

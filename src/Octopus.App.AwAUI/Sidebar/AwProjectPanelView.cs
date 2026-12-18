@@ -97,22 +97,17 @@ public sealed class AwProjectPanelView : Component
         {
             children.Add(new Div
             {
-                Class = "octopus-panel-empty",
-                Style = "margin-top:12px;",
+                Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;padding:20px 14px;gap:10px;text-align:center;",
                 Children =
                 [
-                    new Svg(ArcIcons.FolderOpen) { Style = "width:22px;height:22px;color:var(--arc-text-muted);" },
-                    new Text(AppLangResources.Get(AppLangResourceKind.WelcomeTitle))
+                    new Svg(ArcIcons.FolderOpen) { Style = "width:20px;height:20px;color:var(--arc-text-muted);opacity:0.75;" },
+                    new Text(AppLangResources.Get(AppLangResourceKind.ExplorerNoProject))
                     {
-                        Style = "font-weight:600;font-size:13px;color:var(--arc-foreground);",
-                    },
-                    new Text(AppLangResources.Get(AppLangResourceKind.WelcomeBody))
-                    {
-                        Style = "font-size:11.5px;color:var(--arc-text-muted);",
+                        Style = "font-size:12px;color:var(--arc-text-muted);",
                     },
                     new ArcButton
                     {
-                        Variant = ButtonVariant.Primary,
+                        Variant = ButtonVariant.Secondary,
                         Size = ControlSize.Small,
                         OnClick = _ => state?.RequestNewProject(),
                         Children = [new Text(AppLangResources.Get(AppLangResourceKind.NewProject))],

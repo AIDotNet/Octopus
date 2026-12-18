@@ -382,13 +382,15 @@
 
             @if (IsDeviceSwitcherOpen)
             {
-                <div style="position: absolute; top: 44px; left: 54px; z-index: 45;" data-slot="octopus-device-popover">
+                <div style="position: absolute; inset: 0; z-index: 44;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
+                <div style="position: absolute; bottom: 12px; left: 54px; z-index: 45;" data-slot="octopus-device-popover">
                     <AwDeviceSwitcherView State="@EffectiveSidebarState" />
                 </div>
             }
 
-            @if (Runtime is { IsLauncherOpen: true })
+            @if (Runtime is { IsLauncherOpen: true } launcherRuntime)
             {
+                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => launcherRuntime.CloseLauncher())"></div>
                 <div style="position: absolute; top: 44px; right: 16px; z-index: 48;" data-slot="octopus-launcher-popover">
                     <AwLauncherMenuView OnPickAgent="HandlePickLaunchAgent" />
                 </div>
@@ -405,6 +407,7 @@
 
             @if (IsAccountMenuOpen)
             {
+                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
                 <div style="position: absolute; top: 44px; left: 12px; z-index: 48;" data-slot="octopus-account-popover">
                     <AwAccountMenuView IsSignedIn="@IsAccountSignedIn"
                                        DisplayName="@AccountDisplayName"
@@ -1077,6 +1080,12 @@
         }
 
         LocalAccountMenuOpen = !LocalAccountMenuOpen;
+    }
+
+    private void CloseAccountMenu()
+    {
+        Runtime?.CloseAccountMenu();
+        LocalAccountMenuOpen = false;
     }
 
     private void HandleOpenAccountDevices()
