@@ -306,6 +306,8 @@ public sealed class DetachedSessionWindowHost : Component
             Model.MiniCapsuleChanged += OnMiniCapsuleChanged;
             Model.CloseRequested += OnCloseRequested;
         }
+
+        Chrome?.Changed += OnChromeChanged;
     }
 
     protected override void OnUnmount()
@@ -317,6 +319,8 @@ public sealed class DetachedSessionWindowHost : Component
             Model.MiniCapsuleChanged -= OnMiniCapsuleChanged;
             Model.CloseRequested -= OnCloseRequested;
         }
+
+        Chrome?.Changed -= OnChromeChanged;
     }
 
     public static Window CreateDetachedWindow(
@@ -328,19 +332,23 @@ public sealed class DetachedSessionWindowHost : Component
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(sessionContent);
 
+        var decorations = model.IsMiniCapsule
+            ? WindowDecorations.None
+            : AwWindowChromeController.PreferredFramelessDecorations;
+
         var window = new Window(new WindowOptions
         {
             Title = model.Title,
             Size = model.IsMiniCapsule ? CapsuleDefaultSize : NormalDefaultSize,
             MinWidth = model.IsMiniCapsule ? 260 : 460,
             MinHeight = model.IsMiniCapsule ? 48 : 340,
-            Decorations = WindowDecorations.None,
+            Decorations = decorations,
             Topmost = model.IsPinned || model.IsMiniCapsule,
             StartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
         });
 
-        var chrome = new AwWindowChromeController(window);
-        chrome.Attach(window, borderless: true);
+        var chrome = new AwWindowChromeController();
+        chrome.Attach(window, decorations);
         window.Content = new DetachedSessionWindowHost
         {
             Model = model,
@@ -352,6 +360,8 @@ public sealed class DetachedSessionWindowHost : Component
     }
 
     private void OnModelChanged(object? sender, EventArgs e) => Invalidate();
+
+    private void OnChromeChanged(object? sender, EventArgs e) => Invalidate();
 
     private void OnPinChanged(object? sender, bool pinned)
     {
@@ -419,6 +429,8 @@ public sealed class DetachedSessionWindowHost : Component
         var chrome = Chrome;
         var window = chrome?.Window ?? HostWindow;
         var captionStyle = chrome?.CaptionStyle ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
+        var leftInset = chrome?.LeftTrafficLightInset ?? 0.0;
+        var showCustomCaptions = chrome?.ShowCustomCaptionButtons ?? (captionStyle != WindowCaptionStyle.MacOS);
 
         var identityChildren = new NodeList
         {
@@ -436,6 +448,38 @@ public sealed class DetachedSessionWindowHost : Component
 
         AppendStatusDot(identityChildren, model);
 
+        var leftChromeChildren = new NodeList();
+        if (leftInset > 0.0)
+        {
+            var insetSpacer = new Div
+            {
+                Style = FormattableString.Invariant($"width:{leftInset:0.##}px;height:100%;flex-shrink:0;"),
+            };
+            insetSpacer.Attributes["data-slot"] = "detached-traffic-inset";
+            insetSpacer.Attributes["data-window-region"] = "client";
+            leftChromeChildren.Add(insetSpacer);
+        }
+        else if (showCustomCaptions && captionStyle == WindowCaptionStyle.MacOS)
+        {
+            var trafficLights = new Div
+            {
+                Class = "octopus-traffic-lights",
+                OnPointerDown = static e => e.StopPropagation(),
+                Children = [BuildDetachedCaptionButtons(captionStyle, window, model)],
+            };
+            trafficLights.Attributes["data-window-region"] = "client";
+            leftChromeChildren.Add(trafficLights);
+        }
+
+        var identityCapsule = new Div
+        {
+            Class = "octopus-collapsed-capsule",
+            OnPointerDown = static e => e.StopPropagation(),
+            Children = identityChildren,
+        };
+        identityCapsule.Attributes["data-window-region"] = "client";
+        leftChromeChildren.Add(identityCapsule);
+
         var rightTools = new NodeList
         {
             new ArcButton
@@ -443,6 +487,7 @@ public sealed class DetachedSessionWindowHost : Component
                 Variant = model.IsPinned ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                 Size = ControlSize.Small,
                 OnClick = _ => model.TogglePin(),
+                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
                 Children = [new Svg(ArcIcons.Pin) { Style = "width:13px;height:13px;" }],
             },
             new ArcButton
@@ -450,6 +495,7 @@ public sealed class DetachedSessionWindowHost : Component
                 Variant = ButtonVariant.Ghost,
                 Size = ControlSize.Small,
                 OnClick = _ => model.ToggleMiniCapsule(),
+                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
                 Children = [new Svg(ArcIcons.Minimize2) { Style = "width:13px;height:13px;" }],
             },
         };
@@ -461,39 +507,66 @@ public sealed class DetachedSessionWindowHost : Component
                 Variant = model.IsRightPanelOpen ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                 Size = ControlSize.Small,
                 OnClick = _ => model.ToggleRightPanel(),
+                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
                 Children = [new Svg(ArcIcons.PanelRight) { Style = "width:13px;height:13px;" }],
             });
         }
 
-        rightTools.Add(new WindowCaptionButtons
+        if (showCustomCaptions && captionStyle != WindowCaptionStyle.MacOS)
         {
-            StyleMode = captionStyle,
-            IsMaximized = window?.WindowState == WindowState.Maximized,
-            CanMinimize = true,
-            CanMaximize = true,
-            CanClose = true,
-            OnMinimize = () => window?.Minimize(),
-            OnMaximizeRestore = () => window?.ToggleMaximize(),
-            OnClose = () => model.RequestClose(),
-        });
+            var winCaptions = new Div
+            {
+                Class = "octopus-win-captions",
+                OnPointerDown = static e => e.StopPropagation(),
+                Children = [BuildDetachedCaptionButtons(captionStyle, window, model)],
+            };
+            winCaptions.Attributes["data-slot"] = "detached-win-captions";
+            rightTools.Add(winCaptions);
+        }
 
-        var topChrome = new Div
+        var dragStrip = new Div
         {
-            Class = "octopus-titlebar",
+            Class = "octopus-titlebar-drag",
             OnPointerDown = e =>
             {
                 if (e.Button == PointerButtons.Left)
                 {
-                    window?.BeginDragMove();
+                    if (chrome is not null)
+                    {
+                        chrome.BeginDragMove();
+                    }
+                    else
+                    {
+                        window?.BeginDragMove();
+                    }
                 }
             },
+            OnDoubleTap = _ =>
+            {
+                if (chrome is not null)
+                {
+                    chrome.ToggleMaximize();
+                }
+                else
+                {
+                    window?.ToggleMaximize();
+                }
+            },
+            Children = leftChromeChildren,
+        };
+        dragStrip.Attributes["data-window-region"] = "caption";
+
+        var topChrome = new Div
+        {
+            Class = "octopus-titlebar",
             Children =
             [
-                new Div { Class = "octopus-collapsed-capsule", Children = identityChildren },
+                dragStrip,
                 new Div { Class = "octopus-titlebar-actions", Children = rightTools },
             ],
         };
         topChrome.Attributes["data-slot"] = "detached-normal-chrome";
+        topChrome.Attributes["data-window-region"] = "caption";
 
         var bodyChildren = new NodeList
         {
@@ -513,23 +586,66 @@ public sealed class DetachedSessionWindowHost : Component
             });
         }
 
+        var rootChildren = new NodeList
+        {
+            new AwThemeAmbientGridOverlay(),
+            topChrome,
+            new Div
+            {
+                Style = "display:flex;flex-direction:row;flex:1;min-height:0;",
+                Children = bodyChildren,
+            },
+        };
+
+        if (chrome is { ShowResizeGrips: true })
+        {
+            rootChildren.Add(AwCustomTitleBar.BuildFramelessResizeGrips(chrome));
+        }
+
         var normalRoot = new Div
         {
             Class = "octopus-shell-root",
-            Children =
-            [
-                new AwThemeAmbientGridOverlay(),
-                topChrome,
-                new Div
-                {
-                    Style = "display:flex;flex-direction:row;flex:1;min-height:0;",
-                    Children = bodyChildren,
-                },
-            ],
+            Children = rootChildren,
         };
         normalRoot.Attributes["data-slot"] = "detached-normal";
         return normalRoot;
     }
+
+    private WindowCaptionButtons BuildDetachedCaptionButtons(
+        WindowCaptionStyle captionStyle,
+        Window? window,
+        DetachedSessionWindowModel model) =>
+        new()
+        {
+            StyleMode = captionStyle,
+            IsMaximized = window?.WindowState == WindowState.Maximized,
+            CanMinimize = true,
+            CanMaximize = window?.Resizable ?? true,
+            CanClose = true,
+            OnMinimize = () =>
+            {
+                if (Chrome is not null)
+                {
+                    Chrome.Minimize();
+                }
+                else
+                {
+                    window?.Minimize();
+                }
+            },
+            OnMaximizeRestore = () =>
+            {
+                if (Chrome is not null)
+                {
+                    Chrome.ToggleMaximize();
+                }
+                else
+                {
+                    window?.ToggleMaximize();
+                }
+            },
+            OnClose = () => model.RequestClose(),
+        };
 
     private Div BuildMiniCapsule(DetachedSessionWindowModel model)
     {
@@ -679,7 +795,20 @@ public sealed class DetachedSessionWindowHost : Component
             }
         }
 
-        Chrome = o.Chrome;
+        if (!ReferenceEquals(Chrome, o.Chrome))
+        {
+            if (IsMounted && Chrome is not null)
+            {
+                Chrome.Changed -= OnChromeChanged;
+            }
+
+            Chrome = o.Chrome;
+            if (IsMounted && Chrome is not null)
+            {
+                Chrome.Changed += OnChromeChanged;
+            }
+        }
+
         SessionContent = o.SessionContent;
         RightDrawerContent = o.RightDrawerContent;
     }

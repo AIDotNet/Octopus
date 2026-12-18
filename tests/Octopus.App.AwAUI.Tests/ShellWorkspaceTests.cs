@@ -1,3 +1,4 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -506,14 +507,20 @@ public sealed class ShellWorkspaceTests
         });
         var preShowChrome = new AwWindowChromeController();
         preShowChrome.Attach(framelessWindow, borderless: true);
-        Assert.Equal(WindowDecorations.None, framelessWindow.Decorations);
+        Assert.Equal(AwWindowChromeController.PreferredFramelessDecorations, framelessWindow.Decorations);
         Assert.True(preShowChrome.IsFrameless);
+        Assert.NotNull(framelessWindow.NonClientHitTest);
 
         var exitCode = session.RunDesktop(ctx =>
         {
             var window = ctx.Lifetime.MainWindow!;
+            Assert.Equal(AwWindowChromeController.PreferredFramelessDecorations, window.Decorations);
+            Assert.NotNull(window.NonClientHitTest);
+            Assert.NotNull(ctx.Application.ChromeController);
+            Assert.True(ctx.Application.ChromeController!.IsFrameless);
+
             var chrome = new AwWindowChromeController(window);
-            chrome.Attach(window, borderless: true);
+            chrome.Attach(window, window.Decorations);
 
             window.Resize(new Size(1100, 700));
             var normal = AwWindowPlacementTracker.Capture(window, session.Settings);
@@ -534,6 +541,226 @@ public sealed class ShellWorkspaceTests
         });
 
         Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void Chrome_controller_configures_frameless_decorations_traffic_inset_and_caption_visibility_per_platform()
+    {
+        // 1. macOS ExtendClientArea: frameless, native traffic lights (>= 72px inset), no duplicate custom buttons, 0 inset in FullScreen
+        var macWindow = new Window(new WindowOptions
+        {
+            Title = "Mac Test",
+            Size = new Size(1280, 800),
+            Decorations = WindowDecorations.System,
+        });
+        using var macChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);
+        macChrome.Attach(macWindow, borderless: true);
+
+        Assert.Equal(WindowDecorations.ExtendClientArea, macWindow.Decorations);
+        Assert.True(macChrome.IsFrameless);
+        Assert.True(macChrome.LeftTrafficLightInset >= 72.0);
+        Assert.False(macChrome.ShowCustomCaptionButtons);
+        Assert.False(macChrome.ShowResizeGrips);
+        Assert.NotNull(macWindow.NonClientHitTest);
+
+        // macOS FullScreen clears left traffic-light inset
+        macWindow.WindowState = WindowState.FullScreen;
+        Assert.Equal(0.0, macChrome.LeftTrafficLightInset);
+
+        // 2. macOS WindowDecorations.None: frameless, custom traffic lights required, 0 native inset, 8-edge grips enabled
+        var macNoneWindow = new Window(new WindowOptions
+        {
+            Title = "Mac None Test",
+            Size = new Size(960, 640),
+            Decorations = WindowDecorations.None,
+        });
+        using var macNoneChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);
+        macNoneChrome.Attach(macNoneWindow, WindowDecorations.None);
+
+        Assert.True(macNoneChrome.IsFrameless);
+        Assert.Equal(0.0, macNoneChrome.LeftTrafficLightInset);
+        Assert.True(macNoneChrome.ShowCustomCaptionButtons);
+        Assert.True(macNoneChrome.ShowResizeGrips);
+
+        // 3. Windows / Linux WindowDecorations.None: frameless, 0 left inset, custom top-right Min/Max/Close, 8-edge resize grips
+        var winWindow = new Window(new WindowOptions
+        {
+            Title = "Win Test",
+            Size = new Size(1280, 800),
+            Decorations = WindowDecorations.System,
+        });
+        using var winChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.Windows);
+        winChrome.Attach(winWindow, borderless: true);
+
+        Assert.Equal(WindowDecorations.None, winWindow.Decorations);
+        Assert.True(winChrome.IsFrameless);
+        Assert.Equal(0.0, winChrome.LeftTrafficLightInset);
+        Assert.True(winChrome.ShowCustomCaptionButtons);
+        Assert.True(winChrome.ShowResizeGrips);
+
+        winWindow.WindowState = WindowState.Maximized;
+        Assert.False(winChrome.ShowResizeGrips);
+
+        // 4. Detached session window uses frameless decorations + NonClientHitTest
+        var detachedModel = new DetachedSessionWindowModel("det-1", DetachedSessionKind.ProjectAgent, "Claude", "Octopus", agentId: "claude");
+        var detachedWindow = DetachedSessionWindowHost.CreateDetachedWindow(detachedModel, new Div());
+        Assert.Equal(AwWindowChromeController.PreferredFramelessDecorations, detachedWindow.Decorations);
+        Assert.NotNull(detachedWindow.NonClientHitTest);
+    }
+
+    [Fact]
+    public void NonClientHitTest_handles_drag_strip_interactive_controls_and_windows_resize_borders()
+    {
+        // Windows / Linux borderless window: 6px 8-edge resize borders + 40px caption strip + Client body
+        var winWindow = new Window(new WindowOptions
+        {
+            Title = "HitTest Win",
+            Size = new Size(1200, 800),
+            Decorations = WindowDecorations.None,
+            Resizable = true,
+        });
+        using var winChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.Windows);
+        winChrome.Attach(winWindow, WindowDecorations.None);
+
+        Assert.Equal(WindowHitTestKind.ResizeNorthWest, winChrome.HitTest(new Point(2f, 2f)));
+        Assert.Equal(WindowHitTestKind.ResizeNorthEast, winChrome.HitTest(new Point(1198f, 2f)));
+        Assert.Equal(WindowHitTestKind.ResizeSouthWest, winChrome.HitTest(new Point(2f, 798f)));
+        Assert.Equal(WindowHitTestKind.ResizeSouthEast, winChrome.HitTest(new Point(1198f, 798f)));
+        Assert.Equal(WindowHitTestKind.ResizeNorth, winChrome.HitTest(new Point(600f, 2f)));
+        Assert.Equal(WindowHitTestKind.ResizeSouth, winChrome.HitTest(new Point(600f, 798f)));
+        Assert.Equal(WindowHitTestKind.ResizeWest, winChrome.HitTest(new Point(2f, 400f)));
+        Assert.Equal(WindowHitTestKind.ResizeEast, winChrome.HitTest(new Point(1198f, 400f)));
+        Assert.Equal(WindowHitTestKind.Caption, winChrome.HitTest(new Point(600f, 20f)));
+        Assert.Equal(WindowHitTestKind.Client, winChrome.HitTest(new Point(600f, 120f)));
+
+        // Maximized window disables edge resize borders
+        winWindow.WindowState = WindowState.Maximized;
+        Assert.Equal(WindowHitTestKind.Caption, winChrome.HitTest(new Point(600f, 2f)));
+        Assert.Equal(WindowHitTestKind.Client, winChrome.HitTest(new Point(2f, 400f)));
+
+        // macOS ExtendClientArea keeps native traffic-light safe zone as Client and drag strip as Caption
+        var macWindow = new Window(new WindowOptions
+        {
+            Title = "HitTest Mac",
+            Size = new Size(1200, 800),
+            Decorations = WindowDecorations.ExtendClientArea,
+            Resizable = true,
+        });
+        using var macChrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);
+        macChrome.Attach(macWindow, WindowDecorations.ExtendClientArea);
+
+        Assert.Equal(WindowHitTestKind.Client, macChrome.HitTest(new Point(20f, 20f)));
+        Assert.Equal(WindowHitTestKind.Caption, macChrome.HitTest(new Point(600f, 20f)));
+        Assert.Equal(WindowHitTestKind.Client, macChrome.HitTest(new Point(600f, 120f)));
+
+        // Live mounted shell on DesktopApplicationLifetime wires NonClientHitTest for interactive vs caption regions
+        using var session = AwTestApp.Fresh();
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            var window = ctx.Lifetime.MainWindow!;
+            var chrome = Assert.IsType<AwWindowChromeController>(ctx.Application.ChromeController);
+            Assert.NotNull(window.NonClientHitTest);
+
+            // Empty drag space in the center workspace top 40px bar hits Caption
+            Assert.Equal(WindowHitTestKind.Caption, window.NonClientHitTest!(new Point(640f, 20f)));
+
+            // Body content below the 40px top row hits Client
+            Assert.Equal(WindowHitTestKind.Client, window.NonClientHitTest!(new Point(640f, 200f)));
+
+            // On borderless Windows/Linux, 8-edge resize grips are mounted in the shell tree
+            if (window.Decorations == WindowDecorations.None)
+            {
+                Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-resize-edge", nameof(WindowResizeEdge.SouthEast)));
+            }
+            else
+            {
+                Assert.True(chrome.LeftTrafficLightInset >= 72.0);
+                Assert.NotNull(FindByAttr(ctx.MainHost.Root.RootElement, "data-slot", "octopus-traffic-inset"));
+            }
+        });
+        Assert.Equal(0, exitCode);
+    }
+
+    [Fact]
+    public void Shell_defaults_to_project_mode_and_renders_three_column_bot_mode_without_double_sidebar()
+    {
+        using var session = AwTestApp.Fresh();
+
+        // 1. Default startup with zero projects stays in Project mode (IsBotMode == false) and shows AwNoProjectView
+        var emptySidebar = new AwSidebarState();
+        emptySidebar.SetDevices(
+        [
+            new AwDeviceEntry("local", "Local", "This machine", AwDeviceKind.Local, AwDeviceConnectionStatus.Online),
+        ], activeDeviceId: "local");
+        emptySidebar.SetProjects([]);
+
+        var emptyShell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+            SidebarState = emptySidebar,
+        };
+        Assert.False(emptySidebar.IsBotMode);
+
+        using (var mountedEmpty = session.MountNode(emptyShell, new Size(1280, 800)))
+        {
+            var root = mountedEmpty.Root.RootElement;
+            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-island"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-lead"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-account-capsule"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-workspace-island"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "no-project-view"));
+            Assert.Null(FindByAttr(root, "data-slot", "bot-panel-view"));
+        }
+
+        // 2. Three-column Bot mode: AwBotPanelView ONLY in left sidebar, center has AwWorkspaceView (NO second sidebar), right has AwBotRightPanelView
+        var botShell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+        };
+        botShell.LayoutState.ToggleSecondarySidebar();
+        botShell.SidebarState.EnterBotMode();
+
+        using var mountedBot = session.MountNode(botShell, new Size(1280, 800));
+        var botRoot = mountedBot.Root.RootElement;
+
+        var leftSidebar = FindByAttr(botRoot, "data-slot", "octopus-primary-sidebar");
+        var centerIsland = FindByAttr(botRoot, "data-slot", "octopus-workspace-island");
+        var rightPanel = FindByAttr(botRoot, "data-slot", "octopus-right-panel");
+
+        Assert.NotNull(leftSidebar);
+        Assert.NotNull(centerIsland);
+        Assert.NotNull(rightPanel);
+
+        // Left sidebar owns AwBotPanelView
+        Assert.NotNull(FindByAttr(leftSidebar!, "data-slot", "bot-panel-view"));
+
+        // Center workspace owns AwWorkspaceView (BotDock) and MUST NOT contain a second AwBotPanelView (zero double-sidebar bug)
+        Assert.NotNull(FindByAttr(centerIsland!, "data-slot", "octopus-workspace"));
+        Assert.Null(FindByAttr(centerIsland!, "data-slot", "bot-panel-view"));
+
+        // Right panel switches to AwBotRightPanelView in Bot mode
+        Assert.NotNull(FindByAttr(rightPanel!, "data-slot", "bot-right-panel"));
+
+        // Switching Bot sub-mode to group switches right panel to AwBotGroupRightPanelView
+        botShell.SetBotSubMode("group");
+        session.PumpFrames(2);
+        rightPanel = FindByAttr(botRoot, "data-slot", "octopus-right-panel");
+        Assert.NotNull(FindByAttr(rightPanel!, "data-slot", "bot-group-right-panel"));
+
+        // Switching Bot sub-mode to calendar switches right panel to AwBotCalendarInspectorView
+        botShell.SetBotSubMode("calendar");
+        session.PumpFrames(2);
+        rightPanel = FindByAttr(botRoot, "data-slot", "octopus-right-panel");
+        Assert.NotNull(FindByAttr(rightPanel!, "data-slot", "bot-calendar-inspector"));
+
+        // Opening Settings overlay renders full-window overlay with top-40px draggable inset bar + back button
+        botShell.OpenSettings("appearance");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(botRoot, "data-slot", "octopus-settings-overlay"));
+        Assert.NotNull(FindByAttr(botRoot, "data-action", "titlebar-back-from-settings"));
+        botShell.CloseSettings();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(botRoot, "data-slot", "octopus-settings-overlay"));
     }
 
     private static Element? FindByAttr(Element root, string name, string expected)

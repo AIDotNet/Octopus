@@ -240,7 +240,7 @@ public static class AwShellStyles
 
         .octopus-settings-overlay {
             display: flex;
-            flex-direction: row;
+            flex-direction: column;
             flex: 1;
             width: 100%;
             height: 100%;
@@ -248,6 +248,201 @@ public static class AwShellStyles
             min-height: 0;
             overflow: hidden;
             background-color: var(--octopus-theme-settings-background, var(--arc-background));
+        }
+
+        .octopus-settings-toprow {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            height: var(--octopus-top-row-height, 40px);
+            min-height: 40px;
+            padding: 0 8px 0 0;
+            gap: 8px;
+            background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+            border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+            flex-shrink: 0;
+        }
+
+        .octopus-sidebar-island {
+            display: flex;
+            flex-direction: column;
+            height: 100%;
+            flex-shrink: 0;
+            background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+            border-right: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
+        }
+
+        .octopus-sidebar-lead {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            height: var(--octopus-top-row-height, 40px);
+            min-height: 40px;
+            padding: 0 6px 0 0;
+            gap: 4px;
+            flex-shrink: 0;
+            border-bottom: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
+        }
+
+        .octopus-sidebar-body {
+            display: flex;
+            flex-direction: row;
+            flex: 1;
+            min-height: 0;
+            min-width: 0;
+            overflow: hidden;
+        }
+
+        .octopus-primary-panel-slot {
+            display: flex;
+            flex-direction: column;
+            width: 248px;
+            min-width: 196px;
+            height: 100%;
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octopus-primary-panel-slot .octo-bots-sidebar {
+            width: 100%;
+            height: 100%;
+            border-right: none;
+            background-color: transparent;
+        }
+
+        .octopus-account-capsule {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 28px;
+            padding: 0 6px;
+            margin-left: 4px;
+            gap: 6px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--arc-foreground);
+            cursor: pointer;
+            flex-shrink: 1;
+            min-width: 0;
+        }
+
+        .octopus-account-capsule:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            border-color: var(--arc-border-subtle);
+        }
+
+        .octopus-account-avatar-badge {
+            position: relative;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: 999px;
+            background-color: var(--arc-accent);
+            color: #FFFFFF;
+            font-size: 10.5px;
+            font-weight: 700;
+            flex-shrink: 0;
+        }
+
+        .octopus-account-relay-dot {
+            position: absolute;
+            right: -1px;
+            bottom: -1px;
+            width: 7px;
+            height: 7px;
+            border-radius: 999px;
+            border: 1.5px solid var(--arc-surface);
+        }
+
+        .octopus-account-relay-dot.online { background-color: var(--arc-success); }
+        .octopus-account-relay-dot.connecting { background-color: var(--arc-warning); }
+        .octopus-account-relay-dot.offline { background-color: var(--arc-text-muted); }
+
+        .octopus-workspace-island {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+        }
+
+        .octopus-workspace-toprow {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            height: var(--octopus-top-row-height, 40px);
+            min-height: 40px;
+            padding: 0 8px 0 6px;
+            gap: 6px;
+            background-color: var(--octopus-theme-title-bar-background, var(--arc-surface-muted));
+            border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+            flex-shrink: 0;
+        }
+
+        .octopus-right-toprow {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            height: var(--octopus-top-row-height, 40px);
+            min-height: 40px;
+            padding: 0 6px 0 10px;
+            gap: 6px;
+            background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
+            border-bottom: 1px solid var(--octopus-theme-panel-border, var(--arc-border-subtle));
+            flex-shrink: 0;
+        }
+
+        .octopus-right-content {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octopus-right-content .octo-bots-right-panel {
+            width: 100%;
+            flex: 1;
+            border-left: none;
+            background-color: transparent;
+        }
+
+        .octopus-trust-banner {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 4px 10px;
+            background-color: var(--arc-warning-subtle);
+            border-top: 1px solid var(--arc-warning);
+            color: var(--arc-foreground);
+            font-size: 12px;
+            flex-shrink: 0;
+        }
+
+        .octopus-budget-banner {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 4px 10px;
+            background-color: var(--arc-danger-subtle);
+            border-top: 1px solid var(--arc-danger);
+            color: var(--arc-danger);
+            font-size: 12px;
+            flex-shrink: 0;
         }
 
         .octopus-settings-back-btn {
@@ -522,14 +717,14 @@ public static class AwShellStyles
             border-color: var(--arc-accent);
         }
 
-        .octopus-resize-grip-n { position: absolute; top: 0; left: 6px; right: 6px; height: 4px; z-index: 40; }
-        .octopus-resize-grip-s { position: absolute; bottom: 0; left: 6px; right: 6px; height: 4px; z-index: 40; }
-        .octopus-resize-grip-w { position: absolute; top: 6px; bottom: 6px; left: 0; width: 4px; z-index: 40; }
-        .octopus-resize-grip-e { position: absolute; top: 6px; bottom: 6px; right: 0; width: 4px; z-index: 40; }
-        .octopus-resize-grip-nw { position: absolute; top: 0; left: 0; width: 6px; height: 6px; z-index: 41; }
-        .octopus-resize-grip-ne { position: absolute; top: 0; right: 0; width: 6px; height: 6px; z-index: 41; }
-        .octopus-resize-grip-sw { position: absolute; bottom: 0; left: 0; width: 6px; height: 6px; z-index: 41; }
-        .octopus-resize-grip-se { position: absolute; bottom: 0; right: 0; width: 6px; height: 6px; z-index: 41; }
+        .octopus-resize-grip-n { position: absolute; top: 0; left: 6px; right: 6px; height: 6px; z-index: 80; }
+        .octopus-resize-grip-s { position: absolute; bottom: 0; left: 6px; right: 6px; height: 6px; z-index: 80; }
+        .octopus-resize-grip-w { position: absolute; top: 6px; bottom: 6px; left: 0; width: 6px; z-index: 80; }
+        .octopus-resize-grip-e { position: absolute; top: 6px; bottom: 6px; right: 0; width: 6px; z-index: 80; }
+        .octopus-resize-grip-nw { position: absolute; top: 0; left: 0; width: 6px; height: 6px; z-index: 81; }
+        .octopus-resize-grip-ne { position: absolute; top: 0; right: 0; width: 6px; height: 6px; z-index: 81; }
+        .octopus-resize-grip-sw { position: absolute; bottom: 0; left: 0; width: 6px; height: 6px; z-index: 81; }
+        .octopus-resize-grip-se { position: absolute; bottom: 0; right: 0; width: 6px; height: 6px; z-index: 81; }
         """;
 
     public static void EnsureRegistered()

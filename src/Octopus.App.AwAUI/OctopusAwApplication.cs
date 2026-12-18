@@ -85,6 +85,9 @@ public sealed class OctopusAwApplication : Application
     /// <summary>Active live workbench runtime coordinator when booted via <see cref="CreateLive"/>.</summary>
     public AwWorkbenchRuntime? Runtime { get; private set; }
 
+    /// <summary>Active window chrome controller attached to the desktop main window.</summary>
+    public AwWindowChromeController? ChromeController { get; private set; }
+
     public override void Initialize()
     {
         ArcBundleControls.Register();
@@ -127,6 +130,9 @@ public sealed class OctopusAwApplication : Application
     public override void OnFrameworkInitializationCompleted()
     {
         var themeService = ThemeService ?? new AwThemeService(_settings);
+        var chromeController = new AwWindowChromeController();
+        ChromeController = chromeController;
+
         Node shell;
         if (_useLiveHost && Runtime is not null)
         {
@@ -136,30 +142,44 @@ public sealed class OctopusAwApplication : Application
                 {
                     Runtime = Runtime,
                     ThemeService = themeService,
+                    ChromeController = chromeController,
                 };
         }
         else
         {
             shell = _shellFactory is not null
                 ? _shellFactory(themeService)
-                : new OctopusAwShell { ThemeService = themeService };
+                : new OctopusAwShell
+                {
+                    ThemeService = themeService,
+                    ChromeController = chromeController,
+                };
+        }
+
+        if (shell is OctopusAwShell awShell && awShell.ChromeController.Window is null)
+        {
+            awShell.ChromeController = chromeController;
         }
 
         switch (Lifetime)
         {
             case DesktopApplicationLifetime desktop:
                 desktop.ShutdownMode = _shutdownMode;
-                desktop.MainWindow = new Window(new WindowOptions
+                var decorations = AwWindowChromeController.PreferredFramelessDecorations;
+                var mainWindow = new Window(new WindowOptions
                 {
                     Title = "Octopus",
                     Size = new Size(1280, 820),
                     MinWidth = 720,
                     MinHeight = 480,
+                    Decorations = decorations,
                     StartupLocation = WindowStartupLocation.CenterScreen,
                 })
                 {
                     Content = shell,
                 };
+                chromeController.Attach(mainWindow, decorations);
+                desktop.MainWindow = mainWindow;
                 break;
 
             case SingleViewApplicationLifetime singleView:
@@ -170,6 +190,9 @@ public sealed class OctopusAwApplication : Application
 
     public override void OnExit(int exitCode)
     {
+        ChromeController?.Dispose();
+        ChromeController = null;
+
         if (_useLiveHost)
         {
             Runtime?.Dispose();

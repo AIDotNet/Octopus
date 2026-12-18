@@ -90,9 +90,21 @@ public sealed class AwCustomTitleBar : Component
         var window = chrome?.Window ?? HostWindow;
         var captionStyle = chrome?.CaptionStyle ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
         var isMaximized = window?.WindowState == WindowState.Maximized;
+        var leftInset = chrome?.LeftTrafficLightInset ?? 0.0;
+        var showCustomCaptions = ShowCaptionButtons && (chrome?.ShowCustomCaptionButtons ?? true);
 
         var leftChildren = new NodeList();
-        if (ShowCaptionButtons && captionStyle == WindowCaptionStyle.MacOS)
+        if (leftInset > 0.0)
+        {
+            var spacer = new Div
+            {
+                Style = FormattableString.Invariant($"width:{leftInset:0.##}px;height:100%;flex-shrink:0;"),
+            };
+            spacer.Attributes["data-slot"] = "octopus-traffic-inset";
+            spacer.Attributes["data-window-region"] = "client";
+            leftChildren.Add(spacer);
+        }
+        else if (showCustomCaptions && captionStyle == WindowCaptionStyle.MacOS)
         {
             var trafficLights = new Div
             {
@@ -101,6 +113,7 @@ public sealed class AwCustomTitleBar : Component
                 Children = [BuildCaptionButtons(captionStyle, isMaximized, window)],
             };
             trafficLights.Attributes["data-slot"] = "octopus-traffic-lights";
+            trafficLights.Attributes["data-window-region"] = "client";
             leftChildren.Add(trafficLights);
         }
 
@@ -240,6 +253,7 @@ public sealed class AwCustomTitleBar : Component
             Children = leftChildren,
         };
         dragStrip.Attributes["data-slot"] = "octopus-titlebar-drag";
+        dragStrip.Attributes["data-window-region"] = "caption";
 
         var rightActions = new NodeList();
         if (!IsSettingsOpen)
@@ -305,7 +319,7 @@ public sealed class AwCustomTitleBar : Component
             }
         }
 
-        if (ShowCaptionButtons && captionStyle == WindowCaptionStyle.Windows)
+        if (showCustomCaptions && captionStyle == WindowCaptionStyle.Windows)
         {
             var winCaptions = new Div
             {
@@ -330,6 +344,7 @@ public sealed class AwCustomTitleBar : Component
             ],
         };
         topbar.Attributes["data-slot"] = "octopus-topbar";
+        topbar.Attributes["data-window-region"] = "caption";
         return topbar;
     }
 
@@ -348,16 +363,18 @@ public sealed class AwCustomTitleBar : Component
         return brand;
     }
 
-    private Node BuildBrandLogo()
+    private Node BuildBrandLogo() => BuildAppLogoNode(Title);
+
+    internal static Node BuildAppLogoNode(string alt = "Octopus", float size = 18f)
     {
         if (AppLogoSource is { } logoSource)
         {
             var image = new Image
             {
                 Source = logoSource,
-                Alt = Title,
-                Width = 18f,
-                Height = 18f,
+                Alt = alt,
+                Width = size,
+                Height = size,
                 Class = "octopus-brand-logo",
             };
             image.Attributes["data-slot"] = "octopus-brand-logo";
@@ -367,7 +384,7 @@ public sealed class AwCustomTitleBar : Component
         var fallback = new Svg(FallbackOctopusSvg ?? ArcIcons.Sparkles)
         {
             Class = "octopus-brand-logo",
-            Style = "width:18px;height:18px;color:var(--octopus-brand-accent, #FF7A38);",
+            Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;color:var(--octopus-brand-accent, #FF7A38);"),
         };
         fallback.Attributes["data-slot"] = "octopus-brand-logo";
         return fallback;
@@ -464,20 +481,20 @@ public sealed class AwCustomTitleBar : Component
     public static Node BuildFramelessResizeGrips(AwWindowChromeController chrome)
     {
         ArgumentNullException.ThrowIfNull(chrome);
-        var edges = new (string CssClass, WindowResizeEdge Edge)[]
+        var edges = new (string CssClass, WindowResizeEdge Edge, string Region)[]
         {
-            ("octopus-resize-grip-n", WindowResizeEdge.North),
-            ("octopus-resize-grip-s", WindowResizeEdge.South),
-            ("octopus-resize-grip-w", WindowResizeEdge.West),
-            ("octopus-resize-grip-e", WindowResizeEdge.East),
-            ("octopus-resize-grip-nw", WindowResizeEdge.NorthWest),
-            ("octopus-resize-grip-ne", WindowResizeEdge.NorthEast),
-            ("octopus-resize-grip-sw", WindowResizeEdge.SouthWest),
-            ("octopus-resize-grip-se", WindowResizeEdge.SouthEast),
+            ("octopus-resize-grip-n", WindowResizeEdge.North, "resize-n"),
+            ("octopus-resize-grip-s", WindowResizeEdge.South, "resize-s"),
+            ("octopus-resize-grip-w", WindowResizeEdge.West, "resize-w"),
+            ("octopus-resize-grip-e", WindowResizeEdge.East, "resize-e"),
+            ("octopus-resize-grip-nw", WindowResizeEdge.NorthWest, "resize-nw"),
+            ("octopus-resize-grip-ne", WindowResizeEdge.NorthEast, "resize-ne"),
+            ("octopus-resize-grip-sw", WindowResizeEdge.SouthWest, "resize-sw"),
+            ("octopus-resize-grip-se", WindowResizeEdge.SouthEast, "resize-se"),
         };
 
         var list = new NodeList();
-        foreach (var (cssClass, edge) in edges)
+        foreach (var (cssClass, edge, region) in edges)
         {
             var grip = new Div
             {
@@ -491,6 +508,7 @@ public sealed class AwCustomTitleBar : Component
                 },
             };
             grip.Attributes["data-resize-edge"] = edge.ToString();
+            grip.Attributes["data-window-region"] = region;
             list.Add(grip);
         }
 
