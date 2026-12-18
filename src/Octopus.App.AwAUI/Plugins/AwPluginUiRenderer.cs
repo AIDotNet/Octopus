@@ -757,17 +757,25 @@ public sealed class AwPluginUiRenderer
         };
     }
 
-    private Node RenderInput(JsonObject p) => new ArcInput
+    private Node RenderInput(JsonObject p)
     {
-        Value = Str(p, "value") ?? string.Empty,
-        Placeholder = Str(p, "placeholder"),
-        Size = MapSize(Str(p, "size")),
-        Disabled = Bool(p, "disabled") ?? false,
-        ReadOnly = Bool(p, "readOnly") ?? false,
-        ValueChanged = v => FireEvent(p, "onChange", JsonValue.Create(v)),
-        OnSubmit = v => FireEvent(p, "onSubmit", JsonValue.Create(v)),
-        Rest = new AttributeDictionary { ["data-plugin-type"] = "Input" },
-    };
+        var currentValue = Str(p, "value") ?? string.Empty;
+        return new ArcInput
+        {
+            Value = currentValue,
+            Placeholder = Str(p, "placeholder"),
+            Size = MapSize(Str(p, "size")),
+            Disabled = Bool(p, "disabled") ?? false,
+            ReadOnly = Bool(p, "readOnly") ?? false,
+            ValueChanged = v =>
+            {
+                currentValue = v;
+                FireEvent(p, "onChange", JsonValue.Create(v));
+            },
+            OnSubmit = _ => FireEvent(p, "onSubmit", JsonValue.Create(currentValue)),
+            Rest = new AttributeDictionary { ["data-plugin-type"] = "Input" },
+        };
+    }
 
     private Node RenderTextarea(JsonObject p) => new Textarea
     {
@@ -966,7 +974,7 @@ public sealed class AwPluginUiRenderer
                 var nextArray = new JsonArray();
                 foreach (var t in next)
                 {
-                    nextArray.Add(JsonValue.Create(t));
+                    nextArray.Add((JsonNode?)JsonValue.Create(t));
                 }
 
                 FireEvent(p, "onChange", nextArray);
