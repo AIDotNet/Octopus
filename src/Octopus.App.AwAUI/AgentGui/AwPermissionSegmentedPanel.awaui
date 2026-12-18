@@ -1,0 +1,121 @@
+@using Octopus.App.Localization
+
+<div style="display: flex; flex-direction: column; gap: 10px;" data-slot="permission-segmented-panel" data-selected="@SelectedId">
+    <text style="font-size: 12px; font-weight: 500; color: var(--arc-text-secondary);">
+        @AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionLabel)
+    </text>
+
+    <div class="aw-perm-track" tabindex="0" @onkeydown="HandleKeyDown" data-slot="permission-track">
+        @for (var i = 0; i < Stops.Count; i++)
+        {
+            var stop = Stops[i];
+            var isSelected = string.Equals(stop.Id, SelectedId, StringComparison.Ordinal);
+            <div @key="@stop.Id"
+                 class="@StopClass(stop, isSelected)"
+                 data-slot="permission-stop"
+                 data-stop-id="@stop.Id"
+                 data-selected="@(isSelected ? "true" : "false")"
+                 @onclick="@(_ => SelectStop(stop.Id))">
+                <Icon Document="@StopIcon(stop)" Size="15px" />
+            </div>
+        }
+    </div>
+
+    @if (CurrentStop is { } current)
+    {
+        <div style="display: flex; flex-direction: column; gap: 3px;">
+            <text style="font-size: 14px; font-weight: 600; color: var(--arc-foreground);" data-slot="permission-selected-label">
+                @current.Label
+            </text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary);">
+                @current.Description
+            </text>
+        </div>
+    }
+</div>
+
+@code {
+    public IReadOnlyList<AwPermissionStop> Stops { get; set; } = [];
+
+    public string SelectedId { get; set; } = string.Empty;
+
+    public Action<string>? SelectedIdChanged { get; set; }
+
+    private AwPermissionStop? CurrentStop =>
+        Stops.FirstOrDefault(s => string.Equals(s.Id, SelectedId, StringComparison.Ordinal))
+        ?? (Stops.Count > 0 ? Stops[0] : null);
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+    }
+
+    public void SelectStop(string id)
+    {
+        if (string.Equals(SelectedId, id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SelectedId = id;
+        SelectedIdChanged?.Invoke(id);
+        Invalidate();
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (Stops.Count <= 1)
+        {
+            return;
+        }
+
+        var idx = 0;
+        for (var i = 0; i < Stops.Count; i++)
+        {
+            if (string.Equals(Stops[i].Id, SelectedId, StringComparison.Ordinal))
+            {
+                idx = i;
+                break;
+            }
+        }
+
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowLeft
+            || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            SelectStop(Stops[Math.Max(0, idx - 1)].Id);
+        }
+        else if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowRight
+            || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            SelectStop(Stops[Math.Min(Stops.Count - 1, idx + 1)].Id);
+        }
+    }
+
+    private static string StopClass(AwPermissionStop stop, bool isSelected)
+    {
+        if (!isSelected)
+        {
+            return "aw-perm-stop";
+        }
+
+        return stop.IsDanger ? "aw-perm-stop selected danger" : "aw-perm-stop selected";
+    }
+
+    private static SvgDocument StopIcon(AwPermissionStop stop)
+    {
+        if (stop.IsDanger)
+        {
+            return ArcIcons.TriangleAlert;
+        }
+
+        return stop.Id.ToLowerInvariant() switch
+        {
+            "plan" => ArcIcons.ListChecks,
+            "acceptedits" => ArcIcons.Pencil,
+            "auto" => ArcIcons.Zap,
+            _ => ArcIcons.ShieldCheck,
+        };
+    }
+}

@@ -1,0 +1,125 @@
+@using System.Collections.Specialized
+@using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
+@using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
+@using Octopus.App.Localization
+@using Octopus.Core.Common
+@using StreamMark.AwAUI.Extensions
+@using StreamMark.AwAUI.Rendering
+
+<div class="aw-agent-timeline" data-slot="agent-timeline-view" data-count="@State.Messages.Count">
+    <div class="aw-timeline-scroll" data-slot="agent-timeline-repeater-host">
+        <ItemsRepeater ItemsSource="@State.Messages"
+                       ItemKey="@ResolveItemKey"
+                       ItemTemplate="@RenderMessageRow"
+                       EstimatedItemHeight="96"
+                       Overscan="6"
+                       RowGap="4"
+                       ScrollController="@_scrollController"
+                       Style="@("flex: 1; width: 100%; height: 100%;")" />
+    </div>
+
+    @if (ShowJumpToBottom)
+    {
+        <div class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom">
+            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleJumpToBottom">
+                <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
+                <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
+                    @AppLangResources.Get(AppLangResourceKind.AgentGuiJumpToBottom)
+                </text>
+            </ArcButton>
+        </div>
+    }
+</div>
+
+@code {
+    public AwAgentGuiTabState State { get; set; } = new();
+
+    public MarkdownServices? MarkdownServices { get; set; }
+
+    public Func<string, bool>? PathExistsCheck { get; set; }
+
+    public Action<string>? OnLinkClicked { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnReusePrompt { get; set; }
+
+    public Action<AwToolCallStep>? OnOpenDiff { get; set; }
+
+    public Action<string>? OnCopyMessageText { get; set; }
+
+    public Action<FilePathReference>? OnCopyFilePath { get; set; }
+
+    public Action<FilePathReference>? OnRevealFilePath { get; set; }
+
+    public Action<FilePathReference>? OnOpenFilePath { get; set; }
+
+    public bool ShowJumpToBottom { get; set; }
+
+    private readonly global::AwAUI.UI.ScrollController _scrollController = new();
+
+    public void ScrollToBottom()
+    {
+        _scrollController.ScrollTo(0, float.MaxValue);
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        State.PropertyChanged += HandleStateChanged;
+        State.Messages.CollectionChanged += HandleMessagesChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        State.PropertyChanged -= HandleStateChanged;
+        State.Messages.CollectionChanged -= HandleMessagesChanged;
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)
+    {
+        ScrollToBottom();
+    }
+
+    private static object ResolveItemKey(object? item) =>
+        item is AwTimelineMessageItem msg ? msg.Id : (item ?? string.Empty);
+
+    private global::AwAUI.UI.Node RenderMessageRow(object? item)
+    {
+        if (item is not AwTimelineMessageItem msg)
+        {
+            return new global::AwAUI.UI.Div();
+        }
+
+        var reveal = AwMarkdownServicesFactory.CreateStreamRevealOptions(
+            State.StreamRevealEffect,
+            State.StreamRevealUnit);
+
+        return new AwAgentTimelineMessageRow
+        {
+            Key = msg.Id,
+            Item = msg,
+            Services = MarkdownServices ?? AwMarkdownServicesFactory.Shared,
+            StreamReveal = reveal,
+            WorkingDirectory = State.WorkingDirectory,
+            LocalPathActionsEnabled = State.LocalPathActionsEnabled,
+            PathExistsCheck = PathExistsCheck,
+            OnLinkClicked = OnLinkClicked,
+            OnReusePrompt = OnReusePrompt,
+            OnOpenDiff = OnOpenDiff,
+            OnCopyMessageText = OnCopyMessageText,
+            OnCopyFilePath = OnCopyFilePath,
+            OnRevealFilePath = OnRevealFilePath,
+            OnOpenFilePath = OnOpenFilePath,
+        };
+    }
+}

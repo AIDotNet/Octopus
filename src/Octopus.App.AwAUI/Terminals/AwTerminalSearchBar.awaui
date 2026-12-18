@@ -1,0 +1,170 @@
+@using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Localization
+@using Octopus.Terminal.AwAUI
+
+<div class="aw-terminal-search-bar" data-slot="terminal-search-bar" @onkeydown="HandleKeyDown">
+    <div style="width: 210px;">
+        <SearchField Value="@EffectiveQuery"
+                     ValueChanged="HandleQueryChanged"
+                     OnSubmit="HandleSubmit"
+                     Size="ControlSize.Small"
+                     Placeholder="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPlaceholder)" />
+    </div>
+    @if (!string.IsNullOrEmpty(CountLabel))
+    {
+        <div data-slot="terminal-search-count">
+            <Badge Variant="@CountBadgeVariant">@CountLabel</Badge>
+        </div>
+    }
+    <ArcButton Variant="ButtonVariant.Ghost"
+            Size="ControlSize.Small"
+            Disabled="@(!CanNavigate)"
+            OnClick="HandlePreviousClick">
+        <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
+    </ArcButton>
+    <ArcButton Variant="ButtonVariant.Ghost"
+            Size="ControlSize.Small"
+            Disabled="@(!CanNavigate)"
+            OnClick="HandleNextClick">
+        <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
+    </ArcButton>
+    <ArcButton Variant="ButtonVariant.Ghost"
+            Size="ControlSize.Small"
+            OnClick="HandleCloseClick">
+        <Icon Document="@ArcIcons.X" Size="14px" />
+    </ArcButton>
+</div>
+
+@code {
+    public TerminalControl? Terminal { get; set; }
+
+    public string Query { get; set; } = string.Empty;
+
+    public long TotalMatches { get; set; }
+
+    public long? CurrentMatchIndex { get; set; }
+
+    public Action<string>? OnQueryChanged { get; set; }
+
+    public Action? OnNext { get; set; }
+
+    public Action? OnPrevious { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    private string EffectiveQuery => !string.IsNullOrEmpty(Query) ? Query : (Terminal?.SearchQuery ?? string.Empty);
+
+    private long EffectiveTotal => TotalMatches > 0 ? TotalMatches : (Terminal?.SearchTotal ?? 0);
+
+    private long? EffectivePosition => CurrentMatchIndex ?? Terminal?.SearchPosition;
+
+    private bool CanNavigate => EffectiveTotal > 0;
+
+    private string CountLabel
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(EffectiveQuery))
+            {
+                return string.Empty;
+            }
+
+            return EffectiveTotal == 0
+                ? AppLangResources.Get(AppLangResourceKind.TerminalSearchNoMatches)
+                : AppLangResources.Format(AppLangResourceKind.TerminalSearchCount, (EffectivePosition ?? 0) + 1, EffectiveTotal);
+        }
+    }
+
+    private BadgeVariant CountBadgeVariant =>
+        EffectiveTotal == 0 && !string.IsNullOrEmpty(EffectiveQuery)
+            ? BadgeVariant.Danger
+            : BadgeVariant.Secondary;
+
+    protected override void OnMount()
+    {
+        AwTerminalStyles.EnsureRegistered();
+        if (Terminal is not null)
+        {
+            Terminal.SearchChanged += HandleTerminalSearchChanged;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        if (Terminal is not null)
+        {
+            Terminal.SearchChanged -= HandleTerminalSearchChanged;
+        }
+    }
+
+    private void HandleTerminalSearchChanged(object? sender, EventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleQueryChanged(string next)
+    {
+        var value = next ?? string.Empty;
+        Query = value;
+        Terminal?.SetSearchQuery(value);
+        OnQueryChanged?.Invoke(value);
+        Invalidate();
+    }
+
+    private void HandleSubmit(string value)
+    {
+        Terminal?.SearchNext();
+        OnNext?.Invoke();
+        Invalidate();
+    }
+
+    private void HandlePreviousClick(global::AwAUI.UI.PointerEvent e)
+    {
+        Terminal?.SearchPrevious();
+        OnPrevious?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleNextClick(global::AwAUI.UI.PointerEvent e)
+    {
+        Terminal?.SearchNext();
+        OnNext?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleCloseClick(global::AwAUI.UI.PointerEvent e)
+    {
+        Terminal?.CloseSearch();
+        OnClose?.Invoke();
+        Invalidate();
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+            || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Escape, StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            Terminal?.CloseSearch();
+            OnClose?.Invoke();
+            Invalidate();
+        }
+        else if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Enter
+            || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Enter, StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            if ((e.Modifiers & global::AwAUI.Platform.KeyModifiers.Shift) != 0)
+            {
+                Terminal?.SearchPrevious();
+                OnPrevious?.Invoke();
+            }
+            else
+            {
+                Terminal?.SearchNext();
+                OnNext?.Invoke();
+            }
+
+            Invalidate();
+        }
+    }
+}
