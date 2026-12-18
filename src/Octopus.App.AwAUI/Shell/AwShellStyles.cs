@@ -43,8 +43,9 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            height: var(--octopus-top-row-height, 36px);
-            padding: 0 10px;
+            height: var(--octopus-top-row-height, 38px);
+            min-height: 36px;
+            padding: 0 12px;
             gap: 8px;
             background-color: var(--octopus-theme-title-bar-background, var(--arc-surface-muted));
             border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
@@ -58,7 +59,7 @@ public static class AwShellStyles
             flex: 1;
             min-width: 0;
             height: 100%;
-            gap: 8px;
+            gap: 6px;
         }
 
         .octopus-titlebar-actions {
@@ -66,6 +67,142 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             gap: 4px;
+            height: 100%;
+            flex-shrink: 0;
+        }
+
+        .octopus-traffic-lights {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 100%;
+            padding-left: 2px;
+            padding-right: 6px;
+            flex-shrink: 0;
+        }
+
+        .octopus-win-captions {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 100%;
+            margin-left: 4px;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-brand {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 7px;
+            padding: 2px 6px 2px 2px;
+            border-radius: 6px;
+            flex-shrink: 0;
+        }
+
+        .octopus-brand-logo {
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-brand-text {
+            font-size: 13px;
+            font-weight: 600;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-divider {
+            width: 1px;
+            height: 14px;
+            background-color: var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-icon-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            min-width: 26px;
+            min-height: 26px;
+            padding: 0;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-icon-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            border-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-titlebar-back-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 26px;
+            padding: 0 8px;
+            gap: 5px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            color: var(--arc-text-secondary);
+            font-size: 12px;
+            font-weight: 500;
+            white-space: nowrap;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-back-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            border-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-titlebar-search {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: 26px;
+            padding: 0 8px;
+            gap: 6px;
+            border-radius: 7px;
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface);
+            color: var(--arc-text-secondary);
+            font-size: 12px;
+            white-space: nowrap;
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-titlebar-search:hover {
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border-color: var(--arc-border);
+            color: var(--arc-foreground);
+        }
+
+        .octopus-titlebar-kbd {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 1px 5px;
+            border-radius: 4px;
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-muted);
+            font-size: 10.5px;
+            font-family: var(--arc-font-mono);
             flex-shrink: 0;
         }
 
@@ -73,11 +210,21 @@ public static class AwShellStyles
             display: inline-flex;
             flex-direction: row;
             align-items: center;
+            height: 26px;
             gap: 6px;
-            padding: 3px 10px;
+            padding: 2px 10px 2px 3px;
             border-radius: 999px;
             background-color: var(--octopus-theme-capsule-background, var(--arc-surface));
             border: 1px solid var(--octopus-theme-capsule-border, var(--arc-border-subtle));
+            flex-shrink: 0;
+        }
+
+        .octopus-collapsed-expand {
+            width: 20px;
+            height: 20px;
+            min-width: 20px;
+            min-height: 20px;
+            border-radius: 999px;
         }
 
         .octopus-chrome-island {
@@ -91,6 +238,24 @@ public static class AwShellStyles
             overflow: hidden;
         }
 
+        .octopus-settings-overlay {
+            display: flex;
+            flex-direction: row;
+            flex: 1;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            overflow: hidden;
+            background-color: var(--octopus-theme-settings-background, var(--arc-background));
+        }
+
+        .octopus-settings-back-btn {
+            width: 100%;
+            justify-content: flex-start;
+            gap: 8px;
+        }
+
         .octopus-sidebar-host {
             display: flex;
             flex-direction: row;
@@ -98,6 +263,18 @@ public static class AwShellStyles
             flex-shrink: 0;
             background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
+        }
+
+        .octopus-right-host {
+            display: flex;
+            flex-direction: column;
+            width: 268px;
+            min-width: 210px;
+            height: 100%;
+            flex-shrink: 0;
+            background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
+            border-left: 1px solid var(--octopus-theme-panel-border, var(--arc-border-subtle));
+            overflow: hidden;
         }
 
         .octopus-sidebar-panel {
@@ -118,8 +295,9 @@ public static class AwShellStyles
             align-items: center;
             justify-content: space-between;
             width: var(--octopus-rail-width, 48px);
+            min-width: 48px;
             height: 100%;
-            padding: 8px 4px;
+            padding: 8px 6px;
             gap: 6px;
             background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--octopus-theme-activity-bar-border, var(--arc-border-subtle));

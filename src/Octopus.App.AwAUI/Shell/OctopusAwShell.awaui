@@ -16,103 +16,118 @@
 @using Octopus.Core.Settings
 @using Octopus.Git
 
-<div class="octopus-shell octopus-shell-root" data-slot="octopus-shell">
+<div class="octopus-shell octopus-shell-root" data-slot="octopus-shell" data-render-version="@RenderVersion">
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
     <AwPluginOverlayLayer IsComposerHost="false" EffectsState="@EffectsState" />
 
     <AwCustomTitleBar Chrome="@ChromeController"
                       Title="Octopus"
-                      Subtitle="@ThemeSummary"
                       ActiveSessionTitle="@ActiveSessionTitle"
                       IsSidebarCollapsed="@IsSidebarCollapsed"
                       HasSidebarAttention="@HasSidebarAttention"
+                      IsSettingsOpen="@IsSettingsOpen"
                       ShowCaptionButtons="true"
                       ShowRightPanelToggle="true"
                       OnToggleSidebar="ToggleSidebar"
+                      OnBackFromSettings="CloseSettings"
                       OnOpenQuickJump="OpenQuickJump"
                       OnOpenLayoutCustomizer="OpenLayoutCustomizer"
                       OnToggleRightPanel="ToggleRightPanel" />
 
     <div class="octopus-workbench" data-slot="octopus-workbench" style="position: relative;">
-        @if (!IsSidebarCollapsed && ShowActivityBar)
+        @if (IsSettingsOpen)
         {
-            <div class="octopus-chrome-island" style="flex-shrink: 0;">
-                <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
-                <AwProjectRailView State="@EffectiveSidebarState" />
-                <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
-            </div>
-        }
-
-        @if (!IsSidebarCollapsed && ShowPrimarySidebar)
-        {
-            <div class="octopus-sidebar-host octopus-chrome-island" data-slot="octopus-primary-sidebar">
-                <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
-                <div style="display: flex; flex-direction: column; height: 100%; flex: 1; min-height: 0;">
-                    <AwTeamSpaceBarView State="@EffectiveSidebarState" />
-                    @if (IsCodexSidebarMode)
-                    {
-                        <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
-                    }
-                    else
-                    {
-                        <AwProjectPanelView State="@EffectiveSidebarState" />
-                    }
-                </div>
-                <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
-            </div>
-        }
-
-        <div class="octopus-chrome-island" style="flex: 1; min-width: 0; min-height: 0;">
-            @if (Runtime is { IsSettingsOpen: true } settingsRuntime)
-            {
-                <AwSettingsView Settings="@settingsRuntime.Settings"
-                                ThemeService="@EffectiveThemeService"
-                                AgentCatalog="@settingsRuntime.AgentCatalog"
-                                CustomizationService="@settingsRuntime.CustomizationService"
-                                ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
-                                InitialSection="@settingsRuntime.SettingsSection"
-                                OnBack="settingsRuntime.CloseSettings" />
-            }
-            else if (Runtime is { } botsRuntime && IsBotMode)
-            {
-                <AwBotsWorkspaceView InitialBots="@botsRuntime.Bots" />
-            }
-            else
-            {
-                <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
-                                 BotDock="@EffectiveBotDock"
-                                 IsBotMode="@IsBotMode"
-                                 HasProject="@HasCurrentProject"
-                                 OnNewProject="OpenNewProjectDialog"
-                                 OnNewTerminal="CreateNewTerminalTab"
-                                 OnNewAgent="CreateNewAgentTab"
-                                 OnOpenFile="CreateSampleFileTab" />
-            }
-            <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.65" EffectsState="@EffectsState" />
-        </div>
-
-        @if (ShowSecondarySidebar)
-        {
-            <div class="octopus-sidebar-panel octopus-chrome-island" data-slot="octopus-right-panel" style="border-left: 1px solid var(--arc-border-subtle); padding: 0;">
-                @if (Runtime is { } explorerRuntime)
+            <div class="octopus-settings-overlay" data-slot="octopus-settings-overlay">
+                @if (Runtime is { } settingsRuntime)
                 {
-                    <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
-                                         OnOpenFile="HandleExplorerOpenFile"
-                                         OnPreviewHtml="HandleExplorerPreviewHtml"
-                                         OnCopyFilePath="HandleExplorerCopyPath"
-                                         OnCopyRelativePath="HandleExplorerCopyRelativePath"
-                                         OnOpenGitDiff="HandleExplorerOpenGitDiff"
-                                         OnSearchSubmitted="HandleExplorerSearch"
-                                         OnOpenSearchMatch="HandleExplorerOpenSearchMatch" />
+                    <AwSettingsView Settings="@settingsRuntime.Settings"
+                                    ThemeService="@EffectiveThemeService"
+                                    AgentCatalog="@settingsRuntime.AgentCatalog"
+                                    CustomizationService="@settingsRuntime.CustomizationService"
+                                    ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
+                                    InitialSection="@settingsRuntime.SettingsSection"
+                                    OnBack="CloseSettings" />
                 }
                 else
                 {
-                    <div style="display: flex; flex-direction: column; padding: 8px; gap: 6px;">
-                        <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)</text>
-                        <text style="font-size: 11px; color: var(--arc-text-muted);">@ThemeSummary</text>
-                    </div>
+                    <AwSettingsView ThemeService="@EffectiveThemeService"
+                                    InitialSection="@LocalSettingsSection"
+                                    OnBack="CloseSettings" />
                 }
             </div>
+        }
+        else
+        {
+            @if (!IsSidebarCollapsed && ShowActivityBar)
+            {
+                <div class="octopus-chrome-island" style="flex-shrink: 0;">
+                    <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
+                    <AwProjectRailView State="@EffectiveSidebarState" />
+                    <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
+                </div>
+            }
+
+            @if (!IsSidebarCollapsed && ShowPrimarySidebar)
+            {
+                <div class="octopus-sidebar-host octopus-chrome-island" data-slot="octopus-primary-sidebar">
+                    <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
+                    <div style="display: flex; flex-direction: column; height: 100%; flex: 1; min-height: 0;">
+                        <AwTeamSpaceBarView State="@EffectiveSidebarState" />
+                        @if (IsCodexSidebarMode)
+                        {
+                            <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
+                        }
+                        else
+                        {
+                            <AwProjectPanelView State="@EffectiveSidebarState" />
+                        }
+                    </div>
+                    <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
+                </div>
+            }
+
+            <div class="octopus-chrome-island" style="flex: 1; min-width: 0; min-height: 0;">
+                @if (Runtime is { } botsRuntime && IsBotMode)
+                {
+                    <AwBotsWorkspaceView InitialBots="@botsRuntime.Bots" />
+                }
+                else
+                {
+                    <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
+                                     BotDock="@EffectiveBotDock"
+                                     IsBotMode="@IsBotMode"
+                                     HasProject="@HasCurrentProject"
+                                     OnNewProject="OpenNewProjectDialog"
+                                     OnNewTerminal="CreateNewTerminalTab"
+                                     OnNewAgent="CreateNewAgentTab"
+                                     OnOpenFile="CreateSampleFileTab" />
+                }
+                <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.65" EffectsState="@EffectsState" />
+            </div>
+
+            @if (ShowSecondarySidebar)
+            {
+                <div class="octopus-right-host octopus-chrome-island" data-slot="octopus-right-panel">
+                    @if (Runtime is { } explorerRuntime)
+                    {
+                        <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
+                                             OnOpenFile="HandleExplorerOpenFile"
+                                             OnPreviewHtml="HandleExplorerPreviewHtml"
+                                             OnCopyFilePath="HandleExplorerCopyPath"
+                                             OnCopyRelativePath="HandleExplorerCopyRelativePath"
+                                             OnOpenGitDiff="HandleExplorerOpenGitDiff"
+                                             OnSearchSubmitted="HandleExplorerSearch"
+                                             OnOpenSearchMatch="HandleExplorerOpenSearchMatch" />
+                    }
+                    else
+                    {
+                        <div style="display: flex; flex-direction: column; padding: 10px 12px; gap: 6px;">
+                            <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)</text>
+                            <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ExplorerNoProject)</text>
+                        </div>
+                    }
+                </div>
+            }
         }
 
         @if (IsDeviceSwitcherOpen)
@@ -175,11 +190,14 @@
         }
     </div>
 
-    @if (ShowStatusBar)
+    @if (ShowStatusBar && !IsSettingsOpen)
     {
         <div class="octopus-statusbar" data-slot="octopus-statusbar">
             <text>@ActiveDeviceLabel</text>
-            <text>@ThemeSummary</text>
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; cursor: pointer;" @onclick="@(() => OpenSettings())">
+                <Icon Document="@ArcIcons.Settings" Size="11px" />
+                <text>@AppLangResources.Get(AppLangResourceKind.Settings)</text>
+            </div>
         </div>
     }
 
@@ -204,11 +222,31 @@
     [State]
     private int _renderVersion;
 
+    [State]
+    private bool _localSettingsOpen;
+
+    [State]
+    private string _localSettingsSection = "general";
+
+    private AwWorkbenchRuntime? _runtime;
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
     private ObservableStateAdapter<bool>? _statusBarAdapter;
 
-    public AwWorkbenchRuntime? Runtime { get; set; }
+    public AwWorkbenchRuntime? Runtime
+    {
+        get => _runtime;
+        set
+        {
+            _runtime = value;
+            if (value is not null
+                && string.IsNullOrWhiteSpace(value.Settings.Current.Appearance.Language)
+                && !string.Equals(AppLangResources.CurrentLanguage, "zh-CN", StringComparison.OrdinalIgnoreCase))
+            {
+                AppLangResources.TrySetLanguage("zh-CN");
+            }
+        }
+    }
 
     public AwThemeService? ThemeService { get; set; }
 
@@ -244,7 +282,7 @@
 
     private AwBotDockController? EffectiveBotDock => Runtime?.BotDock ?? BotDock;
 
-    private string ThemeSummary => BuildThemeSummary();
+    private bool IsSettingsOpen => Runtime?.IsSettingsOpen ?? LocalSettingsOpen;
 
     private bool IsSidebarCollapsed => EffectiveSidebarState.IsSidebarCollapsed;
 
@@ -331,6 +369,7 @@
             sidebar.NewProjectRequested += OnNewProjectRequested;
             sidebar.NewWorkspaceRequested += OnNewWorkspaceRequested;
             sidebar.NewSessionRequested += OnNewSessionRequested;
+            sidebar.SettingsRequested += OnLocalSettingsRequested;
         }
 
         layout.Changed += OnShellChildStateChanged;
@@ -354,6 +393,7 @@
             sidebar.NewProjectRequested -= OnNewProjectRequested;
             sidebar.NewWorkspaceRequested -= OnNewWorkspaceRequested;
             sidebar.NewSessionRequested -= OnNewSessionRequested;
+            sidebar.SettingsRequested -= OnLocalSettingsRequested;
         }
 
         EffectiveLayoutState.Changed -= OnShellChildStateChanged;
@@ -502,6 +542,31 @@
         _ = Dialogs.ShowCreateWorkspaceAsync(SidebarState.CurrentProject?.Path ?? "/workspace");
 
     private void OnNewSessionRequested(object? sender, string? workspaceId) => CreateNewAgentTab();
+
+    private void OnLocalSettingsRequested(object? sender, EventArgs e) => OpenSettings();
+
+    public void OpenSettings(string section = "general")
+    {
+        if (Runtime is not null)
+        {
+            Runtime.OpenSettings(section);
+            return;
+        }
+
+        LocalSettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
+        LocalSettingsOpen = true;
+    }
+
+    public void CloseSettings()
+    {
+        if (Runtime is not null)
+        {
+            Runtime.CloseSettings();
+            return;
+        }
+
+        LocalSettingsOpen = false;
+    }
 
     private void ToggleSidebar() => EffectiveSidebarState.ToggleSidebarCollapsed();
 
@@ -669,14 +734,6 @@
         Runtime?.AgentCatalog.Find(agentId)?.Name ?? agentId;
 
     private void BumpRender() => RenderVersion++;
-
-    private string BuildThemeSummary()
-    {
-        _ = RenderVersion;
-        var state = ArcThemeManager.Current;
-        var tokens = ArcThemeManager.Tokens;
-        return $"{state.Appearance} · {tokens.AccentPreset} · {state.Density}";
-    }
 
     private static AwSidebarState CreateDefaultSidebarState()
     {

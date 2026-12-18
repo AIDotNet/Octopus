@@ -17,14 +17,19 @@
 @using global::Octopus.App.AwAUI.Settings.Voice
 @using global::Octopus.App.AwAUI.Settings.Wallet
 @using global::Octopus.App.AwAUI.Settings.Workspaces
+@using global::Octopus.App.AwAUI.Shell
 @using global::Octopus.Plugins.Customizations
 @using global::Octopus.Storage
 
-<div class="octo-settings-shell" data-slot="settings-view" data-active-section="@SelectedKey" data-lang="@LangVersion">
+<div class="octo-settings-shell" data-slot="settings-view" data-active-section="@SelectedKey" data-lang="@LangVersion" style="flex: 1; min-width: 0; min-height: 0;">
     <!-- Left Settings Sidebar -->
     <div class="octo-settings-sidebar" data-slot="settings-sidebar">
         <div class="octo-settings-sidebar-header">
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnBack?.Invoke())">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            Class="octopus-settings-back-btn"
+                            Rest="@(new AttributeDictionary { ["data-action"] = "settings-back" })"
+                            OnClick="@(_ => OnBack?.Invoke())">
                 <Icon Document="@ArcIcons.ArrowLeft" Size="14px" />
                 <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackToApp)</span>
             </AwA.Arc.Button>
@@ -33,8 +38,8 @@
             <div class="octo-settings-device-card" data-slot="settings-device-trigger" @onclick="@(() => IsDevicePickerOpen = !IsDevicePickerOpen)">
                 <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="16px" />
                 <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@CurrentDevice.Name</text>
-                    <text class="octo-settings-row-desc">@CurrentDevice.Subtitle</text>
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden;">@CurrentDevice.Name</text>
+                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden;">@CurrentDevice.Subtitle</text>
                 </div>
                 <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
             </div>
@@ -362,6 +367,7 @@
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
+        AwShellStyles.EnsureRegistered();
         if (!string.IsNullOrWhiteSpace(InitialSection))
         {
             SelectSection(InitialSection);
