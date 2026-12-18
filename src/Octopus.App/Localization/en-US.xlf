@@ -1340,6 +1340,7 @@
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source></segment></unit>
     <unit id="AgentGuiActivityTrayTitleTasks"><segment><source>Task List</source></segment></unit>
     <unit id="AgentGuiActivityTrayTitleCollab"><segment><source>Collaboration</source></segment></unit>
+    <unit id="AgentGuiActivityTrayTitleBackgroundTasks"><segment><source>Background Tasks</source></segment></unit>
     <unit id="AgentGuiActivityTraySubagentsSummary"><segment><source>{0}/{1} SubAgents</source></segment></unit>
     <unit id="AgentGuiActivityTrayShellsRunningSummary"><segment><source>{0} bg running</source></segment></unit>
     <unit id="AgentGuiActivityTrayShellsCountSummary"><segment><source>{0} bg terminals</source></segment></unit>
@@ -1348,6 +1349,12 @@
     <unit id="AgentGuiActivityTrayCollabWaitingSummary"><segment><source>{0} awaiting approval · {1} collab</source></segment></unit>
     <unit id="AgentGuiActivityTrayCollabCountSummary"><segment><source>{0}/{1} collab</source></segment></unit>
     <unit id="AgentGuiActivityTrayCollabSectionTitle"><segment><source>Collaboration Sessions</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksRunningSummary"><segment><source>{0} bg tasks running</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksFailedSummary"><segment><source>{0} bg tasks failed</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksCountSummary"><segment><source>{0} bg tasks</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClear"><segment><source>Clear</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClearTooltip"><segment><source>Clear all background tasks from the tray</source></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTaskDismissTooltip"><segment><source>Dismiss background task</source></segment></unit>
     <unit id="AgentGuiActivityTrayToggle"><segment><source>Expand or collapse active runs</source></segment></unit>
     <unit id="AgentGuiActivityTrayDetails"><segment><source>Details</source></segment></unit>
     <unit id="AgentGuiComposerFooterCache"><segment><source>Cache {0}</source></segment></unit>

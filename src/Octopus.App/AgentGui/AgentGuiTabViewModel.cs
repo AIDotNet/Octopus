@@ -307,10 +307,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool HasSubagents,
         bool HasBackgroundShells,
         bool HasCollabTrayItems,
+        bool HasBackgroundActivities,
         bool HasActivityTray,
         bool IsSingleBackgroundShell,
+        bool IsSingleBackgroundActivity,
         bool IsMultiActivityTray,
         BackgroundBashViewModel? SingleBackgroundShell,
+        BackgroundActivity? SingleBackgroundActivity,
         bool ShowCollapsedSingleShellActions,
         bool HasRunningSubagents,
         bool HasRunningBackgroundShells,
@@ -318,17 +321,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         bool HasRunningCollabItems,
         bool HasWaitingCollabItems,
         bool HasFailedWorkflowTasks,
+        bool HasRunningBackgroundActivities,
+        bool HasFailedBackgroundActivities,
         bool ShowSpinnerInActivityHeader,
         bool ShowRunningBashDotOnly,
         bool HasFailedBackgroundShell,
         bool HasRunningActivity,
         bool HasWaitingActivity,
         bool HasFailedActivity,
+        bool HasStoppedOnlyActivity,
         bool HasCompletedActivity,
         bool HasExpandedBackgroundShellLogs,
         bool IsOnlyWorkflowTasks,
+        bool IsOnlyBackgroundActivities,
         bool ShowCollabSectionHeader,
         bool ShowWorkflowTasksSectionHeader,
+        bool ShowBackgroundActivitiesSectionHeader,
+        bool IsActivityTrayMuted,
+        bool IsActivityTrayFailedAlert,
         bool IsWorkflowTasksListVisible,
         double WorkflowProgressPercent,
         bool IsAllWorkflowTasksCompleted,
@@ -2023,10 +2033,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasSubagents => Subagents.Count > 0;
     public bool HasBackgroundShells => BackgroundShells.Count > 0;
     public bool HasCollabTrayItems => CollabTrayItems.Count > 0;
-    public bool HasActivityTray => HasWorkflowTasks || HasSubagents || HasBackgroundShells || HasCollabTrayItems;
-    public bool IsSingleBackgroundShell => !HasSubagents && !HasWorkflowTasks && !HasCollabTrayItems && BackgroundShells.Count == 1;
-    public bool IsMultiActivityTray => HasActivityTray && !IsSingleBackgroundShell;
+    public bool HasBackgroundActivities => BackgroundActivities.Count > 0;
+    public bool HasActivityTray => HasWorkflowTasks || HasSubagents || HasBackgroundShells || HasCollabTrayItems || HasBackgroundActivities;
+    public bool IsSingleBackgroundShell => !HasSubagents && !HasWorkflowTasks && !HasCollabTrayItems && !HasBackgroundActivities && BackgroundShells.Count == 1;
+    public bool IsSingleBackgroundActivity => !HasSubagents && !HasWorkflowTasks && !HasCollabTrayItems && !HasBackgroundShells && BackgroundActivities.Count == 1;
+    public bool IsMultiActivityTray => HasActivityTray && !IsSingleBackgroundShell && !IsSingleBackgroundActivity;
     public BackgroundBashViewModel? SingleBackgroundShell => IsSingleBackgroundShell ? BackgroundShells[0] : null;
+    public BackgroundActivity? SingleBackgroundActivity => IsSingleBackgroundActivity ? BackgroundActivities[0] : null;
     public bool ShowCollapsedSingleShellActions => IsSingleBackgroundShell && !IsActivityTrayExpanded;
     public bool HasSelectedSubagent => SelectedSubagent is not null;
     public bool HasSelectedBackgroundShell => SelectedBackgroundShell is not null;
@@ -2036,17 +2049,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     public bool HasRunningCollabItems => CollabTrayItems.Any(n => n.IsWorking);
     public bool HasWaitingCollabItems => CollabTrayItems.Any(n => n.IsWaiting);
     public bool HasFailedWorkflowTasks => WorkflowTasks.Any(t => t.IsFailed);
-    public bool ShowSpinnerInActivityHeader => HasRunningSubagents || HasRunningWorkflowTasks || HasRunningCollabItems;
+    public bool HasRunningBackgroundActivities => BackgroundActivities.Any(a => a.IsRunning);
+    public bool HasFailedBackgroundActivities => BackgroundActivities.Any(a => a.IsFailed);
+    public bool ShowSpinnerInActivityHeader => HasRunningSubagents || HasRunningWorkflowTasks || HasRunningCollabItems || HasRunningBackgroundActivities;
     public bool ShowRunningBashDotOnly => HasRunningBackgroundShells && !ShowSpinnerInActivityHeader;
     public bool HasFailedBackgroundShell => BackgroundShells.Any(s => s.IsFailed);
-    public bool HasRunningActivity => HasRunningSubagents || HasRunningBackgroundShells || HasRunningWorkflowTasks || HasRunningCollabItems;
+    public bool HasRunningActivity => HasRunningSubagents || HasRunningBackgroundShells || HasRunningWorkflowTasks || HasRunningCollabItems || HasRunningBackgroundActivities;
     public bool HasWaitingActivity => !HasRunningActivity && HasWaitingCollabItems;
-    public bool HasFailedActivity => !HasRunningActivity && !HasWaitingActivity && (HasFailedBackgroundShell || Subagents.Any(s => s.IsFailed) || HasFailedWorkflowTasks);
-    public bool HasCompletedActivity => HasActivityTray && !HasRunningActivity && !HasWaitingActivity && !HasFailedActivity;
+    public bool HasFailedActivity => !HasRunningActivity && !HasWaitingActivity && (HasFailedBackgroundShell || Subagents.Any(s => s.IsFailed) || HasFailedWorkflowTasks || HasFailedBackgroundActivities);
+    public bool HasStoppedOnlyActivity => HasActivityTray && !HasRunningActivity && !HasWaitingActivity && !HasFailedActivity && IsOnlyBackgroundActivities && BackgroundActivities.All(a => a.IsStopped);
+    public bool HasCompletedActivity => HasActivityTray && !HasRunningActivity && !HasWaitingActivity && !HasFailedActivity && !HasStoppedOnlyActivity;
     public bool HasExpandedBackgroundShellLogs => BackgroundShells.Any(s => s.IsLogsExpanded);
-    public bool IsOnlyWorkflowTasks => HasWorkflowTasks && !HasSubagents && !HasBackgroundShells && !HasCollabTrayItems;
-    public bool ShowCollabSectionHeader => HasCollabTrayItems && (HasSubagents || HasBackgroundShells || HasWorkflowTasks);
-    public bool ShowWorkflowTasksSectionHeader => HasWorkflowTasks && (HasSubagents || HasBackgroundShells || HasCollabTrayItems);
+    public bool IsOnlyWorkflowTasks => HasWorkflowTasks && !HasSubagents && !HasBackgroundShells && !HasCollabTrayItems && !HasBackgroundActivities;
+    public bool IsOnlyBackgroundActivities => HasBackgroundActivities && !HasSubagents && !HasBackgroundShells && !HasWorkflowTasks && !HasCollabTrayItems;
+    public bool ShowCollabSectionHeader => HasCollabTrayItems && (HasSubagents || HasBackgroundShells || HasWorkflowTasks || HasBackgroundActivities);
+    public bool ShowWorkflowTasksSectionHeader => HasWorkflowTasks && (HasSubagents || HasBackgroundShells || HasCollabTrayItems || HasBackgroundActivities);
+    public bool ShowBackgroundActivitiesSectionHeader => HasBackgroundActivities && (HasSubagents || HasBackgroundShells || HasWorkflowTasks || HasCollabTrayItems || BackgroundActivities.Count > 1);
+    public bool IsActivityTrayMuted => IsOnlyBackgroundActivities && !HasRunningBackgroundActivities && !HasFailedBackgroundActivities;
+    public bool IsActivityTrayFailedAlert => HasFailedBackgroundActivities && !HasRunningActivity;
     public bool IsWorkflowTasksListVisible => !ShowWorkflowTasksSectionHeader || IsWorkflowTasksExpanded;
     public double WorkflowProgressPercent => WorkflowTasks.Count == 0
         ? 0d
@@ -2069,7 +2089,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         get
         {
-            var kinds = (HasSubagents ? 1 : 0) + (HasBackgroundShells ? 1 : 0) + (HasWorkflowTasks ? 1 : 0) + (HasCollabTrayItems ? 1 : 0);
+            var kinds = (HasSubagents ? 1 : 0) + (HasBackgroundShells ? 1 : 0) + (HasWorkflowTasks ? 1 : 0) + (HasCollabTrayItems ? 1 : 0) + (HasBackgroundActivities ? 1 : 0);
             if (kinds > 1)
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleMixed);
             if (HasCollabTrayItems)
@@ -2078,6 +2098,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleSubagents);
             if (HasBackgroundShells)
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleShells);
+            if (HasBackgroundActivities)
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleBackgroundTasks);
             if (HasWorkflowTasks)
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiActivityTrayTitleTasks);
             return "";
@@ -2088,7 +2110,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         get
         {
-            List<string> parts = [with(capacity: 4)];
+            List<string> parts = [with(capacity: 5)];
             if (CollabTrayItems.Count > 0)
             {
                 var running = CollabTrayItems.Count(n => n.IsWorking);
@@ -2128,6 +2150,16 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 parts.Add(running > 0
                     ? AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayShellsRunningSummary, running)
                     : AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayShellsCountSummary, BackgroundShells.Count));
+            }
+            if (BackgroundActivities.Count > 0)
+            {
+                var running = BackgroundActivities.Count(a => a.IsRunning);
+                var failed = BackgroundActivities.Count(a => a.IsFailed);
+                parts.Add(running > 0
+                    ? AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayBgTasksRunningSummary, running)
+                    : failed > 0
+                        ? AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayBgTasksFailedSummary, failed)
+                        : AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayBgTasksCountSummary, BackgroundActivities.Count));
             }
             if (WorkflowTasks.Count > 0)
             {
@@ -6594,6 +6626,31 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     }
 
     [RelayCommand]
+    private void DismissBackgroundActivity(BackgroundActivity? activity)
+    {
+        if (activity is null || !BackgroundActivities.Remove(activity)) return;
+        if (!HasActivityTray) IsActivityTrayExpanded = false;
+        NotifyOrchestrationProperties();
+    }
+
+    [RelayCommand]
+    private void DismissSingleBackgroundActivity()
+    {
+        var activity = SingleBackgroundActivity;
+        if (activity is null) return;
+        DismissBackgroundActivity(activity);
+    }
+
+    [RelayCommand]
+    private void ClearBackgroundActivities()
+    {
+        if (BackgroundActivities.Count == 0) return;
+        BackgroundActivities.Clear();
+        if (!HasActivityTray) IsActivityTrayExpanded = false;
+        NotifyOrchestrationProperties();
+    }
+
+    [RelayCommand]
     private void SelectSubagent(SubagentRunViewModel? sub)
     {
         if (sub is null) return;
@@ -7972,6 +8029,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             case AcpAsyncTaskEvent taskUpdate:
                 BackgroundActivity.Apply(BackgroundActivities, taskUpdate);
+                NotifyOrchestrationProperties();
                 SettleAutonomousTurn(taskUpdate);
                 return false;
 
@@ -8122,7 +8180,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 return false;
 
             case AcpClosedEvent closed:
+                var hadBackgroundActivities = BackgroundActivities.Count > 0;
                 BackgroundActivities.Clear();
+                if (hadBackgroundActivities)
+                {
+                    if (!HasActivityTray) IsActivityTrayExpanded = false;
+                    NotifyOrchestrationProperties();
+                }
                 _autonomousTurnTaskIds.Clear();
                 _v2AutonomousTurnActive = false;
                 Volatile.Write(ref _readySessionGeneration, 0);
@@ -9724,10 +9788,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             HasSubagents,
             HasBackgroundShells,
             HasCollabTrayItems,
+            HasBackgroundActivities,
             HasActivityTray,
             IsSingleBackgroundShell,
+            IsSingleBackgroundActivity,
             IsMultiActivityTray,
             SingleBackgroundShell,
+            SingleBackgroundActivity,
             ShowCollapsedSingleShellActions,
             HasRunningSubagents,
             HasRunningBackgroundShells,
@@ -9735,17 +9802,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             HasRunningCollabItems,
             HasWaitingCollabItems,
             HasFailedWorkflowTasks,
+            HasRunningBackgroundActivities,
+            HasFailedBackgroundActivities,
             ShowSpinnerInActivityHeader,
             ShowRunningBashDotOnly,
             HasFailedBackgroundShell,
             HasRunningActivity,
             HasWaitingActivity,
             HasFailedActivity,
+            HasStoppedOnlyActivity,
             HasCompletedActivity,
             HasExpandedBackgroundShellLogs,
             IsOnlyWorkflowTasks,
+            IsOnlyBackgroundActivities,
             ShowCollabSectionHeader,
             ShowWorkflowTasksSectionHeader,
+            ShowBackgroundActivitiesSectionHeader,
+            IsActivityTrayMuted,
+            IsActivityTrayFailedAlert,
             IsWorkflowTasksListVisible,
             WorkflowProgressPercent,
             IsAllWorkflowTasksCompleted,
@@ -9766,10 +9840,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(HasSubagents));
             OnPropertyChanged(nameof(HasBackgroundShells));
             OnPropertyChanged(nameof(HasCollabTrayItems));
+            OnPropertyChanged(nameof(HasBackgroundActivities));
             OnPropertyChanged(nameof(HasActivityTray));
             OnPropertyChanged(nameof(IsSingleBackgroundShell));
+            OnPropertyChanged(nameof(IsSingleBackgroundActivity));
             OnPropertyChanged(nameof(IsMultiActivityTray));
             OnPropertyChanged(nameof(SingleBackgroundShell));
+            OnPropertyChanged(nameof(SingleBackgroundActivity));
             OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
             OnPropertyChanged(nameof(HasRunningSubagents));
             OnPropertyChanged(nameof(HasRunningBackgroundShells));
@@ -9777,17 +9854,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             OnPropertyChanged(nameof(HasRunningCollabItems));
             OnPropertyChanged(nameof(HasWaitingCollabItems));
             OnPropertyChanged(nameof(HasFailedWorkflowTasks));
+            OnPropertyChanged(nameof(HasRunningBackgroundActivities));
+            OnPropertyChanged(nameof(HasFailedBackgroundActivities));
             OnPropertyChanged(nameof(ShowSpinnerInActivityHeader));
             OnPropertyChanged(nameof(ShowRunningBashDotOnly));
             OnPropertyChanged(nameof(HasFailedBackgroundShell));
             OnPropertyChanged(nameof(HasRunningActivity));
             OnPropertyChanged(nameof(HasWaitingActivity));
             OnPropertyChanged(nameof(HasFailedActivity));
+            OnPropertyChanged(nameof(HasStoppedOnlyActivity));
             OnPropertyChanged(nameof(HasCompletedActivity));
             OnPropertyChanged(nameof(HasExpandedBackgroundShellLogs));
             OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
+            OnPropertyChanged(nameof(IsOnlyBackgroundActivities));
             OnPropertyChanged(nameof(ShowCollabSectionHeader));
             OnPropertyChanged(nameof(ShowWorkflowTasksSectionHeader));
+            OnPropertyChanged(nameof(ShowBackgroundActivitiesSectionHeader));
+            OnPropertyChanged(nameof(IsActivityTrayMuted));
+            OnPropertyChanged(nameof(IsActivityTrayFailedAlert));
             OnPropertyChanged(nameof(IsWorkflowTasksListVisible));
             OnPropertyChanged(nameof(WorkflowProgressPercent));
             OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
@@ -9805,10 +9889,13 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (prev.HasSubagents != next.HasSubagents) OnPropertyChanged(nameof(HasSubagents));
         if (prev.HasBackgroundShells != next.HasBackgroundShells) OnPropertyChanged(nameof(HasBackgroundShells));
         if (prev.HasCollabTrayItems != next.HasCollabTrayItems) OnPropertyChanged(nameof(HasCollabTrayItems));
+        if (prev.HasBackgroundActivities != next.HasBackgroundActivities) OnPropertyChanged(nameof(HasBackgroundActivities));
         if (prev.HasActivityTray != next.HasActivityTray) OnPropertyChanged(nameof(HasActivityTray));
         if (prev.IsSingleBackgroundShell != next.IsSingleBackgroundShell) OnPropertyChanged(nameof(IsSingleBackgroundShell));
+        if (prev.IsSingleBackgroundActivity != next.IsSingleBackgroundActivity) OnPropertyChanged(nameof(IsSingleBackgroundActivity));
         if (prev.IsMultiActivityTray != next.IsMultiActivityTray) OnPropertyChanged(nameof(IsMultiActivityTray));
         if (!ReferenceEquals(prev.SingleBackgroundShell, next.SingleBackgroundShell)) OnPropertyChanged(nameof(SingleBackgroundShell));
+        if (!Equals(prev.SingleBackgroundActivity, next.SingleBackgroundActivity)) OnPropertyChanged(nameof(SingleBackgroundActivity));
         if (prev.ShowCollapsedSingleShellActions != next.ShowCollapsedSingleShellActions) OnPropertyChanged(nameof(ShowCollapsedSingleShellActions));
         if (prev.HasRunningSubagents != next.HasRunningSubagents) OnPropertyChanged(nameof(HasRunningSubagents));
         if (prev.HasRunningBackgroundShells != next.HasRunningBackgroundShells) OnPropertyChanged(nameof(HasRunningBackgroundShells));
@@ -9816,17 +9903,24 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         if (prev.HasRunningCollabItems != next.HasRunningCollabItems) OnPropertyChanged(nameof(HasRunningCollabItems));
         if (prev.HasWaitingCollabItems != next.HasWaitingCollabItems) OnPropertyChanged(nameof(HasWaitingCollabItems));
         if (prev.HasFailedWorkflowTasks != next.HasFailedWorkflowTasks) OnPropertyChanged(nameof(HasFailedWorkflowTasks));
+        if (prev.HasRunningBackgroundActivities != next.HasRunningBackgroundActivities) OnPropertyChanged(nameof(HasRunningBackgroundActivities));
+        if (prev.HasFailedBackgroundActivities != next.HasFailedBackgroundActivities) OnPropertyChanged(nameof(HasFailedBackgroundActivities));
         if (prev.ShowSpinnerInActivityHeader != next.ShowSpinnerInActivityHeader) OnPropertyChanged(nameof(ShowSpinnerInActivityHeader));
         if (prev.ShowRunningBashDotOnly != next.ShowRunningBashDotOnly) OnPropertyChanged(nameof(ShowRunningBashDotOnly));
         if (prev.HasFailedBackgroundShell != next.HasFailedBackgroundShell) OnPropertyChanged(nameof(HasFailedBackgroundShell));
         if (prev.HasRunningActivity != next.HasRunningActivity) OnPropertyChanged(nameof(HasRunningActivity));
         if (prev.HasWaitingActivity != next.HasWaitingActivity) OnPropertyChanged(nameof(HasWaitingActivity));
         if (prev.HasFailedActivity != next.HasFailedActivity) OnPropertyChanged(nameof(HasFailedActivity));
+        if (prev.HasStoppedOnlyActivity != next.HasStoppedOnlyActivity) OnPropertyChanged(nameof(HasStoppedOnlyActivity));
         if (prev.HasCompletedActivity != next.HasCompletedActivity) OnPropertyChanged(nameof(HasCompletedActivity));
         if (prev.HasExpandedBackgroundShellLogs != next.HasExpandedBackgroundShellLogs) OnPropertyChanged(nameof(HasExpandedBackgroundShellLogs));
         if (prev.IsOnlyWorkflowTasks != next.IsOnlyWorkflowTasks) OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
+        if (prev.IsOnlyBackgroundActivities != next.IsOnlyBackgroundActivities) OnPropertyChanged(nameof(IsOnlyBackgroundActivities));
         if (prev.ShowCollabSectionHeader != next.ShowCollabSectionHeader) OnPropertyChanged(nameof(ShowCollabSectionHeader));
         if (prev.ShowWorkflowTasksSectionHeader != next.ShowWorkflowTasksSectionHeader) OnPropertyChanged(nameof(ShowWorkflowTasksSectionHeader));
+        if (prev.ShowBackgroundActivitiesSectionHeader != next.ShowBackgroundActivitiesSectionHeader) OnPropertyChanged(nameof(ShowBackgroundActivitiesSectionHeader));
+        if (prev.IsActivityTrayMuted != next.IsActivityTrayMuted) OnPropertyChanged(nameof(IsActivityTrayMuted));
+        if (prev.IsActivityTrayFailedAlert != next.IsActivityTrayFailedAlert) OnPropertyChanged(nameof(IsActivityTrayFailedAlert));
         if (prev.IsWorkflowTasksListVisible != next.IsWorkflowTasksListVisible) OnPropertyChanged(nameof(IsWorkflowTasksListVisible));
         if (Math.Abs(prev.WorkflowProgressPercent - next.WorkflowProgressPercent) > 0.01) OnPropertyChanged(nameof(WorkflowProgressPercent));
         if (prev.IsAllWorkflowTasksCompleted != next.IsAllWorkflowTasksCompleted) OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));

@@ -6,6 +6,21 @@ namespace Octopus.App.AgentGui;
 
 public sealed record BackgroundActivity(string Id, string? Name, string? Description, string? State, string? Summary)
 {
+    public bool IsCompleted => State is "completed";
+
+    public bool IsFailed => State is "failed";
+
+    public bool IsStopped => State is "stopped";
+
+    public bool IsSettled => IsCompleted || IsFailed || IsStopped;
+
+    public bool IsRunning => !IsSettled;
+
+    public bool IsMuted => IsCompleted || IsStopped;
+
+    public bool HasTitleAndDetail => !string.IsNullOrWhiteSpace(Name)
+        && !string.Equals(Name, Detail, StringComparison.Ordinal);
+
     public string Label => AppLangResources.Get(State switch
     {
         "completed" => AppLangResourceKind.AgentGuiToolDone,

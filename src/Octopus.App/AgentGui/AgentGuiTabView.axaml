@@ -1599,20 +1599,6 @@
         <!-- Compact Floating Dynamic Agent-Driven Composer -->
         <Border Grid.Row="3" Padding="{DynamicResource OctopusAgentGuiComposerMargin}" Background="{arc:ArcDesignTokenResource Background}">
             <StackPanel HorizontalAlignment="Stretch" Spacing="0">
-                <ScrollViewer MaxHeight="84" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-                    <ItemsControl ItemsSource="{Binding BackgroundActivities}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="gui:BackgroundActivity">
-                                <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" Margin="6,3">
-                                    <lucide:LucideIcon Kind="Radio" Size="13" VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Classes="hint" Text="{Binding Label}" />
-                                    <TextBlock Grid.Column="2" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"
-                                               arc:Tooltip.Tip="{Binding Detail}" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </ScrollViewer>
                 <!-- Channel outbound delivery receipt strip -->
                 <Border IsVisible="{Binding HasChannelReceipt}" Margin="4,0,4,4">
                     <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right" VerticalAlignment="Center">
@@ -1625,9 +1611,13 @@
                                    Text="{Binding ChannelReceiptText}" VerticalAlignment="Center" />
                     </StackPanel>
                 </Border>
-                <!-- Scheme A: Docked Live Activity Tray above composer (SubAgents, Background Bash & Workflow Tasks) -->
+                <!-- Scheme A: Docked Live Activity Tray above composer (SubAgents, Background Bash, Async Tasks & Workflow Tasks) -->
                 <common:SmoothCollapse IsExpanded="{Binding HasActivityTray}">
-                    <Border x:Name="ActivityTray" Classes="activityTray" Margin="0,5,0,0">
+                    <Border x:Name="ActivityTray"
+                            Classes="activityTray"
+                            Classes.muted="{Binding IsActivityTrayMuted}"
+                            Classes.failed="{Binding IsActivityTrayFailedAlert}"
+                            Margin="0,5,0,0">
                         <StackPanel Spacing="0">
                             <!-- Tray Header -->
                             <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
@@ -1716,7 +1706,79 @@
                                         </StackPanel>
                                     </Grid>
 
-                                    <!-- Multi-item (Task List / SubAgents / multiple Bash) header -->
+                                    <!-- Single Background Async Task compact single-line header -->
+                                    <Grid x:Name="SingleBackgroundActivityHeader"
+                                          IsVisible="{Binding IsSingleBackgroundActivity}"
+                                          ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <Button Grid.Column="0" Classes="row" Padding="2,1"
+                                                Command="{Binding ToggleActivityTrayCommand}"
+                                                arc:Tooltip.Tip="{Binding SingleBackgroundActivity.Detail, FallbackValue=''}">
+                                            <Grid ColumnDefinitions="Auto,Auto,Auto,*" ColumnSpacing="6">
+                                                <Panel Grid.Column="0" Width="13" Height="13" VerticalAlignment="Center">
+                                                    <arc:ArcSpinner Width="10" Height="10"
+                                                                    Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                    IsVisible="{Binding SingleBackgroundActivity.IsRunning, FallbackValue=False}"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Kind="CircleAlert" Size="12"
+                                                                       Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                                       IsVisible="{Binding SingleBackgroundActivity.IsFailed, FallbackValue=False}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Kind="CircleCheck" Size="12"
+                                                                       Foreground="{arc:ArcDesignTokenResource Success}"
+                                                                       IsVisible="{Binding SingleBackgroundActivity.IsCompleted, FallbackValue=False}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                    <lucide:LucideIcon Kind="Radio" Size="11.5"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       Opacity="0.72"
+                                                                       IsVisible="{Binding SingleBackgroundActivity.IsStopped, FallbackValue=False}"
+                                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                </Panel>
+                                                <Border Grid.Column="1"
+                                                        Classes="bgActivityBadge"
+                                                        Classes.failed="{Binding SingleBackgroundActivity.IsFailed, FallbackValue=False}"
+                                                        Classes.completed="{Binding SingleBackgroundActivity.IsCompleted, FallbackValue=False}"
+                                                        Classes.stopped="{Binding SingleBackgroundActivity.IsStopped, FallbackValue=False}">
+                                                    <TextBlock Text="{Binding SingleBackgroundActivity.Label, FallbackValue=''}" />
+                                                </Border>
+                                                <Border Grid.Column="2"
+                                                        IsVisible="{Binding SingleBackgroundActivity.HasTitleAndDetail, FallbackValue=False}"
+                                                        Padding="5,1" CornerRadius="4"
+                                                        Background="{arc:ArcDesignTokenResource Surface}"
+                                                        VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding SingleBackgroundActivity.Name, FallbackValue=''}"
+                                                               FontSize="10.5" FontWeight="Medium"
+                                                               Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                               MaxWidth="120" TextTrimming="CharacterEllipsis" />
+                                                </Border>
+                                                <TextBlock Grid.Column="3"
+                                                           Classes="bgActivityDetail"
+                                                           Classes.muted="{Binding SingleBackgroundActivity.IsMuted, FallbackValue=False}"
+                                                           Text="{Binding SingleBackgroundActivity.Detail, FallbackValue=''}"
+                                                           FontSize="11.5"
+                                                           MaxLines="1" TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                            <Button Classes="composerChip" Width="22" Height="22" Padding="0"
+                                                    Command="{Binding DismissSingleBackgroundActivityCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiActivityTrayBgTaskDismissTooltip}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiActivityTrayBgTaskDismissTooltip}">
+                                                <lucide:LucideIcon Kind="X" Size="11.5"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Button>
+                                            <Button Classes="composerChip" Width="22" Height="22" Padding="0"
+                                                    Command="{Binding ToggleActivityTrayCommand}"
+                                                    AutomationProperties.Name="{l:AppLangResource AgentGuiActivityTrayToggle}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiActivityTrayToggle}">
+                                                <lucide:LucideIcon Classes="chevronPop" Classes.open="{Binding IsActivityTrayExpanded}"
+                                                                   Kind="ChevronDown" Size="12"
+                                                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- Multi-item (Task List / SubAgents / multiple Bash / Background Tasks) header -->
                                     <Grid IsVisible="{Binding IsMultiActivityTray}"
                                           ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                         <Button Grid.Column="0" Classes="row" Padding="2,1"
@@ -1736,6 +1798,9 @@
                                                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                                                     <lucide:LucideIcon Kind="CircleAlert" Size="12" Foreground="{arc:ArcDesignTokenResource Danger}"
                                                                        IsVisible="{Binding HasFailedActivity}" />
+                                                    <lucide:LucideIcon Kind="Radio" Size="11.5" Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                       Opacity="0.72"
+                                                                       IsVisible="{Binding HasStoppedOnlyActivity}" />
                                                     <lucide:LucideIcon Kind="CircleCheck" Size="12" Foreground="{arc:ArcDesignTokenResource Success}"
                                                                        IsVisible="{Binding HasCompletedActivity}" />
                                                 </Panel>
@@ -1770,6 +1835,13 @@
                                                     IsVisible="{Binding IsOnlyWorkflowTasks}">
                                                 <TextBlock Text="{Binding WorkflowProgressRatioText}" />
                                             </Border>
+                                            <Button Classes="activityChip"
+                                                    IsVisible="{Binding IsOnlyBackgroundActivities}"
+                                                    Command="{Binding ClearBackgroundActivitiesCommand}"
+                                                    arc:Tooltip.Tip="{l:AppLangResource AgentGuiActivityTrayBgTasksClearTooltip}">
+                                                <TextBlock FontSize="11" FontWeight="SemiBold"
+                                                           Text="{l:AppLangResource AgentGuiActivityTrayBgTasksClear}" />
+                                            </Button>
                                             <Button Classes="composerChip" Width="22" Height="22" Padding="0"
                                                     Command="{Binding ToggleActivityTrayCommand}"
                                                     AutomationProperties.Name="{l:AppLangResource AgentGuiActivityTrayToggle}"
@@ -2070,6 +2142,103 @@
                                                     </DataTemplate>
                                                 </ItemsControl.ItemTemplate>
                                             </ItemsControl>
+
+                                            <!-- Background Async Tasks (MCP live updates, scheduled wakeups, monitors) -->
+                                            <StackPanel x:Name="BackgroundActivitiesTraySection"
+                                                        IsVisible="{Binding HasBackgroundActivities}"
+                                                        Spacing="0">
+                                                <Border Padding="9,5"
+                                                        IsVisible="{Binding ShowBackgroundActivitiesSectionHeader}"
+                                                        Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                                                        BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                                                        BorderThickness="0,0,0,1">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                            <lucide:LucideIcon Kind="Radio" Size="11.5"
+                                                                               Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                               VerticalAlignment="Center" />
+                                                            <TextBlock FontSize="11" FontWeight="SemiBold"
+                                                                       Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                       Text="{l:AppLangResource AgentGuiActivityTrayTitleBackgroundTasks}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                        <Button Grid.Column="1" Classes="activityChip"
+                                                                Command="{Binding ClearBackgroundActivitiesCommand}"
+                                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiActivityTrayBgTasksClearTooltip}">
+                                                            <TextBlock FontSize="10.5" FontWeight="SemiBold"
+                                                                       Text="{l:AppLangResource AgentGuiActivityTrayBgTasksClear}" />
+                                                        </Button>
+                                                    </Grid>
+                                                </Border>
+                                                <ItemsControl ItemsSource="{Binding BackgroundActivities}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate><StackPanel Spacing="0" /></ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="gui:BackgroundActivity">
+                                                            <Border Classes="activityRow"
+                                                                    Classes.failed="{Binding IsFailed}"
+                                                                    Classes.muted="{Binding IsMuted}"
+                                                                    Padding="8,6">
+                                                                <Grid ColumnDefinitions="14,Auto,*,Auto" ColumnSpacing="7">
+                                                                    <Panel Grid.Column="0" Width="12" Height="12" VerticalAlignment="Top" Margin="0,2,0,0">
+                                                                        <arc:ArcSpinner Width="10" Height="10"
+                                                                                        Foreground="{arc:ArcDesignTokenResource AccentStrong}"
+                                                                                        IsVisible="{Binding IsRunning}"
+                                                                                        HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        <lucide:LucideIcon Kind="CircleAlert" Size="11.5"
+                                                                                           Foreground="{arc:ArcDesignTokenResource Danger}"
+                                                                                           IsVisible="{Binding IsFailed}"
+                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        <lucide:LucideIcon Kind="CircleCheck" Size="11.5"
+                                                                                           Foreground="{arc:ArcDesignTokenResource Success}"
+                                                                                           IsVisible="{Binding IsCompleted}"
+                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        <lucide:LucideIcon Kind="Radio" Size="11"
+                                                                                           Foreground="{arc:ArcDesignTokenResource TextMuted}"
+                                                                                           Opacity="0.72"
+                                                                                           IsVisible="{Binding IsStopped}"
+                                                                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    </Panel>
+                                                                    <Border Grid.Column="1"
+                                                                            Classes="bgActivityBadge"
+                                                                            Classes.failed="{Binding IsFailed}"
+                                                                            Classes.completed="{Binding IsCompleted}"
+                                                                            Classes.stopped="{Binding IsStopped}"
+                                                                            VerticalAlignment="Top"
+                                                                            Margin="0,1,0,0">
+                                                                        <TextBlock Text="{Binding Label}" />
+                                                                    </Border>
+                                                                    <StackPanel Grid.Column="2" Spacing="2" VerticalAlignment="Center">
+                                                                        <TextBlock Text="{Binding Name}"
+                                                                                   IsVisible="{Binding HasTitleAndDetail}"
+                                                                                   FontSize="11" FontWeight="SemiBold"
+                                                                                   Foreground="{arc:ArcDesignTokenResource TextSecondary}"
+                                                                                   MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                                                        <SelectableTextBlock Classes="bgActivityDetail"
+                                                                                             Classes.muted="{Binding IsMuted}"
+                                                                                             Text="{Binding Detail}"
+                                                                                             FontSize="11.5"
+                                                                                             TextWrapping="Wrap" />
+                                                                    </StackPanel>
+                                                                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="2" VerticalAlignment="Top">
+                                                                        <arc:CopyButton IsIconOnly="True"
+                                                                                        Value="{Binding Detail}" />
+                                                                        <Button Classes="composerChip" Width="22" Height="22" Padding="0"
+                                                                                Command="{Binding $parent[gui:AgentGuiTabView].((gui:AgentGuiTabViewModel)DataContext).DismissBackgroundActivityCommand}"
+                                                                                CommandParameter="{Binding}"
+                                                                                AutomationProperties.Name="{l:AppLangResource AgentGuiActivityTrayBgTaskDismissTooltip}"
+                                                                                arc:Tooltip.Tip="{l:AppLangResource AgentGuiActivityTrayBgTaskDismissTooltip}">
+                                                                            <lucide:LucideIcon Kind="X" Size="11"
+                                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                        </Button>
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
 
                                             <!-- Task List (refined cardless rows with live spinner, accent rail & progress) -->
                                             <StackPanel IsVisible="{Binding HasWorkflowTasks}" Spacing="0">

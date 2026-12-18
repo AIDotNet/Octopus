@@ -1341,6 +1341,7 @@
     <unit id="AgentGuiActivityTrayTitleShells"><segment><source>Background Terminals</source><target state="translated">后台终端</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleTasks"><segment><source>Task List</source><target state="translated">任务清单</target></segment></unit>
     <unit id="AgentGuiActivityTrayTitleCollab"><segment><source>Collaboration</source><target state="translated">协作会话</target></segment></unit>
+    <unit id="AgentGuiActivityTrayTitleBackgroundTasks"><segment><source>Background Tasks</source><target state="translated">后台任务</target></segment></unit>
     <unit id="AgentGuiActivityTraySubagentsSummary"><segment><source>{0}/{1} SubAgents</source><target state="translated">{0}/{1} 子智能体</target></segment></unit>
     <unit id="AgentGuiActivityTrayShellsRunningSummary"><segment><source>{0} bg running</source><target state="translated">{0} 个后台运行中</target></segment></unit>
     <unit id="AgentGuiActivityTrayShellsCountSummary"><segment><source>{0} bg terminals</source><target state="translated">{0} 个后台终端</target></segment></unit>
@@ -1349,6 +1350,12 @@
     <unit id="AgentGuiActivityTrayCollabWaitingSummary"><segment><source>{0} awaiting approval · {1} collab</source><target state="translated">{0} 个待审批 · 共 {1} 个</target></segment></unit>
     <unit id="AgentGuiActivityTrayCollabCountSummary"><segment><source>{0}/{1} collab</source><target state="translated">{0}/{1} 协作</target></segment></unit>
     <unit id="AgentGuiActivityTrayCollabSectionTitle"><segment><source>Collaboration Sessions</source><target state="translated">协作会话</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksRunningSummary"><segment><source>{0} bg tasks running</source><target state="translated">{0} 个后台任务运行中</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksFailedSummary"><segment><source>{0} bg tasks failed</source><target state="translated">{0} 个后台任务失败</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksCountSummary"><segment><source>{0} bg tasks</source><target state="translated">{0} 个后台任务</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClear"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTasksClearTooltip"><segment><source>Clear all background tasks from the tray</source><target state="translated">清空托盘中的所有后台任务</target></segment></unit>
+    <unit id="AgentGuiActivityTrayBgTaskDismissTooltip"><segment><source>Dismiss background task</source><target state="translated">关闭此后台任务</target></segment></unit>
     <unit id="AgentGuiActivityTrayToggle"><segment><source>Expand or collapse active runs</source><target state="translated">展开或收起后台运行托盘</target></segment></unit>
     <unit id="AgentGuiActivityTrayDetails"><segment><source>Details</source><target state="translated">详情</target></segment></unit>
     <unit id="AgentGuiComposerFooterCache"><segment><source>Cache {0}</source><target state="translated">缓存 {0}</target></segment></unit>
