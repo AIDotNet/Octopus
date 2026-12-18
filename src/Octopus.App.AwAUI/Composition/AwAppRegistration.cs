@@ -2,16 +2,33 @@ using System.Reflection;
 using AwAUI.Platform;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp.Process;
+using Octopus.Agents;
+using Octopus.Agents.Probes;
+using Octopus.Agents.Signals;
+using Octopus.App.Activity;
+using Octopus.App.AwAUI.AgentGui.Live;
 using Octopus.App.AwAUI.Appearance;
+using Octopus.App.AwAUI.Appearance.Overlays;
+using Octopus.App.AwAUI.Bots.Live;
 using Octopus.App.AwAUI.Dialogs;
 using Octopus.App.AwAUI.Explorer;
+using Octopus.App.AwAUI.Files.Live;
 using Octopus.App.AwAUI.Platform;
+using Octopus.App.AwAUI.Plugins.Live;
+using Octopus.App.AwAUI.Remote;
 using Octopus.App.AwAUI.Runtime;
 using Octopus.App.AwAUI.Shell;
 using Octopus.App.AwAUI.Sidebar;
 using Octopus.App.AwAUI.Workspace;
+using Octopus.App.Bots;
+using Octopus.App.Bots.Groups;
 using Octopus.App.Common.Abstractions;
+using Octopus.App.Remote;
+using Octopus.App.Services;
 using Octopus.Core.Updates;
+using Octopus.FileSystem;
+using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Jaunt;
@@ -20,6 +37,7 @@ using Octopus.Plugins.Security;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Octopus.Storage;
+using Octopus.Terminal;
 using Octopus.Updates;
 
 namespace Octopus.App.AwAUI.Composition;
@@ -78,6 +96,7 @@ internal static class AwAppRegistration
             sp.GetRequiredService<ISettingsStore>(),
             sp.GetRequiredService<AwPlatformServices>().AppearancePreference));
 
+        services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
         services.AddSingleton<AwSidebarState>();
@@ -86,8 +105,119 @@ internal static class AwAppRegistration
         services.AddSingleton<AwExplorerPanelState>();
         services.AddSingleton(static _ => new AwWarmAgentDocking());
 
+        // Wave 4 live runtime bridges (100% NativeAOT-safe explicit factories, zero reflection).
+        services.TryAddSingleton<IAwAgentTransportFactory>(static sp => new AwAcpAgentTransportFactory(
+            sp.GetRequiredService<IAgentCatalog>(),
+            sp.GetRequiredService<IAgentScanner>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<AcpLaunchResolver>(),
+            sp.GetRequiredService<IAcpSessionFactory>()));
+
+        services.AddSingleton(static sp => new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = ResolveBuiltinPluginRoots(),
+            DevPluginDirectories = static () => (Environment.GetEnvironmentVariable(DevPluginsVariable) ?? string.Empty)
+                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
+            Paths = sp.GetRequiredService<IAppPaths>(),
+            StateStore = sp.GetRequiredService<IPluginStateStore>(),
+            Settings = sp.GetRequiredService<ISettingsStore>(),
+            ThemeService = sp.GetRequiredService<AwThemeService>(),
+            EffectsState = sp.GetRequiredService<AwThemeEffectsState>(),
+            ExplorerState = sp.GetRequiredService<AwExplorerPanelState>(),
+            ProjectService = sp.GetRequiredService<IProjectService>(),
+            ProjectContext = sp.GetService<IPluginProjectContext>(),
+            DeviceContext = sp.GetService<IPluginDeviceContext>(),
+            GitService = sp.GetRequiredService<IGitService>(),
+            AgentCatalog = sp.GetRequiredService<IAgentCatalog>(),
+            AgentScanner = sp.GetRequiredService<IAgentScanner>(),
+            TelemetryService = sp.GetService<ISessionTelemetryService>(),
+            SignalHub = sp.GetService<ISignalHub>(),
+            ProbeRunner = sp.GetService<IProbeRunner>(),
+            SecretStore = sp.GetService<ISecretStore>(),
+            FileAccessService = sp.GetRequiredService<IFileAccessService>(),
+            TrashService = sp.GetService<ITrashService>(),
+            FileOpener = sp.GetService<IFileOpener>(),
+            PlatformServices = sp.GetRequiredService<AwPlatformServices>(),
+            LoginEnvironment = sp.GetService<ILoginEnvironment>(),
+            ExecutableLocator = sp.GetService<IExecutableLocator>(),
+            UserHome = sp.GetService<UserHome>(),
+            Consent = sp.GetService<IPluginConsent>(),
+        }));
+
+        services.AddSingleton(static sp => new AwBotRuntimeBridge(
+            sp.GetRequiredService<IBotService>(),
+            sp.GetRequiredService<IBotStore>(),
+            sp.GetService<IBotGroupService>(),
+            sp.GetRequiredService<AwSidebarState>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher,
+            sp.GetService<TimeProvider>()));
+
+        services.AddSingleton(static sp => new AwRemoteHostBridge(
+            sp.GetRequiredService<RemoteHostRuntime>(),
+            sp.GetRequiredService<RemoteIdentityProvider>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetService<RemoteClientRuntime>(),
+            sp.GetRequiredService<AwSidebarState>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher));
+
+        services.AddSingleton(static sp => new AwDevicePairingBridge(
+            sp.GetRequiredService<AwRemoteHostBridge>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher));
+
+        services.AddSingleton(static sp => new AwLspHostBridge(
+            settings: sp.GetRequiredService<ISettingsStore>(),
+            locator: sp.GetService<IExecutableLocator>(),
+            loginEnvironment: sp.GetService<ILoginEnvironment>(),
+            dispatcher: sp.GetRequiredService<AwPlatformServices>().Dispatcher));
+
+        services.AddSingleton(static sp => new AwRemoteFileWatchBridge(
+            dispatcher: sp.GetRequiredService<AwPlatformServices>().Dispatcher));
+
+        services.AddSingleton(static sp =>
+        {
+            var clientRuntime = sp.GetService<RemoteClientRuntime>();
+            return new AwCollabBridge(
+                sp.GetRequiredService<IProjectService>(),
+                sp.GetRequiredService<IAgentCatalog>(),
+                sp.GetRequiredService<ISettingsStore>(),
+                resolveDeviceName: clientRuntime is null
+                    ? null
+                    : hostId => clientRuntime.Hosts.Peers
+                        .FirstOrDefault(p => string.Equals(p.Id, hostId, StringComparison.Ordinal))?.Name);
+        });
+
         // End-to-end live workbench runtime coordinator.
-        services.AddSingleton<AwWorkbenchRuntime>();
+        services.AddSingleton(static sp => new AwWorkbenchRuntime(
+            sp.GetRequiredService<IProjectService>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IAgentCatalog>(),
+            sp.GetRequiredService<AgentCustomizationService>(),
+            sp.GetRequiredService<ITerminalLaunchPlanner>(),
+            sp.GetRequiredService<ITerminalConnectionFactory>(),
+            sp.GetRequiredService<IGitService>(),
+            sp.GetRequiredService<IFileTreeService>(),
+            sp.GetRequiredService<IFileAccessService>(),
+            sp.GetRequiredService<IFileSearchService>(),
+            sp.GetRequiredService<IAppPaths>(),
+            sp.GetRequiredService<AwThemeService>(),
+            sp.GetRequiredService<AwPlatformServices>(),
+            sp.GetRequiredService<AwSidebarState>(),
+            sp.GetRequiredService<LayoutCustomizerState>(),
+            sp.GetRequiredService<QuickJumpPaletteState>(),
+            sp.GetRequiredService<AwDialogCoordinator>(),
+            sp.GetRequiredService<AwExplorerPanelState>(),
+            sp.GetRequiredService<AwWarmAgentDocking>(),
+            sp.GetService<IBotStore>(),
+            sp.GetService<IUpdateService>(),
+            sp.GetService<IAgentScanner>(),
+            sp.GetService<AwBotRuntimeBridge>(),
+            sp.GetService<AwPluginRuntimeHost>(),
+            sp.GetService<AwRemoteHostBridge>(),
+            sp.GetService<AwDevicePairingBridge>(),
+            sp.GetService<AwLspHostBridge>(),
+            sp.GetService<AwRemoteFileWatchBridge>(),
+            sp.GetService<AwCollabBridge>(),
+            sp.GetService<IAwAgentTransportFactory>()));
 
         return services;
     }

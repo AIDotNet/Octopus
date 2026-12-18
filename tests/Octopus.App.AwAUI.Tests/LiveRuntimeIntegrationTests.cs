@@ -9,17 +9,32 @@ using AwAUI.Text;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.Acp.Process;
+using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.AwAUI.AgentGui;
+using Octopus.App.AwAUI.AgentGui.Live;
+using Octopus.App.AwAUI.Appearance;
+using Octopus.App.AwAUI.Appearance.Overlays;
+using Octopus.App.AwAUI.Bots.Live;
 using Octopus.App.AwAUI.Composition;
+using Octopus.App.AwAUI.Explorer;
 using Octopus.App.AwAUI.Files;
+using Octopus.App.AwAUI.Files.Live;
+using Octopus.App.AwAUI.Platform;
+using Octopus.App.AwAUI.Plugins;
+using Octopus.App.AwAUI.Plugins.Live;
 using Octopus.App.AwAUI.Preview;
+using Octopus.App.AwAUI.Remote;
 using Octopus.App.AwAUI.Runtime;
 using Octopus.App.AwAUI.Terminals;
 using Octopus.App.AwAUI.Workspace;
+using Octopus.App.Bots;
 using Octopus.App.Localization;
+using Octopus.App.Services;
 using Octopus.Platform;
 using Octopus.Plugins.Customizations;
+using Octopus.Plugins.Jaunt;
 using Octopus.Plugins.Security;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -377,6 +392,219 @@ public sealed class LiveRuntimeIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task Wave4_live_bridges_resolve_from_AwAppHost_and_wire_into_AwWorkbenchRuntime_with_project_mode_default()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+
+        try
+        {
+            env.ConfigureHost();
+
+            // Resolve every Wave 4 live bridge from AwAppHost DI container
+            var pluginHost = AwAppHost.Get<AwPluginRuntimeHost>();
+            var botBridge = AwAppHost.Get<AwBotRuntimeBridge>();
+            var remoteHost = AwAppHost.Get<AwRemoteHostBridge>();
+            var devicePairing = AwAppHost.Get<AwDevicePairingBridge>();
+            var lspHost = AwAppHost.Get<AwLspHostBridge>();
+            var fileWatchBridge = AwAppHost.Get<AwRemoteFileWatchBridge>();
+            var collabBridge = AwAppHost.Get<AwCollabBridge>();
+            var transportFactory = AwAppHost.Get<IAwAgentTransportFactory>();
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+
+            Assert.IsType<JauntPluginRuntimeFactory>(pluginHost.RuntimeFactory);
+            Assert.IsType<AwAcpAgentTransportFactory>(transportFactory);
+
+            Assert.Same(pluginHost, runtime.PluginHost);
+            Assert.Same(botBridge, runtime.BotBridge);
+            Assert.Same(remoteHost, runtime.RemoteHost);
+            Assert.Same(devicePairing, runtime.DevicePairing);
+            Assert.Same(lspHost, runtime.LspHost);
+            Assert.Same(fileWatchBridge, runtime.FileWatchBridge);
+            Assert.Same(collabBridge, runtime.CollabBridge);
+
+            // Even if Bot mode was toggled on prior to startup on an empty workspace, InitializeAsync enforces Project mode
+            botBridge.SetBotMode(true);
+            Assert.True(runtime.SidebarState.IsBotMode);
+
+            await runtime.InitializeAsync(ct);
+
+            Assert.False(runtime.SidebarState.IsBotMode);
+            Assert.Empty(runtime.Bots);
+            Assert.Equal(0, runtime.SidebarState.BotCount);
+            Assert.False(string.IsNullOrWhiteSpace(remoteHost.LocalDeviceId));
+
+            // Real IBotStore mutations flow through BotBridge into runtime.Bots and SidebarState.BotCount
+            var created = botBridge.CreateBot(new NewBotRequest(
+                Name: "Release Watcher",
+                AgentId: "claude",
+                Color: "#D97757",
+                TemplateId: null,
+                Soul: "Monitor CI builds"));
+            Assert.Single(runtime.Bots);
+            Assert.Equal(1, runtime.SidebarState.BotCount);
+            Assert.Equal(created.Id, runtime.Bots[0].Id);
+
+            Assert.True(botBridge.DeleteBot(created.Id));
+            Assert.Empty(runtime.Bots);
+            Assert.Equal(0, runtime.SidebarState.BotCount);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task Wave4_agent_tab_uses_real_AwAcpSessionController_streams_turns_tracks_lifecycle_and_degrades_gracefully()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "acp-wired-project");
+
+        try
+        {
+            var fakeFactory = new FakeStreamingTransportFactory();
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "ACP Wired", activate: true, ct);
+
+            // 1. Live streaming turn through AwAcpSessionController + AwAgentTurnBridge + AwCollabBridge
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+            Assert.Equal(1, runtime.ActiveAgentSessionCount);
+            Assert.Same(controller, runtime.CollabBridge!.FindSession(pane.Id));
+
+            var sent = await runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Explain AwAUI wiring"), ct);
+            Assert.True(sent);
+            Assert.True(controller!.IsConnected);
+            Assert.Equal(2, view.State.Messages.Count);
+            Assert.Equal(AwTimelineItemKind.User, view.State.Messages[0].Kind);
+            Assert.Equal("Explain AwAUI wiring", view.State.Messages[0].Text);
+            Assert.Equal(AwTimelineItemKind.Assistant, view.State.Messages[1].Kind);
+            Assert.Contains("Streamed reply from claude", view.State.Messages[1].EffectiveSearchableText, StringComparison.Ordinal);
+
+            // Closing the tab disposes the tracked AwAcpSessionController and unregisters it from CollabBridge
+            var dock = Assert.IsType<AwProjectDockController>(runtime.ActiveProjectDock);
+            Assert.True(await dock.CloseTabAsync(pane.Id, force: true));
+            Assert.Equal(0, runtime.ActiveAgentSessionCount);
+            Assert.Null(runtime.FindAgentSession(pane.Id));
+            Assert.Null(runtime.CollabBridge.FindSession(pane.Id));
+
+            // 2. Graceful degradation when CLI binary/transport fails to start (no crash, structured error + install hint)
+            fakeFactory.FailStart = true;
+            var failingPane = runtime.OpenAgentTab("codex");
+            Assert.NotNull(failingPane);
+            var failingView = Assert.IsType<AwAgentGuiTabView>(failingPane!.Content);
+
+            var failedResult = await runtime.SendAgentPromptAsync(failingPane.Id, CreateSendPayload("Run build"), ct);
+            Assert.False(failedResult);
+            Assert.False(failingView.State.IsBusy);
+            Assert.Equal(2, failingView.State.Messages.Count);
+            Assert.Equal(AwTimelineItemKind.User, failingView.State.Messages[0].Kind);
+            Assert.Equal(AwTimelineItemKind.Error, failingView.State.Messages[1].Kind);
+            Assert.Contains("not installed", failingView.State.Messages[1].Text, StringComparison.OrdinalIgnoreCase);
+
+            runtime.Dispose();
+            Assert.Equal(0, runtime.ActiveAgentSessionCount);
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task Wave4_plugin_view_tab_and_file_watch_wire_into_AwWorkbenchRuntime()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "plugin-watch-project");
+        var builtinPluginsDir = Path.Combine(env.Root, "test-builtin-plugins");
+        CreateSampleDeclarativeViewPlugin(builtinPluginsDir);
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton(sp => new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+                {
+                    BuiltinPluginRoots = [builtinPluginsDir],
+                    Paths = sp.GetRequiredService<IAppPaths>(),
+                    StateStore = sp.GetRequiredService<IPluginStateStore>(),
+                    Settings = sp.GetRequiredService<ISettingsStore>(),
+                    ThemeService = sp.GetRequiredService<AwThemeService>(),
+                    EffectsState = sp.GetRequiredService<AwThemeEffectsState>(),
+                    ExplorerState = sp.GetRequiredService<AwExplorerPanelState>(),
+                    ProjectService = sp.GetRequiredService<IProjectService>(),
+                    PlatformServices = sp.GetRequiredService<AwPlatformServices>(),
+                })));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Plugin & Watch", activate: true, ct);
+
+            // 1. Open plugin-contributed panel/view tab -> renders real AwPluginPanelHost backed by Jaunt JS plugin
+            Assert.True(runtime.IsPluginHostStarted);
+            Assert.NotNull(runtime.PluginHost!.Panels.Find("test.live-panel.panel"));
+
+            var pluginPane = runtime.OpenPluginViewTab("test.live-panel.panel");
+            Assert.NotNull(pluginPane);
+            var panelHost = Assert.IsType<AwPluginPanelHost>(pluginPane!.Content);
+            Assert.Equal("test.live-panel.panel", panelHost.PanelId);
+
+            await WaitUntilAsync(() => !panelHost.IsLoading && panelHost.Tree is not null, ct);
+            Assert.Null(panelHost.ErrorMessage);
+            Assert.NotNull(panelHost.EventSink);
+            Assert.Contains("Hello from live Jaunt plugin", panelHost.Tree!.ToJsonString(), StringComparison.Ordinal);
+
+            // 2. File tab connects to AwRemoteFileWatchBridge: clean auto-refresh & dirty conflict protection
+            var programPath = Path.Combine(projectDir, "Program.cs");
+            var filePane = runtime.OpenFileTab(programPath);
+            Assert.NotNull(filePane);
+            var fileView = Assert.IsType<AwFileTabView>(filePane!.Content);
+            Assert.Equal(1, runtime.FileWatchBridge!.WatchedFileCount);
+
+            await File.WriteAllTextAsync(programPath, "Console.WriteLine(\"RefreshedByWatch\");\n", ct);
+            runtime.FileWatchBridge.NotifyHostPathsChanged(projectDir, [programPath]);
+            await runtime.FileWatchBridge.FlushNowAsync(ct);
+            Assert.Contains("RefreshedByWatch", fileView.State.Text, StringComparison.Ordinal);
+            Assert.False(fileView.State.HasRemoteConflict);
+
+            // Unsaved local edits must trigger conflict banner instead of overwriting buffer
+            fileView.State.ApplyEditorText("Console.WriteLine(\"UnsavedLocalEdit\");\n");
+            Assert.True(fileView.State.HasUnsavedChanges);
+            await File.WriteAllTextAsync(programPath, "Console.WriteLine(\"ExternalConflict\");\n", ct);
+            runtime.FileWatchBridge.NotifyHostPathsChanged(projectDir, [programPath]);
+            await runtime.FileWatchBridge.FlushNowAsync(ct);
+            Assert.True(fileView.State.HasRemoteConflict);
+            Assert.Contains("UnsavedLocalEdit", fileView.State.Text, StringComparison.Ordinal);
+
+            // Closing the file tab disposes the watch handle cleanly
+            var dock = Assert.IsType<AwProjectDockController>(runtime.ActiveProjectDock);
+            Assert.True(await dock.CloseTabAsync(filePane.Id, force: true));
+            Assert.Equal(0, runtime.FileWatchBridge.WatchedFileCount);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
     private static string CreateSampleGitProject(string parentRoot, string name)
     {
         var dir = Path.Combine(parentRoot, name);
@@ -486,7 +714,7 @@ public sealed class LiveRuntimeIntegrationTests
 
         public string Root => Paths.Root;
 
-        public void ConfigureHost(PlatformBackend? platform = null)
+        public void ConfigureHost(PlatformBackend? platform = null, Action<IServiceCollection>? extraOverrides = null)
         {
             AwAppHost.Reset();
             AwAppHost.PlatformBackend = platform;
@@ -497,9 +725,168 @@ public sealed class LiveRuntimeIntegrationTests
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(Paths)));
                 services.Replace(ServiceDescriptor.Singleton(new UserHome(Paths.Home)));
                 services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(Paths.Home)));
+                extraOverrides?.Invoke(services);
             };
         }
 
         public void Dispose() => Paths.Dispose();
+    }
+
+    private static AwComposerSendPayload CreateSendPayload(string text) => new(
+        Text: text,
+        Attachments: [],
+        ModeId: "default",
+        CustomAgentId: null,
+        ModelId: "claude-sonnet-4",
+        PermissionId: "default",
+        EffortIndex: 1,
+        FastMode: false,
+        ThinkingEnabled: true);
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (predicate())
+            {
+                return;
+            }
+
+            await Task.Delay(20, cancellationToken);
+        }
+
+        Assert.True(predicate(), "Timed out waiting for async integration condition.");
+    }
+
+    private static void CreateSampleDeclarativeViewPlugin(string builtinRoot)
+    {
+        var pluginDir = Path.Combine(builtinRoot, "test.live-panel");
+        Directory.CreateDirectory(pluginDir);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            {
+              "schema": 1,
+              "id": "test.live-panel",
+              "name": "Live Panel Test",
+              "version": "1.0.0",
+              "description": "Integration test plugin for AwWorkbenchRuntime panel wiring.",
+              "publisher": "Octopus",
+              "engines": { "api": 0, "engine": ">=2.6.0" },
+              "main": "main.js",
+              "builtin": true,
+              "activation": ["onStartup"],
+              "contributes": {
+                "panels": [
+                  {
+                    "id": "test.live-panel.panel",
+                    "title": "Live Panel View",
+                    "icon": "lucide:activity",
+                    "scope": "global",
+                    "order": 1
+                  }
+                ]
+              }
+            }
+            """);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { panels, ui } from 'octopus';
+
+            export function activate(ctx) {
+              ctx.subscriptions.push(
+                panels.register('test.live-panel.panel', {
+                  open() {
+                    return {
+                      render() {
+                        return ui.column({ gap: 2 }, [
+                          ui.text('Hello from live Jaunt plugin'),
+                        ]);
+                      },
+                    };
+                  },
+                })
+              );
+            }
+            """);
+    }
+
+    private sealed class FakeStreamingTransportFactory : IAwAgentTransportFactory
+    {
+        public bool FailStart { get; set; }
+
+        public IAwAgentTransport Create(string agentId) => new FakeStreamingTransport(agentId, () => FailStart);
+
+        private sealed class FakeStreamingTransport(string agentId, Func<bool> shouldFailStart) : IAwAgentTransport
+        {
+            private bool _connected;
+
+            public event Action<AcpRuntimeEvent>? EventReceived;
+
+            public bool IsConnected => _connected;
+
+            public string? SessionId => _connected ? "sess-" + agentId : null;
+
+            public int ProtocolVersion => 2;
+
+            public string SourceLabel => "FakeACP";
+
+            public AcpSessionModeState? Modes => null;
+
+            public AcpSessionModelState? Models => null;
+
+            public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+
+            public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+
+            public Task<AcpSessionStartResult> StartAsync(
+                AwAgentTransportStartRequest request,
+                AcpSessionCallbacks callbacks,
+                CancellationToken cancellationToken = default)
+            {
+                if (shouldFailStart())
+                {
+                    return Task.FromException<AcpSessionStartResult>(
+                        new FileNotFoundException($"CLI binary for '{agentId}' is not installed on PATH."));
+                }
+
+                _connected = true;
+                return Task.FromResult(new AcpSessionStartResult
+                {
+                    SessionId = "sess-" + agentId,
+                });
+            }
+
+            public Task<AcpPromptResult> PromptAsync(
+                string text,
+                IReadOnlyList<AcpPromptAttachment>? attachments = null,
+                Action? onPromptWritten = null,
+                CancellationToken cancellationToken = default)
+            {
+                onPromptWritten?.Invoke();
+                EventReceived?.Invoke(new AcpTextDeltaEvent("message", $"Streamed reply from {agentId}: {text}", "m-1"));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            }
+
+            public Task CancelAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public ValueTask DisposeAsync()
+            {
+                _connected = false;
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }
