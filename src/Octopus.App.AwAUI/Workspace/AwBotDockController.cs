@@ -1,0 +1,99 @@
+using AwA.Arc.Dock;
+using AwAUI.UI;
+using Octopus.Core.Projects;
+
+namespace Octopus.App.AwAUI.Workspace;
+
+/// <summary>
+/// Center dock layout controller for one Bot workspace: hosts live bot chat tabs and editable bot home files
+/// (<c>SOUL.md</c>, <c>MEMORY.md</c>) with split-right and warm agent tab preservation.
+/// 1:1 AwAUI counterpart of <c>BotDockController</c>.
+/// </summary>
+public sealed class AwBotDockController : IDisposable
+{
+    private readonly Project _backingProject;
+    private readonly AwProjectDockController _inner;
+    private bool _disposed;
+
+    public AwBotDockController(
+        string botId,
+        string botName,
+        string botHomePath,
+        IAwTabContentRegistry registry,
+        AwCloseConfirmation? confirmation = null,
+        Func<ProjectItem?>? newChatFactory = null,
+        AwWarmAgentDocking? warmDocking = null)
+    {
+        BotId = botId;
+        _backingProject = new Project
+        {
+            Id = "bot:" + botId,
+            Name = botName,
+            Path = botHomePath,
+        };
+        _inner = new AwProjectDockController(
+            _backingProject,
+            registry,
+            confirmation,
+            newChatFactory,
+            warmDocking);
+    }
+
+    public string BotId { get; }
+
+    public DockWorkspace Workspace => _inner.Workspace;
+
+    public AwWarmAgentDocking WarmDocking => _inner.WarmDocking;
+
+    public DockPane? ActivePane => _inner.ActivePane;
+
+    public int PaneCount => _inner.PaneCount;
+
+    public event EventHandler? Changed
+    {
+        add => _inner.Changed += value;
+        remove => _inner.Changed -= value;
+    }
+
+    public DockPane OpenChatTab(string chatId, string title, string? agentId = "claude", bool activate = true) =>
+        _inner.OpenItem(
+            new ProjectItem
+            {
+                Id = chatId,
+                Kind = ProjectItemKind.Agent,
+                Title = title,
+                AgentId = agentId,
+            },
+            activate);
+
+    public DockPane OpenHomeFileTab(string fileId, string fileName, bool activate = true) =>
+        _inner.OpenItem(
+            new ProjectItem
+            {
+                Id = fileId,
+                Kind = ProjectItemKind.File,
+                Title = fileName,
+            },
+            activate);
+
+    public bool ActivateTab(string itemId) => _inner.ActivateTab(itemId);
+
+    public bool SplitRight(string? paneId = null) => _inner.SplitRight(paneId);
+
+    public Task<bool> CloseTabAsync(string itemId, bool force = false) => _inner.CloseTabAsync(itemId, force);
+
+    public Node? DetachToWindow(string itemId, Node placeholder) => _inner.DetachToWindow(itemId, placeholder);
+
+    public void ReattachFromWindow(string itemId, Node? content) => _inner.ReattachFromWindow(itemId, content);
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _inner.Dispose();
+    }
+}
