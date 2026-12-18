@@ -5,12 +5,15 @@ using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Launcher;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
 using Octopus.App.Settings;
+using Octopus.App.Shell;
 using Octopus.Core.Agents;
 using Octopus.Core.Common;
+using Octopus.Plugins.Customizations;
 using TKCode.Arc;
 using TKCode.Arc.Icons.Lucide;
 
@@ -351,7 +354,9 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     [ObservableProperty] public partial bool SupportsImageAttachments { get; private set; }
 
     // Dynamic toolbar selectors (shown ONLY when the active agent supports them)
-    [ObservableProperty] public partial bool ShowModeSelector { get; private set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAgentPicker), nameof(ShowFooterModeSelector))]
+    public partial bool ShowModeSelector { get; private set; }
     [ObservableProperty] public partial bool ShowPermissionSelector { get; private set; }
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowSplitEffortInCapsule), nameof(ShowStandaloneEffortSelector))]
@@ -371,6 +376,27 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     // Rich popover choice lists
     public ObservableCollection<ComposerChoiceItem> ModeChoices { get; } = [];
+
+    /// <summary>
+    /// Custom agents from the agent file locations, listed under the modes like VS Code's agent picker. Selecting one
+    /// hands its instructions to the session with the next prompt; the agent's own mode stays as it is.
+    /// </summary>
+    public ObservableCollection<ComposerChoiceItem> CustomAgentChoices { get; } = [];
+    private readonly Dictionary<string, DiscoveredCustomization> _customAgents = new(StringComparer.OrdinalIgnoreCase);
+
+    [ObservableProperty] public partial string? SelectedCustomAgentId { get; private set; }
+    public bool HasCustomAgents => CustomAgentChoices.Count > 0;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowAgentPicker), nameof(ShowFooterModeSelector))]
+    public partial bool SupportsCustomAgents { get; internal set; }
+
+    public bool ShowAgentPicker => SupportsCustomAgents || ShowModeSelector || HasCustomAgents;
+
+    /// <summary>Keep the footer mode pill for sessions without a local agent picker.</summary>
+    public bool ShowFooterModeSelector => ShowModeSelector && !SupportsCustomAgents && !HasCustomAgents;
+    public DiscoveredCustomization? SelectedCustomAgent =>
+        SelectedCustomAgentId is { } id && _customAgents.TryGetValue(id, out var agent) ? agent : null;
+
     public ObservableCollection<ComposerChoiceItem> PermissionChoices { get; } = [];
     public ObservableCollection<ComposerChoiceItem> ModelChoices { get; } = [];
     private readonly BatchObservableCollection<ComposerChoiceItem> _filteredModelChoices = [];
@@ -426,7 +452,8 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
     public bool FastConfigIsBoolean => _fastConfigIsBoolean;
 
     public string SelectedModeLabel =>
-        ModeChoices.FirstOrDefault(c => c.Id == SelectedModeId)?.Label
+        SelectedCustomAgent?.DisplayName
+        ?? ModeChoices.FirstOrDefault(c => c.Id == SelectedModeId)?.Label
         ?? AppLangResources.Get(AppLangResourceKind.AgentGuiModeLabel);
 
     public string SelectedPermissionLabel =>
@@ -1675,14 +1702,14 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
         }
         if (unchanged)
         {
-            foreach (var c in ModeChoices) c.IsSelected = c.Id == SelectedModeId;
+            foreach (var c in ModeChoices) c.IsSelected = IsModeChecked(c.Id);
         }
         else
         {
             ModeChoices.Clear();
             foreach (var (id, label, desc) in list)
             {
-                ModeChoices.Add(new ComposerChoiceItem(id, label, SelectMode, desc) { IsSelected = id == SelectedModeId });
+                ModeChoices.Add(new ComposerChoiceItem(id, label, SelectMode, desc) { IsSelected = IsModeChecked(id) });
             }
         }
         OnPropertyChanged(nameof(SelectedModeLabel));
@@ -2179,8 +2206,78 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     private void SelectMode(string id)
     {
+        // As in VS Code, picking a mode leaves the custom agent.
+        SelectedCustomAgentId = null;
         SelectedModeId = id;
         IsModePickerOpen = false;
+    }
+
+    /// <summary>One check mark in the whole picker: a selected custom agent takes it from the mode beneath it.</summary>
+    private bool IsModeChecked(string id) => SelectedCustomAgentId is null && id == SelectedModeId;
+
+    /// <summary>Replaces the custom agent list; a selected agent whose file is gone is deselected.</summary>
+    public void ApplyCustomAgents(IReadOnlyList<DiscoveredCustomization> agents)
+    {
+        _customAgents.Clear();
+        CustomAgentChoices.Clear();
+        foreach (var agent in agents)
+        {
+            if (!_customAgents.TryAdd(agent.Name, agent)) continue;
+            CustomAgentChoices.Add(new ComposerChoiceItem(agent.Name, agent.DisplayName, SelectCustomAgent, agent.Description)
+            {
+                IsSelected = string.Equals(agent.Name, SelectedCustomAgentId, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        if (SelectedCustomAgentId is { } selected && !_customAgents.ContainsKey(selected)) SelectedCustomAgentId = null;
+        OnPropertyChanged(nameof(HasCustomAgents));
+        OnPropertyChanged(nameof(ShowAgentPicker));
+        OnPropertyChanged(nameof(ShowFooterModeSelector));
+        OnPropertyChanged(nameof(SelectedModeLabel));
+    }
+
+    public void SelectCustomAgent(string id)
+    {
+        // There is no "none" row: picking the selected agent again (or any mode) goes back to the plain agent.
+        SelectedCustomAgentId = string.Equals(SelectedCustomAgentId, id, StringComparison.OrdinalIgnoreCase) ? null : id;
+        IsModePickerOpen = false;
+    }
+
+    partial void OnSelectedCustomAgentIdChanged(string? value)
+    {
+        foreach (var c in CustomAgentChoices) c.IsSelected = string.Equals(c.Id, value, StringComparison.OrdinalIgnoreCase);
+        foreach (var c in ModeChoices) c.IsSelected = IsModeChecked(c.Id);
+        OnPropertyChanged(nameof(SelectedCustomAgent));
+        OnPropertyChanged(nameof(SelectedModeLabel));
+    }
+
+    /// <summary>
+    /// Raised to edit a custom agent file (its path) or to create one (null). The tab opens it in the editor; without a
+    /// handler the file goes to the system editor and "new" falls back to the settings page.
+    /// </summary>
+    public event EventHandler<string?>? CustomAgentFileRequested;
+
+    [RelayCommand]
+    private void EditCustomAgent(string? id)
+    {
+        if (id is null || !_customAgents.TryGetValue(id, out var agent)) return;
+        IsModePickerOpen = false;
+        if (CustomAgentFileRequested is { } handler) handler(this, agent.SourcePath);
+        else AppHost.TryGetExisting<Octopus.Platform.IFileOpener>()?.Open(agent.SourcePath);
+    }
+
+    [RelayCommand]
+    private void CreateCustomAgent()
+    {
+        IsModePickerOpen = false;
+        if (CustomAgentFileRequested is { } handler) handler(this, null);
+        else AppHost.TryGetExisting<ISettingsNavigator>()?.OpenSettings("skills-locations");
+    }
+
+    [RelayCommand]
+    private void ConfigureCustomAgents()
+    {
+        IsModePickerOpen = false;
+        AppHost.TryGetExisting<ISettingsNavigator>()?.OpenSettings("skills-locations");
     }
 
     private void SelectPermission(string id)
@@ -2349,7 +2446,7 @@ public sealed partial class AgentComposerCapabilities : ObservableObject
 
     partial void OnSelectedModeIdChanged(string? value)
     {
-        foreach (var c in ModeChoices) c.IsSelected = c.Id == value;
+        foreach (var c in ModeChoices) c.IsSelected = IsModeChecked(c.Id);
         OnPropertyChanged(nameof(SelectedModeLabel));
         if (_syncing || string.IsNullOrEmpty(value)) return;
         if (_modeConfigId is not null && _onConfigSelectChanged is not null)

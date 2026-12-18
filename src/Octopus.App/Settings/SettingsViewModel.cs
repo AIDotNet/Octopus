@@ -357,9 +357,15 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
             "remote-host-settings" => "agents",
             // The workbench layout customizer is embedded in the appearance page since the two were merged.
             "workbench-layout" => "appearance",
+            // The composer's "configure custom agents" row lands on the skills page's locations tab.
+            "skills-locations" => "skills",
             _ => key,
         };
         Selected = All.FirstOrDefault(s => s.Key == resolved) ?? DeviceAi[0];
+        if (key == "skills-locations" && Selected.Page is Skills.SkillsSettingsViewModel skills && skills.HasCustomizations)
+        {
+            skills.ActiveTabKey = "locations";
+        }
     }
 
     private void OnRemoteHostSettingsRequested(object? sender, string hostId)

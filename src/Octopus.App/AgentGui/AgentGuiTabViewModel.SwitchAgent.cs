@@ -131,8 +131,8 @@ public sealed partial class AgentGuiTabViewModel
     /// <summary>True when either Agent switcher or Model selector should render inside the unified engine capsule.</summary>
     public bool ShowEngineCapsule => CanSwitchAgent || Composer.ShowModelSelector;
 
-    /// <summary>Fallback standalone toolbar pickers shown only when the unified engine capsule is unavailable.</summary>
-    public bool ShowStandaloneModeSelector => !ShowEngineCapsule && Composer.ShowModeSelector;
+    // The local picker also owns create/configure, even before the first agent or ACP mode exists.
+    public bool ShowStandaloneModeSelector => Composer.ShowAgentPicker;
     public bool ShowStandalonePermissionSelector => !ShowEngineCapsule && Composer.ShowPermissionSelector;
     public bool ShowStandaloneFastToggle => !ShowEngineCapsule && Composer.ShowFastToggle;
     public bool ShowStandaloneThinkingToggle => !ShowEngineCapsule && Composer.ShowThinkingToggle;
@@ -198,8 +198,15 @@ public sealed partial class AgentGuiTabViewModel
                 OnPropertyChanged(nameof(ShowStandaloneThinkingToggle));
                 OnPropertyChanged(nameof(ShowStandaloneCustomOptions));
                 break;
-            case nameof(AgentComposerCapabilities.ShowModeSelector):
+            case nameof(AgentComposerCapabilities.ShowAgentPicker):
+            case nameof(AgentComposerCapabilities.HasCustomAgents):
                 OnPropertyChanged(nameof(ShowStandaloneModeSelector));
+                break;
+            case nameof(AgentComposerCapabilities.IsModePickerOpen):
+                if (Composer.IsModePickerOpen)
+                {
+                    QueueRefreshCustomAgents();
+                }
                 break;
             case nameof(AgentComposerCapabilities.ShowPermissionSelector):
                 OnPropertyChanged(nameof(ShowStandalonePermissionSelector));

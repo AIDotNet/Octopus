@@ -1153,6 +1153,11 @@
     <unit id="AgentGuiToolDone"><segment><source>Done</source></segment></unit>
     <unit id="AgentGuiToolFailed"><segment><source>Failed</source></segment></unit>
     <unit id="AgentGuiModeLabel"><segment><source>Mode</source></segment></unit>
+    <unit id="AgentGuiCustomAgentsLabel"><segment><source>Custom Agents</source></segment></unit>
+    <unit id="AgentGuiConfigureCustomAgents"><segment><source>Configure Custom Agents...</source></segment></unit>
+    <unit id="AgentGuiCreateCustomAgent"><segment><source>New Custom Agent</source></segment></unit>
+    <unit id="AgentGuiEditCustomAgent"><segment><source>Edit agent file</source></segment></unit>
+    <unit id="AgentGuiCustomAgentUnreadable"><segment><source>Cannot use custom agent "{0}". Check that its file is readable, contains instructions, and is no larger than 256 KiB, then try again.</source></segment></unit>
     <unit id="AgentGuiPermissionLabel"><segment><source>Permission</source></segment></unit>
     <unit id="AgentGuiModelLabel"><segment><source>Model</source></segment></unit>
     <unit id="AgentGuiEffortLabel"><segment><source>Effort</source></segment></unit>
