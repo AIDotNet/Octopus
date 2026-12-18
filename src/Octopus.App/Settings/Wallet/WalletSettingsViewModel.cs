@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Remote;
 using Octopus.Platform;
 using Octopus.Remote.Relay;
@@ -893,12 +893,12 @@ public sealed partial class WalletSettingsViewModel : ObservableObject, IDisposa
 
     private static Task RunOnUiAsync(Action action)
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             action();
             return Task.CompletedTask;
         }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        return UiDispatcher.Current.InvokeAsync(action);
     }
 
     private void CancelOrderPolling()

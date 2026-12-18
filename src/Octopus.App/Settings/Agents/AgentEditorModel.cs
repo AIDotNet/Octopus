@@ -1,6 +1,7 @@
 using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Agents;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 
@@ -70,7 +71,7 @@ public sealed partial class AgentEditorModel : ObservableObject
             else if (_mode == JsonMode && !ReadJson())
             {
                 // Tell the switch it did not move.
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => OnPropertyChanged(nameof(Mode)));
+                UiDispatcher.Current.Post(() => OnPropertyChanged(nameof(Mode)));
                 return;
             }
             _mode = value;

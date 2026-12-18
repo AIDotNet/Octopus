@@ -1,7 +1,7 @@
 using Avalonia.Controls;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Platform;
@@ -41,8 +41,8 @@ public sealed partial class UpdateCardViewModel : ObservableObject
         _window = window;
         updates.Changed += (_, _) =>
         {
-            if (Dispatcher.UIThread.CheckAccess()) Refresh();
-            else Dispatcher.UIThread.Post(Refresh);
+            if (UiDispatcher.Current.CheckAccess()) Refresh();
+            else UiDispatcher.Current.Post(Refresh);
         };
         Refresh();
     }

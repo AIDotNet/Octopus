@@ -7,8 +7,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files.Code;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Preview;
@@ -232,7 +232,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
 
         if (removedZones.Count > 0 || removedHost is not null)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 foreach (var zone in removedZones) DetachViewZoneSurface(zone);
                 removedHost?.ClearPluginViewZones();
@@ -509,7 +509,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
     {
         var targetId = string.IsNullOrWhiteSpace(editorId) ? _activeEditorId : editorId;
         if (string.IsNullOrWhiteSpace(targetId) || !_editors.TryGetValue(targetId, out var host)) return false;
-        return await Dispatcher.UIThread.InvokeAsync(() => host.SaveAsync()).ConfigureAwait(false);
+        return await UiDispatcher.Current.InvokeAsync(() => host.SaveAsync()).ConfigureAwait(false);
     }
 
     internal async Task<int> SaveAllEditorsAsync()
@@ -518,7 +518,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         var saved = 0;
         foreach (var host in hosts)
         {
-            if (host.GetMetadataSnapshot().IsDirty && await Dispatcher.UIThread.InvokeAsync(() => host.SaveAsync()).ConfigureAwait(false))
+            if (host.GetMetadataSnapshot().IsDirty && await UiDispatcher.Current.InvokeAsync(() => host.SaveAsync()).ConfigureAwait(false))
             {
                 saved++;
             }
@@ -991,7 +991,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         var height = Math.Clamp(heightInLines ?? 5.0, 1.0, 24.0);
         var clonedTree = tree?.DeepClone();
 
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (previous is not null) DetachViewZoneSurface(previous);
             if (!_editors.TryGetValue(editorId, out var currentHost)) return;
@@ -1022,7 +1022,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         }
         if (removed is null) return;
 
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             DetachViewZoneSurface(removed);
             if (_editors.TryGetValue(editorId, out var host))
@@ -1096,7 +1096,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
 
         if (removedZones.Count > 0)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 foreach (var zone in removedZones)
                 {
@@ -1216,7 +1216,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
         if (!_editors.ContainsKey(editorId)) return;
         // Coalesce burst decoration updates (e.g. git-gutter's 4 back-to-back setDecorations calls) into one frame build+paint.
         if (!_pendingSnapshotPushes.TryAdd(editorId, 0)) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _pendingSnapshotPushes.TryRemove(editorId, out _);
             if (_editors.TryGetValue(editorId, out var host))
@@ -1224,7 +1224,7 @@ public sealed class PluginTextEditorService : IPluginTextEditorBufferProvider
                 var snapshot = BuildRenderSnapshot(editorId);
                 host.ApplyPluginDecorations(snapshot);
             }
-        }, DispatcherPriority.Render);
+        }, UiDispatchPriority.Render);
     }
 
     private string GetActiveSnapshotJson()
@@ -1764,11 +1764,11 @@ public sealed class PluginAppCommandExecutor(
         var line = ReadJsonInt(payload, "line");
         var column = ReadJsonInt(payload, "column");
         var opener = services?.GetService<IItemOpener>() ?? throw PluginApiException.Unsupported(CommandWorkspaceOpenFile);
-        return Dispatcher.UIThread.InvokeAsync<JsonNode?>(() =>
+        return UiDispatcher.Current.InvokeAsync<JsonNode?>(() =>
         {
             var item = opener.OpenFile(fullPath, line, column);
             return item is null ? null : JsonValue.Create(item.Id);
-        }).GetTask();
+        });
     }
 
     private Task<JsonNode?> ExecuteOpenViewAsync(JsonObject? payload)
@@ -1776,7 +1776,7 @@ public sealed class PluginAppCommandExecutor(
         var viewId = ReadString(payload, "viewId");
         if (string.IsNullOrWhiteSpace(viewId)) throw PluginApiException.Invalid("\"viewId\" is required.");
         var workbench = services?.GetService<PluginWorkbench>() ?? throw PluginApiException.Unsupported(CommandWorkspaceOpenView);
-        return Dispatcher.UIThread.InvokeAsync<JsonNode?>(() =>
+        return UiDispatcher.Current.InvokeAsync<JsonNode?>(() =>
         {
             if (workbench.FindView(viewId) is not var (host, view))
             {
@@ -1784,7 +1784,7 @@ public sealed class PluginAppCommandExecutor(
             }
             var item = workbench.OpenView(host, view, payload?["state"], ReadString(payload, "title"));
             return item is null ? null : JsonValue.Create(item.Id);
-        }).GetTask();
+        });
     }
 
     private Task<JsonNode?> ExecuteOpenTerminalAsync(JsonObject? payload)
@@ -1793,7 +1793,7 @@ public sealed class PluginAppCommandExecutor(
         var title = ReadString(payload, "title");
         var opener = services?.GetService<IItemOpener>() ?? throw PluginApiException.Unsupported(CommandWorkspaceOpenTerminal);
         var projectSvc = services?.GetService<IProjectService>();
-        return Dispatcher.UIThread.InvokeAsync<JsonNode?>(() =>
+        return UiDispatcher.Current.InvokeAsync<JsonNode?>(() =>
         {
             var item = opener.OpenTerminal(workingDirectory: cwd);
             if (item is not null && !string.IsNullOrWhiteSpace(title))
@@ -1801,19 +1801,19 @@ public sealed class PluginAppCommandExecutor(
                 projectSvc?.SetItemTitle(item.Id, title.Trim());
             }
             return item is null ? null : JsonValue.Create(item.Id);
-        }).GetTask();
+        });
     }
 
     private Task<JsonNode?> ExecuteCloseActiveAsync()
     {
         var projectSvc = services?.GetService<IProjectService>() ?? throw PluginApiException.Unsupported(CommandWorkspaceCloseActive);
-        return Dispatcher.UIThread.InvokeAsync<JsonNode?>(() =>
+        return UiDispatcher.Current.InvokeAsync<JsonNode?>(() =>
         {
             var activeId = projectSvc.Current?.ActiveItemId;
             if (string.IsNullOrEmpty(activeId)) return JsonValue.Create(false);
             projectSvc.RemoveItem(activeId);
             return JsonValue.Create(true);
-        }).GetTask();
+        });
     }
 
     private Task<JsonNode?> ExecutePreviewOpenAsync(JsonObject? payload)
@@ -1824,11 +1824,11 @@ public sealed class PluginAppCommandExecutor(
             throw PluginApiException.Invalid("A valid allowed preview URL is required.");
         }
         var opener = services?.GetService<IItemOpener>() ?? throw PluginApiException.Unsupported(CommandPreviewOpen);
-        return Dispatcher.UIThread.InvokeAsync<JsonNode?>(() =>
+        return UiDispatcher.Current.InvokeAsync<JsonNode?>(() =>
         {
             var item = opener.OpenWebPreview(url);
             return item is null ? null : JsonValue.Create(item.Id);
-        }).GetTask();
+        });
     }
 
     private JsonNode? ExecutePanelOpen(JsonObject? payload)

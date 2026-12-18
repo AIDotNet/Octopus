@@ -10,8 +10,8 @@ using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
-using Avalonia.Threading;
 using Avalonia.Utilities;
+using Octopus.App.Common.Abstractions;
 using StreamMark.Core.Highlighting;
 using TKCode.Arc;
 using TKCode.Arc.DesignTokens;
@@ -356,7 +356,7 @@ public sealed class CodeView : Control, ILogicalScrollable
         ClearGutterLayouts();
     }
 
-    private void OnArcThemeChanged(object? sender, ArcThemeChangedEventArgs e) => Dispatcher.UIThread.Post(RefreshPalette, DispatcherPriority.Background);
+    private void OnArcThemeChanged(object? sender, ArcThemeChangedEventArgs e) => UiDispatcher.Current.Post(RefreshPalette, UiDispatchPriority.Background);
 
     private void RefreshPalette()
     {
@@ -582,7 +582,7 @@ public sealed class CodeView : Control, ILogicalScrollable
             // renders (Avalonia throws, and the window stops repainting): it hears of the new extent after this frame.
             if (_scrollNoticePosted) return;
             _scrollNoticePosted = true;
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 _scrollNoticePosted = false;
                 InvalidateMeasure();
@@ -1234,11 +1234,11 @@ public sealed class CodeView : Control, ILogicalScrollable
         if (_highlightQueued) return;
         _highlightQueued = true;
         // Text, language and marks arrive one after the other from bindings: they are read once, after all three.
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _highlightQueued = false;
             StartHighlight();
-        }, DispatcherPriority.Loaded);
+        }, UiDispatchPriority.Loaded);
     }
 
     private void StartHighlight()
@@ -1399,11 +1399,11 @@ public sealed class CodeView : Control, ILogicalScrollable
             finally
             {
                 preSession?.Dispose();
-                Dispatcher.UIThread.Post(() =>
+                UiDispatcher.Current.Post(() =>
                 {
                     if (completed && version == _highlightVersion) _highlightIncomplete = false;
                     done.TrySetResult();
-                }, DispatcherPriority.Background);
+                }, UiDispatchPriority.Background);
             }
         });
     }
@@ -1450,7 +1450,7 @@ public sealed class CodeView : Control, ILogicalScrollable
             }
             done = end;
             chunk = Math.Min(chunk * 4, 16000);
-            Dispatcher.UIThread.Post(() => ApplySpans(version, batch, onlyOldOf), DispatcherPriority.Background);
+            UiDispatcher.Current.Post(() => ApplySpans(version, batch, onlyOldOf), UiDispatchPriority.Background);
         }
     }
 

@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Text.RegularExpressions;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Shell;
@@ -1040,7 +1040,7 @@ public sealed partial class AccountDevicesSettingsViewModel : ObservableObject, 
     private void Post(Action action)
     {
         if (_disposed) return;
-        if (Dispatcher.UIThread.CheckAccess()) action();
-        else Dispatcher.UIThread.Post(() => { if (!_disposed) action(); });
+        if (UiDispatcher.Current.CheckAccess()) action();
+        else UiDispatcher.Current.Post(() => { if (!_disposed) action(); });
     }
 }

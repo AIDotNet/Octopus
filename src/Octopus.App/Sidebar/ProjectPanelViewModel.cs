@@ -9,6 +9,7 @@ using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
 using Octopus.App.Collab;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
@@ -235,7 +236,7 @@ public sealed partial class ProjectPanelViewModel : ObservableObject, IRecipient
             if (_disposed) return;
             if (!_isActive) { _dirty = true; return; }
             RefreshCollabBadges();
-        }, Avalonia.Threading.DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     });
     private void OnDevicesChanged(object? sender, EventArgs e) => UiContext.Run(() =>
     {

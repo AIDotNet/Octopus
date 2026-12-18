@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
 using Octopus.Platform;
@@ -249,7 +249,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
         IDisposable? inner;
         try
         {
-            inner = await Dispatcher.UIThread.InvokeAsync(() =>
+            inner = await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (cancellationToken.IsCancellationRequested || _disposed || !running.Client.IsRunning) return null;
                 return editor.AttachLanguageClient(running.Client, uri, languageId);
@@ -584,7 +584,7 @@ public sealed class LanguageServerManager : ILanguageServerManager
         // thread leaves _context null so incoming server messages mutate TextModel / MarkerService off-thread.
         if (SynchronizationContext.Current is null && Avalonia.Application.Current is not null)
         {
-            return Dispatcher.UIThread.InvokeAsync(() => client.StartAsync(input, output, cancellationToken));
+            return UiDispatcher.Current.InvokeAsync(() => client.StartAsync(input, output, cancellationToken));
         }
         return client.StartAsync(input, output, cancellationToken);
     }

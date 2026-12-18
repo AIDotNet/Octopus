@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.Core.Plugins;
@@ -51,11 +51,11 @@ public sealed class PluginWorkbench
         _projects = projects;
         _opener = opener;
         _pickers = pickers;
-        manager.ViewOpener = (host, view, args) => Dispatcher.UIThread.InvokeAsync(() =>
+        manager.ViewOpener = (host, view, args) => UiDispatcher.Current.InvokeAsync(() =>
         {
             var options = args.Count > 0 ? args[0] as JsonObject : null;
             OpenView(host, view, options?["state"], options?["title"]?.GetValue<string>());
-        }).GetTask();
+        });
     }
 
     public PluginManager Manager { get; }
@@ -72,7 +72,7 @@ public sealed class PluginWorkbench
     internal void Post(string pluginId, string instanceId, Action<IPluginSurface> action)
     {
         if (!_surfaces.TryGetValue((pluginId, instanceId), out var surface)) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             // The surface may have closed while this waited.
             if (_surfaces.TryGetValue((pluginId, instanceId), out var current) && ReferenceEquals(current, surface)) action(surface);
@@ -98,7 +98,7 @@ public sealed class PluginWorkbench
             pending = new PendingTree(surface) { Tree = tree };
             _pendingTrees[key] = pending;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             JsonNode? latest;
             lock (_pendingTrees)
@@ -146,7 +146,7 @@ public sealed class PluginWorkbench
     /// </summary>
     public ProjectItem? OpenView(PluginHost host, ViewContribution view, JsonNode? state = null, string? title = null)
     {
-        Dispatcher.UIThread.VerifyAccess();
+        if (!UiDispatcher.Current.CheckAccess()) throw new InvalidOperationException("Call from invalid thread");
         var existing = view.Singleton switch
         {
             ViewSingleton.Project => _projects.Current?.Items.FirstOrDefault(i => i.Kind == ProjectItemKind.Plugin && i.ViewId == view.Id),

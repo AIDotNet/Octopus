@@ -22,6 +22,7 @@ using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Explorer.Subagent;
 using Octopus.App.Files;
@@ -1436,11 +1437,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return removed;
         }
 
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             return RemoveMatching();
         }
-        return Dispatcher.UIThread.Invoke(RemoveMatching);
+        return UiDispatcher.Current.InvokeAsync(RemoveMatching).GetAwaiter().GetResult();
     }
 
     private void TrackOwnedCollabDelivery(string? deliveryId)
@@ -3003,7 +3004,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             // Set the replay flag before StartAsync: the session emits session/load history synchronously, and a
             // fire-and-forget UI post can run after those events and drop them (empty timeline on reopen).
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 SourceLabel = session.SourceLabel;
@@ -3034,7 +3035,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             var appliedStart = false;
             var needsLocalTranscriptHydration = false;
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 appliedStart = true;
@@ -3148,7 +3149,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 && !IsSessionAdvertisedModel(session, initialTargetModel))
             {
                 var desiredCustomModel = initialTargetModel;
-                var hasCustomChoice = await Dispatcher.UIThread.InvokeAsync(() =>
+                var hasCustomChoice = await UiDispatcher.Current.InvokeAsync(() =>
                     Composer.ModelChoices.Any(c => string.Equals(c.Id, desiredCustomModel, StringComparison.OrdinalIgnoreCase)));
                 var hasEnvBackedCustomModel = !hasCustomChoice
                     && _definition.Capabilities.Model?.AllowCustom == true
@@ -3159,7 +3160,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 {
                     await TrySelectDefaultSlotForEnvModelAsync(session, plan.Environment, desiredCustomModel, ct).ConfigureAwait(false);
                     var underlyingModelId = GetSessionReportedModelId(session);
-                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    await UiDispatcher.Current.InvokeAsync(() =>
                     {
                         if (!IsCurrentConnect(generation, attempt.Cancellation) || !ReferenceEquals(_session, session))
                         {
@@ -3193,7 +3194,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
             var becameReady = false;
             var needsConnectorReconnect = false;
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)
                     || !ReferenceEquals(_session, session)
@@ -3253,7 +3254,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             if (!_initialPromptSent && !string.IsNullOrWhiteSpace(_item.Launch?.Prompt))
             {
                 Task? pump = null;
-                await Dispatcher.UIThread.InvokeAsync(() =>
+                await UiDispatcher.Current.InvokeAsync(() =>
                 {
                     if (!IsCurrentConnect(generation, attempt.Cancellation)
                         || !ReferenceEquals(_session, session)
@@ -3331,7 +3332,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             else
             {
                 Task? pump = null;
-                await Dispatcher.UIThread.InvokeAsync(() =>
+                await UiDispatcher.Current.InvokeAsync(() =>
                 {
                     if (!IsCurrentConnect(generation, attempt.Cancellation)
                         || !ReferenceEquals(_session, session)
@@ -3383,7 +3384,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             HashSet<string> discardedOwned = [];
             List<string> discardedOps = [];
             var hadCollab = false;
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 Interlocked.CompareExchange(ref _readySessionGeneration, 0, generation);
@@ -3410,7 +3411,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             HashSet<string> discardedOwned = [];
             List<string> discardedOps = [];
             var hadCollab = false;
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!IsCurrentConnect(generation, attempt.Cancellation)) return;
                 Interlocked.CompareExchange(ref _readySessionGeneration, 0, generation);
@@ -5350,7 +5351,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
         if (turns is null || turns.Count == 0) return;
 
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        await UiDispatcher.Current.InvokeAsync(() =>
         {
             if (!IsCurrentConnect(generation, attemptCancellation) || Timeline.Count > 0) return;
 
@@ -5547,7 +5548,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         if (_disposed) return;
         await DisconnectInternalAsync().ConfigureAwait(false);
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        await UiDispatcher.Current.InvokeAsync(() =>
         {
             if (_disposed) return;
             _manualStopRequested = false;
@@ -6068,8 +6069,8 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 ? CollabReportPublication.TurnClosed
                 : CollabReportPublication.NoActiveTurn;
         }
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess()) Apply();
-        else Dispatcher.UIThread.Invoke(Apply);
+        if (UiDispatcher.Current.CheckAccess()) Apply();
+        else UiDispatcher.Current.InvokeAsync(Apply).GetAwaiter().GetResult();
         return outcome;
     }
 
@@ -6109,11 +6110,11 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             return RequestCancelActiveTurnAsync(isManualStop: true);
         }
 
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             return CancelOnUi();
         }
-        return Dispatcher.UIThread.InvokeAsync(CancelOnUi);
+        return UiDispatcher.Current.InvokeAsync(CancelOnUi);
     }
 
     private void RejectAllPendingApprovals()
@@ -6910,7 +6911,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         var result = await service.ExecuteSlashCommandAsync(pluginCmdId, ctx);
         if (result is null || _disposed) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_disposed) return;
             if (result.ClearInput)
@@ -7218,7 +7219,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = Task.Run(() => composer.ScanLocalSkills(root)).ContinueWith(task =>
         {
             if (!task.IsCompletedSuccessfully) return;
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 if (_disposed || generation != _localSkillsGeneration) return;
                 composer.ApplyLocalSkills(task.Result);
@@ -7257,7 +7258,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         _ = Task.Run(() => service.Discover(CustomizationKind.AgentFile, locations, root)).ContinueWith(task =>
         {
             if (!task.IsCompletedSuccessfully) return;
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 if (_disposed || generation != _customAgentsGeneration) return;
                 composer.ApplyCustomAgents(task.Result);
@@ -7596,12 +7597,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private static Task RunOnUiAsync(Action action)
     {
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             action();
             return Task.CompletedTask;
         }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        return UiDispatcher.Current.InvokeAsync(action);
     }
 
     private static bool IsTurnScopedEvent(AcpRuntimeEvent evt) => evt is
@@ -10672,7 +10673,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
 
     private void EnsureLiveTickTimer()
     {
-        if (Application.Current is null || !Dispatcher.UIThread.CheckAccess()) return;
+        if (Application.Current is null || !UiDispatcher.Current.CheckAccess()) return;
         var need = _isViewVisible && (HasRunningSubagents || HasRunningBackgroundShells || (_activeTurn is { IsStreaming: true }));
         if (need && _liveTickTimer is null)
         {
@@ -10849,7 +10850,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             // Step 2: Bind newly spawned subagents on the UI thread (before reading children so fast subagents still get their steps read).
             List<AgyChildPollWork> childWork = [];
             List<AgySubagentMessage> messages = [];
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (_disposed) return;
                 var now = DateTimeOffset.Now;
@@ -10891,7 +10892,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
             }
 
             // Step 4: Apply child tool steps, then completion/error messages on the UI thread.
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (_disposed) return;
                 var now = DateTimeOffset.Now;
@@ -12009,7 +12010,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 _permissionRestoreBlocked = false;
                 if (!string.Equals(Composer.SelectedPermissionId, unifiedMode, StringComparison.Ordinal))
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    await UiDispatcher.Current.InvokeAsync(() =>
                     {
                         if (_disposed || !ReferenceEquals(_session, session)) return;
                         Composer.SyncPermissionSelectionSilently(unifiedMode);
@@ -12067,7 +12068,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                     $"Failed to apply permission mode '{unifiedMode}' ({nativeMode}): {ex.Message}",
                     ex);
             }
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (_disposed || !ReferenceEquals(_session, session)) return;
                 ErrorBanner = $"Failed to apply permission mode '{unifiedMode}': {ex.Message}";
@@ -12089,7 +12090,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
                 throw new InvalidOperationException(
                     $"{AgentName} reported mode '{reportedMode}' instead of requested permission mode '{unifiedMode}' ({nativeMode}).");
             }
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (_disposed || !ReferenceEquals(_session, session)) return;
                 UpdateComposerFromSession(session, preserveConfiguredPermission: launchedWithFullArgs);
@@ -12099,7 +12100,7 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
         }
         else if (!string.Equals(Composer.SelectedPermissionId, unifiedMode, StringComparison.Ordinal))
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (_disposed || !ReferenceEquals(_session, session)) return;
                 Composer.SyncPermissionSelectionSilently(unifiedMode);

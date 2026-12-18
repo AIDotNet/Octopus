@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
@@ -60,7 +60,7 @@ public sealed class PluginPanels
         // Only trigger a UI-thread explorer tab sync when at least one panel's `when` clause references this key.
         if (!_watchedContextKeys.Contains(key)) return;
         if (Interlocked.Exchange(ref _contextRefreshQueued, 1) != 0) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             Interlocked.Exchange(ref _contextRefreshQueued, 0);
             Changed?.Invoke(this, EventArgs.Empty);
@@ -128,7 +128,7 @@ public sealed class PluginPanels
         // Plugins may set the same badge on a timer: an unchanged one costs no UI-thread post and no panel refresh.
         if (_badges.TryGetValue(panelId, out var current) && current == (trimmed, color, tooltip)) return;
         _badges[panelId] = (trimmed, color, tooltip);
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Find(panelId) is { } item)
             {
@@ -147,13 +147,13 @@ public sealed class PluginPanels
         {
             if (_badges.TryRemove(p.Id, out _)) any = true;
         }
-        if (any) Dispatcher.UIThread.Post(() => Changed?.Invoke(this, EventArgs.Empty));
+        if (any) UiDispatcher.Current.Post(() => Changed?.Invoke(this, EventArgs.Empty));
     }
 
     public bool RequestOpen(string panelId)
     {
         if (Find(panelId) is null) return false;
-        Dispatcher.UIThread.Post(() => OpenRequested?.Invoke(this, panelId));
+        UiDispatcher.Current.Post(() => OpenRequested?.Invoke(this, panelId));
         return true;
     }
 
@@ -247,7 +247,7 @@ public sealed class PluginPanels
             .ToList();
 
         _watchedContextKeys = CollectWatchedContextKeys(list);
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _items = list;
             Changed?.Invoke(this, EventArgs.Empty);
@@ -484,7 +484,7 @@ public sealed class PluginPanelHost : UserControl, IPluginSurface, IDisposable
     private void OnHostChanged(object? sender, PluginHost host)
     {
         if (_plugin is not null && host.Id != _plugin.Id) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_disposed) return;
             switch (host.State)

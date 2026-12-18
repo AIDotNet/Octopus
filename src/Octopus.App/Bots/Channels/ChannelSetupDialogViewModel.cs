@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
@@ -496,7 +497,7 @@ public sealed partial class ChannelSetupDialogViewModel : ObservableObject, IDis
     {
         if (string.Equals(bindingId, _createdBindingId, StringComparison.Ordinal))
         {
-            Avalonia.Threading.Dispatcher.UIThread.Post(() => IsPaired = true);
+            UiDispatcher.Current.Post(() => IsPaired = true);
         }
     }
 

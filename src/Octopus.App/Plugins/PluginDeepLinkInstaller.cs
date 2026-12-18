@@ -1,7 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Settings;
 using Octopus.App.Services;
 using Octopus.Core;
@@ -83,7 +83,7 @@ public sealed class PluginDeepLinkInstaller(
                 ? detail.Versions.FirstOrDefault(v => string.Equals(v.Version, request.Version, StringComparison.OrdinalIgnoreCase))
                 : null) ?? detail.Versions[0];
 
-            await Dispatcher.UIThread.InvokeAsync(() => ShowInstallDialogAsync(serverUrl, trustConfiguredServer, detail, targetVersion));
+            await UiDispatcher.Current.InvokeAsync(() => ShowInstallDialogAsync(serverUrl, trustConfiguredServer, detail, targetVersion));
         }
         finally
         {
@@ -297,7 +297,7 @@ public sealed class PluginDeepLinkInstaller(
 
     private async Task ShowErrorAsync(string title, string message)
     {
-        await Dispatcher.UIThread.InvokeAsync(async () =>
+        await UiDispatcher.Current.InvokeAsync(async () =>
         {
             if (windows.Window is not { } owner) return;
             await Dialog.ConfirmAsync(owner, title, message, PluginStrings.Close, "", isDanger: false);

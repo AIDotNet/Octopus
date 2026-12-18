@@ -1,11 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Text;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Engine;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -425,7 +425,7 @@ public sealed partial class AgentGuiTabViewModel
         if ((!_hasSwitchedAgents && !_hydratedFromMultiAgentStore) || _appPaths is null || _disposed) return;
         var dataDir = _appPaths.DataDirectory;
         MultiAgentTimelineDocument doc;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             doc = MultiAgentTimelineStore.Capture(_item.Id, Timeline, _pendingHandoff);
         }
@@ -441,7 +441,7 @@ public sealed partial class AgentGuiTabViewModel
     internal async Task PersistMultiAgentTimelineAsync()
     {
         if ((!_hasSwitchedAgents && !_hydratedFromMultiAgentStore) || _appPaths is null) return;
-        var doc = await Dispatcher.UIThread.InvokeAsync(() =>
+        var doc = await UiDispatcher.Current.InvokeAsync(() =>
             MultiAgentTimelineStore.Capture(_item.Id, Timeline, _pendingHandoff));
         await MultiAgentTimelineStore.SaveAsync(_appPaths.DataDirectory, doc).ConfigureAwait(false);
     }
@@ -722,7 +722,7 @@ public sealed partial class AgentGuiTabViewModel
             // interim delta turns that happened while other agents drove the session!
             var effectiveResumeId = resumeSessionId;
             var usingDeltaResume = false;
-            var snapshotItems = await Dispatcher.UIThread.InvokeAsync(() => Timeline.ToList());
+            var snapshotItems = await UiDispatcher.Current.InvokeAsync(() => Timeline.ToList());
             var deltaStartIndex = -1;
 
             if (effectiveResumeId is null && carryContext && !isRollback && _item.AgentSegments is { Count: > 0 } existingSegments)
@@ -787,7 +787,7 @@ public sealed partial class AgentGuiTabViewModel
             }
 
             AgentSwitchDividerItem? newDivider = null;
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (hasSupersededPendingSwitch && _activeSwitchDivider is not null)
                 {
@@ -1002,7 +1002,7 @@ public sealed partial class AgentGuiTabViewModel
 
                 if (fullHandoff is not null)
                 {
-                    await Dispatcher.UIThread.InvokeAsync(() =>
+                    await UiDispatcher.Current.InvokeAsync(() =>
                     {
                         fullHandoff.DividerItem = newDivider;
                         _pendingHandoff = fullHandoff;
@@ -1016,7 +1016,7 @@ public sealed partial class AgentGuiTabViewModel
                 }
             }
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (newDivider is not null)
                 {
@@ -1044,7 +1044,7 @@ public sealed partial class AgentGuiTabViewModel
         finally
         {
             Interlocked.Exchange(ref _switchInFlight, 0);
-            if (Dispatcher.UIThread.CheckAccess())
+            if (UiDispatcher.Current.CheckAccess())
             {
                 IsSwitchingAgent = false;
             }

@@ -1,12 +1,12 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.Agents.Engine;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
@@ -812,7 +812,7 @@ public sealed partial class EnginePickerViewModel : ObservableObject, IDisposabl
         try
         {
             var models = await _catalog.DiscoverModelsAsync(definition, backendRef, Context, refresh: false, cts.Token);
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(_discoverCts, cts)) return;
                 ReplacePreviewModels(models);

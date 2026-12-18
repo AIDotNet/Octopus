@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Projects;
@@ -382,27 +382,27 @@ public sealed partial class SchedulesPanelViewModel : ObservableObject, IDisposa
     private void OnSchedulerChanged(object? sender, EventArgs e)
     {
         if (_disposed) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             Refresh();
         }
         else
         {
-            Dispatcher.UIThread.Post(Refresh);
+            UiDispatcher.Current.Post(Refresh);
         }
     }
 
     private void OnCatalogChanged(object? sender, EventArgs e)
     {
         if (_disposed) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             RebuildAgentOptions();
             Refresh();
         }
         else
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 RebuildAgentOptions();
                 Refresh();

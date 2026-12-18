@@ -1,13 +1,13 @@
 using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Windows.Input;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -340,7 +340,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
                 _pendingUpdates.Enqueue((generation, client, itemId, update));
                 if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
                 {
-                    Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
+                    UiDispatcher.Current.Post(DrainPendingUpdates, UiDispatchPriority.Background);
                 }
             };
             client.AcpUpdated += _listener;
@@ -499,7 +499,7 @@ public sealed partial class RemoteBotConversationViewModel : ObservableObject, I
 
         if (!_pendingUpdates.IsEmpty && Interlocked.Exchange(ref _drainScheduled, 1) == 0)
         {
-            Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
+            UiDispatcher.Current.Post(DrainPendingUpdates, UiDispatchPriority.Background);
         }
     }
 

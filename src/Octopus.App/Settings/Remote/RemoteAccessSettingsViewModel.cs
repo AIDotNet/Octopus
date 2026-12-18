@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.Platform;
@@ -365,8 +365,8 @@ public sealed partial class RemoteAccessSettingsViewModel : ObservableObject, ID
     // The service reports from network threads.
     private void OnChanged()
     {
-        if (Dispatcher.UIThread.CheckAccess()) Refresh();
-        else Dispatcher.UIThread.Post(Refresh);
+        if (UiDispatcher.Current.CheckAccess()) Refresh();
+        else UiDispatcher.Current.Post(Refresh);
     }
 
     private void Refresh()

@@ -4,8 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Shell;
@@ -90,7 +90,7 @@ public sealed class PluginStatusBar
             plugin.Write(PluginLogLevel.Warn, $"Status bar item \"{id}\" is not declared under contributes.statusBar; it is not shown.");
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Items.Any(i => i.Plugin.Id == plugin.Id && i.Id == id)) return;
             if (Items.Count(i => i.Plugin.Id == plugin.Id) >= MaxPerPlugin) return;
@@ -102,13 +102,13 @@ public sealed class PluginStatusBar
         });
     }
 
-    public void Update(PluginHost plugin, string id, JsonObject state) => Dispatcher.UIThread.Post(() =>
+    public void Update(PluginHost plugin, string id, JsonObject state) => UiDispatcher.Current.Post(() =>
     {
         if (Items.FirstOrDefault(i => i.Plugin.Id == plugin.Id && i.Id == id) is not { } item) return;
         item.ApplyUpdate(state);
     });
 
-    public void Remove(PluginHost plugin, string id) => Dispatcher.UIThread.Post(() =>
+    public void Remove(PluginHost plugin, string id) => UiDispatcher.Current.Post(() =>
     {
         if (Items.FirstOrDefault(i => i.Plugin.Id == plugin.Id && i.Id == id) is { } item)
         {
@@ -117,7 +117,7 @@ public sealed class PluginStatusBar
         }
     });
 
-    public void RemoveAll(PluginHost plugin) => Dispatcher.UIThread.Post(() =>
+    public void RemoveAll(PluginHost plugin) => UiDispatcher.Current.Post(() =>
     {
         var removed = false;
         foreach (var item in Items.Where(i => i.Plugin.Id == plugin.Id).ToList())
@@ -149,7 +149,7 @@ public sealed class PluginStatusBar
             .ThenBy(i => i.Id, StringComparer.Ordinal)
             .ToList();
 
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _declared = list;
             Changed?.Invoke(this, EventArgs.Empty);

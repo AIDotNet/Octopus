@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Themes;
 
@@ -160,17 +160,17 @@ public sealed class PluginOverlays
             .ToList();
 
         if (Interlocked.Exchange(ref _notifyQueued, 1) != 0) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             Interlocked.Exchange(ref _notifyQueued, 0);
             StaticChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             Interlocked.Exchange(ref _notifyQueued, 0);
             StaticChanged?.Invoke(this, EventArgs.Empty);
-        }, DispatcherPriority.Render);
+        }, UiDispatchPriority.Render);
     }
 
     /// <summary>Parses a plugin JSON overlay specification into a validated, clamped <see cref="PluginOverlaySpec"/>.</summary>

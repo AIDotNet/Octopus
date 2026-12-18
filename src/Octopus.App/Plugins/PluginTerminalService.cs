@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
@@ -120,7 +120,7 @@ public sealed class PluginTerminalService : IDisposable
         var cwd = options?["cwd"] is JsonValue cv && cv.TryGetValue<string>(out var c) ? c : null;
         var command = options?["command"] is JsonValue cmdv && cmdv.TryGetValue<string>(out var cmd) ? cmd : null;
 
-        var item = await Dispatcher.UIThread.InvokeAsync(() =>
+        var item = await UiDispatcher.Current.InvokeAsync(() =>
         {
             var opened = _opener.OpenTerminal(workingDirectory: cwd)
                 ?? throw new PluginApiException("Unavailable", "No active project is open to create a terminal in.");
@@ -129,7 +129,7 @@ public sealed class PluginTerminalService : IDisposable
                 _projects.SetItemTitle(opened.Id, title.Trim());
             }
             return opened;
-        }).GetTask().ConfigureAwait(false);
+        }).ConfigureAwait(false);
 
         if (!string.IsNullOrEmpty(command) && _sessions.Find(item.Id) is { } live)
         {

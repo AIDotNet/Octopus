@@ -1,5 +1,5 @@
 using System.Text;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Files.Code;
 using Octopus.App.Plugins;
@@ -41,7 +41,7 @@ internal static class CodeEditorActionHostFactory
         {
             var remotePath = ExtractRemotePathFromUri(resource);
             if (string.IsNullOrWhiteSpace(remotePath)) return false;
-            return await Dispatcher.UIThread.InvokeAsync(async () =>
+            return await UiDispatcher.Current.InvokeAsync(async () =>
             {
                 await opener.OpenRemoteFileAsync(remotePath, line, col, hostId: hostId, preferWebPreviewForHtml: false);
                 return true;
@@ -52,7 +52,7 @@ internal static class CodeEditorActionHostFactory
         var localPath = resource.LocalPath;
         if (string.IsNullOrWhiteSpace(localPath) || !File.Exists(localPath)) return false;
 
-        return await Dispatcher.UIThread.InvokeAsync(() =>
+        return await UiDispatcher.Current.InvokeAsync(() =>
         {
             opener.OpenFile(localPath, line, col, len);
             return true;
@@ -122,9 +122,9 @@ internal static class CodeEditorActionHostFactory
         if (string.IsNullOrWhiteSpace(commandId)) return Task.CompletedTask;
         if (string.Equals(commandId, "editor.action.showReferences", StringComparison.Ordinal))
         {
-            return Dispatcher.UIThread.InvokeAsync(() => CodeEditorInterop.RunAction(editor, CodeEditorInterop.ActionGoToReferences)).GetTask();
+            return UiDispatcher.Current.InvokeAsync(() => CodeEditorInterop.RunAction(editor, CodeEditorInterop.ActionGoToReferences));
         }
-        return Dispatcher.UIThread.InvokeAsync(() => CodeEditorInterop.RunAction(editor, commandId)).GetTask();
+        return UiDispatcher.Current.InvokeAsync(() => CodeEditorInterop.RunAction(editor, commandId));
     }
 
     internal static string ApplyTextEdits(string text, IReadOnlyList<CodeEditorInterop.WorkspaceTextEditEntry> edits)

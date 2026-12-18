@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files;
 using Octopus.App.Services;
 using Octopus.Core.Projects;
@@ -213,7 +214,7 @@ public sealed class ProjectDockController : IDisposable
         {
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (!_active || _disposed || version != _activateVersion
                 || !ReferenceEquals(_projects.Current, _project)
@@ -224,7 +225,7 @@ public sealed class ProjectDockController : IDisposable
                 return;
             }
             FocusInLayout(pane, focusContent: true);
-        }, DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     }
 
     public void SplitRight()
@@ -377,13 +378,13 @@ public sealed class ProjectDockController : IDisposable
         {
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_pendingRelease.Remove(itemId))
             {
                 _ = _registry.ReleaseAsync(itemId);
             }
-        }, DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     }
 
     private void Focus(DockPane pane)
@@ -965,13 +966,13 @@ public sealed class ProjectDockController : IDisposable
         _syncing = true;
         try { _projects.ActivateItem(pane.Id); }
         finally { _syncing = false; }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }
-        }, DispatcherPriority.Input);
+        }, UiDispatchPriority.Input);
     }
 
     /// <summary>
@@ -1130,13 +1131,13 @@ public sealed class ProjectDockController : IDisposable
                 }
                 else if (_active)
                 {
-                    Dispatcher.UIThread.Post(() =>
+                    UiDispatcher.Current.Post(() =>
                     {
                         if (_active && !_disposed && ReferenceEquals(Layout.ActivePane, pane))
                         {
                             _registry.Find(pane.Id)?.FocusContent();
                         }
-                    }, DispatcherPriority.Input);
+                    }, UiDispatchPriority.Input);
                 }
                 break;
         }

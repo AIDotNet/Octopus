@@ -9,7 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Media;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Plugins.Manifests;
 using Octopus.Plugins.Runtime;
 using TKCode.Arc;
@@ -381,7 +381,7 @@ public sealed class PluginWebviewAssetServer : IDisposable
     private void RefreshThemeSnapshotOnUiIfAvailable()
     {
         var isDark = ArcTheme.Manager.IsDark;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             _themeJson = CaptureThemeJsonOnUi(isDark);
             return;
@@ -390,7 +390,7 @@ public sealed class PluginWebviewAssetServer : IDisposable
         _themeJson = BuildFallbackThemeJson(isDark);
         if (Application.Current is not null)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 if (Volatile.Read(ref _disposed) != 0) return;
                 _themeJson = CaptureThemeJsonOnUi(ArcTheme.Manager.IsDark);

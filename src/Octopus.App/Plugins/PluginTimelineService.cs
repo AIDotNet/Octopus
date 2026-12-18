@@ -5,8 +5,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Data;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Core.Plugins;
@@ -293,12 +293,12 @@ public sealed class PluginTimelineService
     private void RaiseOnUi(EventHandler? handler)
     {
         if (handler is null) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             handler.Invoke(this, EventArgs.Empty);
             return;
         }
-        Dispatcher.UIThread.Post(() => handler.Invoke(this, EventArgs.Empty), DispatcherPriority.Normal);
+        UiDispatcher.Current.Post(() => handler.Invoke(this, EventArgs.Empty), UiDispatchPriority.Normal);
     }
 
     internal static PluginTimelineService? Resolve()
@@ -674,7 +674,7 @@ public sealed class PluginTimelineCardHost : Panel
             }
         }
 
-        await Dispatcher.UIThread.InvokeAsync(() =>
+        await UiDispatcher.Current.InvokeAsync(() =>
         {
             if (epoch != _renderEpoch || _service is null)
             {

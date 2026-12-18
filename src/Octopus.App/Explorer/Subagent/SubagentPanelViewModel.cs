@@ -10,6 +10,7 @@ using Octopus.Agents.Subagents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files;
 using Octopus.App.Localization;
 using Octopus.App.Sidebar;
@@ -510,7 +511,7 @@ public sealed partial class SubagentPanelViewModel : ObservableObject, IDisposab
 
     private void EnsureTailTimer()
     {
-        if (Application.Current is null || !Dispatcher.UIThread.CheckAccess()) return;
+        if (Application.Current is null || !UiDispatcher.Current.CheckAccess()) return;
         var need = IsMounted && IsRunning;
         if (need && _tailTimer is null)
         {

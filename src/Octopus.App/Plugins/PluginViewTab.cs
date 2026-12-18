@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -361,7 +361,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private void OnHostChanged(object? sender, PluginHost host)
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_closed) return;
             var owner = _workbench.FindView(_item.ViewId)?.Host;
@@ -389,7 +389,7 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     private void OnRegistrationsChanged(object? sender, PluginHost host)
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_closed || !_visible || !_waitingForProvider || _open || _opening || !ReferenceEquals(_plugin, host)) return;
             if (_workbench.FindView(_item.ViewId) is var (owner, view) && ReferenceEquals(owner, host)
@@ -505,6 +505,6 @@ public sealed class PluginViewTab : UserControl, ITabContent, IPluginSurface
 
     public void FocusContent()
     {
-        if (_rendered is { } content) Dispatcher.UIThread.Post(() => content.Focus(), DispatcherPriority.Input);
+        if (_rendered is { } content) UiDispatcher.Current.Post(() => content.Focus(), UiDispatchPriority.Input);
     }
 }

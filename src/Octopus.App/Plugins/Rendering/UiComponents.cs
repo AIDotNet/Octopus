@@ -13,6 +13,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Octopus.App.AgentGui;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.Plugins.Runtime.Modules;
 using StreamMark.Avalonia.Extensions;
@@ -2728,7 +2729,7 @@ internal sealed class TextFieldComponent<T> : IUiComponent where T : FieldTextBo
                 finally { state.Extra = null; }
             }
         }
-        if (Bool(p, "autoFocus") == true && !field.IsFocused) Dispatcher.UIThread.Post(() => field.Focus());
+        if (Bool(p, "autoFocus") == true && !field.IsFocused) UiDispatcher.Current.Post(() => field.Focus());
     }
 }
 
