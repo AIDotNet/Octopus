@@ -1,17 +1,17 @@
 @using global::Octopus.Core.Bots
 
-<div class="octo-col" style="gap: 12px;" data-slot="bot-avatar-picker">
-    <div class="octo-row-inline">
-        <div class="octo-bot-avatar" style="@($"width:40px;height:40px;font-size:16px;background-color:{SelectedColor};")">
+<div class="octo-col" style="gap: 10px;" data-slot="bot-avatar-picker" data-lang="@LangVersion">
+    <div class="octo-row-inline" style="gap: 10px;">
+        <div class="octo-bot-avatar-lg" style="@($"width:40px;height:40px;font-size:16px;background-color:{SelectedColor};")">
             @Initial
         </div>
         <div class="octo-col" style="gap: 2px;">
-            <text style="font-weight: 600;">@AwSettingsText.Bi("选择 Bot 头像配色", "Choose Bot Avatar Color")</text>
-            <text class="octo-settings-row-desc">@SelectedColor</text>
+            <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)</text>
+            <text class="octo-settings-mono">@SelectedColor</text>
         </div>
     </div>
     <div class="octo-settings-swatch-row">
-        @foreach (var hex in Palette)
+        @foreach (var hex in BotCatalog.AvatarPalette)
         {
             var captured = hex;
             var active = string.Equals(SelectedColor, captured, StringComparison.OrdinalIgnoreCase);
@@ -25,28 +25,32 @@
 </div>
 
 @code {
-    private static readonly string[] Palette =
-    [
-        "#5B5BD6", "#0284C7", "#16A34A", "#D97706", "#EA580C", "#E11D48", "#7C3AED", "#0F766E",
-    ];
-
     public string Initial { get; set; } = "B";
 
-    public string InitialColor { get; set; } = "#5B5BD6";
+    public string InitialColor { get; set; } = AwBotUiHelpers.DefaultAvatarColor;
 
     public Action<string>? OnColorChanged { get; set; }
 
     [State]
-    private string _selectedColor = "#5B5BD6";
+    private string _selectedColor = AwBotUiHelpers.DefaultAvatarColor;
+
+    [State]
+    private int _langVersion;
 
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
         if (!string.IsNullOrWhiteSpace(InitialColor))
         {
             SelectedColor = InitialColor;
         }
     }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
     private void PickColor(string hex)
     {

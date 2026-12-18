@@ -1,34 +1,37 @@
 @using global::Octopus.Core.Bots
 
-<div class="octo-bot-dialog-card" data-slot="bot-work-item-dialog">
+<div class="octo-bot-dialog-card" data-slot="bot-work-item-dialog" data-lang="@LangVersion">
     <div class="octo-row-between">
-        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("新建 / 编辑 Bot 任务", "Bot Work Item")</text>
+        <div class="octo-col" style="gap: 2px;">
+            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateTitle)</text>
+            <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateDescription)</text>
+        </div>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
 
     <AwSettingsGroup>
-        <AwSettingsRow Header="@AwSettingsText.Bi("任务标题", "Title")">
-            <AwA.Arc.Input Value="@Title" ValueChanged="@(v => Title = v)" Placeholder="@AwSettingsText.Bi("例如 检查夜间构建回归", "e.g. Audit nightly build regressions")" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitleLabel)">
+            <AwA.Arc.Input Value="@Title"
+                           ValueChanged="@(v => Title = v)"
+                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitlePlaceholder)"
+                           Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("状态", "Status")">
+        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStatusLabel)">
             <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("优先级", "Priority")">
-            <AwA.Arc.SegmentedControl Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("完成进度 (%)", "Progress (%)")">
+        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)">
             <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
     <div class="octo-row-between">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
-            @AppLangResources.Get(AppLangResourceKind.Cancel)
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
         </AwA.Arc.Button>
         <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSave">
-            @AwSettingsText.Bi("保存任务", "Save Work Item")
+            @AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreate)
         </AwA.Arc.Button>
     </div>
 </div>
@@ -44,31 +47,29 @@
     private string _statusKey = nameof(BotWorkItemStatus.Planned);
 
     [State]
-    private string _priorityKey = nameof(BotWorkItemPriority.Normal);
-
-    [State]
     private double _progressValue;
 
-    private static readonly IReadOnlyList<SelectOption> StatusOptions =
-    [
-        new(nameof(BotWorkItemStatus.Planned), "Planned"),
-        new(nameof(BotWorkItemStatus.Working), "Working"),
-        new(nameof(BotWorkItemStatus.NeedsYou), "Needs You"),
-        new(nameof(BotWorkItemStatus.Done), "Done"),
-    ];
+    [State]
+    private int _langVersion;
 
-    private static readonly IReadOnlyList<SegmentedOption> PriorityOptions =
+    private IReadOnlyList<SelectOption> StatusOptions =>
     [
-        new(nameof(BotWorkItemPriority.Low), "Low"),
-        new(nameof(BotWorkItemPriority.Normal), "Normal"),
-        new(nameof(BotWorkItemPriority.High), "High"),
+        new(nameof(BotWorkItemStatus.Planned), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusPlanned)),
+        new(nameof(BotWorkItemStatus.Working), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusWorking)),
+        new(nameof(BotWorkItemStatus.NeedsYou), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusNeedsYou)),
+        new(nameof(BotWorkItemStatus.Done), AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusDone)),
     ];
 
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
     }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
     private void OnSave(global::AwAUI.UI.PointerEvent _)
     {
@@ -78,12 +79,11 @@
         }
 
         var status = Enum.TryParse<BotWorkItemStatus>(StatusKey, out var st) ? st : BotWorkItemStatus.Planned;
-        var priority = Enum.TryParse<BotWorkItemPriority>(PriorityKey, out var pr) ? pr : BotWorkItemPriority.Normal;
         OnSaved?.Invoke(new BotWorkItem
         {
             Title = Title.Trim(),
             Status = status,
-            Priority = priority,
+            Priority = BotWorkItemPriority.Normal,
             Progress = (int)Math.Round(ProgressValue),
             StartAt = DateTimeOffset.UtcNow,
             DueAt = DateTimeOffset.UtcNow.AddDays(1),
