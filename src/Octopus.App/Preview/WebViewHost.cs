@@ -20,6 +20,8 @@ public sealed class WebViewHost : NativeControlHost
     private Uri? _pendingUri;
     private bool _hostVisible = true;
     private bool _airspaceSuppressed;
+    private bool _externalVisible = true;
+    private bool _updatingHostVisibility;
     private bool _disposed;
 
     public IWebViewFactory WebViewFactory
@@ -147,7 +149,11 @@ public sealed class WebViewHost : NativeControlHost
         base.OnPropertyChanged(change);
         if (change.Property == IsVisibleProperty)
         {
-            SyncNativeVisibility();
+            if (!_updatingHostVisibility)
+            {
+                _externalVisible = IsVisible;
+                SyncNativeVisibility();
+            }
         }
         else if (change.Property == BoundsProperty)
         {
@@ -226,7 +232,24 @@ public sealed class WebViewHost : NativeControlHost
 
     private void SyncNativeVisibility()
     {
-        var shouldShow = !_disposed && _hostVisible && !_airspaceSuppressed && IsVisible;
+        var shouldShow = !_disposed && _hostVisible && !_airspaceSuppressed && _externalVisible;
+        if (IsVisible != shouldShow)
+        {
+            _updatingHostVisibility = true;
+            try
+            {
+                SetCurrentValue(IsVisibleProperty, shouldShow);
+            }
+            finally
+            {
+                _updatingHostVisibility = false;
+            }
+        }
+
+        // Synchronize NativeControlHost's native wrapper (e.g. Win32 AvaloniaDumbWindow) immediately so airspace
+        // suppression hides the holder HWND rather than leaving an unpainted black surface over Avalonia menus.
+        TryUpdateNativeControlPosition();
+
         if (_instance is not null)
         {
             _instance.SetVisible(shouldShow);

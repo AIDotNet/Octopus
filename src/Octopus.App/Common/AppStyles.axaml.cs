@@ -1,8 +1,12 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml;
 using Avalonia.Styling;
+using Octopus.App.Composition;
+using Octopus.App.Preview;
 using TKCode.Arc;
 
 namespace Octopus.App.Common;
@@ -13,6 +17,8 @@ public partial class AppStyles : Styles
     static AppStyles()
     {
         MenuSurface.IsOpenProperty.Changed.AddClassHandler<MenuSurface>(OnMenuSurfaceIsOpenChanged);
+        MenuSurface.OpenedEvent.AddClassHandler<MenuSurface>(OnMenuSurfaceOpened);
+        MenuSurface.ClosedEvent.AddClassHandler<MenuSurface>(OnMenuSurfaceClosed);
     }
 
     public AppStyles()
@@ -78,5 +84,19 @@ public partial class AppStyles : Styles
             }
         }
         surface.Classes.Set("no-icons", sawEntry && !hasAnyIcon);
+    }
+
+    private static void OnMenuSurfaceOpened(MenuSurface surface, RoutedEventArgs _) =>
+        SetMenuAirspaceSuppressed(surface, active: true);
+
+    private static void OnMenuSurfaceClosed(MenuSurface surface, RoutedEventArgs _) =>
+        SetMenuAirspaceSuppressed(surface, active: false);
+
+    private static void SetMenuAirspaceSuppressed(MenuSurface surface, bool active)
+    {
+        if (AppHost.Services.GetService(typeof(WebViewAirspaceCoordinator)) is WebViewAirspaceCoordinator airspace)
+        {
+            airspace.SetActive($"menu-surface:{RuntimeHelpers.GetHashCode(surface)}", active);
+        }
     }
 }

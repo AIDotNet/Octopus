@@ -254,6 +254,45 @@ public sealed class SessionTitleManagementTests
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), headers[1]);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), headers[2]);
             Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), headers[3]);
+
+            // Issue #408: a local HTML preview tab also exposes file actions in its tab context menu, and opening
+            // the menu suppresses WebViewHost.IsVisible cleanly until the menu closes.
+            var htmlPath = Path.Combine(dir, "slides.html");
+            File.WriteAllText(htmlPath, "<h1>Slides</h1>");
+            var preview = new ProjectItem { Kind = ProjectItemKind.WebPreview, Title = "slides.html", PreviewFilePath = htmlPath };
+            projects.AddItem(project, preview);
+            projects.ActivateItem(preview.Id);
+            Frames.Pump();
+
+            var previewTarget = workspaceVm.GetPaneFile(preview.Id);
+            Assert.NotNull(previewTarget);
+            Assert.Equal(htmlPath, previewTarget.LocalPath);
+            Assert.False(previewTarget.IsRemoteCopy);
+
+            var previewPane = layout.Workspace.FindPane(preview.Id)!;
+            var previewTab = layout.GetVisualDescendants()
+                .OfType<Control>()
+                .First(c => c.GetType().Name == "DockTab"
+                    && ReferenceEquals(c.GetType().GetProperty("Pane")?.GetValue(c), previewPane));
+            var previewView = previewPane.Content as Octopus.App.Preview.WebPreviewTabView;
+            Assert.NotNull(previewView);
+            Assert.True(previewView.WebViewHostControl.IsVisible);
+
+            var previewMenu = workspaceView.BuildTabContextMenu(layout, previewTab, previewPane);
+            var previewHeaders = previewMenu.Items.OfType<MenuEntry>().Select(e => e.Header as string).ToList();
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal), previewHeaders[0]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.RevealInFileManager), previewHeaders[1]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath), previewHeaders[2]);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.CloseItem), previewHeaders[3]);
+
+            previewMenu.Open(previewTab, MenuOpenFocus.First);
+            Frames.Pump();
+            Assert.True(previewView.WebViewHostControl.IsAirspaceSuppressed);
+            Assert.False(previewView.WebViewHostControl.IsVisible);
+
+            previewMenu.Close(returnFocus: false);
+            Assert.True(Frames.Until(() => !previewView.WebViewHostControl.IsAirspaceSuppressed, milliseconds: 1500));
+            Assert.True(previewView.WebViewHostControl.IsVisible);
         }
         finally
         {

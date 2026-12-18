@@ -820,8 +820,9 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
     }
 
     /// <summary>
-    /// The file a pane shows, when that pane is a file tab: what to reveal in the file manager and what to copy. Null for
-    /// other pane kinds. <see cref="IsRemoteCopy"/> marks a copy of a file on an SSH host, which exists only here.
+    /// The file a pane shows, when that pane is a file tab or local HTML preview tab: what to reveal in the file
+    /// manager and what to copy. Null for other pane kinds. <see cref="IsRemoteCopy"/> marks a copy of a file on an
+    /// SSH host, which exists only here.
     /// </summary>
     public PaneFileTarget? GetPaneFile(string paneId)
     {
@@ -829,14 +830,18 @@ public sealed partial class WorkspaceViewModel : ObservableObject, IWorkspaceCom
         {
             return null;
         }
-        if (project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal)) is not { Kind: ProjectItemKind.File } item
-            || string.IsNullOrWhiteSpace(item.FilePath))
+        var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, paneId, StringComparison.Ordinal));
+        if (item is { Kind: ProjectItemKind.File, FilePath: { Length: > 0 } filePath })
         {
-            return null;
+            return item.RemotePath is { Length: > 0 } remote
+                ? new PaneFileTarget(filePath, remote, IsRemoteCopy: true)
+                : new PaneFileTarget(filePath, filePath, IsRemoteCopy: false);
         }
-        return item.RemotePath is { Length: > 0 } remote
-            ? new PaneFileTarget(item.FilePath, remote, IsRemoteCopy: true)
-            : new PaneFileTarget(item.FilePath, item.FilePath, IsRemoteCopy: false);
+        if (item is { Kind: ProjectItemKind.WebPreview, PreviewFilePath: { Length: > 0 } previewPath })
+        {
+            return new PaneFileTarget(previewPath, previewPath, IsRemoteCopy: false);
+        }
+        return null;
     }
 
     /// <summary>Returns the editable title of a renameable pane (without transient workspace branch prefixes).</summary>

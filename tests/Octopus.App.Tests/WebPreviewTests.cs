@@ -368,16 +368,29 @@ public sealed class WebPreviewTests
             Assert.False(await view.HasRunningChildAsync());
             Assert.False(await view.HasUnsavedChangesAsync());
 
-            // Airspace guard toggles cleanly on named overlays and scoped leases.
+            // Airspace guard toggles cleanly on named overlays and scoped leases, AND hides NativeControlHost.IsVisible
+            // so Win32 AvaloniaDumbWindow never stays visible as a black rectangle over Avalonia menus (Issue #408).
             Assert.False(view.WebViewHostControl.IsAirspaceSuppressed);
+            Assert.True(view.WebViewHostControl.IsVisible);
             airspace.SetActive("quickjump", true);
             Assert.True(view.WebViewHostControl.IsAirspaceSuppressed);
+            Assert.False(view.WebViewHostControl.IsVisible);
             using (airspace.Suppress("dialog"))
             {
                 airspace.SetActive("quickjump", false);
                 Assert.True(view.WebViewHostControl.IsAirspaceSuppressed);
+                Assert.False(view.WebViewHostControl.IsVisible);
             }
             Assert.False(view.WebViewHostControl.IsAirspaceSuppressed);
+            Assert.True(view.WebViewHostControl.IsVisible);
+
+            // External IsVisible=false remains respected after airspace suppression releases.
+            view.WebViewHostControl.IsVisible = false;
+            airspace.SetActive("tab-context-menu", true);
+            airspace.SetActive("tab-context-menu", false);
+            Assert.False(view.WebViewHostControl.IsVisible);
+            view.WebViewHostControl.IsVisible = true;
+            Assert.True(view.WebViewHostControl.IsVisible);
 
             // Desktop preset disables outer ScrollViewer bars so WebViewHost gets exact bounds;
             // fixed Tablet/Mobile presets switch ScrollViewer bars to Auto.
