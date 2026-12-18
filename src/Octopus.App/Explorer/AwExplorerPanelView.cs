@@ -68,6 +68,24 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenGitDiff { get; set; }
 
+    public Action<AwGitRepositoryGroup, GitChange>? OnStageGitChange { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnUnstageGitChange { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStageAllGitChanges { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnUnstageAllGitChanges { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnDiscardGitChange { get; set; }
+
+    public Action<AwGitRepositoryGroup, string>? OnCommitGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnPullGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnPushGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnRefreshGitRepository { get; set; }
+
     public Action<AwSearchResultMatch>? OnOpenSearchMatch { get; set; }
 
     public Action<string>? OnSearchSubmitted { get; set; }
@@ -184,6 +202,15 @@ public sealed class AwExplorerPanelView : Component
         OnLocateActiveFile = o.OnLocateActiveFile;
         OnRevealProject = o.OnRevealProject;
         OnOpenGitDiff = o.OnOpenGitDiff;
+        OnStageGitChange = o.OnStageGitChange;
+        OnUnstageGitChange = o.OnUnstageGitChange;
+        OnStageAllGitChanges = o.OnStageAllGitChanges;
+        OnUnstageAllGitChanges = o.OnUnstageAllGitChanges;
+        OnDiscardGitChange = o.OnDiscardGitChange;
+        OnCommitGitRepository = o.OnCommitGitRepository;
+        OnPullGitRepository = o.OnPullGitRepository;
+        OnPushGitRepository = o.OnPushGitRepository;
+        OnRefreshGitRepository = o.OnRefreshGitRepository;
         OnOpenSearchMatch = o.OnOpenSearchMatch;
         OnSearchSubmitted = o.OnSearchSubmitted;
         OnToggleTunnel = o.OnToggleTunnel;
@@ -638,6 +665,15 @@ public sealed class AwExplorerPanelView : Component
             {
                 Repositories = State.GitRepositories,
                 OnOpenDiff = OnOpenGitDiff,
+                OnStageChange = OnStageGitChange,
+                OnUnstageChange = OnUnstageGitChange,
+                OnStageAll = OnStageAllGitChanges,
+                OnUnstageAll = OnUnstageAllGitChanges,
+                OnDiscardChange = OnDiscardGitChange,
+                OnCommitRequested = OnCommitGitRepository,
+                OnPullRepository = OnPullGitRepository,
+                OnPushRepository = OnPushGitRepository,
+                OnRefreshRepository = OnRefreshGitRepository,
             },
             AwExplorerTabKind.Sessions => new AwSessionsPanelView
             {

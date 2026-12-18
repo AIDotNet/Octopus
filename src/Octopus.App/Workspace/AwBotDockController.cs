@@ -55,7 +55,13 @@ public sealed class AwBotDockController : IDisposable
         remove => _inner.Changed -= value;
     }
 
-    public DockPane OpenChatTab(string chatId, string title, string? agentId = "claude", bool activate = true) =>
+    public DockPane OpenChatTab(
+        string chatId,
+        string title,
+        string? agentId = "claude",
+        bool activate = true,
+        string? workingDirectory = null,
+        string? acpSessionId = null) =>
         _inner.OpenItem(
             new ProjectItem
             {
@@ -63,16 +69,19 @@ public sealed class AwBotDockController : IDisposable
                 Kind = ProjectItemKind.Agent,
                 Title = title,
                 AgentId = agentId,
+                WorkingDirectory = !string.IsNullOrWhiteSpace(workingDirectory) ? workingDirectory : _backingProject.Path,
+                AcpSessionId = string.IsNullOrWhiteSpace(acpSessionId) ? null : acpSessionId,
             },
             activate);
 
-    public DockPane OpenHomeFileTab(string fileId, string fileName, bool activate = true) =>
+    public DockPane OpenHomeFileTab(string fileId, string fileName, bool activate = true, string? filePath = null) =>
         _inner.OpenItem(
             new ProjectItem
             {
                 Id = fileId,
                 Kind = ProjectItemKind.File,
                 Title = fileName,
+                FilePath = !string.IsNullOrWhiteSpace(filePath) ? filePath : Path.Combine(_backingProject.Path, fileName),
             },
             activate);
 

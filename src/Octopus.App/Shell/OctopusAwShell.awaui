@@ -186,12 +186,16 @@
                                                         OnSelectChat="HandleSelectBotChat"
                                                         OnNewChat="HandleNewBotChat"
                                                         OnCloseChat="HandleCloseBotChat"
+                                                        OnNewGroupThread="HandleSelectBotGroup"
                                                         OnOpenCalendar="HandleOpenBotCalendar"
                                                         OnOpenConnectors="HandleOpenBotConnectors"
                                                         OnOpenAuthorizedRoots="HandleOpenBotRoots"
                                                         OnNewBotRequested="HandleOpenNewBotModal"
                                                         OnNewGroupRequested="HandleOpenNewBotGroupModal"
-                                                        OnImportBotRequested="HandleOpenImportBotModal" />
+                                                        OnNewCategoryRequested="OpenBotCategoryModal"
+                                                        OnImportBotRequested="HandleOpenImportBotModal"
+                                                        OnBackToProjects="HandleBackToProjects"
+                                                        OnSelectTemplate="HandleSelectBotTemplate" />
                                     }
                                     else
                                     {
@@ -257,14 +261,16 @@
                             }
                             else if (BotSubMode == "connectors")
                             {
-                                <div style="flex: 1; padding: 20px; overflow-y: auto;">
-                                    <AwConnectorCatalogView />
+                                <div @key="@($"connectors-{EffectiveSelectedBotId}")" style="flex: 1; padding: 20px; overflow-y: auto;">
+                                    <AwConnectorCatalogView ConnectedAppIds="@GetSelectedBotConnectorAppIds()"
+                                                            OnConnectorToggled="HandleBotConnectorToggled" />
                                 </div>
                             }
                             else if (BotSubMode == "roots")
                             {
-                                <div style="flex: 1; padding: 20px; overflow-y: auto;">
-                                    <AwBotAuthorizedRootsView />
+                                <div @key="@($"roots-{EffectiveSelectedBotId}")" style="flex: 1; padding: 20px; overflow-y: auto;">
+                                    <AwBotAuthorizedRootsView InitialRoots="@GetSelectedBotAuthorizedRoots()"
+                                                              OnRootsChanged="HandleBotAuthorizedRootsChanged" />
                                 </div>
                             }
                             else if (BotSubMode == "group" && ActiveBotGroup is { } activeGroup)
@@ -341,11 +347,28 @@
                                                      OnPreviewHtml="HandleExplorerPreviewHtml"
                                                      OnCopyFilePath="HandleExplorerCopyPath"
                                                      OnCopyRelativePath="HandleExplorerCopyRelativePath"
+                                                     OnRevealFile="@(node => explorerRuntime.RevealPathInFileManager(node.FullPath))"
+                                                     OnRefreshFiles="@(() => _ = explorerRuntime.RefreshExplorerFilesAsync())"
+                                                     OnLocateActiveFile="@(() => explorerRuntime.LocateActiveFileInExplorer())"
+                                                     OnRevealProject="@(() => explorerRuntime.RevealPathInFileManager(explorerRuntime.ExplorerState.ProjectPath))"
                                                      OnOpenGitDiff="HandleExplorerOpenGitDiff"
                                                      OnSearchSubmitted="HandleExplorerSearch"
                                                      OnOpenSearchMatch="HandleExplorerOpenSearchMatch"
                                                      OnToggleTunnel="HandleExplorerToggleTunnel"
-                                                     OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview" />
+                                                     OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview"
+                                                     OnRefreshSessions="@(() => _ = explorerRuntime.RefreshExplorerSessionsAsync())"
+                                                     OnContinueSession="@(row => explorerRuntime.ContinueExplorerSession(row))"
+                                                     OnRefreshCollab="@(() => explorerRuntime.RefreshExplorerCollab())"
+                                                     OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
+                                                     OnStageGitChange="@((repo, change) => _ = explorerRuntime.StageGitChangeAsync(repo, change))"
+                                                     OnUnstageGitChange="@((repo, change) => _ = explorerRuntime.UnstageGitChangeAsync(repo, change))"
+                                                     OnStageAllGitChanges="@(repo => _ = explorerRuntime.StageAllGitChangesAsync(repo))"
+                                                     OnUnstageAllGitChanges="@(repo => _ = explorerRuntime.UnstageAllGitChangesAsync(repo))"
+                                                     OnDiscardGitChange="@((repo, change) => _ = explorerRuntime.DiscardGitChangeAsync(repo, change))"
+                                                     OnCommitGitRepository="@((repo, msg) => _ = explorerRuntime.CommitGitRepositoryAsync(repo, msg))"
+                                                     OnPullGitRepository="@(repo => _ = explorerRuntime.PullGitRepositoryAsync(repo))"
+                                                     OnPushGitRepository="@(repo => _ = explorerRuntime.PushGitRepositoryAsync(repo))"
+                                                     OnRefreshGitRepository="@(repo => _ = explorerRuntime.RefreshGitRepositoryAsync(repo))" />
                             </div>
                         }
                         else if (IsBotMode && BotSubMode != "group" && BotSubMode != "calendar")
@@ -354,11 +377,13 @@
                                 <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
                                                      Bot="@SelectedBot"
                                                      Channels="@EffectiveBotChannels"
+                                                     AuthorizedRoots="@GetSelectedBotAuthorizedRoots()"
                                                      TopBarTrailing="@BuildRightPanelTopTrailing()"
                                                      OnTopBarDragStart="BeginWindowDragMove"
                                                      OnTopBarDoubleClick="ToggleWindowMaximize"
                                                      OnAddWorkItem="HandleOpenWorkItemModal"
                                                      OnAddChannel="HandleOpenChannelModal"
+                                                     OnSelectChannel="HandleSelectBotChannel"
                                                      OnOpenConnectorCatalog="HandleOpenBotConnectors"
                                                      OnOpenAuthorizedRoots="HandleOpenBotRoots"
                                                      OnShareRequested="HandleOpenShareBotModal"
@@ -367,7 +392,8 @@
                                                      OnNewChat="HandleNewBotChat"
                                                      OnCloseChat="HandleCloseBotChat"
                                                      OnDeleteBot="HandleDeleteBot"
-                                                     OnOpenFile="HandleOpenBotFile" />
+                                                     OnOpenFile="HandleOpenBotFile"
+                                                     OnAvatarColorChanged="HandleBotAvatarColorChanged" />
                             </div>
                         }
                         else
@@ -454,12 +480,16 @@
                                                     OnSelectChat="HandleSelectBotChat"
                                                     OnNewChat="HandleNewBotChat"
                                                     OnCloseChat="HandleCloseBotChat"
+                                                    OnNewGroupThread="HandleSelectBotGroup"
                                                     OnOpenCalendar="HandleOpenBotCalendar"
                                                     OnOpenConnectors="HandleOpenBotConnectors"
                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
                                                     OnNewBotRequested="HandleOpenNewBotModal"
                                                     OnNewGroupRequested="HandleOpenNewBotGroupModal"
-                                                    OnImportBotRequested="HandleOpenImportBotModal" />
+                                                    OnNewCategoryRequested="OpenBotCategoryModal"
+                                                    OnImportBotRequested="HandleOpenImportBotModal"
+                                                    OnBackToProjects="HandleBackToProjects"
+                                                    OnSelectTemplate="HandleSelectBotTemplate" />
                                 }
                                 else
                                 {
@@ -822,6 +852,9 @@
     private readonly List<BotDefinition> _localBots = AwBotSampleData.CreateDefaultBots();
     private readonly List<AwBotGroupEntry> _botGroups = AwBotSampleData.CreateDefaultGroups();
     private readonly List<AwBotChannelEntry> _botChannels = AwBotSampleData.CreateDefaultChannels();
+    private readonly Dictionary<string, List<AwBotAuthorizedRoot>> _botAuthorizedRoots = new(StringComparer.Ordinal);
+    private bool _wasBotMode;
+    private bool _autoOpenedInCurrentBotSession;
     private readonly Dictionary<string, AwPluginLiveSurface> _pluginPanelSurfaces = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwPluginWebviewSession> _pluginPanelWebviews = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _pluginPanelErrors = new(StringComparer.Ordinal);
@@ -1866,6 +1899,7 @@
         _lastRightOpen = ShowSecondarySidebar;
         _currentLeftSlideWidth = _lastLeftHidden ? 0.0 : OpenLeftWidth;
         _currentRightSlideWidth = _lastRightOpen ? RightPanelWidth : 0.0;
+        SyncBotModeAutoOpen();
 
         _leftSlide = new AwPanelSlide(() => Root?.Clock, ResolveSlideMotionLevel, initial: _currentLeftSlideWidth, spring: ArcSpring.Smooth);
         _leftSlide.Frame += w =>
@@ -2106,6 +2140,7 @@
         _ = _activeDeviceAdapter?.State.Value;
         _ = _statusBarAdapter?.State.Value;
         SyncSlideTargets();
+        SyncBotModeAutoOpen();
         BumpRender();
     }
 
@@ -2381,6 +2416,7 @@
         {
             if (EffectiveBotDock?.ActivePane is { } botPane)
             {
+                _autoOpenedInCurrentBotSession = true;
                 _ = EffectiveBotDock.CloseTabAsync(botPane.Id);
             }
         }
@@ -2468,6 +2504,7 @@
     public void SetBotSubMode(string mode)
     {
         BotSubMode = string.IsNullOrWhiteSpace(mode) ? "bot" : mode;
+        SyncBotModeAutoOpen();
     }
 
     private void ToggleSidebar() => EffectiveSidebarState.ToggleSidebarCollapsed();
@@ -2647,9 +2684,265 @@
     private void CreateNewBotChatTab()
     {
         var bot = SelectedBot;
+        if (bot is not null)
+        {
+            HandleNewBotChat(bot.Id);
+            return;
+        }
+
         var chatId = "bot-chat-" + Guid.NewGuid().ToString("N")[..8];
-        var title = bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat);
-        EffectiveBotDock?.OpenChatTab(chatId, title, bot?.AgentId ?? "claude", activate: true);
+        var title = AppLangResources.Get(AppLangResourceKind.BotNewChat);
+        _autoOpenedInCurrentBotSession = true;
+        EffectiveBotDock?.OpenChatTab(chatId, title, "claude", activate: true);
+        BumpRender();
+    }
+
+    private void SyncBotModeAutoOpen()
+    {
+        var inBotMode = IsBotMode;
+        var enteredBotMode = inBotMode && !_wasBotMode;
+        _wasBotMode = inBotMode;
+
+        if (!inBotMode)
+        {
+            _autoOpenedInCurrentBotSession = false;
+            return;
+        }
+
+        if (enteredBotMode)
+        {
+            _autoOpenedInCurrentBotSession = false;
+        }
+
+        if (_autoOpenedInCurrentBotSession
+            || !string.Equals(BotSubMode, "bot", StringComparison.Ordinal)
+            || EffectiveBotDock is not { } botDock)
+        {
+            return;
+        }
+
+        if (botDock.PaneCount > 0)
+        {
+            _autoOpenedInCurrentBotSession = true;
+            return;
+        }
+
+        if (SelectedBot is not { } bot)
+        {
+            return;
+        }
+
+        _autoOpenedInCurrentBotSession = true;
+        OpenPreferredBotChatTab(bot, botDock);
+    }
+
+    private void OpenPreferredBotChatTab(BotDefinition bot, AwBotDockController botDock)
+    {
+        var chat = ResolvePreferredBotChat(bot);
+        var chatId = chat?.Id ?? $"bot-home-{bot.Id}";
+        var title = !string.IsNullOrWhiteSpace(chat?.DisplayTitle) ? chat.DisplayTitle : bot.Name;
+        var agentId = !string.IsNullOrWhiteSpace(chat?.AgentId) ? chat.AgentId : bot.AgentId;
+        botDock.OpenChatTab(
+            chatId,
+            title,
+            agentId,
+            activate: true,
+            workingDirectory: ResolveBotWorkingDirectory(bot, chat),
+            acpSessionId: ResolveBotChatSessionId(chat));
+    }
+
+    private static BotChat? ResolvePreferredBotChat(BotDefinition bot)
+    {
+        BotChat? activeOpen = null;
+        BotChat? homeOpen = null;
+        BotChat? firstOpen = null;
+        BotChat? homeAny = null;
+        BotChat? firstAny = null;
+
+        foreach (var chat in bot.Chats)
+        {
+            if (chat.Kind == BotChatKind.GroupMember)
+            {
+                continue;
+            }
+
+            firstAny ??= chat;
+            var isHome = chat.Kind == BotChatKind.Home
+                || string.Equals(chat.Id, bot.HomeChatId, StringComparison.Ordinal);
+            if (isHome)
+            {
+                homeAny ??= chat;
+            }
+
+            var isOpen = chat.IsOpen && chat.Status != BotChatStatus.Closed;
+            if (!isOpen)
+            {
+                continue;
+            }
+
+            firstOpen ??= chat;
+            if (isHome)
+            {
+                homeOpen ??= chat;
+            }
+
+            if (string.Equals(chat.Id, bot.ActiveChatId, StringComparison.Ordinal))
+            {
+                activeOpen ??= chat;
+            }
+        }
+
+        return activeOpen ?? homeOpen ?? firstOpen ?? homeAny ?? firstAny;
+    }
+
+    private string? ResolveBotWorkingDirectory(BotDefinition? bot, BotChat? chat)
+    {
+        if (!string.IsNullOrWhiteSpace(chat?.WorkingDirectory))
+        {
+            return chat.WorkingDirectory.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot?.WorkingDirectory))
+        {
+            return bot.WorkingDirectory.Trim();
+        }
+
+        return bot is not null ? Runtime?.BotBridge?.Home.GetHomePath(bot) : null;
+    }
+
+    private static string? ResolveBotChatSessionId(BotChat? chat) =>
+        !string.IsNullOrWhiteSpace(chat?.AcpSessionId)
+            ? chat.AcpSessionId
+            : !string.IsNullOrWhiteSpace(chat?.SessionId)
+                ? chat.SessionId
+                : null;
+
+    private static string BuildBotFileTabId(string filePath)
+    {
+        var normalized = filePath.Replace('\\', '/');
+        var hash = Convert.ToHexString(
+            global::System.Security.Cryptography.SHA256.HashData(
+                global::System.Text.Encoding.UTF8.GetBytes(normalized)))[..12];
+        var safeName = Path.GetFileName(normalized);
+        return string.IsNullOrWhiteSpace(safeName) ? $"bot-file-{hash}" : $"bot-file-{safeName}-{hash}";
+    }
+
+    private IReadOnlyCollection<string> GetSelectedBotConnectorAppIds() =>
+        SelectedBot is { } bot
+            ? [.. bot.Connectors.Where(static c => c.Enabled).Select(static c => c.AppId)]
+            : [];
+
+    private void HandleBotConnectorToggled(string appId, bool connected)
+    {
+        if (SelectedBot is not { } bot || string.IsNullOrWhiteSpace(appId))
+        {
+            return;
+        }
+
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            if (connected)
+            {
+                bridge.BotService.AddConnector(bot.Id, appId);
+            }
+            else if (bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, appId, StringComparison.OrdinalIgnoreCase)) is { } existing)
+            {
+                bridge.BotService.RemoveConnector(bot.Id, existing.Id);
+            }
+
+            bridge.BotStore.Flush();
+            bridge.PassiveSync();
+        }
+        else
+        {
+            var existing = bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, appId, StringComparison.OrdinalIgnoreCase));
+            if (connected)
+            {
+                if (existing is null)
+                {
+                    var app = BotCatalog.FindConnectorApp(appId);
+                    bot.Connectors.Add(new BotConnectorBinding
+                    {
+                        AppId = appId,
+                        DisplayName = app?.DisplayName(AwBotUiHelpers.IsZh) ?? appId,
+                        Category = app?.CategoryId ?? "coding",
+                        Url = app?.McpUrl,
+                        Transport = app?.Transport ?? "http",
+                        AuthMode = app?.AuthMode ?? "oauth",
+                        Enabled = true,
+                    });
+                }
+                else
+                {
+                    existing.Enabled = true;
+                }
+            }
+            else if (existing is not null)
+            {
+                bot.Connectors.Remove(existing);
+            }
+        }
+
+        BumpRender();
+    }
+
+    private IReadOnlyList<AwBotAuthorizedRoot> GetSelectedBotAuthorizedRoots()
+    {
+        if (SelectedBot is not { } bot)
+        {
+            return [];
+        }
+
+        if (_botAuthorizedRoots.TryGetValue(bot.Id, out var cached) && cached.Count > 0)
+        {
+            return cached;
+        }
+
+        if (string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+        {
+            return [];
+        }
+
+        var path = bot.WorkingDirectory.Trim();
+        var scope = AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey);
+        var readOnly = string.Equals(bot.PermissionMode, "read_only", StringComparison.OrdinalIgnoreCase);
+        var exists = !AwBotUiHelpers.IsRemote(bot) && Directory.Exists(path);
+        return [new AwBotAuthorizedRoot(path, scope, readOnly, exists)];
+    }
+
+    private void HandleBotAuthorizedRootsChanged(IReadOnlyList<AwBotAuthorizedRoot> roots)
+    {
+        if (SelectedBot is not { } bot)
+        {
+            return;
+        }
+
+        _botAuthorizedRoots[bot.Id] = [.. roots];
+        var primaryRoot = roots.FirstOrDefault();
+        var primaryPath = string.IsNullOrWhiteSpace(primaryRoot?.Path) ? null : primaryRoot.Path.Trim();
+
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            bridge.BotService.UpdateBotSettings(bot.Id, target =>
+            {
+                target.WorkingDirectory = primaryPath;
+                if (primaryRoot is { ReadOnly: true })
+                {
+                    target.PermissionMode = "read_only";
+                }
+                else if (primaryRoot is not null && string.Equals(target.PermissionMode, "read_only", StringComparison.OrdinalIgnoreCase))
+                {
+                    target.PermissionMode = "same_as_chat";
+                }
+            });
+            bridge.BotStore.Flush();
+            bridge.PassiveSync();
+        }
+        else
+        {
+            bot.WorkingDirectory = primaryPath;
+        }
+
         BumpRender();
     }
 
@@ -2659,9 +2952,10 @@
         BotSubMode = "bot";
         Runtime?.BotBridge?.SelectBot(botId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-        if (bot is not null)
+        if (bot is not null && EffectiveBotDock is { } botDock)
         {
-            EffectiveBotDock?.OpenChatTab($"bot-home-{bot.Id}", bot.Name, bot.AgentId, activate: true);
+            _autoOpenedInCurrentBotSession = true;
+            OpenPreferredBotChatTab(bot, botDock);
         }
 
         BumpRender();
@@ -2682,7 +2976,18 @@
         Runtime?.BotBridge?.OpenChatExplicitly(botId, chatId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         var chat = bot?.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
-        EffectiveBotDock?.OpenChatTab(chatId, chat?.DisplayTitle ?? bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat), bot?.AgentId ?? "claude", activate: true);
+        var title = !string.IsNullOrWhiteSpace(chat?.DisplayTitle)
+            ? chat.DisplayTitle
+            : (bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat));
+        var agentId = !string.IsNullOrWhiteSpace(chat?.AgentId) ? chat.AgentId : (bot?.AgentId ?? "claude");
+        _autoOpenedInCurrentBotSession = true;
+        EffectiveBotDock?.OpenChatTab(
+            chatId,
+            title,
+            agentId,
+            activate: true,
+            workingDirectory: ResolveBotWorkingDirectory(bot, chat),
+            acpSessionId: ResolveBotChatSessionId(chat));
         BumpRender();
     }
 
@@ -2693,13 +2998,24 @@
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         var created = Runtime?.BotBridge?.CreateChat(botId, bot?.AgentId, activate: true);
         var chatId = created?.Id ?? ("bot-chat-" + Guid.NewGuid().ToString("N")[..8]);
-        var title = created?.DisplayTitle ?? bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat);
-        EffectiveBotDock?.OpenChatTab(chatId, title, bot?.AgentId ?? "claude", activate: true);
+        var title = !string.IsNullOrWhiteSpace(created?.DisplayTitle)
+            ? created.DisplayTitle
+            : (bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat));
+        var agentId = !string.IsNullOrWhiteSpace(created?.AgentId) ? created.AgentId : (bot?.AgentId ?? "claude");
+        _autoOpenedInCurrentBotSession = true;
+        EffectiveBotDock?.OpenChatTab(
+            chatId,
+            title,
+            agentId,
+            activate: true,
+            workingDirectory: ResolveBotWorkingDirectory(bot, created),
+            acpSessionId: ResolveBotChatSessionId(created));
         BumpRender();
     }
 
     private void HandleCloseBotChat(string botId, string chatId)
     {
+        _autoOpenedInCurrentBotSession = true;
         Runtime?.BotBridge?.CloseChat(botId, chatId);
         if (EffectiveBotDock is { } dock)
         {
@@ -2720,6 +3036,8 @@
             _localBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         }
 
+        _botAuthorizedRoots.Remove(botId);
+
         if (string.Equals(SelectedBotId, botId, StringComparison.Ordinal))
         {
             SelectedBotId = EffectiveBots.FirstOrDefault()?.Id ?? "";
@@ -2730,10 +3048,28 @@
 
     private void HandleOpenBotFile(string filePath)
     {
-        if (!string.IsNullOrWhiteSpace(filePath))
+        if (string.IsNullOrWhiteSpace(filePath))
         {
-            Runtime?.OpenFileTab(filePath);
+            return;
         }
+
+        if (IsBotMode && EffectiveBotDock is { } botDock)
+        {
+            var trimmed = filePath.Trim();
+            var fileName = Path.GetFileName(trimmed);
+            if (string.IsNullOrWhiteSpace(fileName))
+            {
+                fileName = trimmed;
+            }
+
+            _autoOpenedInCurrentBotSession = true;
+            botDock.OpenHomeFileTab(BuildBotFileTabId(trimmed), fileName, activate: true, filePath: trimmed);
+            BotSubMode = "bot";
+            BumpRender();
+            return;
+        }
+
+        Runtime?.OpenFileTab(filePath);
     }
 
     private void HandleOpenBotCalendar() => BotSubMode = "calendar";
@@ -2752,6 +3088,45 @@
     {
         BotChannelWizardIsRemote = SelectedBot is { HostDeviceKey: not "local" };
         ActiveBotModal = "channel-setup";
+    }
+
+    private void HandleSelectBotChannel(AwBotChannelEntry _)
+    {
+        HandleOpenChannelModal();
+    }
+
+    private void HandleBackToProjects()
+    {
+        BotSubMode = "bot";
+        EffectiveSidebarState.IsBotMode = false;
+        BumpRender();
+    }
+
+    private void HandleSelectBotTemplate(BotTemplateDefinition template)
+    {
+        var bot = new BotDefinition
+        {
+            Name = template.DefaultName,
+            Slug = template.Id,
+            Color = template.Color,
+            Icon = template.IconName,
+            Soul = template.DefaultSoulZh,
+            AgentId = "claude",
+            TemplateId = template.Id,
+        };
+        HandleBotCreated(bot);
+    }
+
+    private void HandleBotAvatarColorChanged(string hex)
+    {
+        if (SelectedBot is not { } bot || string.IsNullOrWhiteSpace(hex))
+        {
+            return;
+        }
+
+        bot.Color = hex;
+        Runtime?.BotBridge?.BotStore.Flush();
+        BumpRender();
     }
 
     private void HandleOpenShareBotModal() => ActiveBotModal = "share-bot";
@@ -2809,6 +3184,7 @@
         if (SelectedBot is { } bot)
         {
             bot.Group = string.IsNullOrWhiteSpace(category) ? null : category;
+            Runtime?.BotBridge?.BotStore.Flush();
         }
 
         ActiveBotModal = "";
@@ -3047,7 +3423,12 @@
         SelectedBotId = persisted.Id;
         BotSubMode = "bot";
         ActiveBotModal = "";
-        EffectiveBotDock?.OpenChatTab($"bot-home-{persisted.Id}", persisted.Name, persisted.AgentId, activate: true);
+        if (EffectiveBotDock is { } botDock)
+        {
+            _autoOpenedInCurrentBotSession = true;
+            OpenPreferredBotChatTab(persisted, botDock);
+        }
+
         BumpRender();
     }
 

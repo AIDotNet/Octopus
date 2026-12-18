@@ -36,6 +36,7 @@ using Octopus.App.Bots;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Platform;
 using Octopus.Plugins.Customizations;
@@ -1242,6 +1243,264 @@ public sealed class LiveRuntimeIntegrationTests
             var previewView2 = Assert.IsType<AwWebPreviewTabView>(previewHandle.CreateView());
             Assert.NotSame(previewView1, previewView2);
             Assert.Same(previewView1.State, previewView2.State);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task LiveRuntime_git_stage_unstage_discard_and_commit_operate_on_real_repository()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "git-ops-repo");
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new FakeStreamingTransportFactory()));
+            });
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Git Ops", activate: true, ct);
+
+            var repo = Assert.Single(runtime.ExplorerState.GitRepositories);
+            var initialCommitCount = repo.RecentCommits.Count;
+            var programChange = Assert.Single(repo.UnstagedChanges, static c => c.Path == "Program.cs");
+            var untrackedChange = Assert.Single(repo.UnstagedChanges, static c => c.Path == "notes.txt");
+
+            // 1. Stage single modified file -> moves from UnstagedChanges to StagedChanges via real git
+            await runtime.StageGitChangeAsync(repo, programChange, ct);
+            Assert.Contains(repo.StagedChanges, static c => c.Path == "Program.cs");
+            Assert.DoesNotContain(repo.UnstagedChanges, static c => c.Path == "Program.cs");
+
+            // 2. Unstage single file -> moves back to UnstagedChanges
+            var stagedProgram = Assert.Single(repo.StagedChanges, static c => c.Path == "Program.cs");
+            await runtime.UnstageGitChangeAsync(repo, stagedProgram, ct);
+            Assert.DoesNotContain(repo.StagedChanges, static c => c.Path == "Program.cs");
+            Assert.Contains(repo.UnstagedChanges, static c => c.Path == "Program.cs");
+
+            // 3. Stage all & unstage all
+            await runtime.StageAllGitChangesAsync(repo, ct);
+            Assert.Empty(repo.UnstagedChanges);
+            Assert.Equal(2, repo.StagedChanges.Count);
+
+            await runtime.UnstageAllGitChangesAsync(repo, ct);
+            Assert.Empty(repo.StagedChanges);
+            Assert.Equal(2, repo.UnstagedChanges.Count);
+
+            // 4. Discard untracked file via DeleteUntrackedAsync
+            untrackedChange = Assert.Single(repo.UnstagedChanges, static c => c.Path == "notes.txt");
+            await runtime.DiscardGitChangeAsync(repo, untrackedChange, ct);
+            Assert.False(File.Exists(Path.Combine(projectDir, "notes.txt")));
+            Assert.DoesNotContain(repo.UnstagedChanges, static c => c.Path == "notes.txt");
+
+            // 5. Stage Program.cs and commit via real git
+            programChange = Assert.Single(repo.UnstagedChanges, static c => c.Path == "Program.cs");
+            await runtime.StageGitChangeAsync(repo, programChange, ct);
+            await runtime.CommitGitRepositoryAsync(repo, "feat: live git commit from AwAUI", ct);
+
+            Assert.Empty(repo.StagedChanges);
+            Assert.Empty(repo.UnstagedChanges);
+            Assert.Equal(string.Empty, repo.CommitMessage);
+            Assert.True(repo.RecentCommits.Count > initialCommitCount);
+            Assert.Equal("feat: live git commit from AwAUI", repo.RecentCommits[0].Subject);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task LiveRuntime_projects_explorer_collab_schedules_sessions_and_locates_active_file()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "explorer-live-repo");
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new FakeStreamingTransportFactory()));
+            });
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Explorer Live", activate: true, ct);
+
+            // 1. Open an Agent tab and verify RefreshExplorerCollab projects it cleanly
+            var agentPane = runtime.OpenAgentTab("claude", title: "Review Session");
+            Assert.NotNull(agentPane);
+            runtime.RefreshExplorerCollab();
+            Assert.Contains(
+                runtime.ExplorerState.Collab.StandaloneTasks,
+                t => string.Equals(t.TaskId, agentPane!.Id, StringComparison.Ordinal)
+                    && string.Equals(t.AgentId, "claude", StringComparison.OrdinalIgnoreCase));
+
+            // 2. Add a Bot + BotSchedule via BotBridge and verify RefreshExplorerSchedules projects it cleanly
+            var bot = runtime.BotBridge!.CreateBot(new NewBotRequest(
+                Name: "Nightly Auditor",
+                AgentId: "claude",
+                Color: "#6366F1",
+                TemplateId: null,
+                Soul: "Run nightly checks"));
+            Assert.True(runtime.BotBridge.UpsertSchedule(bot.Id, new BotSchedule
+            {
+                Id = "sched-1",
+                Title = "Morning Digest",
+                Prompt = "Summarize open PRs",
+                Cron = "0 9 * * *",
+                Enabled = true,
+            }));
+
+            runtime.RefreshExplorerSchedules();
+            var scheduleRow = Assert.Single(runtime.ExplorerState.Schedules.Schedules);
+            Assert.Equal("Morning Digest", scheduleRow.Title);
+            Assert.Equal("0 9 * * *", scheduleRow.TriggerSummary);
+            Assert.Equal("Summarize open PRs", scheduleRow.PromptPreview);
+            Assert.True(scheduleRow.IsEnabled);
+
+            // 3. Open a File tab, switch Explorer away to Git, then LocateActiveFileInExplorer selects the file and Files tab
+            var readmePath = Path.GetFullPath(Path.Combine(projectDir, "README.md"));
+            var filePane = runtime.OpenFileTab(readmePath);
+            Assert.NotNull(filePane);
+            runtime.ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Git);
+            Assert.Equal(AwExplorerTabKind.Git, runtime.ExplorerState.ActiveTab);
+
+            runtime.LocateActiveFileInExplorer();
+            Assert.Equal(AwExplorerTabKind.Files, runtime.ExplorerState.ActiveTab);
+            Assert.Equal(readmePath, runtime.ExplorerState.SelectedFilePath);
+
+            // 4. RevealPathInFileManager must not throw for missing or empty paths
+            runtime.RevealPathInFileManager(null);
+            runtime.RevealPathInFileManager(Path.Combine(projectDir, "does-not-exist-404.txt"));
+
+            // 5. ContinueExplorerSession opens an Agent tab with the requested session id and title
+            runtime.ContinueExplorerSession(new AwSessionItemRow(
+                SessionId: "saved-session-42",
+                AgentId: "codex",
+                Title: "Resumed Refactor",
+                WhenText: "5m",
+                MetaText: "10 msgs"));
+            var resumedItem = runtime.CurrentProject!.Items.FirstOrDefault(static i =>
+                string.Equals(i.AcpSessionId, "saved-session-42", StringComparison.Ordinal));
+            Assert.NotNull(resumedItem);
+            Assert.Equal("codex", resumedItem!.AgentId);
+            Assert.Equal("Resumed Refactor", resumedItem.Title);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task LiveRuntime_wires_agent_gui_path_check_export_queue_collab_and_custom_agent_callbacks()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        using var session = AwTestApp.Fresh();
+        using var mounted = session.MountNode(new Div());
+        var projectDir = CreateSampleGitProject(env.Root, "agent-callbacks-repo");
+
+        try
+        {
+            var fakeFactory = new FakeStreamingTransportFactory();
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+                services.Replace(ServiceDescriptor.Singleton(_ => new AwPlatformServices(platform: null, root: mounted.Host.Root)));
+            });
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Agent Callbacks", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+
+            // 1. PathExistsCheck resolves both relative and absolute paths against workingDir
+            Assert.NotNull(view.PathExistsCheck);
+            Assert.True(view.PathExistsCheck!("Program.cs"));
+            Assert.True(view.PathExistsCheck!(Path.Combine(projectDir, "README.md")));
+            Assert.True(view.PathExistsCheck!(".github/agents"));
+            Assert.False(view.PathExistsCheck!("nonexistent-file-xyz.cs"));
+
+            // 2. OnExportConversation exports Markdown transcript to clipboard and updates StatusText
+            view.State.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = "u1",
+                Kind = AwTimelineItemKind.User,
+                AuthorName = "You",
+                Text = "Inspect Program.cs",
+                TimestampText = "10:00",
+            });
+            view.State.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = "a1",
+                Kind = AwTimelineItemKind.Assistant,
+                AuthorName = "Claude",
+                MarkdownText = "Checked `Program.cs` and everything looks good.",
+                TimestampText = "10:01",
+            });
+
+            Assert.NotNull(view.OnExportConversation);
+            view.OnExportConversation!();
+            Assert.False(string.IsNullOrWhiteSpace(view.State.StatusText));
+            var exported = await runtime.PlatformServices.Clipboard.GetTextAsync(ct);
+            Assert.NotNull(exported);
+            Assert.Contains("Inspect Program.cs", exported!, StringComparison.Ordinal);
+            Assert.Contains("Checked `Program.cs`", exported!, StringComparison.Ordinal);
+
+            // 3. OnRemoveQueuedItem & OnClearQueue mutate State.QueuedPrompts cleanly
+            view.State.QueuedPrompts.QueuedPrompts.Add(new AwQueuedPromptItem("q1", "First queued prompt", "First queued prompt"));
+            view.State.QueuedPrompts.QueuedPrompts.Add(new AwQueuedPromptItem("q2", "Second queued prompt", "Second queued prompt"));
+            view.State.QueuedPrompts.NotifyChanged();
+            Assert.Equal(2, view.State.QueuedPrompts.QueuedPrompts.Count);
+
+            Assert.NotNull(view.OnRemoveQueuedItem);
+            view.OnRemoveQueuedItem!("q1");
+            Assert.Single(view.State.QueuedPrompts.QueuedPrompts);
+            Assert.Equal("q2", view.State.QueuedPrompts.QueuedPrompts[0].Id);
+
+            Assert.NotNull(view.OnClearQueue);
+            view.OnClearQueue!();
+            Assert.Empty(view.State.QueuedPrompts.QueuedPrompts);
+
+            // 4. OnOpenCollab switches Explorer to Collab and projects live sessions
+            Assert.NotNull(view.OnOpenCollab);
+            view.OnOpenCollab!();
+            Assert.Equal(AwExplorerTabKind.Collab, runtime.ExplorerState.ActiveTab);
+            Assert.Contains(
+                runtime.ExplorerState.Collab.StandaloneTasks,
+                t => string.Equals(t.TaskId, pane.Id, StringComparison.Ordinal));
+
+            // 5. OnEditCustomAgent opens the discovered custom agent markdown file as a File tab
+            Assert.NotNull(view.OnEditCustomAgent);
+            view.OnEditCustomAgent!("reviewer");
+            var activeFileView = Assert.IsType<AwFileTabView>(runtime.ActiveProjectDock!.ActivePane!.Content);
+            Assert.EndsWith("reviewer.agent.md", activeFileView.State.Location.FilePath, StringComparison.OrdinalIgnoreCase);
+
+            // 6. OnFocusTaskOwner reactivates the Agent tab cleanly
+            Assert.NotNull(view.OnFocusTaskOwner);
+            view.OnFocusTaskOwner!(pane.Id);
+            Assert.Equal(pane.Id, runtime.ActiveProjectDock.ActivePane!.Id);
+
+            // 7. OnCreateCustomAgent opens Settings at skills-locations
+            Assert.NotNull(view.OnCreateCustomAgent);
+            view.OnCreateCustomAgent!();
+            Assert.True(runtime.IsSettingsOpen);
+            Assert.Equal("skills-locations", runtime.SettingsSection);
 
             runtime.Dispose();
         }

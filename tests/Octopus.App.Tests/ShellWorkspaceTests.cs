@@ -1431,6 +1431,64 @@ public sealed class ShellWorkspaceTests
         Assert.True(verified);
     }
 
+    [Fact]
+    public void BotDockController_open_chat_and_home_file_tabs_preserve_workdir_session_id_and_file_path()
+    {
+        var captured = new List<ProjectItem>();
+        var registry = new AwTabContentRegistry((_, item) =>
+        {
+            captured.Add(item);
+            return new AwTabContentHandle(item.Id, item.Kind, new Div { Children = [new Text(item.Title)] });
+        });
+
+        using var botDock = new AwBotDockController("bot-ops", "Ops Bot", "/bots/ops", registry);
+
+        var chatPane = botDock.OpenChatTab(
+            "chat-1",
+            "Home Chat",
+            agentId: "codex",
+            activate: true,
+            workingDirectory: "/work/repo",
+            acpSessionId: "acp-sess-42");
+        Assert.Equal("chat-1", chatPane.Id);
+        var chatItem = Assert.Single(captured);
+        Assert.Equal(ProjectItemKind.Agent, chatItem.Kind);
+        Assert.Equal("codex", chatItem.AgentId);
+        Assert.Equal("/work/repo", chatItem.WorkingDirectory);
+        Assert.Equal("acp-sess-42", chatItem.AcpSessionId);
+
+        // Backwards-compatible defaults fall back to the bot home path and null ACP session id
+        botDock.OpenChatTab("chat-default", "Default Chat");
+        var defaultChatItem = captured[^1];
+        Assert.Equal("/bots/ops", defaultChatItem.WorkingDirectory);
+        Assert.Null(defaultChatItem.AcpSessionId);
+
+        // OpenHomeFileTab preserves an explicit FilePath and deduplicates on reopen
+        var filePane = botDock.OpenHomeFileTab(
+            "bot-file-soul",
+            "SOUL.md",
+            activate: true,
+            filePath: "/bots/ops/custom/SOUL.md");
+        var fileItem = captured[^1];
+        Assert.Equal(ProjectItemKind.File, fileItem.Kind);
+        Assert.Equal("SOUL.md", fileItem.Title);
+        Assert.Equal("/bots/ops/custom/SOUL.md", fileItem.FilePath);
+
+        var reopenedFilePane = botDock.OpenHomeFileTab(
+            "bot-file-soul",
+            "SOUL.md",
+            activate: true,
+            filePath: "/bots/ops/custom/SOUL.md");
+        Assert.Same(filePane, reopenedFilePane);
+        Assert.Equal(3, botDock.PaneCount);
+
+        // Backwards-compatible default combines backing bot home path with fileName
+        botDock.OpenHomeFileTab("bot-file-memory", "MEMORY.md");
+        var memoryItem = captured[^1];
+        Assert.Equal(Path.Combine("/bots/ops", "MEMORY.md"), memoryItem.FilePath);
+        Assert.Equal(4, botDock.PaneCount);
+    }
+
     private static Element? FindByAttr(Element root, string name, string expected)
     {
         if (string.Equals(root.GetAttribute(name), expected, StringComparison.Ordinal))

@@ -23,7 +23,17 @@ public sealed class AwGitRepositoriesView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenDiff { get; set; }
 
+    public Action<AwGitRepositoryGroup, GitChange>? OnStageChange { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnUnstageChange { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStageAll { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnUnstageAll { get; set; }
+
     public Action<AwGitRepositoryGroup, GitChange>? OnDiscardChange { get; set; }
+
+    public Action<AwGitRepositoryGroup, string>? OnCommitRequested { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnRefreshRepository { get; set; }
 
@@ -119,7 +129,12 @@ public sealed class AwGitRepositoriesView : Component
         var o = (AwGitRepositoriesView)other;
         Repositories = o.Repositories;
         OnOpenDiff = o.OnOpenDiff;
+        OnStageChange = o.OnStageChange;
+        OnUnstageChange = o.OnUnstageChange;
+        OnStageAll = o.OnStageAll;
+        OnUnstageAll = o.OnUnstageAll;
         OnDiscardChange = o.OnDiscardChange;
+        OnCommitRequested = o.OnCommitRequested;
         OnRefreshRepository = o.OnRefreshRepository;
         OnPullRepository = o.OnPullRepository;
         OnPushRepository = o.OnPushRepository;
@@ -239,7 +254,15 @@ public sealed class AwGitRepositoriesView : Component
                 Icon: ArcIcons.Plus,
                 OnClick: () =>
                 {
-                    repo.StageAll();
+                    if (OnStageAll is not null)
+                    {
+                        OnStageAll(repo);
+                    }
+                    else
+                    {
+                        repo.StageAll();
+                    }
+
                     Invalidate();
                 }),
             new(
@@ -248,7 +271,15 @@ public sealed class AwGitRepositoriesView : Component
                 Icon: ArcIcons.Minus,
                 OnClick: () =>
                 {
-                    repo.UnstageAll();
+                    if (OnUnstageAll is not null)
+                    {
+                        OnUnstageAll(repo);
+                    }
+                    else
+                    {
+                        repo.UnstageAll();
+                    }
+
                     Invalidate();
                 }),
             new(
@@ -388,7 +419,19 @@ public sealed class AwGitRepositoriesView : Component
                 Disabled = !canCommit,
                 OnClick = _ =>
                 {
-                    if (repo.CommitStaged() is { } commit)
+                    var message = repo.CommitMessage.Trim();
+                    if (message.Length == 0 || repo.StagedChanges.Count == 0)
+                    {
+                        return;
+                    }
+
+                    if (OnCommitRequested is not null)
+                    {
+                        repo.CommitMessage = string.Empty;
+                        OnCommitRequested(repo, message);
+                        Invalidate();
+                    }
+                    else if (repo.CommitStaged() is { } commit)
                     {
                         OnCommitted?.Invoke(repo, commit);
                         Invalidate();
@@ -439,7 +482,25 @@ public sealed class AwGitRepositoriesView : Component
                     e.StopPropagation();
                     if (isStaged)
                     {
-                        repo.UnstageAll();
+                        if (OnUnstageAll is not null)
+                        {
+                            OnUnstageAll(repo);
+                        }
+                        else
+                        {
+                            repo.UnstageAll();
+                        }
+                    }
+                    else if (OnStageAll is not null)
+                    {
+                        OnStageAll(repo);
+                    }
+                    else if (OnStageChange is not null)
+                    {
+                        foreach (var item in items.ToList())
+                        {
+                            OnStageChange(repo, item);
+                        }
                     }
                     else
                     {
@@ -581,7 +642,18 @@ public sealed class AwGitRepositoriesView : Component
                     e.StopPropagation();
                     if (isStaged)
                     {
-                        repo.UnstageChange(changePath);
+                        if (OnUnstageChange is not null)
+                        {
+                            OnUnstageChange(repo, captured);
+                        }
+                        else
+                        {
+                            repo.UnstageChange(changePath);
+                        }
+                    }
+                    else if (OnStageChange is not null)
+                    {
+                        OnStageChange(repo, captured);
                     }
                     else
                     {
