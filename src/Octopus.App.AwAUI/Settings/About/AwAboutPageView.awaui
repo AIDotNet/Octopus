@@ -1,19 +1,20 @@
+@using global::Octopus.Core.Updates
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-about-page" data-lang="@LangVersion">
     <div class="octo-settings-title-row">
-        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavAbout)</text>
-        <AwSettingHelpTip Tip="@AwSettingsText.Bi("版本信息、更新频道、日志与诊断包导出。", "Version info, update channel, logs, and diagnostic bundle export.")" />
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsAboutTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAboutSlogan)" />
     </div>
 
     <div class="octo-settings-card">
         <div class="octo-row-between">
             <div class="octo-col" style="gap: 4px;">
                 <div class="octo-row-inline">
-                    <text style="font-size: var(--arc-type-lg); font-weight: 700;">Octopus AwAUI</text>
+                    <text style="font-size: var(--arc-type-lg); font-weight: 700;">Octopus</text>
                     <AwA.Arc.Badge Variant="BadgeVariant.Accent">@VersionText</AwA.Arc.Badge>
                 </div>
-                <text class="octo-settings-row-desc">@AwSettingsText.Bi("跨平台 Agentic 开发环境 · AwAUI + Arc 引擎", "Cross-platform Agentic Development Environment · AwAUI + Arc")</text>
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAboutIntro)</text>
             </div>
             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnCheckUpdates">
                 <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
@@ -25,26 +26,26 @@
     <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdates)">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateMode)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeHint)">
-            <AwA.Arc.SegmentedControl Value="@UpdateMode" ValueChanged="@(v => UpdateMode = v)" Options="@UpdateModeOptions" Size="ControlSize.Small" />
+            <AwA.Arc.SegmentedControl Value="@UpdateMode" ValueChanged="OnUpdateModeChanged" Options="@UpdateModeOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannel)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelHint)">
-            <AwA.Arc.SegmentedControl Value="@UpdateChannel" ValueChanged="@(v => UpdateChannel = v)" Options="@ChannelOptions" Size="ControlSize.Small" />
+            <AwA.Arc.SegmentedControl Value="@UpdateChannel" ValueChanged="OnUpdateChannelChanged" Options="@ChannelOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi("诊断与日志", "Diagnostics & Logs")">
-        <AwSettingsRow Header="@AwSettingsText.Bi("运行日志目录", "Logs Directory")" Description="~/.octopus/logs">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusMessage = AwSettingsText.Bi("已打开日志目录 ~/.octopus/logs。", "Opened ~/.octopus/logs."))">
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutLinksAndData)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutDataDir)" Description="~/.octopus">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnOpenDataDirRequested?.Invoke())">
                 <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
-                <span>@AwSettingsText.Bi("打开日志", "Open Logs")</span>
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutOpenDir)</span>
             </AwA.Arc.Button>
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("导出脱敏诊断包", "Export Diagnostic Bundle")"
-                       Description="@AwSettingsText.Bi("收集系统环境、最近日志与配置摘要（自动剔除 API 密钥与令牌）。", "Collects environment info and recent logs with secrets automatically redacted.")">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusMessage = AwSettingsText.Bi("诊断报告已生成（所有密钥已脱敏）。", "Diagnostic bundle exported (all secrets redacted)."))">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAboutCopyDiagnostics)"
+                       Description="@AwSettingsText.Bi("收集系统环境与配置摘要（自动剔除 API 密钥与令牌）。", "Collects environment info and config summary with secrets automatically redacted.")">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnCopyDiagnosticsRequested?.Invoke())">
                 <Icon Document="@ArcIcons.Download" Size="13px" />
-                <span>@AwSettingsText.Bi("导出诊断包", "Export Bundle")</span>
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAboutCopyDiagnostics)</span>
             </AwA.Arc.Button>
         </AwSettingsRow>
     </AwSettingsGroup>
@@ -60,34 +61,48 @@
 
     public string VersionText { get; set; } = "2.0.0-awaui";
 
+    public Action? OnCheckUpdatesRequested { get; set; }
+
+    public Action? OnOpenDataDirRequested { get; set; }
+
+    public Action? OnCopyDiagnosticsRequested { get; set; }
+
     [State]
     private int _langVersion;
 
     [State]
-    private string _updateMode = "notify";
+    private string _updateMode = UpdateSettingValues.Auto;
 
     [State]
-    private string _updateChannel = "stable";
+    private string _updateChannel = UpdateSettingValues.Stable;
 
     [State]
     private string _statusMessage = "";
 
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
     private IReadOnlyList<SegmentedOption> UpdateModeOptions =>
     [
-        new("auto", AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
-        new("notify", AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
-        new("off", AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
+        new(UpdateSettingValues.Auto, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
+        new(UpdateSettingValues.Notify, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
+        new(UpdateSettingValues.Off, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
     ];
 
     private IReadOnlyList<SegmentedOption> ChannelOptions =>
     [
-        new("stable", AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
-        new("preview", AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
+        new(UpdateSettingValues.Stable, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
+        new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
     ];
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { Current.Updates: { } updates })
+        {
+            UpdateMode = string.IsNullOrWhiteSpace(updates.Mode) ? UpdateSettingValues.Auto : updates.Mode;
+            UpdateChannel = string.IsNullOrWhiteSpace(updates.Channel) ? UpdateSettingValues.Stable : updates.Channel;
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -95,8 +110,26 @@
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
+    private void OnUpdateModeChanged(string value)
+    {
+        UpdateMode = value;
+        EffectiveSettings?.Update(s => s.Updates.Mode = value);
+    }
+
+    private void OnUpdateChannelChanged(string value)
+    {
+        UpdateChannel = value;
+        EffectiveSettings?.Update(s => s.Updates.Channel = value);
+    }
+
     private void OnCheckUpdates(global::AwAUI.UI.PointerEvent _)
     {
+        if (OnCheckUpdatesRequested is not null)
+        {
+            OnCheckUpdatesRequested.Invoke();
+            return;
+        }
+
         StatusMessage = AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
     }
 }

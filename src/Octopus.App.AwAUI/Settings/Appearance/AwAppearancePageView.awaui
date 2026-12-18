@@ -1,5 +1,7 @@
 @using global::System.Globalization
+@using global::Octopus.App.AwAUI.Appearance.Overlays
 @using global::Octopus.Core.Settings
+@using global::Octopus.Storage
 @using global::StreamMark.AwAUI
 @using global::StreamMark.AwAUI.Extensions
 
@@ -121,6 +123,16 @@
         </div>
     </div>
 
+    <!-- Glass & Ambient Surface Effects -->
+    <AwSettingsGroup Header="@AwSettingsText.Bi("毛玻璃与动态效果", "Glass & Ambient Effects")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("减弱透明度（关闭毛玻璃材质）", "Reduce Transparency (Disable Glass)")">
+            <AwA.Arc.Switch Checked="@ReduceTransparency" CheckedChanged="OnReduceTransparencyChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("减弱动态与环境光效", "Reduce Motion & Ambient Effects")">
+            <AwA.Arc.Switch Checked="@ReduceMotion" CheckedChanged="OnReduceMotionChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
     <!-- Workbench layout preset (Classic vs. Codex) -->
     <AwSettingsGroup Header="@AwSettingsText.Bi("工作台布局", "Workbench Layout")">
         <AwSettingsRow Header="@AwSettingsText.Bi("布局预设", "Layout Preset")"
@@ -135,6 +147,10 @@
 
 @code {
     public AwThemeService? ThemeService { get; set; }
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeEffectsState? EffectsState { get; set; }
 
     [State]
     private int _langVersion;
@@ -170,11 +186,25 @@
     private int _previewRevision;
 
     [State]
+    private bool _reduceTransparency;
+
+    [State]
+    private bool _reduceMotion;
+
+    [State]
     private string _layoutPreset = WorkbenchLayoutPresets.Classic;
 
     private MarkdownServices? _previewServices;
     private MarkdownStream? _previewStream;
     private CancellationTokenSource? _previewCts;
+    private AwThemeService? _subscribedTheme;
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwThemeEffectsState EffectiveEffectsState =>
+        AwSettingsServices.Resolve(EffectsState) ?? AwThemeEffectsState.Current;
 
     private IReadOnlyList<SegmentedOption> ThemeModeOptions =>
     [
@@ -233,9 +263,10 @@
         SyncFromThemeService();
         ReplayStreamPreview();
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        if (ThemeService is not null)
+        _subscribedTheme = EffectiveThemeService;
+        if (_subscribedTheme is not null)
         {
-            ThemeService.ThemeApplied += OnThemeApplied;
+            _subscribedTheme.ThemeApplied += OnThemeApplied;
         }
     }
 
@@ -245,9 +276,10 @@
         _previewStream?.Dispose();
         _previewStream = null;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
-        if (ThemeService is not null)
+        if (_subscribedTheme is not null)
         {
-            ThemeService.ThemeApplied -= OnThemeApplied;
+            _subscribedTheme.ThemeApplied -= OnThemeApplied;
+            _subscribedTheme = null;
         }
     }
 
@@ -256,10 +288,12 @@
     public void SelectAccent(ArcAccentPreset preset)
     {
         SelectedAccent = preset;
-        ThemeService?.SetAccent(preset);
+        EffectiveThemeService?.SetAccent(preset);
     }
 
     public void SelectDensity(string density) => OnDensityChanged(density);
+
+    public void SelectLayoutPreset(string preset) => OnLayoutPresetChanged(preset);
 
     public void ReplayStreamPreview()
     {
@@ -336,19 +370,24 @@
 
     private void SyncFromThemeService()
     {
-        if (ThemeService is null)
+        if (EffectiveThemeService is { } theme)
         {
-            return;
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+            SelectedFontFamily = theme.FontFamily ?? "";
+            HasCustomFontFamily = theme.FontFamily is not null;
+            FontSize = theme.EffectiveFontSize;
+            HasCustomFontSize = theme.FontSize is not null;
+            StreamRevealEffect = theme.StreamRevealEffect;
+            StreamRevealUnit = theme.StreamRevealUnit;
+            ReduceTransparency = theme.WindowGlassRuntime.ReduceTransparency;
+            ReduceMotion = theme.WindowGlassRuntime.ReduceMotion;
         }
 
-        ThemeMode = ThemeService.ThemeMode;
-        DensityMode = ThemeService.Density;
-        SelectedFontFamily = ThemeService.FontFamily ?? "";
-        HasCustomFontFamily = ThemeService.FontFamily is not null;
-        FontSize = ThemeService.EffectiveFontSize;
-        HasCustomFontSize = ThemeService.FontSize is not null;
-        StreamRevealEffect = ThemeService.StreamRevealEffect;
-        StreamRevealUnit = ThemeService.StreamRevealUnit;
+        if (EffectiveSettings is { Current.Layout.Preset: { } preset } && !string.IsNullOrWhiteSpace(preset))
+        {
+            LayoutPreset = preset;
+        }
 
         var currentTokens = ArcThemeManager.Tokens;
         SelectedAccent = ParsePreset(currentTokens.AccentPreset);
@@ -356,10 +395,12 @@
 
     private void OnThemeApplied(object? sender, ArcThemeState state)
     {
-        if (ThemeService is not null)
+        if (EffectiveThemeService is { } theme)
         {
-            ThemeMode = ThemeService.ThemeMode;
-            DensityMode = ThemeService.Density;
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+            ReduceTransparency = theme.WindowGlassRuntime.ReduceTransparency;
+            ReduceMotion = theme.WindowGlassRuntime.ReduceMotion;
         }
 
         SelectedAccent = ParsePreset(ArcThemeManager.Tokens.AccentPreset);
@@ -380,17 +421,17 @@
     {
         var normalized = AwThemeService.NormalizeThemeMode(value);
         ThemeMode = normalized;
-        ThemeService?.SetTheme(normalized);
+        EffectiveThemeService?.SetTheme(normalized);
     }
 
     private void OnDensityChanged(string value)
     {
         var normalized = AwUiDensityMetrics.Normalize(value);
         DensityMode = normalized;
-        ThemeService?.SetDensity(normalized);
-        if (ThemeService is not null)
+        if (EffectiveThemeService is { } theme)
         {
-            FontSize = ThemeService.EffectiveFontSize;
+            theme.SetDensity(normalized);
+            FontSize = theme.EffectiveFontSize;
         }
     }
 
@@ -399,14 +440,14 @@
         SelectedFontFamily = value;
         var normalized = AppearanceSettings.NormalizeFontFamily(value);
         HasCustomFontFamily = normalized is not null;
-        ThemeService?.SetFontFamily(normalized);
+        EffectiveThemeService?.SetFontFamily(normalized);
     }
 
     private void OnResetFontFamily(global::AwAUI.UI.PointerEvent _)
     {
         SelectedFontFamily = "";
         HasCustomFontFamily = false;
-        ThemeService?.SetFontFamily(null);
+        EffectiveThemeService?.SetFontFamily(null);
     }
 
     private void OnFontSizeChanged(double value)
@@ -414,21 +455,21 @@
         var clamped = AppearanceSettings.NormalizeFontSize(value) ?? 13.0;
         FontSize = clamped;
         HasCustomFontSize = true;
-        ThemeService?.SetFontSize(clamped);
+        EffectiveThemeService?.SetFontSize(clamped);
     }
 
     private void OnResetFontSize(global::AwAUI.UI.PointerEvent _)
     {
         HasCustomFontSize = false;
-        ThemeService?.SetFontSize(null);
-        FontSize = ThemeService?.EffectiveFontSize ?? 13.0;
+        EffectiveThemeService?.SetFontSize(null);
+        FontSize = EffectiveThemeService?.EffectiveFontSize ?? 13.0;
     }
 
     private void OnStreamRevealEffectChanged(string value)
     {
         var normalized = StreamRevealEffectValues.Normalize(value);
         StreamRevealEffect = normalized;
-        ThemeService?.SetStreamRevealEffect(normalized);
+        EffectiveThemeService?.SetStreamRevealEffect(normalized);
         ReplayStreamPreview();
     }
 
@@ -436,8 +477,32 @@
     {
         var normalized = StreamRevealUnitValues.Normalize(value);
         StreamRevealUnit = normalized;
-        ThemeService?.SetStreamRevealUnit(normalized);
+        EffectiveThemeService?.SetStreamRevealUnit(normalized);
         ReplayStreamPreview();
+    }
+
+    private void OnReduceTransparencyChanged(bool value)
+    {
+        ReduceTransparency = value;
+        ApplyGlassRuntime();
+    }
+
+    private void OnReduceMotionChanged(bool value)
+    {
+        ReduceMotion = value;
+        ApplyGlassRuntime();
+    }
+
+    private void ApplyGlassRuntime()
+    {
+        var baseRuntime = EffectiveThemeService?.WindowGlassRuntime ?? EffectiveEffectsState.GlassRuntime;
+        var updated = baseRuntime with
+        {
+            ReduceTransparency = ReduceTransparency,
+            ReduceMotion = ReduceMotion,
+        };
+        EffectiveThemeService?.UpdateWindowGlassRuntime(updated);
+        EffectiveEffectsState.SetGlassRuntime(updated);
     }
 
     private void OnReplayClicked(global::AwAUI.UI.PointerEvent _)
@@ -448,6 +513,20 @@
     private void OnLayoutPresetChanged(string value)
     {
         LayoutPreset = value;
+        EffectiveSettings?.Update(s =>
+        {
+            s.Layout.Preset = value;
+            if (string.Equals(value, WorkbenchLayoutPresets.Codex, StringComparison.Ordinal))
+            {
+                s.Layout.ShowActivityBar = false;
+                s.Layout.SidebarMode = SidebarLayoutModes.CodexTree;
+            }
+            else if (string.Equals(value, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal))
+            {
+                s.Layout.ShowActivityBar = true;
+                s.Layout.SidebarMode = SidebarLayoutModes.Classic;
+            }
+        });
     }
 
     private static string AccentLabel(ArcAccentPreset preset) => preset switch

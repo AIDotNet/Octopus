@@ -1,37 +1,46 @@
+@using global::System.Globalization
+@using global::Octopus.Core.Usage
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-budget-page" data-lang="@LangVersion">
     <div class="octo-settings-title-row">
         <text class="octo-settings-title">@AwSettingsText.Bi("用量预算", "Usage Budget")</text>
-        <AwSettingHelpTip Tip="@AwSettingsText.Bi("设置每日与每月消费预算上限及提醒阈值，防止 Token 超支。", "Configure daily and monthly spend limits and warning thresholds.")" />
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("设置每日与每月消费预算上限及超限保护策略，防止 Token 超支。", "Configure daily and monthly spend limits and circuit-breaker actions.")" />
     </div>
 
     <div class="octo-settings-option-grid">
-        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("今日已用", "Today Spend")" Value="$4.20" Delta="+12%" />
-        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月累计", "Monthly Spend")" Value="$38.60" Subtext="@AwSettingsText.Bi($"预算上限 ${MonthlyCapUsd:0}", $"Cap ${MonthlyCapUsd:0}")" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("今日已用", "Today Spend")"
+                            Value="@string.Create(CultureInfo.InvariantCulture, $"${TodayUsd:0.00}")"
+                            Subtext="@(DailyCapUsd > 0 ? AwSettingsText.Bi($"每日上限 ${DailyCapUsd:0}", $"Daily cap ${DailyCapUsd:0}") : AppLangResources.Get(AppLangResourceKind.BudgetUnlimitedPlaceholder))" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月累计", "Monthly Spend")"
+                            Value="@string.Create(CultureInfo.InvariantCulture, $"${MonthUsd:0.00}")"
+                            Subtext="@(MonthlyCapUsd > 0 ? AwSettingsText.Bi($"预算上限 ${MonthlyCapUsd:0}", $"Cap ${MonthlyCapUsd:0}") : AppLangResources.Get(AppLangResourceKind.BudgetUnlimitedPlaceholder))" />
     </div>
 
-    <div class="octo-settings-card">
-        <AwA.Arc.UsageMeter Label="@AwSettingsText.Bi("月度预算使用率", "Monthly Budget Utilization")"
-                    Used="38.6"
-                    Total="@MonthlyCapUsd"
-                    Unit="USD"
-                    WarningThreshold="0.75"
-                    DangerThreshold="0.92" />
-    </div>
+    @if (MonthlyCapUsd > 0)
+    {
+        <div class="octo-settings-card">
+            <AwA.Arc.UsageMeter Label="@AwSettingsText.Bi("月度预算使用率", "Monthly Budget Utilization")"
+                        Used="@MonthUsd"
+                        Total="@MonthlyCapUsd"
+                        Unit="USD"
+                        WarningThreshold="0.75"
+                        DangerThreshold="0.92" />
+        </div>
+    }
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("预算规则", "Budget Rules")">
-        <AwSettingsRow Header="@AwSettingsText.Bi("启用预算预警", "Enable Budget Alerts")">
-            <AwA.Arc.Switch Checked="@BudgetEnabled" CheckedChanged="@(v => BudgetEnabled = v)" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用预算保护", "Enable Budget Protection")">
+            <AwA.Arc.Switch Checked="@BudgetEnabled" CheckedChanged="OnBudgetEnabledChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("每日上限 (USD)", "Daily Cap (USD)")">
-            <AwA.Arc.NumberField Value="@DailyCapUsd" ValueChanged="@(v => DailyCapUsd = v)" Min="1" Max="500" Step="5" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("每日上限 (USD，0 表示不限)", "Daily Cap (USD, 0 = unlimited)")">
+            <AwA.Arc.NumberField Value="@DailyCapUsd" ValueChanged="OnDailyCapChanged" Min="0" Max="500" Step="5" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("每月上限 (USD)", "Monthly Cap (USD)")">
-            <AwA.Arc.NumberField Value="@MonthlyCapUsd" ValueChanged="@(v => MonthlyCapUsd = v)" Min="5" Max="5000" Step="10" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("每月上限 (USD，0 表示不限)", "Monthly Cap (USD, 0 = unlimited)")">
+            <AwA.Arc.NumberField Value="@MonthlyCapUsd" ValueChanged="OnMonthlyCapChanged" Min="0" Max="5000" Step="10" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("预警阈值 (%)", "Warning Threshold (%)")">
-            <AwA.Arc.Slider Value="@WarningPercent" ValueChanged="@(v => WarningPercent = v)" Min="50" Max="95" Step="5" ShowValue="true" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("超限保护动作", "Action When Exceeded")">
+            <AwA.Arc.Select Value="@BudgetAction" ValueChanged="OnBudgetActionChanged" Options="@ActionOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
     </AwSettingsGroup>
 </div>
@@ -39,28 +48,133 @@
 @code {
     public ISettingsStore? Settings { get; set; }
 
+    public IUsageBudgetGuard? BudgetGuard { get; set; }
+
     [State]
     private int _langVersion;
 
     [State]
-    private bool _budgetEnabled = true;
+    private bool _budgetEnabled;
 
     [State]
-    private double _dailyCapUsd = 20;
+    private double _dailyCapUsd;
 
     [State]
-    private double _monthlyCapUsd = 100;
+    private double _monthlyCapUsd;
 
     [State]
-    private double _warningPercent = 80;
+    private string _budgetAction = UsageBudgetActions.PauseAllAgents;
+
+    [State]
+    private double _todayUsd;
+
+    [State]
+    private double _monthUsd;
+
+    private IUsageBudgetGuard? _subscribedGuard;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IUsageBudgetGuard? EffectiveGuard => AwSettingsServices.Resolve(BudgetGuard);
+
+    private IReadOnlyList<SelectOption> ActionOptions =>
+    [
+        new(UsageBudgetActions.PauseAllAgents, AwSettingsText.Bi("暂停所有智能体", "Pause all agents")),
+        new(UsageBudgetActions.PauseBackgroundOnly, AwSettingsText.Bi("仅暂停后台智能体", "Pause background only")),
+        new(UsageBudgetActions.FallbackModel, AwSettingsText.Bi("降级到备选模型", "Fallback model")),
+        new(UsageBudgetActions.WarnOnly, AwSettingsText.Bi("仅发出提醒", "Warn only")),
+    ];
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
+        SyncFromStores();
+        _subscribedGuard = EffectiveGuard;
+        if (_subscribedGuard is not null)
+        {
+            _subscribedGuard.Changed += OnGuardChanged;
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedGuard is not null)
+        {
+            _subscribedGuard.Changed -= OnGuardChanged;
+            _subscribedGuard = null;
+        }
+    }
+
+    private void SyncFromStores()
+    {
+        if (EffectiveSettings is { Current.UsageBudget: { } cfg })
+        {
+            BudgetEnabled = cfg.Enabled;
+            DailyCapUsd = cfg.DailyLimitUsd ?? 0;
+            MonthlyCapUsd = cfg.MonthlyLimitUsd ?? 0;
+            BudgetAction = cfg.EffectiveAction();
+        }
+
+        if (EffectiveGuard is { CurrentSpend: { } spend })
+        {
+            TodayUsd = spend.TodayUsd;
+            MonthUsd = spend.MonthUsd;
+        }
+        else
+        {
+            TodayUsd = 0;
+            MonthUsd = 0;
+        }
+    }
+
+    private void OnGuardChanged(object? sender, UsageBudgetStatus status)
+    {
+        TodayUsd = status.TodayUsd;
+        MonthUsd = status.MonthUsd;
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnBudgetEnabledChanged(bool value)
+    {
+        BudgetEnabled = value;
+        PersistBudget(b => b.Enabled = value);
+    }
+
+    private void OnDailyCapChanged(double value)
+    {
+        var clamped = Math.Max(0, value);
+        DailyCapUsd = clamped;
+        PersistBudget(b => b.DailyLimitUsd = clamped > 0 ? clamped : null);
+    }
+
+    private void OnMonthlyCapChanged(double value)
+    {
+        var clamped = Math.Max(0, value);
+        MonthlyCapUsd = clamped;
+        PersistBudget(b => b.MonthlyLimitUsd = clamped > 0 ? clamped : null);
+    }
+
+    private void OnBudgetActionChanged(string value)
+    {
+        if (!UsageBudgetActions.IsKnown(value))
+        {
+            return;
+        }
+
+        BudgetAction = value;
+        PersistBudget(b => b.Action = value);
+    }
+
+    private void PersistBudget(Action<UsageBudgetSettings> mutate)
+    {
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s => mutate(s.UsageBudget));
+            EffectiveGuard?.UpdateSettings(store.Current.UsageBudget);
+        }
+    }
 }

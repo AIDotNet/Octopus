@@ -1,3 +1,9 @@
+using AwAUI.Platform;
+using Octopus.App.AwAUI.Composition;
+using Octopus.App.AwAUI.Platform;
+using Octopus.App.Common.Abstractions;
+using Octopus.App.Localization;
+
 namespace Octopus.App.AwAUI.Dialogs;
 
 public enum AwDialogKind
@@ -44,6 +50,73 @@ public sealed record AwSshHostDialogResult(
     string? ProxyJump = null,
     string? TestCommand = null);
 
+/// <summary>Adapts <see cref="AwStoragePicker"/> to the UI-agnostic <see cref="IAppStoragePicker"/> contract.</summary>
+public sealed class AwStoragePickerAdapter : IAppStoragePicker
+{
+    private readonly AwStoragePicker _picker;
+
+    public AwStoragePickerAdapter(AwStoragePicker picker)
+    {
+        _picker = picker ?? throw new ArgumentNullException(nameof(picker));
+    }
+
+    public async Task<string?> OpenFileAsync(AppOpenFileOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var file = await _picker.OpenFileAsync(ToFilePickerOptions(options?.Title), cancellationToken).ConfigureAwait(false);
+        return file?.Path;
+    }
+
+    public async Task<IReadOnlyList<string>> OpenFilesAsync(AppOpenFileOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var files = await _picker.OpenFilesAsync(ToFilePickerOptions(options?.Title), cancellationToken).ConfigureAwait(false);
+        if (files.Count == 0)
+        {
+            return [];
+        }
+
+        var paths = new List<string>(files.Count);
+        foreach (var file in files)
+        {
+            if (!string.IsNullOrWhiteSpace(file.Path))
+            {
+                paths.Add(file.Path);
+            }
+        }
+
+        return paths;
+    }
+
+    public async Task<string?> SaveFileAsync(AppSaveFileOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var file = await _picker.SaveFileAsync(ToFilePickerOptions(options.Title), cancellationToken).ConfigureAwait(false);
+        return file?.Path;
+    }
+
+    public async Task<string?> PickFolderAsync(AppFolderPickerOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var folder = await _picker.OpenFolderAsync(ToFilePickerOptions(options?.Title), cancellationToken).ConfigureAwait(false);
+        if (folder is null)
+        {
+            return null;
+        }
+
+        return !string.IsNullOrWhiteSpace(folder.Path) ? folder.Path : folder.Name;
+    }
+
+    public async Task<IReadOnlyList<string>> PickFoldersAsync(AppFolderPickerOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        var picked = await PickFolderAsync(options, cancellationToken).ConfigureAwait(false);
+        return string.IsNullOrWhiteSpace(picked) ? [] : [picked];
+    }
+
+    private static FilePickerOptions ToFilePickerOptions(string? title) =>
+        new()
+        {
+            Title = title ?? AppLangResources.Get(AppLangResourceKind.ChooseProjectFolder),
+        };
+}
+
 /// <summary>Async modal dialog service contract for AwAUI workbench views and tests.</summary>
 public interface IAwDialogService
 {
@@ -71,6 +144,12 @@ public sealed class AwDialogCoordinator : IAwDialogService
     public AwDialogKind? ActiveKind => _active?.Kind;
 
     public object? ActivePayload => _active?.Payload;
+
+    /// <summary>Optional native folder picker callback invoked by dialogs such as <see cref="AwNewProjectDialogView"/>.</summary>
+    public Func<CancellationToken, Task<string?>>? OnPickFolder { get; set; }
+
+    /// <summary>Optional <see cref="IAppStoragePicker"/> used when <see cref="OnPickFolder"/> is not explicitly set.</summary>
+    public IAppStoragePicker? StoragePicker { get; set; }
 
     public event EventHandler? Changed;
 
@@ -101,6 +180,13 @@ public sealed class AwDialogCoordinator : IAwDialogService
     public Task<AwSshHostDialogResult?> ShowSshHostFormAsync(AwSshHostDialogResult? initial = null, CancellationToken ct = default) =>
         EnqueueAsync<AwSshHostDialogResult?>(AwDialogKind.SshHost, initial ?? new AwSshHostDialogResult(string.Empty, string.Empty), fallbackOnCancel: null, ct);
 
+    /// <summary>
+    /// Picks a folder using <see cref="OnPickFolder"/>, <see cref="StoragePicker"/>, or the initialized
+    /// <see cref="AwAppHost"/> platform storage picker as a seamless out-of-the-box fallback.
+    /// </summary>
+    public Task<string?> PickFolderAsync(string? title = null, string? startDirectory = null, CancellationToken ct = default) =>
+        ResolveFolderPickerAsync(OnPickFolder, StoragePicker, title, startDirectory, ct);
+
     public void Complete(object? result)
     {
         var current = _active;
@@ -125,6 +211,43 @@ public sealed class AwDialogCoordinator : IAwDialogService
         _active = null;
         Changed?.Invoke(this, EventArgs.Empty);
         current.Cancel();
+    }
+
+    internal static Task<string?> ResolveFolderPickerAsync(
+        Func<CancellationToken, Task<string?>>? explicitCallback,
+        IAppStoragePicker? explicitStoragePicker,
+        string? title = null,
+        string? startDirectory = null,
+        CancellationToken ct = default)
+    {
+        if (explicitCallback is not null)
+        {
+            return explicitCallback(ct);
+        }
+
+        var options = new AppFolderPickerOptions(
+            Title: title ?? AppLangResources.Get(AppLangResourceKind.ChooseProjectFolder),
+            StartDirectory: string.IsNullOrWhiteSpace(startDirectory) ? null : startDirectory);
+
+        if (explicitStoragePicker is not null)
+        {
+            return explicitStoragePicker.PickFolderAsync(options, ct);
+        }
+
+        if (AwAppHost.IsInitialized)
+        {
+            if (AwAppHost.TryGetExisting<IAppStoragePicker>() is { } registeredPicker)
+            {
+                return registeredPicker.PickFolderAsync(options, ct);
+            }
+
+            if (AwAppHost.TryGetExisting<AwPlatformServices>() is { StoragePicker.IsSupported: true } platform)
+            {
+                return new AwStoragePickerAdapter(platform.StoragePicker).PickFolderAsync(options, ct);
+            }
+        }
+
+        return Task.FromResult<string?>(null);
     }
 
     private Task<T> EnqueueAsync<T>(AwDialogKind kind, object payload, T fallbackOnCancel, CancellationToken ct)

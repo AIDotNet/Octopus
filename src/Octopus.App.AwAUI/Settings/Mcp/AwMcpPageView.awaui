@@ -1,7 +1,7 @@
 @using global::Octopus.Core.Mcp
 @using global::Octopus.Storage
 
-<div class="octo-settings-page" data-slot="settings-mcp-page" data-lang="@LangVersion">
+<div class="octo-settings-page" data-slot="settings-mcp-page" data-lang="@LangVersion" data-rev="@Revision" data-server-count="@_servers.Count">
     <div class="octo-settings-page-header">
         <div class="octo-settings-title-row">
             <text class="octo-settings-title">@AwSettingsText.Bi("MCP 服务", "MCP Servers")</text>
@@ -13,52 +13,76 @@
         </AwA.Arc.Button>
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(ValidationError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
+    }
+
     @if (IsAdding)
     {
-        <div class="octo-settings-card-muted">
+        <div class="octo-settings-card-muted" data-slot="mcp-editor-card">
             <div class="octo-row-inline">
                 <div style="flex: 1;">
                     <AwA.Arc.Input Value="@NewName" ValueChanged="@(v => NewName = v)" Placeholder="github" Size="ControlSize.Small" />
                 </div>
                 <AwA.Arc.Select Value="@NewTransport" ValueChanged="@(v => NewTransport = v)" Options="@TransportOptions" Size="ControlSize.Small" />
             </div>
-            <AwA.Arc.Input Value="@NewEndpoint" ValueChanged="@(v => NewEndpoint = v)" Placeholder="npx -y @@modelcontextprotocol/server-github" Size="ControlSize.Small" />
+            <AwA.Arc.Input Value="@NewEndpoint"
+                           ValueChanged="@(v => NewEndpoint = v)"
+                           Placeholder="@(NewTransport == McpTransportKinds.Stdio ? "npx -y @modelcontextprotocol/server-filesystem ." : "https://your-mcp-server.example/mcp")"
+                           Size="ControlSize.Small" />
             <div class="octo-row-between">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAdding = false)">
                     @AppLangResources.Get(AppLangResourceKind.Cancel)
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddServer">
-                    @AwSettingsText.Bi("保存", "Save")
+                    @AppLangResources.Get(AppLangResourceKind.Save)
                 </AwA.Arc.Button>
             </div>
         </div>
     }
 
     <AwSettingsGroup Header="@AwSettingsText.Bi($"已注册服务（{_servers.Count}）", $"Registered Servers ({_servers.Count})")">
-        @foreach (var item in _servers)
+        @if (_servers.Count == 0)
         {
-            var captured = item;
-            <div @key="@captured.Id" class="octo-settings-row">
-                <div class="octo-settings-row-info">
-                    <div class="octo-row-inline">
-                        <text style="font-weight: 600;">@captured.Name</text>
-                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Transport</AwA.Arc.Badge>
-                    </div>
-                    <text class="octo-settings-mono">@captured.Endpoint</text>
-                </div>
-                <div class="octo-settings-row-control">
-                    <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleServer(captured.Id, v))" />
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveServer(captured.Id))">
-                        <Icon Document="@ArcIcons.Trash2" Size="13px" />
-                    </AwA.Arc.Button>
-                </div>
+            <div class="octo-settings-empty" data-slot="mcp-empty-state">
+                <Icon Document="@ArcIcons.Layers" Size="20px" />
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("尚未配置任何 MCP 服务。点击右上角「添加 MCP 服务」注册 stdio、Streamable HTTP 或 SSE 服务。", "No MCP servers configured yet. Click 'Add MCP Server' to register a stdio, Streamable HTTP, or SSE server.")
+                </text>
             </div>
+        }
+        else
+        {
+            @foreach (var item in _servers)
+            {
+                var captured = item;
+                <div @key="@captured.Id" class="octo-settings-row" data-slot="mcp-server-row" data-server-id="@captured.Id">
+                    <div class="octo-settings-row-info">
+                        <div class="octo-row-inline">
+                            <text style="font-weight: 600;">@captured.Name</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Transport</AwA.Arc.Badge>
+                            @if (!string.IsNullOrWhiteSpace(captured.ScopeLabel))
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Outline">@captured.ScopeLabel</AwA.Arc.Badge>
+                            }
+                        </div>
+                        <text class="octo-settings-mono">@captured.Endpoint</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleServer(captured.Id, v))" />
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveServer(captured.Id))">
+                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
         }
     </AwSettingsGroup>
 </div>
 
 @code {
-    private sealed record McpServerRow(string Id, string Name, string Transport, string Endpoint, bool Enabled);
+    public sealed record McpServerRow(string Id, string Name, string Transport, string Endpoint, string ScopeLabel, bool Enabled);
 
     public ISettingsStore? Settings { get; set; }
 
@@ -72,67 +96,137 @@
     private string _newName = "";
 
     [State]
-    private string _newTransport = "stdio";
+    private string _newTransport = McpTransportKinds.Stdio;
 
     [State]
     private string _newEndpoint = "";
 
     [State]
+    private string _validationError = "";
+
+    [State]
     private int _revision;
 
-    private readonly List<McpServerRow> _servers =
-    [
-        new("filesystem", "filesystem", "stdio", "npx -y @modelcontextprotocol/server-filesystem", true),
-        new("context7", "context7", "http", "https://mcp.context7.com/mcp", true),
-    ];
+    private readonly List<McpServerRow> _servers = [];
+    private ISettingsStore? _subscribedSettings;
+
+    public IReadOnlyList<McpServerRow> Servers => _servers;
+
+    public int ServerCount => _servers.Count;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
     private static readonly IReadOnlyList<SelectOption> TransportOptions =
     [
-        new("stdio", "stdio"),
-        new("http", "Streamable HTTP"),
-        new("sse", "SSE"),
+        new(McpTransportKinds.Stdio, "stdio"),
+        new(McpTransportKinds.Http, "Streamable HTTP"),
+        new(McpTransportKinds.Sse, "SSE"),
     ];
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
-        if (Settings is { Current.Agents.McpServers.Count: > 0 })
+        _subscribedSettings = EffectiveSettings;
+        if (_subscribedSettings is not null)
         {
-            _servers.Clear();
-            foreach (var srv in Settings.Current.Agents.McpServers)
-            {
-                var transport = McpTransportKinds.Normalize(srv.Transport);
-                var endpoint = string.Equals(transport, McpTransportKinds.Stdio, StringComparison.Ordinal)
-                    ? srv.Command ?? ""
-                    : srv.Url ?? "";
-                _servers.Add(new McpServerRow(srv.Id, srv.Name, transport, endpoint, srv.Enabled));
-            }
+            _subscribedSettings.Changed += OnSettingsChanged;
         }
 
+        ReloadServers();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
-
-    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
-
-    private void OnAddServer(global::AwAUI.UI.PointerEvent _)
+    protected override void OnUnmount()
     {
-        if (string.IsNullOrWhiteSpace(NewName) || string.IsNullOrWhiteSpace(NewEndpoint))
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedSettings is not null)
         {
-            return;
+            _subscribedSettings.Changed -= OnSettingsChanged;
+            _subscribedSettings = null;
+        }
+    }
+
+    public void ReloadServers()
+    {
+        _servers.Clear();
+        if (EffectiveSettings is { Current.Agents.McpServers: { } list })
+        {
+            foreach (var srv in list)
+            {
+                _servers.Add(ToRow(srv));
+            }
         }
 
-        _servers.Add(new McpServerRow(Guid.NewGuid().ToString("N"), NewName.Trim(), NewTransport, NewEndpoint.Trim(), true));
-        NewName = "";
-        NewEndpoint = "";
-        IsAdding = false;
         Revision++;
     }
 
-    private void ToggleServer(string id, bool enabled)
+    public bool AddServer(string name, string transport, string endpoint)
     {
-        var idx = _servers.FindIndex(s => s.Id == id);
+        var trimmedName = name?.Trim() ?? "";
+        var trimmedEndpoint = endpoint?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmedName) || string.IsNullOrWhiteSpace(trimmedEndpoint))
+        {
+            ValidationError = AwSettingsText.Bi("请填写服务名称和命令/地址。", "Server name and command/URL are required.");
+            return false;
+        }
+
+        ValidationError = "";
+        var normalizedTransport = McpTransportKinds.Normalize(transport);
+        var record = new McpServerRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = trimmedName,
+            Transport = normalizedTransport,
+            Scope = McpScopes.Global,
+            Enabled = true,
+            AssignMode = McpAssignModes.All,
+        };
+
+        if (string.Equals(normalizedTransport, McpTransportKinds.Stdio, StringComparison.Ordinal))
+        {
+            var tokens = trimmedEndpoint.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            record.Command = tokens.Length > 0 ? tokens[0] : trimmedEndpoint;
+            record.Args = tokens.Length > 1 ? [.. tokens.Skip(1)] : [];
+        }
+        else
+        {
+            record.Url = trimmedEndpoint;
+        }
+
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s => s.Agents.McpServers.Add(record));
+            ReloadServers();
+        }
+        else
+        {
+            _servers.Add(ToRow(record));
+            Revision++;
+        }
+
+        NewName = "";
+        NewEndpoint = "";
+        IsAdding = false;
+        return true;
+    }
+
+    public void ToggleServer(string id, bool enabled)
+    {
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s =>
+            {
+                var target = s.Agents.McpServers.FirstOrDefault(m => string.Equals(m.Id, id, StringComparison.Ordinal));
+                if (target is not null)
+                {
+                    target.Enabled = enabled;
+                }
+            });
+            ReloadServers();
+            return;
+        }
+
+        var idx = _servers.FindIndex(s => string.Equals(s.Id, id, StringComparison.Ordinal));
         if (idx >= 0)
         {
             _servers[idx] = _servers[idx] with { Enabled = enabled };
@@ -140,9 +234,43 @@
         }
     }
 
-    private void RemoveServer(string id)
+    public void RemoveServer(string id)
     {
-        _servers.RemoveAll(s => s.Id == id);
+        if (EffectiveSettings is { } store)
+        {
+            store.Update(s => s.Agents.McpServers.RemoveAll(m => string.Equals(m.Id, id, StringComparison.Ordinal)));
+            ReloadServers();
+            return;
+        }
+
+        _servers.RemoveAll(s => string.Equals(s.Id, id, StringComparison.Ordinal));
         Revision++;
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => ReloadServers();
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnAddServer(global::AwAUI.UI.PointerEvent _) =>
+        AddServer(NewName, NewTransport, NewEndpoint);
+
+    private static McpServerRow ToRow(McpServerRecord srv)
+    {
+        var transport = McpTransportKinds.Normalize(srv.Transport);
+        string endpoint;
+        if (string.Equals(transport, McpTransportKinds.Stdio, StringComparison.Ordinal))
+        {
+            var cmd = srv.Command ?? "";
+            endpoint = srv.Args.Count > 0 ? $"{cmd} {string.Join(' ', srv.Args)}".Trim() : cmd;
+        }
+        else
+        {
+            endpoint = srv.Url ?? "";
+        }
+
+        var scopeLabel = string.Equals(McpScopes.Normalize(srv.Scope), McpScopes.Project, StringComparison.Ordinal)
+            ? AwSettingsText.Bi("项目", "Project")
+            : AwSettingsText.Bi("全局", "Global");
+        return new McpServerRow(srv.Id, srv.Name, transport, endpoint, scopeLabel, srv.Enabled);
     }
 }

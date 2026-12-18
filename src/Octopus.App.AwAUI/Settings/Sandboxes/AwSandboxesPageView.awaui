@@ -1,62 +1,405 @@
+@using global::Octopus.Core.Sandboxes
 @using global::Octopus.Storage
 
-<div class="octo-settings-page" data-slot="settings-sandboxes-page" data-lang="@LangVersion">
+<div class="octo-settings-page" data-slot="settings-sandboxes-page" data-lang="@LangVersion" data-rev="@Revision" data-profile-count="@_profiles.Count">
     <div class="octo-settings-page-header">
         <div class="octo-settings-title-row">
             <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes)</text>
-            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置 Docker / OpenSandbox 容器化隔离环境、默认镜像与网络策略。", "Configure Docker / OpenSandbox container isolation profiles, base images, and network policies.")" />
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置 Docker / Podman / OpenSandbox 容器化隔离环境、默认镜像、资源上限与网络策略。", "Configure Docker / Podman / OpenSandbox container isolation profiles, base images, resource caps, and network policies.")" />
         </div>
-        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("OpenSandbox 就绪", "OpenSandbox Ready")</AwA.Arc.Badge>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsAddingProfile = !IsAddingProfile)">
+            <Icon Document="@ArcIcons.Plus" Size="13px" />
+            <span>@AwSettingsText.Bi("新建沙盒配置", "New Profile")</span>
+        </AwA.Arc.Button>
     </div>
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("默认沙盒策略", "Default Sandbox Policy")">
         <AwSettingsRow Header="@AwSettingsText.Bi("默认基础镜像", "Default Base Image")">
-            <AwA.Arc.Input Value="@DefaultImage" ValueChanged="@(v => DefaultImage = v)" Placeholder="ghcr.io/octopus-ide/sandbox:latest" Size="ControlSize.Small" />
+            <AwA.Arc.Input Value="@DefaultImage" ValueChanged="OnDefaultImageChanged" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AwSettingsText.Bi("网络访问策略", "Network Policy")">
-            <AwA.Arc.SegmentedControl Value="@NetworkPolicy" ValueChanged="@(v => NetworkPolicy = v)" Options="@NetworkOptions" Size="ControlSize.Small" />
+            <AwA.Arc.SegmentedControl Value="@NetworkPolicy" ValueChanged="OnNetworkPolicyChanged" Options="@NetworkOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AwSettingsText.Bi("内存上限 (GB)", "Memory Limit (GB)")">
-            <AwA.Arc.NumberField Value="@MemoryLimitGb" ValueChanged="@(v => MemoryLimitGb = v)" Min="1" Max="64" Step="1" Size="ControlSize.Small" />
+            <AwA.Arc.NumberField Value="@MemoryLimitGb" ValueChanged="OnMemoryLimitChanged" Min="1" Max="64" Step="1" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("只读挂载宿主凭证", "Read-only credential mount")">
-            <AwA.Arc.Switch Checked="@ReadOnlyMounts" CheckedChanged="@(v => ReadOnlyMounts = v)" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("隔离敏感宿主凭证目录", "Block Sensitive Host Credentials")"
+                       Description="@AwSettingsText.Bi("禁止容器挂载 ~/.ssh、~/.aws、~/.kube、~/.octopus 及系统钥匙串。", "Refuses mounting ~/.ssh, ~/.aws, ~/.kube, ~/.octopus, and OS keychains.")">
+            <AwA.Arc.Switch Checked="@BlockSensitiveMounts" CheckedChanged="OnBlockSensitiveMountsChanged" />
         </AwSettingsRow>
+    </AwSettingsGroup>
+
+    @if (IsAddingProfile)
+    {
+        <div class="octo-settings-card-muted" data-slot="sandbox-profile-editor">
+            <div class="octo-row-inline">
+                <div style="flex: 1;">
+                    <AwA.Arc.Input Value="@NewProfileName" ValueChanged="@(v => NewProfileName = v)" Placeholder="@AwSettingsText.Bi("配置名称，如 Local Docker", "Profile name, e.g. Local Docker")" Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Select Value="@NewProfileProvider" ValueChanged="@(v => NewProfileProvider = v)" Options="@ProviderOptions" Size="ControlSize.Small" />
+            </div>
+            <AwA.Arc.Input Value="@NewProfileImage" ValueChanged="@(v => NewProfileImage = v)" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAddingProfile = false)">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddProfile">
+                    @AppLangResources.Get(AppLangResourceKind.Save)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi($"自定义沙盒模板（{_profiles.Count}）", $"Custom Sandbox Profiles ({_profiles.Count})")">
+        @if (_profiles.Count == 0)
+        {
+            <div class="octo-settings-empty" data-slot="sandboxes-empty-state">
+                <Icon Document="@ArcIcons.Box" Size="20px" />
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("尚未保存自定义沙盒模板。修改上方策略或点击「新建沙盒配置」创建 Docker / Podman / OpenSandbox 模板。", "No custom sandbox profiles saved yet. Adjust policy above or click 'New Profile' to create a Docker / Podman / OpenSandbox template.")
+                </text>
+            </div>
+        }
+        else
+        {
+            @foreach (var profile in _profiles)
+            {
+                var captured = profile;
+                var isDefault = string.Equals(captured.Id, DefaultProfileId, StringComparison.Ordinal);
+                <div @key="@captured.Id" class="octo-settings-row" data-slot="sandbox-profile-row" data-profile-id="@captured.Id">
+                    <div class="octo-settings-row-info">
+                        <div class="octo-row-inline">
+                            <text style="font-weight: 600;">@captured.Name</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.ProviderKind.ToString()</AwA.Arc.Badge>
+                            @if (isDefault)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsDefaultBadge)</AwA.Arc.Badge>
+                            }
+                        </div>
+                        <text class="octo-settings-mono">@($"{captured.Image} · {captured.NetworkPolicy} · {Math.Max(1, captured.Resources.MemoryMb / 1024.0):0.#} GB")</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        @if (!isDefault)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SetDefaultProfile(captured.Id))">
+                                @AppLangResources.Get(AppLangResourceKind.SettingsSetDefault)
+                            </AwA.Arc.Button>
+                        }
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProfile(captured.Id))">
+                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            }
+        }
     </AwSettingsGroup>
 </div>
 
 @code {
     public ISettingsStore? Settings { get; set; }
 
+    public ISandboxStore? SandboxStore { get; set; }
+
     [State]
     private int _langVersion;
 
     [State]
-    private string _defaultImage = "ghcr.io/octopus-ide/sandbox:latest";
+    private string _defaultImage = SandboxProfile.DefaultImage;
 
     [State]
-    private string _networkPolicy = "Allow";
+    private string _networkPolicy = nameof(SandboxNetworkPolicy.Allow);
 
     [State]
-    private double _memoryLimitGb = 4;
+    private double _memoryLimitGb = SandboxResourceLimits.DefaultMemoryMb / 1024.0;
 
     [State]
-    private bool _readOnlyMounts = true;
+    private bool _blockSensitiveMounts = true;
+
+    [State]
+    private string _defaultProfileId = "";
+
+    [State]
+    private bool _isAddingProfile;
+
+    [State]
+    private string _newProfileName = "";
+
+    [State]
+    private string _newProfileProvider = nameof(SandboxProviderKind.Docker);
+
+    [State]
+    private string _newProfileImage = SandboxProfile.DefaultImage;
+
+    [State]
+    private int _revision;
+
+    private readonly List<SandboxProfile> _profiles = [];
+    private ISandboxStore? _subscribedStore;
+
+    public IReadOnlyList<SandboxProfile> Profiles => _profiles;
+
+    public int ProfileCount => _profiles.Count;
+
+    private ISandboxStore? EffectiveSandboxStore => AwSettingsServices.Resolve(SandboxStore);
 
     private IReadOnlyList<SegmentedOption> NetworkOptions =>
     [
-        new("Allow", AppLangResources.Get(AppLangResourceKind.SandboxNetworkAllow)),
-        new("Internal", AppLangResources.Get(AppLangResourceKind.SandboxNetworkEgressOnly)),
-        new("Deny", AppLangResources.Get(AppLangResourceKind.SandboxNetworkDeny)),
+        new(nameof(SandboxNetworkPolicy.Allow), AppLangResources.Get(AppLangResourceKind.SandboxNetworkAllow)),
+        new(nameof(SandboxNetworkPolicy.EgressOnly), AppLangResources.Get(AppLangResourceKind.SandboxNetworkEgressOnly)),
+        new(nameof(SandboxNetworkPolicy.Deny), AppLangResources.Get(AppLangResourceKind.SandboxNetworkDeny)),
+    ];
+
+    private IReadOnlyList<SelectOption> ProviderOptions =>
+    [
+        new(nameof(SandboxProviderKind.Docker), "Docker"),
+        new(nameof(SandboxProviderKind.Podman), "Podman"),
+        new(nameof(SandboxProviderKind.AppleContainer), AppLangResources.Get(AppLangResourceKind.SandboxProviderAppleContainer)),
+        new(nameof(SandboxProviderKind.RemoteDocker), AppLangResources.Get(AppLangResourceKind.SandboxProviderRemoteDocker)),
+        new(nameof(SandboxProviderKind.OpenSandbox), AppLangResources.Get(AppLangResourceKind.SandboxProviderOpenSandbox)),
     ];
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
+        _subscribedStore = EffectiveSandboxStore;
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed += OnStoreChanged;
+        }
+
+        SyncFromStore();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedStore is not null)
+        {
+            _subscribedStore.Changed -= OnStoreChanged;
+            _subscribedStore = null;
+        }
+    }
+
+    public void SyncFromStore()
+    {
+        _profiles.Clear();
+        if (EffectiveSandboxStore is { Current: { } doc })
+        {
+            _profiles.AddRange(doc.Profiles);
+            var active = ResolveDefaultProfile(doc);
+            if (active is not null)
+            {
+                DefaultProfileId = active.Id;
+                DefaultImage = string.IsNullOrWhiteSpace(active.Image) ? SandboxProfile.DefaultImage : active.Image;
+                NetworkPolicy = active.NetworkPolicy.ToString();
+                MemoryLimitGb = Math.Clamp(Math.Round(active.Resources.MemoryMb / 1024.0), 1, 64);
+                BlockSensitiveMounts = active.MountPolicy.BlockSensitiveHostPaths;
+            }
+            else
+            {
+                DefaultProfileId = "";
+            }
+        }
+
+        Revision++;
+    }
+
+    public void SetDefaultImage(string image) => OnDefaultImageChanged(image);
+
+    public void SetNetworkPolicy(SandboxNetworkPolicy policy) => OnNetworkPolicyChanged(policy.ToString());
+
+    public void SetMemoryLimitGb(double gb) => OnMemoryLimitChanged(gb);
+
+    public void SetBlockSensitiveMounts(bool block) => OnBlockSensitiveMountsChanged(block);
+
+    public bool AddProfile(string name, SandboxProviderKind provider, string image)
+    {
+        var trimmedName = name?.Trim() ?? "";
+        if (string.IsNullOrWhiteSpace(trimmedName))
+        {
+            return false;
+        }
+
+        var profile = new SandboxProfile
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = trimmedName,
+            ProviderKind = provider,
+            Image = string.IsNullOrWhiteSpace(image) ? SandboxProfile.DefaultImage : image.Trim(),
+            NetworkPolicy = ParseNetworkPolicy(NetworkPolicy),
+            Resources = new SandboxResourceLimits
+            {
+                MemoryMb = (int)Math.Clamp(Math.Round(MemoryLimitGb), 1, 64) * 1024,
+            },
+            MountPolicy = new SandboxMountPolicy
+            {
+                BlockSensitiveHostPaths = BlockSensitiveMounts,
+            },
+        };
+
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                doc.Profiles.Add(profile);
+                if (string.IsNullOrWhiteSpace(doc.DefaultProfileId))
+                {
+                    doc.DefaultProfileId = profile.Id;
+                }
+            });
+            SyncFromStore();
+        }
+        else
+        {
+            _profiles.Add(profile);
+            if (string.IsNullOrWhiteSpace(DefaultProfileId))
+            {
+                DefaultProfileId = profile.Id;
+            }
+
+            Revision++;
+        }
+
+        NewProfileName = "";
+        NewProfileImage = SandboxProfile.DefaultImage;
+        IsAddingProfile = false;
+        return true;
+    }
+
+    public void SetDefaultProfile(string profileId)
+    {
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc => doc.DefaultProfileId = profileId);
+            SyncFromStore();
+            return;
+        }
+
+        DefaultProfileId = profileId;
+        Revision++;
+    }
+
+    public void RemoveProfile(string profileId)
+    {
+        if (EffectiveSandboxStore is { } store)
+        {
+            store.Update(doc =>
+            {
+                doc.Profiles.RemoveAll(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+                if (string.Equals(doc.DefaultProfileId, profileId, StringComparison.Ordinal))
+                {
+                    doc.DefaultProfileId = doc.Profiles.FirstOrDefault()?.Id;
+                }
+            });
+            SyncFromStore();
+            return;
+        }
+
+        _profiles.RemoveAll(p => string.Equals(p.Id, profileId, StringComparison.Ordinal));
+        if (string.Equals(DefaultProfileId, profileId, StringComparison.Ordinal))
+        {
+            DefaultProfileId = _profiles.FirstOrDefault()?.Id ?? "";
+        }
+
+        Revision++;
+    }
+
+    private void OnStoreChanged(object? sender, EventArgs e) => SyncFromStore();
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnDefaultImageChanged(string value)
+    {
+        DefaultImage = value;
+        var trimmed = string.IsNullOrWhiteSpace(value) ? SandboxProfile.DefaultImage : value.Trim();
+        UpdateDefaultProfile(p => p.Image = trimmed);
+    }
+
+    private void OnNetworkPolicyChanged(string value)
+    {
+        var parsed = ParseNetworkPolicy(value);
+        NetworkPolicy = parsed.ToString();
+        UpdateDefaultProfile(p => p.NetworkPolicy = parsed);
+    }
+
+    private void OnMemoryLimitChanged(double value)
+    {
+        var clampedGb = Math.Clamp(Math.Round(value), 1, 64);
+        MemoryLimitGb = clampedGb;
+        var memoryMb = (int)clampedGb * 1024;
+        UpdateDefaultProfile(p => p.Resources.MemoryMb = memoryMb);
+    }
+
+    private void OnBlockSensitiveMountsChanged(bool value)
+    {
+        BlockSensitiveMounts = value;
+        UpdateDefaultProfile(p => p.MountPolicy.BlockSensitiveHostPaths = value);
+    }
+
+    private void OnAddProfile(global::AwAUI.UI.PointerEvent _)
+    {
+        var kind = Enum.TryParse<SandboxProviderKind>(NewProfileProvider, ignoreCase: true, out var parsed)
+            ? parsed
+            : SandboxProviderKind.Docker;
+        AddProfile(NewProfileName, kind, NewProfileImage);
+    }
+
+    private void UpdateDefaultProfile(Action<SandboxProfile> mutate)
+    {
+        if (EffectiveSandboxStore is not { } store)
+        {
+            return;
+        }
+
+        store.Update(doc =>
+        {
+            var target = ResolveDefaultProfile(doc);
+            if (target is null)
+            {
+                target = new SandboxProfile
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Name = "Default",
+                    ProviderKind = SandboxProviderKind.Docker,
+                    Image = string.IsNullOrWhiteSpace(DefaultImage) ? SandboxProfile.DefaultImage : DefaultImage.Trim(),
+                    NetworkPolicy = ParseNetworkPolicy(NetworkPolicy),
+                    Resources = new SandboxResourceLimits
+                    {
+                        MemoryMb = (int)Math.Clamp(Math.Round(MemoryLimitGb), 1, 64) * 1024,
+                    },
+                    MountPolicy = new SandboxMountPolicy
+                    {
+                        BlockSensitiveHostPaths = BlockSensitiveMounts,
+                    },
+                };
+                doc.Profiles.Add(target);
+                doc.DefaultProfileId = target.Id;
+            }
+
+            mutate(target);
+        });
+        SyncFromStore();
+    }
+
+    private static SandboxProfile? ResolveDefaultProfile(SandboxesDocument doc)
+    {
+        if (!string.IsNullOrWhiteSpace(doc.DefaultProfileId))
+        {
+            var match = doc.Profiles.FirstOrDefault(p => string.Equals(p.Id, doc.DefaultProfileId, StringComparison.Ordinal));
+            if (match is not null)
+            {
+                return match;
+            }
+        }
+
+        return doc.Profiles.FirstOrDefault();
+    }
+
+    private static SandboxNetworkPolicy ParseNetworkPolicy(string? value) =>
+        Enum.TryParse<SandboxNetworkPolicy>(value, ignoreCase: true, out var parsed)
+            ? parsed
+            : string.Equals(value, "Internal", StringComparison.OrdinalIgnoreCase)
+                ? SandboxNetworkPolicy.EgressOnly
+                : SandboxNetworkPolicy.Allow;
 }

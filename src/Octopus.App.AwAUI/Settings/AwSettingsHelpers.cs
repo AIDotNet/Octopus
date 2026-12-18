@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.Svg;
+using Octopus.App.AwAUI.Composition;
 using Octopus.App.Localization;
 using Octopus.Core.Settings;
 using StreamMark.AwAUI;
@@ -8,6 +9,16 @@ using StreamMark.AwAUI.Rendering;
 using StreamMark.Core.Pacing;
 
 namespace Octopus.App.AwAUI.Settings;
+
+/// <summary>
+/// Resolves optional store/service parameters passed to Settings pages, falling back to <see cref="AwAppHost"/>
+/// only when the host container has already been initialized (never bootstrapping disk stores in isolated unit tests).
+/// </summary>
+public static class AwSettingsServices
+{
+    public static T? Resolve<T>(T? explicitInstance) where T : class =>
+        explicitInstance ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<T>() : null);
+}
 
 /// <summary>
 /// Localization helpers for AwAUI Settings views. Always prefers <see cref="AppLangResources.Get(AppLangResourceKind)"/>

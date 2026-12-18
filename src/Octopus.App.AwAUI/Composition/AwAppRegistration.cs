@@ -36,6 +36,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Security;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
+using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
 using Octopus.Updates;
@@ -81,6 +82,10 @@ internal static class AwAppRegistration
 
         // Custom agent & skill discovery service (uses registered UserHome so tests stay isolated from real ~/).
         services.TryAddSingleton(static sp => new AgentCustomizationService(sp.GetService<UserHome>()?.Path));
+
+        // Ensure SSH host catalog honors UserHome so tests stay isolated from real ~/.ssh/config.
+        services.Replace(ServiceDescriptor.Singleton<ISshHostCatalog>(static sp =>
+            new SshHostCatalog(sp.GetService<UserHome>()?.Path ?? SshHostCatalog.UserHome)));
 
         // Automatic updater backed by Octopus.Updates.
         RegisterUpdates(services);
@@ -217,7 +222,12 @@ internal static class AwAppRegistration
             sp.GetService<AwLspHostBridge>(),
             sp.GetService<AwRemoteFileWatchBridge>(),
             sp.GetService<AwCollabBridge>(),
-            sp.GetService<IAwAgentTransportFactory>()));
+            sp.GetService<IAwAgentTransportFactory>(),
+            sp.GetService<IAccountStore>(),
+            sp.GetService<RelayAccess>(),
+            sp.GetService<ITunnelService>(),
+            sp.GetService<ISshHostCatalog>(),
+            sp.GetService<ISecretStore>()));
 
         return services;
     }

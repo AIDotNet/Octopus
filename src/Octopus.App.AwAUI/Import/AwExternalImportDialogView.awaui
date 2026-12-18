@@ -1,42 +1,104 @@
-<div class="octo-settings-card" style="width: 480px; max-width: 94vw;" data-slot="external-import-dialog">
+@using global::Octopus.Core.Import
+@using global::Octopus.Storage
+
+<div class="octo-settings-card octo-settings-dialog-surface"
+     style="width: 500px; max-width: 94vw;"
+     data-slot="external-import-dialog"
+     data-source="@EffectiveSourceId"
+     data-lang="@LangVersion"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
     <div class="octo-row-between">
-        <text style="font-size: var(--arc-type-lg); font-weight: 600;">
-            @AwSettingsText.Bi($"从 {SourceName} 导入", $"Import from {SourceName}")
-        </text>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <div class="octo-row-inline">
+            <Icon Document="@ArcIcons.Download" Size="16px" />
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                @AppLangResources.Get(AppLangResourceKind.ExternalImportTitle)
+            </text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@EffectiveSourceDisplayName</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "external-import-close" })"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
 
     <text class="octo-settings-row-desc">
-        @AwSettingsText.Bi("选择要迁移到 Octopus 的项目、分支工作区、历史会话与 Bots。", "Select projects, workspaces, sessions, and bots to migrate into Octopus.")
+        @AppLangResources.Get(AppLangResourceKind.ExternalImportDescription)
     </text>
 
-    <AwSettingsGroup>
-        <AwSettingsRow Header="@AwSettingsText.Bi("项目与工作区", "Projects & Workspaces")">
+    <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.ExternalImportReadOnlyNotice)" />
+
+    @if (!string.IsNullOrWhiteSpace(ValidationError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ValidationError" Dismissible="true" OnDismiss="@(() => ValidationError = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(StatusMessage))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusMessage" />
+    }
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportCategoriesHeader)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionGroups)">
             <AwA.Arc.Switch Checked="@IncludeProjects" CheckedChanged="@(v => IncludeProjects = v)" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("会话历史", "Session History")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionWorktrees)">
+            <AwA.Arc.Switch Checked="@IncludeWorkspaces" CheckedChanged="@(v => IncludeWorkspaces = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionScripts)">
+            <AwA.Arc.Switch Checked="@IncludeRunConfigurations" CheckedChanged="@(v => IncludeRunConfigurations = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionSessions)">
             <AwA.Arc.Switch Checked="@IncludeSessions" CheckedChanged="@(v => IncludeSessions = v)" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("Bots 配置", "Bots")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionBots)">
             <AwA.Arc.Switch Checked="@IncludeBots" CheckedChanged="@(v => IncludeBots = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportOptionSettings)">
+            <AwA.Arc.Switch Checked="@IncludeSettings" CheckedChanged="@(v => IncludeSettings = v)" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
     <div class="octo-row-between">
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnImport?.Invoke())">@AwSettingsText.Bi("开始导入", "Start Import")</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                        Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "external-import-confirm" })"
+                        OnClick="OnConfirmClicked">
+            @AppLangResources.Get(AppLangResourceKind.ExternalImportConfirm)
+        </AwA.Arc.Button>
     </div>
 </div>
 
 @code {
     public string SourceName { get; set; } = "Orca";
+
+    public string? SourceKind { get; set; }
+
+    public ISettingsStore? Settings { get; set; }
+
     public Action? OnImport { get; set; }
+
+    public Action<ExternalImportSelection>? OnImportConfirmed { get; set; }
+
     public Action? OnClose { get; set; }
 
     [State]
+    private int _langVersion;
+
+    [State]
     private bool _includeProjects = true;
+
+    [State]
+    private bool _includeWorkspaces = true;
+
+    [State]
+    private bool _includeRunConfigurations = true;
 
     [State]
     private bool _includeSessions = true;
@@ -44,5 +106,96 @@
     [State]
     private bool _includeBots = true;
 
-    protected override void OnMount() => AwSettingsStyles.EnsureRegistered();
+    [State]
+    private bool _includeSettings;
+
+    [State]
+    private string _validationError = "";
+
+    [State]
+    private string _statusMessage = "";
+
+    public string EffectiveSourceId
+    {
+        get
+        {
+            if (ExternalImportSourceKinds.TryParse(SourceKind, out var parsedKind))
+            {
+                return ExternalImportSourceKinds.ToId(parsedKind);
+            }
+
+            if (ExternalImportSourceKinds.TryParse(SourceName, out var parsedName))
+            {
+                return ExternalImportSourceKinds.ToId(parsedName);
+            }
+
+            return ExternalImportSourceKinds.Orca;
+        }
+    }
+
+    public string EffectiveSourceDisplayName
+    {
+        get
+        {
+            if (ExternalImportSourceKinds.TryParse(SourceKind, out var parsedKind))
+            {
+                return ExternalImportSourceKinds.DisplayName(parsedKind);
+            }
+
+            if (ExternalImportSourceKinds.TryParse(SourceName, out var parsedName))
+            {
+                return ExternalImportSourceKinds.DisplayName(parsedName);
+            }
+
+            return string.IsNullOrWhiteSpace(SourceName) ? "Orca" : SourceName.Trim();
+        }
+    }
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public ExternalImportSelection BuildSelection() => new()
+    {
+        IncludeGroups = IncludeProjects,
+        IncludeWorkspaces = IncludeWorkspaces,
+        IncludeRunConfigurations = IncludeRunConfigurations,
+        IncludeSessions = IncludeSessions,
+        IncludeBots = IncludeBots,
+        IncludeSettings = IncludeSettings,
+    };
+
+    public bool ConfirmImport()
+    {
+        if (!IncludeProjects && !IncludeWorkspaces && !IncludeRunConfigurations
+            && !IncludeSessions && !IncludeBots && !IncludeSettings)
+        {
+            ValidationError = AwSettingsText.Bi("请至少选择一项要导入的数据类别。", "Select at least one category to import.");
+            return false;
+        }
+
+        ValidationError = "";
+        var selection = BuildSelection();
+        StatusMessage = AwSettingsText.Bi($"已确认从 {EffectiveSourceDisplayName} 导入所选数据。", $"Confirmed import from {EffectiveSourceDisplayName}.");
+        OnImportConfirmed?.Invoke(selection);
+        OnImport?.Invoke();
+        return true;
+    }
+
+    private void OnConfirmClicked(global::AwAUI.UI.PointerEvent _) => ConfirmImport();
+
+    private void OnKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 }

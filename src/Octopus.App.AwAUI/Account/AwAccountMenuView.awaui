@@ -1,50 +1,89 @@
-<div class="octo-account-menu" data-slot="account-menu-view" data-lang="@LangVersion">
-    <div class="octo-row-inline" style="gap: 10px;">
-        <AwAccountAvatarView DisplayName="@DisplayName" AvatarUrl="@AvatarUrl" IsOnline="@IsSignedIn" />
+<div class="octo-account-menu" data-slot="account-menu-view" data-signed-in="@(IsSignedIn ? "true" : "false")" data-lang="@LangVersion">
+    <div class="octo-account-menu-header">
+        <AwAccountAvatarView DisplayName="@EffectiveDisplayName" AvatarUrl="@AvatarUrl" IsOnline="@IsSignedIn" />
         <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
-            <text style="font-weight: 600;">@DisplayName</text>
-            <text class="octo-settings-mono">@(IsSignedIn ? Email : AwSettingsText.Bi("未登录", "Not signed in"))</text>
+            <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);" data-slot="account-display-name">@EffectiveDisplayName</text>
+            <text class="octo-settings-mono" data-slot="account-subtitle">@SubtitleText</text>
         </div>
     </div>
 
+    <div class="octo-account-menu-divider"></div>
+
     @if (IsSignedIn)
     {
-        <div class="octo-col" style="gap: 4px;">
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnUploadAvatar?.Invoke())">
+        <div class="octo-account-menu-list" data-slot="account-menu-actions">
+            <div class="octo-account-menu-item" data-slot="account-menu-upload-avatar" @onclick="@(_ => OnUploadAvatar?.Invoke())">
                 <Icon Document="@ArcIcons.Camera" Size="14px" />
-                <span>@AwSettingsText.Bi("上传头像", "Upload Avatar")</span>
-            </AwA.Arc.Button>
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenDevices?.Invoke())">
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountAvatarChange)</span>
+            </div>
+            <div class="octo-account-menu-item" data-slot="account-menu-devices" @onclick="@(_ => OnOpenDevices?.Invoke())">
                 <Icon Document="@ArcIcons.Smartphone" Size="14px" />
                 <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</span>
-            </AwA.Arc.Button>
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSignOut?.Invoke())">
+            </div>
+            @if (OnOpenQrPairing is not null)
+            {
+                <div class="octo-account-menu-item" data-slot="account-menu-qr-pairing" @onclick="@(_ => OnOpenQrPairing?.Invoke())">
+                    <Icon Document="@ArcIcons.Link2" Size="14px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</span>
+                </div>
+            }
+            @if (OnOpenRemoteSettings is not null)
+            {
+                <div class="octo-account-menu-item" data-slot="account-menu-remote-settings" @onclick="@(_ => OnOpenRemoteSettings?.Invoke())">
+                    <Icon Document="@ArcIcons.SlidersHorizontal" Size="14px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.AccountOpenRemoteSettings)</span>
+                </div>
+            }
+            <div class="octo-account-menu-divider" style="margin: 4px 0;"></div>
+            <div class="octo-account-menu-item danger" data-slot="account-menu-signout" @onclick="@(_ => OnSignOut?.Invoke())">
                 <Icon Document="@ArcIcons.LogOut" Size="14px" />
-                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignOut)</span>
-            </AwA.Arc.Button>
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountSignOut)</span>
+            </div>
         </div>
     }
     else
     {
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnSignIn?.Invoke())">
-            <Icon Document="@ArcIcons.User" Size="14px" />
-            <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignIn)</span>
-        </AwA.Arc.Button>
+        <div class="octo-col" style="gap: 6px;" data-slot="account-menu-signed-out">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnSignIn?.Invoke())">
+                <Icon Document="@ArcIcons.User" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountSignIn)</span>
+            </AwA.Arc.Button>
+            @if (OnOpenQrPairing is not null)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenQrPairing?.Invoke())">
+                    <Icon Document="@ArcIcons.Smartphone" Size="14px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</span>
+                </AwA.Arc.Button>
+            }
+            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountLanNoSignInHint)</text>
+        </div>
     }
 </div>
 
 @code {
-    public bool IsSignedIn { get; set; } = true;
-    public string DisplayName { get; set; } = "Octopus Developer";
-    public string Email { get; set; } = "dev@@octoterm.si";
+    public bool IsSignedIn { get; set; }
+    public string DisplayName { get; set; } = "Octopus";
+    public string Email { get; set; } = string.Empty;
     public string? AvatarUrl { get; set; }
     public Action? OnUploadAvatar { get; set; }
     public Action? OnOpenDevices { get; set; }
+    public Action? OnOpenQrPairing { get; set; }
+    public Action? OnOpenRemoteSettings { get; set; }
     public Action? OnSignIn { get; set; }
     public Action? OnSignOut { get; set; }
 
     [State]
     private int _langVersion;
+
+    private string EffectiveDisplayName =>
+        string.IsNullOrWhiteSpace(DisplayName) ? "Octopus" : DisplayName;
+
+    private string SubtitleText =>
+        !IsSignedIn
+            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignedOut)
+            : string.IsNullOrWhiteSpace(Email)
+                ? AppLangResources.Get(AppLangResourceKind.AccountStatusOnline)
+                : Email;
 
     protected override void OnMount()
     {

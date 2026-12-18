@@ -1,20 +1,17 @@
 @using global::Octopus.Agents
+@using global::Octopus.Core.Agents
 @using global::Octopus.Storage
 
-<div class="octo-settings-page" data-slot="settings-agents-page" data-lang="@LangVersion">
+<div class="octo-settings-page" data-slot="settings-agents-page" data-lang="@LangVersion" data-rev="@Revision">
     <div class="octo-settings-page-header">
         <div class="octo-settings-title-row">
-            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavAgents)</text>
-            <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理内置 62 款编码智能体、多账户隔离切换与自定义 ACP 智能体。", "Manage built-in coding agents, isolated multi-account switching, and custom ACP agents.")" />
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsAgentsTitle)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAgentsSubtitle)" />
         </div>
         <div class="octo-row-inline">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ShowRegistry = !ShowRegistry)">
-                <Icon Document="@ArcIcons.Globe" Size="13px" />
-                <span>@AwSettingsText.Bi("ACP 注册表", "ACP Registry")</span>
-            </AwA.Arc.Button>
             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddCustomAgent">
                 <Icon Document="@ArcIcons.Plus" Size="13px" />
-                <span>@AwSettingsText.Bi("添加自定义智能体", "Add Custom Agent")</span>
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsAddAgent)</span>
             </AwA.Arc.Button>
         </div>
     </div>
@@ -24,6 +21,8 @@
         <AwAgentEditorView AgentId="@EditingAgentId"
                            DisplayName="@EditingAgentName"
                            InitialCommand="@EditingAgentCommand"
+                           Settings="@EffectiveSettings"
+                           AccountStore="@EffectiveAccountStore"
                            OnClose="@(() => EditingAgentId = "")"
                            OnSaved="OnAgentSaved" />
     }
@@ -42,35 +41,30 @@
                               Size="ControlSize.Small" />
         </div>
 
-        @if (ShowRegistry)
-        {
-            <div class="octo-settings-card-muted">
-                <div class="octo-row-between">
-                    <text style="font-weight: 600;">@AwSettingsText.Bi("ACP 生态注册表", "ACP Ecosystem Registry")</text>
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowRegistry = false)">
-                        <Icon Document="@ArcIcons.X" Size="13px" />
-                    </AwA.Arc.Button>
-                </div>
-                <text class="octo-settings-row-desc">
-                    @AwSettingsText.Bi("一键发现并安装支持 Agent Client Protocol 的外部智能体适配器。", "Discover and install external Agent Client Protocol adapters with one click.")
-                </text>
-            </div>
-        }
-
         <AwSettingsGroup Header="@AwSettingsText.Bi($"智能体目录（{FilteredAgents.Count}）", $"Agent Catalog ({FilteredAgents.Count})")">
-            @foreach (var item in FilteredAgents)
+            @if (FilteredAgents.Count == 0)
             {
-                var captured = item;
-                <AwAgentRowView @key="@captured.Id"
-                                AgentId="@captured.Id"
-                                DisplayName="@captured.Name"
-                                CommandSummary="@captured.Command"
-                                IsInstalled="@captured.Installed"
-                                SupportsAcp="@captured.SupportsAcp"
-                                IsEnabled="@captured.Enabled"
-                                AccountCount="@captured.AccountCount"
-                                OnEnabledChanged="@(v => ToggleAgent(captured.Id, v))"
-                                OnConfigure="@(() => OpenAgent(captured))" />
+                <div class="octo-settings-empty" data-slot="agents-empty-state">
+                    <Icon Document="@ArcIcons.Cpu" Size="20px" />
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsNoneInstalled)</text>
+                </div>
+            }
+            else
+            {
+                @foreach (var item in FilteredAgents)
+                {
+                    var captured = item;
+                    <AwAgentRowView @key="@captured.Id"
+                                    AgentId="@captured.Id"
+                                    DisplayName="@captured.Name"
+                                    CommandSummary="@captured.Command"
+                                    IsInstalled="@captured.Installed"
+                                    SupportsAcp="@captured.SupportsAcp"
+                                    IsEnabled="@captured.Enabled"
+                                    AccountCount="@captured.AccountCount"
+                                    OnEnabledChanged="@(v => ToggleAgent(captured.Id, v))"
+                                    OnConfigure="@(() => OpenAgent(captured))" />
+                }
             }
         </AwSettingsGroup>
     }
@@ -90,6 +84,8 @@
 
     public IAgentCatalog? Catalog { get; set; }
 
+    public IAccountStore? AccountStore { get; set; }
+
     [State]
     private int _langVersion;
 
@@ -98,9 +94,6 @@
 
     [State]
     private string _filterMode = "all";
-
-    [State]
-    private bool _showRegistry;
 
     [State]
     private string _editingAgentId = "";
@@ -116,17 +109,23 @@
 
     private readonly List<AgentCatalogRow> _agents = [];
 
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
+
+    private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(AccountStore);
+
     private IReadOnlyList<SegmentedOption> FilterOptions =>
     [
         new("all", AwSettingsText.Bi("全部", "All")),
-        new("installed", AwSettingsText.Bi("已安装", "Installed")),
+        new("enabled", AppLangResources.Get(AppLangResourceKind.SettingsEnabled)),
         new("acp", "ACP"),
     ];
 
     private IReadOnlyList<AgentCatalogRow> FilteredAgents =>
     [
         .. _agents.Where(a =>
-            (FilterMode == "all" || (FilterMode == "installed" && a.Installed) || (FilterMode == "acp" && a.SupportsAcp))
+            (FilterMode == "all" || (FilterMode == "enabled" && a.Enabled) || (FilterMode == "acp" && a.SupportsAcp))
             && (string.IsNullOrWhiteSpace(SearchQuery)
                 || a.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
                 || a.Id.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
@@ -150,31 +149,43 @@
     private void LoadAgents()
     {
         _agents.Clear();
-        if (Catalog is not null)
+        var profiles = EffectiveSettings?.Current.Agents.Profiles;
+        var accounts = EffectiveAccountStore?.Current.Accounts;
+
+        if (EffectiveCatalog is { } catalog)
         {
-            foreach (var def in Catalog.Definitions.Take(24))
+            foreach (var def in catalog.Definitions)
             {
+                AgentProfile? profile = null;
+                profiles?.TryGetValue(def.Id, out profile);
+                var command = !string.IsNullOrWhiteSpace(profile?.Command)
+                    ? profile!.Command!
+                    : def.Detect.Executables.FirstOrDefault() ?? def.Id;
+                var accountCount = accounts?.Count(a => string.Equals(a.AgentId, def.Id, StringComparison.OrdinalIgnoreCase)) ?? 0;
                 _agents.Add(new AgentCatalogRow(
                     def.Id,
                     def.Name,
-                    def.Detect.Executables.FirstOrDefault() ?? def.Id,
+                    command,
                     Installed: true,
                     SupportsAcp: def.Acp is not null,
-                    Enabled: true,
-                    AccountCount: 1));
+                    Enabled: profile?.Enabled ?? true,
+                    AccountCount: accountCount));
             }
         }
-        else
+        else if (profiles is { Count: > 0 })
         {
-            _agents.AddRange(
-            [
-                new("claude", "Claude Code", "claude", Installed: true, SupportsAcp: true, Enabled: true, AccountCount: 2),
-                new("codex", "Codex CLI", "codex", Installed: true, SupportsAcp: true, Enabled: true, AccountCount: 1),
-                new("gemini", "Gemini CLI", "gemini", Installed: true, SupportsAcp: true, Enabled: true, AccountCount: 1),
-                new("agy", "Antigravity CLI", "agy", Installed: true, SupportsAcp: true, Enabled: true, AccountCount: 1),
-                new("opencode", "OpenCode", "opencode", Installed: false, SupportsAcp: true, Enabled: true, AccountCount: 1),
-                new("aider", "Aider", "aider", Installed: false, SupportsAcp: false, Enabled: true, AccountCount: 1),
-            ]);
+            foreach (var (id, profile) in profiles.OrderBy(static kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                var accountCount = accounts?.Count(a => string.Equals(a.AgentId, id, StringComparison.OrdinalIgnoreCase)) ?? 0;
+                _agents.Add(new AgentCatalogRow(
+                    id,
+                    id,
+                    string.IsNullOrWhiteSpace(profile.Command) ? id : profile.Command,
+                    Installed: true,
+                    SupportsAcp: false,
+                    Enabled: profile.Enabled,
+                    AccountCount: accountCount));
+            }
         }
 
         Revision++;
@@ -182,7 +193,18 @@
 
     private void ToggleAgent(string id, bool enabled)
     {
-        var idx = _agents.FindIndex(a => a.Id == id);
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(id, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[id] = profile;
+            }
+
+            profile.Enabled = enabled;
+        });
+
+        var idx = _agents.FindIndex(a => string.Equals(a.Id, id, StringComparison.Ordinal));
         if (idx >= 0)
         {
             _agents[idx] = _agents[idx] with { Enabled = enabled };
@@ -200,20 +222,32 @@
     private void OnAddCustomAgent(global::AwAUI.UI.PointerEvent _)
     {
         EditingAgentId = $"custom-{_agents.Count + 1}";
-        EditingAgentName = AwSettingsText.Bi("自定义智能体", "Custom Agent");
-        EditingAgentCommand = "my-agent";
+        EditingAgentName = AppLangResources.Get(AppLangResourceKind.SettingsCustomAgent);
+        EditingAgentCommand = "";
     }
 
-    private void OnAgentSaved(string id, string command, string _)
+    private void OnAgentSaved(string id, string command, string model)
     {
-        var idx = _agents.FindIndex(a => a.Id == id);
+        EffectiveSettings?.Update(s =>
+        {
+            if (!s.Agents.Profiles.TryGetValue(id, out var profile))
+            {
+                profile = new AgentProfile();
+                s.Agents.Profiles[id] = profile;
+            }
+
+            profile.Command = string.IsNullOrWhiteSpace(command) ? null : command.Trim();
+            profile.Model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        });
+
+        var idx = _agents.FindIndex(a => string.Equals(a.Id, id, StringComparison.Ordinal));
         if (idx >= 0)
         {
-            _agents[idx] = _agents[idx] with { Command = command };
+            _agents[idx] = _agents[idx] with { Command = string.IsNullOrWhiteSpace(command) ? id : command.Trim() };
         }
         else
         {
-            _agents.Add(new AgentCatalogRow(id, EditingAgentName, command, Installed: true, SupportsAcp: false, Enabled: true, AccountCount: 1));
+            _agents.Add(new AgentCatalogRow(id, EditingAgentName, string.IsNullOrWhiteSpace(command) ? id : command.Trim(), Installed: true, SupportsAcp: false, Enabled: true, AccountCount: 0));
         }
 
         EditingAgentId = "";

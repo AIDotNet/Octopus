@@ -1,5 +1,6 @@
 @using global::System.Globalization
 @using global::Octopus.Core.Settings
+@using global::Octopus.Core.Updates
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-general-page" data-lang="@LangVersion">
@@ -64,6 +65,23 @@
                     Options="@CloseActionOptions"
                     Disabled="@(!TrayEnabled)"
                     Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdates)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateMode)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeHint)">
+            <AwA.Arc.SegmentedControl Value="@UpdateMode"
+                                      ValueChanged="OnUpdateModeChanged"
+                                      Options="@UpdateModeOptions"
+                                      Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannel)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelHint)">
+            <AwA.Arc.SegmentedControl Value="@UpdateChannel"
+                                      ValueChanged="OnUpdateChannelChanged"
+                                      Options="@UpdateChannelOptions"
+                                      Size="ControlSize.Small" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
@@ -137,10 +155,16 @@
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsHeader)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsTip)">
             <div class="octo-row-inline">
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnImportOrca">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-orca" })"
+                                OnClick="OnImportOrca">
                     @AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca)
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnImportT3Code">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "external-import-t3code" })"
+                                OnClick="OnImportT3Code">
                     @AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code)
                 </AwA.Arc.Button>
             </div>
@@ -149,7 +173,7 @@
 
     @if (!string.IsNullOrWhiteSpace(StatusBanner))
     {
-        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
     }
 </div>
 
@@ -159,6 +183,14 @@
     public Action<string>? OnLanguageChanged { get; set; }
 
     public Action<string>? OnExternalImportRequested { get; set; }
+
+    public Action? OnExportBackupRequested { get; set; }
+
+    public Action? OnImportBackupRequested { get; set; }
+
+    public Action? OnExportTeamConfigRequested { get; set; }
+
+    public Action? OnClearCacheRequested { get; set; }
 
     [State]
     private int _langVersion;
@@ -182,13 +214,19 @@
     private bool _autoResumeInterruptedTurns;
 
     [State]
-    private string _preventSleep = PreventSleepModes.Agent;
+    private string _preventSleep = PreventSleepModes.Off;
 
     [State]
     private bool _trayEnabled = true;
 
     [State]
     private string _closeAction = TrayCloseActions.Ask;
+
+    [State]
+    private string _updateMode = UpdateSettingValues.Auto;
+
+    [State]
+    private string _updateChannel = UpdateSettingValues.Stable;
 
     [State]
     private bool _systemNotificationsEnabled = true;
@@ -213,6 +251,8 @@
 
     [State]
     private string _statusBanner = "";
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
     private static readonly IReadOnlyList<SelectOption> LanguageOptions =
     [
@@ -242,6 +282,19 @@
         new(TrayCloseActions.Quit, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseQuit)),
     ];
 
+    private IReadOnlyList<SegmentedOption> UpdateModeOptions =>
+    [
+        new(UpdateSettingValues.Auto, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
+        new(UpdateSettingValues.Notify, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
+        new(UpdateSettingValues.Off, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> UpdateChannelOptions =>
+    [
+        new(UpdateSettingValues.Stable, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
+        new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
+    ];
+
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
@@ -254,20 +307,23 @@
         AppLangResources.LanguageChanged -= HandleGlobalLanguageChanged;
     }
 
-    public void SetLanguage(string language)
-    {
-        OnLanguageSelected(language);
-    }
+    public void SetLanguage(string language) => OnLanguageSelected(language);
+
+    public void SetCloseAction(string action) => OnCloseActionChanged(action);
+
+    public void SetUpdateMode(string mode) => OnUpdateModeChanged(mode);
+
+    public void SetUpdateChannel(string channel) => OnUpdateChannelChanged(channel);
 
     private void SyncFromStore()
     {
-        if (Settings is null)
+        if (EffectiveSettings is not { } store)
         {
             SelectedLanguage = AppLangResources.CurrentLanguage;
             return;
         }
 
-        var current = Settings.Current;
+        var current = store.Current;
         SelectedLanguage = string.IsNullOrWhiteSpace(current.Appearance.Language)
             ? AppLangResources.CurrentLanguage
             : current.Appearance.Language;
@@ -279,6 +335,8 @@
         PreventSleep = current.Power.EffectivePreventSleep();
         TrayEnabled = current.Tray.Enabled;
         CloseAction = current.Tray.EffectiveCloseAction();
+        UpdateMode = string.IsNullOrWhiteSpace(current.Updates.Mode) ? UpdateSettingValues.Auto : current.Updates.Mode;
+        UpdateChannel = string.IsNullOrWhiteSpace(current.Updates.Channel) ? UpdateSettingValues.Stable : current.Updates.Channel;
         SystemNotificationsEnabled = current.Notifications.SystemNotificationsEnabled;
         NotifyOnTaskComplete = current.Notifications.NotifyOnTaskComplete;
         NotifyOnWaiting = current.Notifications.NotifyOnWaiting;
@@ -303,7 +361,7 @@
 
         AppLangResources.SetLanguage(value);
         SelectedLanguage = AppLangResources.CurrentLanguage;
-        Settings?.Update(s => s.Appearance.Language = SelectedLanguage);
+        EffectiveSettings?.Update(s => s.Appearance.Language = SelectedLanguage);
         LangVersion++;
         OnLanguageChanged?.Invoke(SelectedLanguage);
     }
@@ -311,31 +369,31 @@
     private void OnLaunchAtLoginChanged(bool value)
     {
         LaunchAtLogin = value;
-        Settings?.Update(s => s.Startup.LaunchAtLogin = value);
+        EffectiveSettings?.Update(s => s.Startup.LaunchAtLogin = value);
     }
 
     private void OnStartInTrayChanged(bool value)
     {
         StartInTray = value;
-        Settings?.Update(s => s.Startup.StartInTray = value);
+        EffectiveSettings?.Update(s => s.Startup.StartInTray = value);
     }
 
     private void OnRestoreItemsChanged(bool value)
     {
         RestoreItemsOnStartup = value;
-        Settings?.Update(s => s.Terminal.RestoreItemsOnStartup = value);
+        EffectiveSettings?.Update(s => s.Terminal.RestoreItemsOnStartup = value);
     }
 
     private void OnResumeAgentsChanged(bool value)
     {
         ResumeAgentsOnRestart = value;
-        Settings?.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
+        EffectiveSettings?.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
     }
 
     private void OnAutoResumeChanged(bool value)
     {
         AutoResumeInterruptedTurns = value;
-        Settings?.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+        EffectiveSettings?.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
     }
 
     private void OnPreventSleepChanged(string value)
@@ -346,53 +404,65 @@
         }
 
         PreventSleep = value;
-        Settings?.Update(s => s.Power.PreventSleep = value);
+        EffectiveSettings?.Update(s => s.Power.PreventSleep = value);
     }
 
     private void OnTrayEnabledChanged(bool value)
     {
         TrayEnabled = value;
-        Settings?.Update(s => s.Tray.Enabled = value);
+        EffectiveSettings?.Update(s => s.Tray.Enabled = value);
     }
 
     private void OnCloseActionChanged(string value)
     {
         CloseAction = value;
-        Settings?.Update(s =>
+        EffectiveSettings?.Update(s =>
         {
             s.Tray.CloseAction = value;
             s.Tray.CloseToTray = value == TrayCloseActions.MinimizeToTray;
         });
     }
 
+    private void OnUpdateModeChanged(string value)
+    {
+        UpdateMode = value;
+        EffectiveSettings?.Update(s => s.Updates.Mode = value);
+    }
+
+    private void OnUpdateChannelChanged(string value)
+    {
+        UpdateChannel = value;
+        EffectiveSettings?.Update(s => s.Updates.Channel = value);
+    }
+
     private void OnSystemNotificationsChanged(bool value)
     {
         SystemNotificationsEnabled = value;
-        Settings?.Update(s => s.Notifications.SystemNotificationsEnabled = value);
+        EffectiveSettings?.Update(s => s.Notifications.SystemNotificationsEnabled = value);
     }
 
     private void OnNotifyTaskCompleteChanged(bool value)
     {
         NotifyOnTaskComplete = value;
-        Settings?.Update(s => s.Notifications.NotifyOnTaskComplete = value);
+        EffectiveSettings?.Update(s => s.Notifications.NotifyOnTaskComplete = value);
     }
 
     private void OnNotifyWaitingChanged(bool value)
     {
         NotifyOnWaiting = value;
-        Settings?.Update(s => s.Notifications.NotifyOnWaiting = value);
+        EffectiveSettings?.Update(s => s.Notifications.NotifyOnWaiting = value);
     }
 
     private void OnNotifyUnfocusedChanged(bool value)
     {
         NotifyOnlyWhenUnfocused = value;
-        Settings?.Update(s => s.Notifications.OnlyWhenUnfocused = value);
+        EffectiveSettings?.Update(s => s.Notifications.OnlyWhenUnfocused = value);
     }
 
     private void OnNotifyPlaySoundChanged(bool value)
     {
         NotifyPlaySound = value;
-        Settings?.Update(s => s.Notifications.PlaySound = value);
+        EffectiveSettings?.Update(s => s.Notifications.PlaySound = value);
     }
 
     private void OnCacheLimitChanged(string value)
@@ -404,39 +474,35 @@
 
         ImageCacheMaxMb = value;
         CacheSummary = $"0 MB / {mb} MB";
-        Settings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
+        EffectiveSettings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
     }
 
     private void OnClearCache(global::AwAUI.UI.PointerEvent _)
     {
+        OnClearCacheRequested?.Invoke();
         CacheSummary = $"0 MB / {ImageCacheMaxMb} MB";
-        StatusBanner = AwSettingsText.Bi("缓存已清空。", "Cache cleared.");
     }
 
     private void OnExportBackup(global::AwAUI.UI.PointerEvent _)
     {
-        StatusBanner = AwSettingsText.Bi("配置备份已准备导出（不包含密钥与历史会话）。", "Configuration backup ready for export (secrets excluded).");
+        if (OnExportBackupRequested is not null)
+        {
+            OnExportBackupRequested.Invoke();
+            return;
+        }
+
+        EffectiveSettings?.Flush();
     }
 
-    private void OnImportBackup(global::AwAUI.UI.PointerEvent _)
-    {
-        StatusBanner = AwSettingsText.Bi("请选择 .zip 备份文件进行校验与预览。", "Select a .zip backup archive to verify and preview.");
-    }
+    private void OnImportBackup(global::AwAUI.UI.PointerEvent _) =>
+        OnImportBackupRequested?.Invoke();
 
-    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent _)
-    {
-        StatusBanner = AwSettingsText.Bi("已生成 .octopus/team.json 团队配置预览。", "Generated .octopus/team.json team config preview.");
-    }
+    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent _) =>
+        OnExportTeamConfigRequested?.Invoke();
 
-    private void OnImportOrca(global::AwAUI.UI.PointerEvent _)
-    {
+    private void OnImportOrca(global::AwAUI.UI.PointerEvent _) =>
         OnExternalImportRequested?.Invoke("orca");
-        StatusBanner = AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca);
-    }
 
-    private void OnImportT3Code(global::AwAUI.UI.PointerEvent _)
-    {
+    private void OnImportT3Code(global::AwAUI.UI.PointerEvent _) =>
         OnExternalImportRequested?.Invoke("t3code");
-        StatusBanner = AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code);
-    }
 }
