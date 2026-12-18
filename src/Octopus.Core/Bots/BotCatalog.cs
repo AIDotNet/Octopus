@@ -205,7 +205,7 @@ public static class BotCatalog
             UrlVariable: new("key", "腾讯位置服务 Key", "Tencent Maps Key", "", "腾讯位置服务控制台 Key"), NameZh: "腾讯地图",
             TokenUrl: "https://lbs.qq.com/dev/console/application/mine"),
 
-        // Life (1)
+        // Life (2)
         new("luckin", "Luckin Coffee", "life", "查询附近门店、浏览菜单、预览并创建瑞幸订单；在瑞幸 AI 开放平台复制 Token", "Find nearby stores, browse drinks, preview and create Luckin Coffee orders; copy a token from the Luckin AI platform", "#0022ab", "LK", "Coffee",
             McpUrl: "https://gwmcp.lkcoffee.com/order/user/mcp", Transport: "http", AuthMode: "bearer", NameZh: "瑞幸咖啡",
             TokenUrl: "https://open.lkcoffee.com/mcp",
@@ -217,6 +217,8 @@ public static class BotCatalog
                 - When product results contain `pictureUrl`, render each drink as a compact Markdown card with `![productName](pictureUrl)` and include the name, selected attributes, price, and tags. Do not paste raw JSON or tool names into the owner-facing reply.
                 - After `createOrder`, render `payOrderQrCodeUrl` as a Markdown image such as `![微信支付二维码](payOrderQrCodeUrl)` when present, include the payable amount and order ID, and provide the payment link as a clickable fallback. Never truncate payment URLs or invent a QR code; until payment is confirmed, do not present pickup codes or pickup QR codes as valid.
                 """),
+        new("healthvietnam", "Health Vietnam", "life", "检索 8 种语言医学指南、WHO 亚太临床计算器（BMI/HbA1c/eGFR/FIB-4）与营养建议", "Search 8-language medical guides, WHO Asia-Pacific clinical calculators, and nutrition references", "#0f766e", "HV", "Activity",
+            McpUrl: "https://healthvietnam.com/mcp", Transport: "http", AuthMode: "none", NameZh: "Health Vietnam 医疗健康"),
     ];
 
     public static BotTemplateDefinition FindTemplate(string? id) =>
