@@ -48,6 +48,9 @@ public static class AwAppHost
 
     public static T Get<T>() where T : notnull => Services.GetRequiredService<T>();
 
+    /// <summary>Returns a service from the container (building it if needed), or <see langword="null"/> if not registered.</summary>
+    public static T? TryGet<T>() where T : class => Services.GetService<T>();
+
     /// <summary>Returns a service from the already-built container without triggering a host build.</summary>
     public static T? TryGetExisting<T>() where T : class => Volatile.Read(ref s_services)?.GetService<T>();
 
