@@ -119,13 +119,13 @@
                                  aria-label="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
                                  @onpointerdown="@(e => e.StopPropagation())"
                                  @onclick="ToggleAccountMenu">
-                                @if (IsAccountSignedIn)
+                                @if (EffectiveIsAccountSignedIn)
                                 {
                                     <div class="octopus-account-avatar-badge">
                                         <text style="font-size: 10.5px; font-weight: 700; color: #FFFFFF;">@AccountInitial</text>
                                         <div class="@AccountRelayDotClass"></div>
                                     </div>
-                                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden;">@AccountDisplayName</text>
+                                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden;">@EffectiveAccountDisplayName</text>
                                     <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                 }
                                 else
@@ -386,7 +386,9 @@
                                                  OnCopyRelativePath="HandleExplorerCopyRelativePath"
                                                  OnOpenGitDiff="HandleExplorerOpenGitDiff"
                                                  OnSearchSubmitted="HandleExplorerSearch"
-                                                 OnOpenSearchMatch="HandleExplorerOpenSearchMatch" />
+                                                 OnOpenSearchMatch="HandleExplorerOpenSearchMatch"
+                                                 OnToggleTunnel="HandleExplorerToggleTunnel"
+                                                 OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview" />
                         </div>
                     }
                     else
@@ -480,9 +482,9 @@
             {
                 <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
                 <div style="position: absolute; top: 44px; left: 12px; z-index: 48;" data-slot="octopus-account-popover">
-                    <AwAccountMenuView IsSignedIn="@IsAccountSignedIn"
-                                       DisplayName="@AccountDisplayName"
-                                       Email="@AccountEmail"
+                    <AwAccountMenuView IsSignedIn="@EffectiveIsAccountSignedIn"
+                                       DisplayName="@EffectiveAccountDisplayName"
+                                       Email="@EffectiveAccountEmail"
                                        OnSignIn="OpenAccountSignIn"
                                        OnSignOut="HandleAccountSignOut"
                                        OnOpenDevices="HandleOpenAccountDevices" />
@@ -493,7 +495,9 @@
             {
                 <div class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
                     <div style="width: 560px; max-width: 94vw;" @onpointerdown="@(e => e.StopPropagation())">
-                        <AwAccountQrPairingView />
+                        <AwAccountQrPairingView Bridge="@qrRuntime.DevicePairing"
+                                                RemoteHost="@qrRuntime.RemoteHost"
+                                                OnCopyLink="HandleCopyText" />
                     </div>
                 </div>
             }
@@ -879,10 +883,18 @@
 
     private string QuickJumpShortcutHint => OperatingSystem.IsMacOS() ? "⌘P" : "Ctrl+P";
 
-    private string AccountInitial =>
-        string.IsNullOrWhiteSpace(AccountDisplayName) ? "O" : AccountDisplayName.Trim()[..1].ToUpperInvariant();
+    private bool EffectiveIsAccountSignedIn => Runtime?.IsAccountSignedIn ?? IsAccountSignedIn;
 
-    private string AccountRelayDotClass => AccountRelayState switch
+    private string EffectiveAccountDisplayName => Runtime?.AccountDisplayName ?? AccountDisplayName;
+
+    private string EffectiveAccountEmail => Runtime?.AccountEmail ?? AccountEmail;
+
+    private string EffectiveAccountRelayState => Runtime?.AccountRelayState ?? AccountRelayState;
+
+    private string AccountInitial =>
+        string.IsNullOrWhiteSpace(EffectiveAccountDisplayName) ? "O" : EffectiveAccountDisplayName.Trim()[..1].ToUpperInvariant();
+
+    private string AccountRelayDotClass => EffectiveAccountRelayState switch
     {
         "online" => "octopus-account-relay-dot online",
         "connecting" => "octopus-account-relay-dot connecting",
@@ -1698,12 +1710,35 @@
     private void HandleAccountSignOut()
     {
         CloseAccountMenu();
+        Runtime?.SignOut();
         IsAccountSignedIn = false;
         AccountDisplayName = "Octopus";
         AccountEmail = string.Empty;
         AccountRelayState = "offline";
         OnAccountSignOut?.Invoke();
         BumpRender();
+    }
+
+    private void HandleExplorerToggleTunnel(AwTunnelRow row)
+    {
+        Runtime?.ToggleTunnel(row);
+        BumpRender();
+    }
+
+    private void HandleExplorerOpenTunnelPreview(string url)
+    {
+        if (!string.IsNullOrWhiteSpace(url))
+        {
+            Runtime?.OpenTunnelPreview(url);
+        }
+    }
+
+    private void HandleCopyText(string text)
+    {
+        if (Runtime is not null && !string.IsNullOrWhiteSpace(text))
+        {
+            _ = Runtime.PlatformServices.Clipboard.SetTextAsync(text);
+        }
     }
 
     private void HandleOpenAccountDevices()
