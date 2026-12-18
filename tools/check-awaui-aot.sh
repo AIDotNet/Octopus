@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NativeAOT publish & binary compatibility verifier for Octopus.App.AwAUI.
+# NativeAOT publish & binary compatibility verifier for Octopus.App.
 #
 # Usage:
 #   tools/check-awaui-aot.sh [rid: osx-arm64|osx-x64|linux-x64|linux-arm64|win-x64] [out-dir]
@@ -13,11 +13,11 @@
 # Note (API_SURVEY.md §0.4):
 #   Never pass -p:PublishAot=true as a global CLI argument because it propagates into
 #   netstandard2.0 analyzer ProjectReferences (Octopus.Localization.Generator) and fails with NETSDK1207.
-#   Octopus.App.AwAUI.csproj activates PublishAot automatically when -c Release -r <rid> is supplied.
+#   Octopus.App.csproj activates PublishAot automatically when -c Release -r <rid> is supplied.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROJECT="$ROOT/src/Octopus.App.AwAUI/Octopus.App.AwAUI.csproj"
+PROJECT="$ROOT/src/Octopus.App/Octopus.App.csproj"
 
 detect_default_rid() {
   local uname_s uname_m
@@ -81,7 +81,7 @@ elapsed_seconds() {
   fi
 }
 
-echo "==> Publishing Octopus.App.AwAUI (NativeAOT, Release, $RID)"
+echo "==> Publishing Octopus.App (NativeAOT, Release, $RID)"
 echo "    Project : $PROJECT"
 echo "    Output  : $OUT_DIR"
 echo "    Log     : $LOG_FILE"
@@ -118,8 +118,8 @@ if [ "$FAIL_ON_IL_WARNINGS" = "1" ] && [ "$IL_COUNT" -gt 0 ]; then
 fi
 
 case "$RID" in
-  win-*) BIN="$OUT_DIR/Octopus.App.AwAUI.exe" ;;
-  *)     BIN="$OUT_DIR/Octopus.App.AwAUI" ;;
+  win-*) BIN="$OUT_DIR/Octopus.exe" ;;
+  *)     BIN="$OUT_DIR/Octopus" ;;
 esac
 
 if [ ! -f "$BIN" ]; then

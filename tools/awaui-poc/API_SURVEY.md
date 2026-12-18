@@ -12,7 +12,7 @@
    - NuGet packages are named `AwAUI.Arc.*`, but compiled assemblies and C# namespaces are **`AwA.Arc.*`** and **`StreamMark.*`** (NOT `AwAUI.Arc.*`).
    - Core AwAUI packages (`AwAUI.Desktop`, `AwAUI.UI`, `AwAUI.WebView`, `AwAUI.Media`, `AwAUI.Mvvm`, `AwAUI.Icons.Lucide`) use **`AwAUI.*`**.
 2. **Never include `.AwAUI` in `<RootNamespace>`**:
-   - `AwAUI.Markup.Generator` emits `using AwAUI.UI;` **inside** the component's `namespace` block. If `<RootNamespace>` contains a segment named `AwAUI` (e.g., `Octopus.App.AwAUI`), C# resolves `AwAUI.UI` relative to `Octopus.App.AwAUI` and fails with `CS0234`.
+   - `AwAUI.Markup.Generator` emits `using AwAUI.UI;` **inside** the component's `namespace` block. If `<RootNamespace>` contains a segment named `AwAUI` (e.g., `Octopus.App`), C# resolves `AwAUI.UI` relative to `Octopus.App` and fails with `CS0234`.
    - Set `<RootNamespace>Octopus.App</RootNamespace>` (or `Octopus.Poc`, `Octopus.Mobile`) in `.csproj`, and **do not** repeat `@using AwAUI.UI` in `_Imports.awaui` (`CS0105`).
 3. **Explicit Registration for Extension Packages**:
    - `AwA.Arc.ArcBundleControls` and `AwA.Arc.ArcEditorControls` self-register via `[ModuleInitializer]` into `ArcThemeManager`.
@@ -306,7 +306,7 @@ ArcTheme.Apply(builder => builder
 
 ### Recommended `Directory.Packages.props` Additions for Wave 2
 
-When Wave 2 wires real multi-OS desktop heads (`Octopus.App.AwAUI`), add these `0.2.26` platform backend packages to `Directory.Packages.props` and reference them conditionally by OS / `RuntimeIdentifier`:
+When Wave 2 wires real multi-OS desktop heads (`Octopus.App`), add these `0.2.26` platform backend packages to `Directory.Packages.props` and reference them conditionally by OS / `RuntimeIdentifier`:
 
 - `AwAUI.Desktop.macOS`, `AwAUI.Desktop.Windows`, `AwAUI.Desktop.Linux`
 - `AwAUI.Media.MacOS`, `AwAUI.Media.Win32`, `AwAUI.Media.Linux`

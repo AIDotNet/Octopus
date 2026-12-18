@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end HarmonyOS NEXT (arm64-v8a) AwAUI build, ELF/ABI verification, staging, HAP assembly,
-# and fail-closed release signing for src/Octopus.Mobile.Ohos.AwAUI + official AwAUI.HarmonyOS.
+# and fail-closed release signing for src/Octopus.Mobile.Ohos + official AwAUI.HarmonyOS.
 #
 # Emits libAwAUIApp.so and packages a HarmonyOS HAP with ZERO Avalonia.OpenHarmony,
 # ZERO SkiaSharp/HarfBuzzSharp/FreeType native dependencies.
@@ -91,7 +91,7 @@ BUILD_ROOT="${SCRIPT_DIR}/build/ohos"
 PUBLISH_DIR="${BUILD_ROOT}/publish"
 HAP_DIR="${BUILD_ROOT}/hap"
 CACHE_DIR="${BUILD_ROOT}/cache"
-APP_PROJ="${REPO_ROOT}/src/Octopus.Mobile.Ohos.AwAUI/Octopus.Mobile.Ohos.AwAUI.csproj"
+APP_PROJ="${REPO_ROOT}/src/Octopus.Mobile.Ohos/Octopus.Mobile.Ohos.csproj"
 READELF="${OHOS_NATIVE_ROOT}/llvm/bin/llvm-readelf"
 
 if [[ ! -f "${APP_PROJ}" ]]; then
@@ -106,12 +106,12 @@ fi
 mkdir -p "${BUILD_ROOT}" "${CACHE_DIR}/hvigor" "${CACHE_DIR}/ohpm"
 
 if [[ "${SKIP_DOTNET}" -eq 0 ]]; then
-  echo "==> [1/5] Cleaning Octopus.Mobile.Ohos.AwAUI bin/obj to avoid stale NativeAOT cache"
-  rm -rf "${REPO_ROOT}/src/Octopus.Mobile.Ohos.AwAUI/bin" \
-         "${REPO_ROOT}/src/Octopus.Mobile.Ohos.AwAUI/obj" \
+  echo "==> [1/5] Cleaning Octopus.Mobile.Ohos bin/obj to avoid stale NativeAOT cache"
+  rm -rf "${REPO_ROOT}/src/Octopus.Mobile.Ohos/bin" \
+         "${REPO_ROOT}/src/Octopus.Mobile.Ohos/obj" \
          "${PUBLISH_DIR}"
 
-  echo "==> [2/5] Publishing Octopus.Mobile.Ohos.AwAUI (AwAUI.HarmonyOS, NativeAOT ${RID} -> libAwAUIApp.so)"
+  echo "==> [2/5] Publishing Octopus.Mobile.Ohos (AwAUI.HarmonyOS, NativeAOT ${RID} -> libAwAUIApp.so)"
   VERSION_ARGS=()
   if [[ -n "${OCTOPUS_VERSION:-}" ]]; then
     VERSION_ARGS=(-p:Version="${OCTOPUS_VERSION#v}")

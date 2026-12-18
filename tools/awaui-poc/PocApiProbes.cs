@@ -30,8 +30,8 @@ internal static class PocApiProbes
 
         ```mermaid
         flowchart LR
-            Core[Octopus.App.Core] --> AwAUI[Octopus.App.AwAUI]
-            Core --> Mobile[Octopus.Mobile.AwAUI]
+            Core[Octopus.App.Core] --> AwAUI[Octopus.App]
+            Core --> Mobile[Octopus.Mobile]
         ```
 
         Inline math $E = mc^2$ and display math:

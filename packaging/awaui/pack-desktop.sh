@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unified cross-platform AwAUI desktop packager for src/Octopus.App.AwAUI.
+# Unified cross-platform AwAUI desktop packager for src/Octopus.App.
 #
 # Supports all 5 desktop release targets:
 #   - macOS   : osx-arm64, osx-x64   -> Octopus-<v>-<rid>.dmg + Octopus-<v>-<rid>.zip (minos 13.0 verified)
@@ -28,7 +28,7 @@
 # Note (tools/awaui-poc/API_SURVEY.md §0.4):
 #   Never pass -p:PublishAot=true as a global CLI argument because it propagates into
 #   netstandard2.0 analyzer ProjectReferences (Octopus.Localization.Generator) and fails with NETSDK1207.
-#   Octopus.App.AwAUI.csproj activates NativeAOT automatically when -c Release -r <rid> is supplied.
+#   Octopus.App.csproj activates NativeAOT automatically when -c Release -r <rid> is supplied.
 set -euo pipefail
 
 usage() {
@@ -92,7 +92,7 @@ esac
 VERSION="${VERSION#v}"
 NUMERIC_VERSION="${VERSION%%[-+]*}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-PROJECT="$ROOT/src/Octopus.App.AwAUI/Octopus.App.AwAUI.csproj"
+PROJECT="$ROOT/src/Octopus.App/Octopus.App.csproj"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -102,11 +102,11 @@ OUT="$(cd "$OUT" && pwd)"
 normalize_main_binary() {
   local dir="$1"
   local ext="$2"
-  if [[ -f "$dir/Octopus.App.AwAUI${ext}" && ! -f "$dir/Octopus${ext}" ]]; then
-    mv "$dir/Octopus.App.AwAUI${ext}" "$dir/Octopus${ext}"
+  if [[ -f "$dir/Octopus.App${ext}" && ! -f "$dir/Octopus${ext}" ]]; then
+    mv "$dir/Octopus.App${ext}" "$dir/Octopus${ext}"
   fi
   if [[ ! -f "$dir/Octopus${ext}" ]]; then
-    echo "error: expected published binary Octopus${ext} (or Octopus.App.AwAUI${ext}) not found in $dir" >&2
+    echo "error: expected published binary Octopus${ext} (or Octopus.App${ext}) not found in $dir" >&2
     ls -la "$dir" >&2 || true
     exit 1
   fi
@@ -132,7 +132,7 @@ pack_macos() {
     mkdir -p "$pub_dir"
     cp -R "$SKIP_PUBLISH_DIR/." "$pub_dir/"
   else
-    echo "==> publishing Octopus.App.AwAUI (NativeAOT, Release, $RID, v$VERSION)"
+    echo "==> publishing Octopus.App (NativeAOT, Release, $RID, v$VERSION)"
     dotnet publish "$PROJECT" -c Release -r "$RID" \
       -p:Version="$VERSION" -p:DebugType=None -p:DebugSymbols=false -o "$pub_dir"
   fi
@@ -293,7 +293,7 @@ pack_linux() {
     esac
     docker_platform="${OCTOPUS_LINUX_PLATFORM:-$docker_platform}"
 
-    echo "==> publishing Octopus.App.AwAUI in $image ($RID, $docker_platform, glibc <= $max_glibc)"
+    echo "==> publishing Octopus.App in $image ($RID, $docker_platform, glibc <= $max_glibc)"
     docker run --rm -i --platform "$docker_platform" \
       -v "$ROOT:/src:ro" \
       -v "$pub_dir:/out" \
@@ -334,11 +334,11 @@ export PATH="/opt/dotnet:$PATH"
 export CppCompilerAndLinker=gcc
 
 rm -rf /tmp/publish
-dotnet publish src/Octopus.App.AwAUI/Octopus.App.AwAUI.csproj -c Release -r "$RID" \
+dotnet publish src/Octopus.App/Octopus.App.csproj -c Release -r "$RID" \
   -p:Version="$VERSION" -p:DebugType=None -p:DebugSymbols=false -o /tmp/publish
 
-if [ -f /tmp/publish/Octopus.App.AwAUI ] && [ ! -f /tmp/publish/Octopus ]; then
-  mv /tmp/publish/Octopus.App.AwAUI /tmp/publish/Octopus
+if [ -f /tmp/publish/Octopus.App ] && [ ! -f /tmp/publish/Octopus ]; then
+  mv /tmp/publish/Octopus.App /tmp/publish/Octopus
 fi
 find /tmp/publish -type f \( -name '*.dbg' -o -name '*.pdb' -o -name '*.xml' -o -name '*.a' \) -delete
 find /tmp/publish -type f -name '*.so' -exec strip --strip-unneeded {} +
@@ -361,7 +361,7 @@ cp -a /tmp/publish/. /out/
 chown -R "$HOST_UID:$HOST_GID" /out
 CONTAINER_EOF
   else
-    echo "==> publishing Octopus.App.AwAUI natively on host (Release, $RID, v$VERSION)"
+    echo "==> publishing Octopus.App natively on host (Release, $RID, v$VERSION)"
     dotnet publish "$PROJECT" -c Release -r "$RID" \
       -p:Version="$VERSION" -p:DebugType=None -p:DebugSymbols=false -o "$pub_dir"
   fi
@@ -411,7 +411,7 @@ pack_windows() {
     echo "==> reusing Windows publish output from $SKIP_PUBLISH_DIR"
     cp -R "$SKIP_PUBLISH_DIR/." "$pub_dir/"
   else
-    echo "==> publishing Octopus.App.AwAUI (NativeAOT, Release, win-x64, v$VERSION)"
+    echo "==> publishing Octopus.App (NativeAOT, Release, win-x64, v$VERSION)"
     dotnet publish "$PROJECT" -c Release -r win-x64 \
       -p:Version="$VERSION" -p:DebugType=None -p:DebugSymbols=false -o "$pub_dir"
   fi
