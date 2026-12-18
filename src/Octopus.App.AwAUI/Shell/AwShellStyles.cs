@@ -30,10 +30,16 @@ public static class AwShellStyles
             width: 100%;
             height: 100%;
             overflow: hidden;
+            outline: none;
             background-color: var(--octopus-theme-window-background, var(--arc-surface-muted));
             color: var(--arc-foreground);
             font-family: var(--arc-font-body);
             font-size: var(--arc-type-base);
+        }
+
+        .octopus-shell-root:focus,
+        .octopus-shell-root:focus-visible {
+            outline: none;
         }
 
         .octopus-titlebar {

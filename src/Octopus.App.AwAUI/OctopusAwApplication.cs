@@ -11,6 +11,8 @@ using Octopus.App.AwAUI.Composition;
 using Octopus.App.AwAUI.Platform;
 using Octopus.App.AwAUI.Runtime;
 using Octopus.App.AwAUI.Shell;
+using Octopus.App.AwAUI.Windows;
+using Octopus.App.Localization;
 using Octopus.Core.Settings;
 using Octopus.Storage;
 
@@ -30,6 +32,8 @@ public sealed class OctopusAwApplication : Application
     private readonly bool _initialDarkOverride;
     private readonly ShutdownMode _shutdownMode;
     private readonly bool _useLiveHost;
+    private IDisposable? _windowPlacementTracker;
+    private Window? _trackedMainWindow;
 
     public OctopusAwApplication()
         : this(settings: null, platform: null, shellFactory: null, initialDarkOverride: false, shutdownMode: ShutdownMode.OnLastWindowClose)
@@ -88,6 +92,20 @@ public sealed class OctopusAwApplication : Application
     /// <summary>Active window chrome controller attached to the desktop main window.</summary>
     public AwWindowChromeController? ChromeController { get; private set; }
 
+    /// <summary>Manager tracking detached frameless session windows owned by this application.</summary>
+    public DetachedSessionWindowManager? DetachedWindows { get; private set; }
+
+    /// <summary>True when <see cref="AwWindowPlacementTracker"/> is currently attached to the desktop main window.</summary>
+    public bool IsWindowPlacementTracked => _windowPlacementTracker is not null;
+
+    /// <summary>True when the desktop system tray icon has been attached and shown.</summary>
+    public bool IsTrayAttached { get; private set; }
+
+    private ISettingsStore EffectiveSettings => Runtime?.Settings ?? _settings;
+
+    private bool IsHeadlessPlatform =>
+        string.Equals((PlatformServices?.Platform ?? _platform)?.Name, "Headless", StringComparison.OrdinalIgnoreCase);
+
     public override void Initialize()
     {
         ArcBundleControls.Register();
@@ -131,7 +149,9 @@ public sealed class OctopusAwApplication : Application
     {
         var themeService = ThemeService ?? new AwThemeService(_settings);
         var chromeController = new AwWindowChromeController();
+        var detachedWindows = new DetachedSessionWindowManager();
         ChromeController = chromeController;
+        DetachedWindows = detachedWindows;
 
         Node shell;
         if (_useLiveHost && Runtime is not null)
@@ -143,6 +163,7 @@ public sealed class OctopusAwApplication : Application
                     Runtime = Runtime,
                     ThemeService = themeService,
                     ChromeController = chromeController,
+                    DetachedWindows = detachedWindows,
                 };
         }
         else
@@ -153,12 +174,18 @@ public sealed class OctopusAwApplication : Application
                 {
                     ThemeService = themeService,
                     ChromeController = chromeController,
+                    DetachedWindows = detachedWindows,
                 };
         }
 
-        if (shell is OctopusAwShell awShell && awShell.ChromeController.Window is null)
+        if (shell is OctopusAwShell awShell)
         {
-            awShell.ChromeController = chromeController;
+            if (awShell.ChromeController.Window is null)
+            {
+                awShell.ChromeController = chromeController;
+            }
+
+            awShell.DetachedWindows = detachedWindows;
         }
 
         switch (Lifetime)
@@ -179,7 +206,19 @@ public sealed class OctopusAwApplication : Application
                     Content = shell,
                 };
                 chromeController.Attach(mainWindow, decorations);
+
+                var effectiveSettings = EffectiveSettings;
+                _windowPlacementTracker = AwWindowPlacementTracker.Track(mainWindow, effectiveSettings);
+                _trackedMainWindow = mainWindow;
+                mainWindow.Activated += OnMainWindowActivated;
+
                 desktop.MainWindow = mainWindow;
+
+                if (!IsHeadlessPlatform && effectiveSettings.Current.Tray.Enabled)
+                {
+                    AttachTray(desktop);
+                }
+
                 break;
 
             case SingleViewApplicationLifetime singleView:
@@ -188,8 +227,58 @@ public sealed class OctopusAwApplication : Application
         }
     }
 
+    /// <summary>
+    /// Attaches the desktop system tray icon (Show / Hide / Quit) and wires foreground restoration
+    /// through <see cref="ChromeController"/> (<see cref="WindowsMinimizeRestoreGuard"/>).
+    /// </summary>
+    public bool AttachTray(DesktopApplicationLifetime desktop)
+    {
+        ArgumentNullException.ThrowIfNull(desktop);
+        if (IsTrayAttached || PlatformServices?.Tray is not { IsSupported: true } tray)
+        {
+            return IsTrayAttached;
+        }
+
+        var menu = new NativeMenu();
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.TrayShow),
+            RestoreMainWindowForeground));
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.AccountDevicesHide),
+            () => desktop.MainWindow?.Hide()));
+        menu.Items.Add(NativeMenuItem.Separator());
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.TrayQuit),
+            () => desktop.Shutdown(0)));
+
+        tray.Clicked += RestoreMainWindowForeground;
+        tray.DoubleClicked += RestoreMainWindowForeground;
+        IsTrayAttached = tray.Show(
+            toolTip: "Octopus",
+            menu: menu,
+            isTemplateIcon: OperatingSystem.IsMacOS());
+        return IsTrayAttached;
+    }
+
     public override void OnExit(int exitCode)
     {
+        _trackedMainWindow?.Activated -= OnMainWindowActivated;
+        _trackedMainWindow = null;
+
+        _windowPlacementTracker?.Dispose();
+        _windowPlacementTracker = null;
+
+        DetachedWindows?.Dispose();
+        DetachedWindows = null;
+
+        if (IsTrayAttached && PlatformServices?.Tray is { } tray)
+        {
+            tray.Clicked -= RestoreMainWindowForeground;
+            tray.DoubleClicked -= RestoreMainWindowForeground;
+            tray.Hide();
+            IsTrayAttached = false;
+        }
+
         ChromeController?.Dispose();
         ChromeController = null;
 
@@ -209,6 +298,16 @@ public sealed class OctopusAwApplication : Application
         PlatformServices?.Dispose();
         PlatformServices = null;
     }
+
+    private void OnMainWindowActivated(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized)
+        {
+            ChromeController?.RestoreForeground();
+        }
+    }
+
+    private void RestoreMainWindowForeground() => ChromeController?.RestoreForeground();
 
     private sealed class VolatileSettingsStore : ISettingsStore
     {

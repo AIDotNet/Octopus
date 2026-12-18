@@ -2,6 +2,7 @@
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
 @using ArcTextarea = global::AwA.Arc.Textarea
+@using Octopus.App.AwAUI.Appearance.Overlays
 @using Octopus.App.Localization
 
 <div class="aw-composer-wrap" data-slot="agent-composer-view">
@@ -9,7 +10,8 @@
                          OnItemSelected="HandleMentionSelected"
                          OnClosed="HandleMentionClosed" />
 
-    <div class="aw-composer-card" data-slot="composer-card">
+    <div class="aw-composer-card" data-slot="composer-card" style="position: relative;">
+        <AwThemeInputGlowOverlay EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
         @if (State.HasAttachments)
         {
             <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
@@ -384,6 +386,8 @@
 
 @code {
     public AwComposerState State { get; set; } = new();
+
+    public AwThemeEffectsState? EffectsState { get; set; } = AwThemeEffectsState.Current;
 
     public Action<AwComposerSendPayload>? OnSend { get; set; }
 

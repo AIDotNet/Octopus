@@ -2,6 +2,7 @@ using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.AwAUI.AgentGui;
 using Octopus.App.AwAUI.Appearance;
 using Octopus.App.AwAUI.Appearance.Overlays;
 using Octopus.App.AwAUI.Dialogs;
@@ -761,6 +762,296 @@ public sealed class ShellWorkspaceTests
         botShell.CloseSettings();
         session.PumpFrames(2);
         Assert.Null(FindByAttr(botRoot, "data-slot", "octopus-settings-overlay"));
+    }
+
+    [Fact]
+    public void Keyboard_dispatcher_resolves_primary_shortcuts_per_os_and_escape_priority_stack()
+    {
+        // macOS uses Meta as primary modifier; Control is ignored
+        Assert.Equal(AwShellShortcutCommand.OpenQuickJump, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "p", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.OpenQuickJumpCommands, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "P", KeyModifiers.Meta | KeyModifiers.Shift, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.ToggleSettings, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Comma, ",", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.ToggleLeftSidebar, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "b", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.ToggleRightPanel, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "B", KeyModifiers.Meta | KeyModifiers.Shift, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.ToggleRightPanel, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "b", KeyModifiers.Meta | KeyModifiers.Alt, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.NewTab, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyT, "t", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.CloseActiveTab, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyW, "w", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.SplitWorkspaceRight, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Backslash, "\\", KeyModifiers.Meta, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.None, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "p", KeyModifiers.Control, useMacConventions: true));
+
+        // Windows/Linux uses Control as primary modifier; Meta is ignored
+        Assert.Equal(AwShellShortcutCommand.OpenQuickJump, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "p", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.OpenQuickJumpCommands, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "P", KeyModifiers.Control | KeyModifiers.Shift, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.ToggleSettings, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Comma, ",", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.ToggleLeftSidebar, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "b", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.ToggleRightPanel, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "B", KeyModifiers.Control | KeyModifiers.Shift, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.ToggleRightPanel, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyB, "b", KeyModifiers.Control | KeyModifiers.Alt, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.NewTab, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyT, "t", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.CloseActiveTab, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyW, "w", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.SplitWorkspaceRight, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Backslash, "\\", KeyModifiers.Control, useMacConventions: false));
+        Assert.Equal(AwShellShortcutCommand.None, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.KeyP, "p", KeyModifiers.Meta, useMacConventions: false));
+
+        // Escape matches with no modifiers
+        Assert.Equal(AwShellShortcutCommand.Escape, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Escape, "Escape", KeyModifiers.None, useMacConventions: true));
+        Assert.Equal(AwShellShortcutCommand.Escape, AwShellKeyboardDispatcher.ResolveCommand(PhysicalKey.Escape, "Escape", KeyModifiers.None, useMacConventions: false));
+
+        // Strict Escape overlay dismissal priority stack
+        Assert.Equal(AwShellOverlayKind.BotModal, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(true, true, true, true, true, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.SignInOverlay, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, true, true, true, true, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.QuickJumpPalette, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, true, true, true, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.LayoutCustomizer, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, true, true, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.AccountMenu, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, false, true, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.DeviceSwitcher, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, false, false, true, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.Launcher, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, false, false, false, true, true, true)));
+        Assert.Equal(AwShellOverlayKind.QrPairing, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, false, false, false, false, true, true)));
+        Assert.Equal(AwShellOverlayKind.Settings, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot(false, false, false, false, false, false, false, false, true)));
+        Assert.Equal(AwShellOverlayKind.None, AwShellKeyboardDispatcher.ResolveTopmostOverlay(new AwShellOverlaySnapshot()));
+    }
+
+    [Fact]
+    public void Shell_global_shortcuts_and_escape_priority_work_end_to_end()
+    {
+        using var session = AwTestApp.Fresh();
+        var shell = new OctopusAwShell { ThemeService = session.ThemeService };
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        var root = mounted.Root.RootElement;
+
+        // Primary+P opens QuickJump; Primary+Shift+P opens QuickJump in '>' command mode
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyP, "p", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.True(shell.QuickJumpState.IsOpen);
+        Assert.False(shell.QuickJumpState.IsCommandMode);
+        Assert.NotNull(FindByAttr(root, "data-slot", "quick-jump-palette"));
+
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyP, "P", KeyModifiers.Meta | KeyModifiers.Shift, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.True(shell.QuickJumpState.IsOpen);
+        Assert.True(shell.QuickJumpState.IsCommandMode);
+
+        // Escape closes QuickJump
+        Assert.True(shell.HandleShortcut(PhysicalKey.Escape, "Escape", KeyModifiers.None, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.False(shell.QuickJumpState.IsOpen);
+
+        // Primary+B toggles left sidebar; Primary+Shift+B toggles right panel
+        Assert.False(shell.SidebarState.IsSidebarCollapsed);
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyB, "b", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.True(shell.SidebarState.IsSidebarCollapsed);
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyB, "b", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.False(shell.SidebarState.IsSidebarCollapsed);
+
+        Assert.False(shell.LayoutState.ShowSecondarySidebar);
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyB, "B", KeyModifiers.Meta | KeyModifiers.Shift, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.True(shell.LayoutState.ShowSecondarySidebar);
+        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-right-panel"));
+
+        // Primary+T opens new tab, Primary+\ splits right, Primary+W closes active tab
+        Assert.Equal(0, shell.ProjectDock!.PaneCount);
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyT, "t", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.Equal(1, shell.ProjectDock.PaneCount);
+
+        Assert.True(shell.HandleShortcut(PhysicalKey.Backslash, "\\", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.Equal(2, shell.ProjectDock.GroupCount);
+        Assert.Equal(2, shell.ProjectDock.PaneCount);
+
+        Assert.True(shell.HandleShortcut(PhysicalKey.KeyW, "w", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.Equal(1, shell.ProjectDock.PaneCount);
+
+        // Primary+, toggles Settings
+        Assert.True(shell.HandleShortcut(PhysicalKey.Comma, ",", KeyModifiers.Meta, useMacConventions: true));
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
+
+        // Verify live Esc dismissal priority order across stacked overlays
+        shell.SidebarState.ToggleDeviceSwitcher();
+        shell.OpenAccountMenu();
+        shell.LayoutState.Open();
+        shell.QuickJumpState.Open();
+        shell.OpenAccountSignIn();
+        shell.OpenBotModal("share-bot");
+        session.PumpFrames(2);
+
+        // 1. BotModal
+        Assert.True(shell.TryDismissTopmostOverlay());
+        // 2. SignInOverlay
+        Assert.True(shell.TryDismissTopmostOverlay());
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "account-signin-overlay"));
+        // 3. QuickJumpPalette
+        Assert.True(shell.TryDismissTopmostOverlay());
+        Assert.False(shell.QuickJumpState.IsOpen);
+        // 4. LayoutCustomizer
+        Assert.True(shell.TryDismissTopmostOverlay());
+        Assert.False(shell.LayoutState.IsOpen);
+        // 5. DeviceSwitcher (AccountMenu was already closed by OpenAccountSignIn)
+        Assert.True(shell.TryDismissTopmostOverlay());
+        Assert.False(shell.SidebarState.IsDeviceSwitcherOpen);
+        // 6. Settings
+        Assert.True(shell.TryDismissTopmostOverlay());
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
+        // 7. Nothing left to dismiss
+        Assert.False(shell.TryDismissTopmostOverlay());
+    }
+
+    [Fact]
+    public void Shell_wires_account_signin_bot_modals_marketplace_detached_windows_overlays_and_prompts()
+    {
+        using var session = AwTestApp.Fresh();
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+            IsAccountSignedIn = false,
+        };
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        var root = mounted.Root.RootElement;
+
+        // 1. Seasonal / Theme overlays mounted in shell root
+        Assert.NotNull(FindByAttr(root, "data-overlay", "ambient-grid"));
+        Assert.NotNull(FindByAttr(root, "data-overlay", "composer-snow"));
+        Assert.NotNull(FindByAttr(root, "data-overlay", "mascot"));
+
+        // 2. AwThemeInputGlowOverlay mounted inside AwAgentComposerView
+        var composer = new AwAgentComposerView { State = new AwComposerState(), EffectsState = shell.EffectsState };
+        using (var mountedComposer = session.MountNode(composer, new Size(640, 240)))
+        {
+            Assert.NotNull(FindByAttr(mountedComposer.Root.RootElement, "data-overlay", "input-glow"));
+        }
+
+        // 3. AccountMenu -> SignIn opens AwAccountSignInOverlay
+        shell.OpenAccountMenu();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "account-menu-view"));
+
+        shell.OpenAccountSignIn();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "account-menu-view"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "account-signin-overlay"));
+
+        shell.CloseAccountSignIn();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "account-signin-overlay"));
+
+        // 4. Bot modals: share-bot, import-bot, category
+        shell.SidebarState.EnterBotMode();
+        session.PumpFrames(2);
+
+        shell.OpenBotModal("share-bot");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "bot-share-dialog"));
+
+        shell.OpenBotModal("import-bot");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "bot-import-dialog"));
+
+        shell.OpenBotModal("category");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "bot-category-dialog"));
+
+        shell.CloseBotModal();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "bots-modal-overlay"));
+
+        // 5. Detached session window popout + re-dock via SidebarState.RequestPopout
+        shell.SidebarState.ExitBotMode();
+        var projId = shell.SidebarState.CurrentProject!.Id;
+        var row = new AwSessionRowItem("pop-sess-1", projId, "Claude Detached", ProjectItemKind.Agent, AgentId: "claude");
+        shell.SidebarState.AddSession(row);
+        shell.SidebarState.ActivateSession(row);
+        session.PumpFrames(2);
+
+        shell.SidebarState.RequestPopout(row);
+        session.PumpFrames(2);
+        Assert.True(shell.DetachedWindows.IsDetached(row.Id));
+        Assert.Equal(1, shell.DetachedWindows.ActiveCount);
+        Assert.NotNull(FindByAttr(root, "data-slot", "detached-placeholder"));
+
+        Assert.True(shell.ReattachSession(row.Id));
+        session.PumpFrames(2);
+        Assert.False(shell.DetachedWindows.IsDetached(row.Id));
+        Assert.Equal(0, shell.DetachedWindows.ActiveCount);
+        Assert.Null(FindByAttr(root, "data-slot", "detached-placeholder"));
+
+        // 6. Prompts: AwCoWorkPromptView and AwStarPromptView
+        shell.PresentCoWorkPrompt();
+        shell.PresentStarPrompt();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "cowork-prompt-view"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "star-prompt-view"));
+
+        shell.DismissCoWorkPrompt();
+        shell.DismissStarPrompt();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "cowork-prompt-view"));
+        Assert.Null(FindByAttr(root, "data-slot", "star-prompt-view"));
+
+        // 7. Sidebar Plugin Marketplace icon opens Settings directly to "plugins"
+        shell.SidebarState.RequestPluginMarketplace();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
+        var settingsView = FindByAttr(root, "data-slot", "settings-view");
+        Assert.NotNull(settingsView);
+        Assert.Equal("plugins", settingsView!.GetAttribute("data-active-section"));
+        shell.CloseSettings();
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
+    }
+
+    [Fact]
+    public void Application_lifecycle_tracks_window_placement_guards_tray_on_headless_and_disposes_cleanly()
+    {
+        using var session = AwTestApp.Fresh();
+        session.Settings.Update(s => s.Window = new WindowSettings
+        {
+            X = 64,
+            Y = 48,
+            Width = 1140,
+            Height = 740,
+            IsMaximized = false,
+        });
+
+        OctopusAwApplication? capturedApp = null;
+        var exitCode = session.RunDesktop(ctx =>
+        {
+            capturedApp = ctx.Application;
+            var mainWindow = ctx.Lifetime.MainWindow!;
+
+            // Placement tracker attached and restored saved window size
+            Assert.True(ctx.Application.IsWindowPlacementTracked);
+            Assert.Equal(1140, mainWindow.ClientSize.Width, precision: 0);
+            Assert.Equal(740, mainWindow.ClientSize.Height, precision: 0);
+
+            // Tray auto-attach is skipped on HeadlessPlatform, but AttachTray wires menu + foreground restore cleanly
+            Assert.False(ctx.Application.IsTrayAttached);
+            Assert.True(ctx.Application.AttachTray(ctx.Lifetime));
+            Assert.True(ctx.Application.IsTrayAttached);
+            Assert.True(ctx.Application.PlatformServices!.Tray.IsVisible);
+
+            mainWindow.WindowState = WindowState.Minimized;
+            ctx.Application.ChromeController!.RestoreForeground();
+            Assert.NotEqual(WindowState.Minimized, mainWindow.WindowState);
+
+            // Resize and verify placement capture updates settings
+            mainWindow.Resize(new Size(1220, 790));
+            var saved = AwWindowPlacementTracker.Capture(mainWindow, session.Settings);
+            Assert.Equal(1220, saved.Width, precision: 0);
+            Assert.Equal(790, saved.Height, precision: 0);
+        });
+
+        Assert.Equal(0, exitCode);
+        Assert.NotNull(capturedApp);
+        Assert.False(capturedApp!.IsWindowPlacementTracked);
+        Assert.False(capturedApp.IsTrayAttached);
+        Assert.Null(capturedApp.DetachedWindows);
+        Assert.NotNull(session.Settings.Current.Window);
+        Assert.Equal(1220, session.Settings.Current.Window!.Width, precision: 0);
+        Assert.Equal(790, session.Settings.Current.Window!.Height, precision: 0);
     }
 
     private static Element? FindByAttr(Element root, string name, string expected)

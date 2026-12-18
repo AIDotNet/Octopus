@@ -1,6 +1,7 @@
 @using global::AwAUI.Mvvm
 @using global::AwAUI.Platform
 @using global::Octopus.Core.Bots
+@using global::Octopus.Core.Plugins
 @using Octopus.App.AwAUI.Account
 @using Octopus.App.AwAUI.AgentLauncher
 @using Octopus.App.AwAUI.Appearance.Overlays
@@ -12,18 +13,27 @@
 @using Octopus.App.AwAUI.Explorer
 @using Octopus.App.AwAUI.Onboarding
 @using Octopus.App.AwAUI.Plugins
+@using Octopus.App.AwAUI.Plugins.Live
+@using Octopus.App.AwAUI.Prompts
 @using Octopus.App.AwAUI.Runtime
 @using Octopus.App.AwAUI.Settings
 @using Octopus.App.AwAUI.Sidebar
 @using Octopus.App.AwAUI.Updates
+@using Octopus.App.AwAUI.Windows
 @using Octopus.App.AwAUI.Workspace
 @using Octopus.App.Localization
 @using Octopus.Core.Projects
 @using Octopus.Core.Settings
 @using Octopus.Git
 
-<div class="octopus-shell octopus-shell-root" data-slot="octopus-shell" data-render-version="@RenderVersion">
+<div class="octopus-shell octopus-shell-root"
+     tabindex="-1"
+     data-slot="octopus-shell"
+     data-render-version="@RenderVersion"
+     @onkeydown="HandleShellKeyDown">
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
+    <AwThemeSnowOverlay EffectsState="@EffectsState" />
+    <AwThemeMascotOverlay EffectsState="@EffectsState" />
     <AwPluginOverlayLayer IsComposerHost="false" EffectsState="@EffectsState" />
 
     @if (IsSettingsOpen)
@@ -165,7 +175,8 @@
                                                     OnOpenConnectors="HandleOpenBotConnectors"
                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
                                                     OnNewBotRequested="HandleOpenNewBotModal"
-                                                    OnNewGroupRequested="HandleOpenNewBotGroupModal" />
+                                                    OnNewGroupRequested="HandleOpenNewBotGroupModal"
+                                                    OnImportBotRequested="HandleOpenImportBotModal" />
                                 }
                                 else
                                 {
@@ -365,6 +376,7 @@
                     {
                         <div class="octopus-right-content">
                             <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
+                                                 RenderPluginPanel="RenderExplorerPluginPanel"
                                                  TopBarTrailing="@BuildRightPanelTopTrailing()"
                                                  OnTopBarDragStart="BeginWindowDragMove"
                                                  OnTopBarDoubleClick="ToggleWindowMaximize"
@@ -416,6 +428,7 @@
                                                          OnAddChannel="HandleOpenChannelModal"
                                                          OnOpenConnectorCatalog="HandleOpenBotConnectors"
                                                          OnOpenAuthorizedRoots="HandleOpenBotRoots"
+                                                         OnShareRequested="HandleOpenShareBotModal"
                                                          OnOpenCalendar="HandleOpenBotCalendar"
                                                          OnSelectChat="HandleSelectBotChat"
                                                          OnNewChat="HandleNewBotChat"
@@ -470,6 +483,8 @@
                     <AwAccountMenuView IsSignedIn="@IsAccountSignedIn"
                                        DisplayName="@AccountDisplayName"
                                        Email="@AccountEmail"
+                                       OnSignIn="OpenAccountSignIn"
+                                       OnSignOut="HandleAccountSignOut"
                                        OnOpenDevices="HandleOpenAccountDevices" />
                 </div>
             }
@@ -519,6 +534,15 @@
                             break;
                         case "channel-setup":
                             <AwChannelSetupDialogView IsRemoteHost="@BotChannelWizardIsRemote" OnChannelCreated="HandleBotChannelCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            break;
+                        case "share-bot":
+                            <AwBotShareDialogView BotName="@(SelectedBot?.Name ?? string.Empty)" OnExport="HandleBotShareExported" OnClose="@(() => ActiveBotModal = "")" />
+                            break;
+                        case "import-bot":
+                            <AwBotImportDialogView OnImport="HandleBotImported" OnClose="@(() => ActiveBotModal = "")" />
+                            break;
+                        case "category":
+                            <AwBotCategoryDialogView InitialCategory="@(SelectedBot?.Group ?? string.Empty)" OnConfirm="HandleBotCategoryConfirmed" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                     }
                 </div>
@@ -609,6 +633,31 @@
         </div>
     }
 
+    @if ((ShowCoWorkPrompt || ShowStarPrompt) && !IsSettingsOpen)
+    {
+        <div style="position: absolute; right: 16px; bottom: 36px; z-index: 46; display: flex; flex-direction: column; align-items: flex-end; gap: 8px;"
+             data-slot="octopus-prompts-host">
+            @if (ShowCoWorkPrompt)
+            {
+                <AwCoWorkPromptView Settings="@Runtime?.Settings"
+                                    OnLinkNow="HandleCoWorkLinkNow"
+                                    OnDismissed="DismissCoWorkPrompt" />
+            }
+            @if (ShowStarPrompt)
+            {
+                <AwStarPromptView Settings="@Runtime?.Settings"
+                                  OnStarred="HandleStarRepository"
+                                  OnDismissed="DismissStarPrompt" />
+            }
+        </div>
+    }
+
+    @if (IsAccountSignInOpen)
+    {
+        <AwAccountSignInOverlay OnSignInStarted="HandleAccountSignInStarted"
+                                OnClose="CloseAccountSignIn" />
+    }
+
     @if (Runtime is { IsOnboardingOpen: true } onboardingRuntime)
     {
         <div class="octopus-modal-scrim centered" data-slot="octopus-onboarding-overlay">
@@ -641,6 +690,15 @@
     private bool _localAccountMenuOpen;
 
     [State]
+    private bool _isAccountSignInOpen;
+
+    [State]
+    private bool _showCoWorkPrompt;
+
+    [State]
+    private bool _showStarPrompt;
+
+    [State]
     private string _botSubMode = "bot";
 
     [State]
@@ -670,8 +728,15 @@
     private readonly List<BotDefinition> _localBots = AwBotSampleData.CreateDefaultBots();
     private readonly List<AwBotGroupEntry> _botGroups = AwBotSampleData.CreateDefaultGroups();
     private readonly List<AwBotChannelEntry> _botChannels = AwBotSampleData.CreateDefaultChannels();
+    private readonly Dictionary<string, AwPluginLiveSurface> _pluginPanelSurfaces = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AwPluginWebviewSession> _pluginPanelWebviews = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _pluginPanelErrors = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _pluginPanelLoading = new(StringComparer.Ordinal);
 
     private AwWorkbenchRuntime? _runtime;
+    private DetachedSessionWindowManager? _detachedWindows;
+    private DetachedSessionWindowManager? _ownedDetachedWindows;
+    private bool _isUnmounted;
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
     private ObservableStateAdapter<bool>? _statusBarAdapter;
@@ -697,6 +762,21 @@
 
     public AwWindowChromeController ChromeController { get; set; } = new();
 
+    public DetachedSessionWindowManager DetachedWindows
+    {
+        get
+        {
+            if (_detachedWindows is null)
+            {
+                _ownedDetachedWindows = new DetachedSessionWindowManager();
+                _detachedWindows = _ownedDetachedWindows;
+            }
+
+            return _detachedWindows;
+        }
+        set => _detachedWindows = value;
+    }
+
     public AwSidebarState SidebarState { get; set; } = CreateDefaultSidebarState();
 
     public LayoutCustomizerState LayoutState { get; set; } = new();
@@ -718,6 +798,14 @@
     public string AccountEmail { get; set; } = string.Empty;
 
     public string AccountRelayState { get; set; } = "offline";
+
+    public string? LastSignInServerUrl { get; private set; }
+
+    public Action<string>? OnAccountSignInStarted { get; set; }
+
+    public Action? OnAccountSignOut { get; set; }
+
+    public string? LastBotSharePayload { get; private set; }
 
     public bool ShowTeamConfigBanner { get; set; }
 
@@ -1027,6 +1115,7 @@
 
     protected override void OnMount()
     {
+        _isUnmounted = false;
         AwShellStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
 
@@ -1046,6 +1135,7 @@
         }
 
         ChromeController.Changed += OnShellChildStateChanged;
+        DetachedWindows.Changed += OnShellChildStateChanged;
 
         var themeService = EffectiveThemeService;
         if (Root is not null)
@@ -1078,6 +1168,8 @@
             static l => l.ShowStatusBar);
 
         sidebar.Changed += OnShellChildStateChanged;
+        sidebar.PluginMarketplaceRequested += OnPluginMarketplaceRequested;
+        sidebar.SessionPopoutRequested += OnSessionPopoutRequested;
         if (Runtime is null)
         {
             sidebar.SessionActivated += OnSessionActivated;
@@ -1094,7 +1186,9 @@
 
     protected override void OnUnmount()
     {
+        _isUnmounted = true;
         ChromeController.Changed -= OnShellChildStateChanged;
+        DetachedWindows.Changed -= OnShellChildStateChanged;
 
         if (Runtime is not null)
         {
@@ -1104,6 +1198,8 @@
         EffectiveThemeService?.ThemeApplied -= OnThemeApplied;
         var sidebar = EffectiveSidebarState;
         sidebar.Changed -= OnShellChildStateChanged;
+        sidebar.PluginMarketplaceRequested -= OnPluginMarketplaceRequested;
+        sidebar.SessionPopoutRequested -= OnSessionPopoutRequested;
         if (Runtime is null)
         {
             sidebar.SessionActivated -= OnSessionActivated;
@@ -1116,6 +1212,19 @@
 
         EffectiveLayoutState.Changed -= OnShellChildStateChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+        DisposePluginPanelCaches();
+
+        if (_ownedDetachedWindows is not null)
+        {
+            _ownedDetachedWindows.Dispose();
+            if (ReferenceEquals(_detachedWindows, _ownedDetachedWindows))
+            {
+                _detachedWindows = null;
+            }
+
+            _ownedDetachedWindows = null;
+        }
 
         _collapsedAdapter?.Dispose();
         _collapsedAdapter = null;
@@ -1263,6 +1372,213 @@
 
     private void OnLocalSettingsRequested(object? sender, EventArgs e) => OpenSettings();
 
+    private void OnPluginMarketplaceRequested(object? sender, EventArgs e) => OpenSettings("plugins");
+
+    private void OnSessionPopoutRequested(object? sender, AwSessionRowItem session) => DetachSession(session);
+
+    public bool DetachSession(AwSessionRowItem session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var dock = EffectiveProjectDock;
+        if (dock is null)
+        {
+            return false;
+        }
+
+        if (!dock.Panes.ContainsKey(session.Id))
+        {
+            dock.OpenItem(new ProjectItem
+            {
+                Id = session.Id,
+                Kind = session.Kind,
+                Title = session.Title,
+                AgentId = session.AgentId,
+                WorkspaceId = session.WorkspaceId,
+            }, activate: true);
+        }
+
+        var kind = session.Kind switch
+        {
+            ProjectItemKind.Terminal => DetachedSessionKind.ProjectTerminal,
+            ProjectItemKind.File => DetachedSessionKind.ProjectFile,
+            ProjectItemKind.Plugin => DetachedSessionKind.ProjectPlugin,
+            ProjectItemKind.WebPreview => DetachedSessionKind.ProjectWebPreview,
+            _ => DetachedSessionKind.ProjectAgent,
+        };
+
+        var subtitle = EffectiveSidebarState.CurrentProject?.Name ?? session.BranchLabel;
+        var model = new DetachedSessionWindowModel(
+            session.Id,
+            kind,
+            session.Title,
+            subtitle,
+            session.AgentId);
+
+        var detached = DetachedWindows.Detach(
+            model,
+            placeholder =>
+            {
+                var live = dock.DetachToWindow(session.Id, placeholder);
+                if (live is not null)
+                {
+                    dock.Workspace.Normalize();
+                }
+
+                return live;
+            },
+            content =>
+            {
+                dock.ReattachFromWindow(session.Id, content);
+                dock.Workspace.Normalize();
+                BumpRender();
+            },
+            owner: ChromeController.Window ?? HostWindow);
+
+        if (detached)
+        {
+            BumpRender();
+        }
+
+        return detached;
+    }
+
+    public bool ReattachSession(string sessionId)
+    {
+        var reattached = DetachedWindows.Reattach(sessionId);
+        if (reattached)
+        {
+            BumpRender();
+        }
+
+        return reattached;
+    }
+
+    public bool HandleShortcut(
+        PhysicalKey physicalKey,
+        string? key,
+        KeyModifiers modifiers,
+        bool? useMacConventions = null) =>
+        AwShellKeyboardDispatcher.Dispatch(physicalKey, key, modifiers, CreateShortcutActions(), useMacConventions);
+
+    public bool TryDismissTopmostOverlay()
+    {
+        var snapshot = new AwShellOverlaySnapshot(
+            HasActiveBotModal: !string.IsNullOrEmpty(ActiveBotModal),
+            IsSignInOverlayOpen: IsAccountSignInOpen,
+            IsQuickJumpOpen: EffectiveQuickJumpState.IsOpen,
+            IsLayoutCustomizerOpen: EffectiveLayoutState.IsOpen,
+            IsAccountMenuOpen: IsAccountMenuOpen,
+            IsDeviceSwitcherOpen: IsDeviceSwitcherOpen,
+            IsLauncherOpen: Runtime is { IsLauncherOpen: true } or { IsAgentLaunchPanelOpen: true },
+            IsQrPairingOpen: Runtime is { IsQrPairingOpen: true },
+            IsSettingsOpen: IsSettingsOpen);
+
+        switch (AwShellKeyboardDispatcher.ResolveTopmostOverlay(in snapshot))
+        {
+            case AwShellOverlayKind.BotModal:
+                ActiveBotModal = "";
+                break;
+            case AwShellOverlayKind.SignInOverlay:
+                CloseAccountSignIn();
+                break;
+            case AwShellOverlayKind.QuickJumpPalette:
+                EffectiveQuickJumpState.Close();
+                break;
+            case AwShellOverlayKind.LayoutCustomizer:
+                EffectiveLayoutState.Close();
+                break;
+            case AwShellOverlayKind.AccountMenu:
+                CloseAccountMenu();
+                break;
+            case AwShellOverlayKind.DeviceSwitcher:
+                EffectiveSidebarState.CloseDeviceSwitcher();
+                break;
+            case AwShellOverlayKind.Launcher:
+                Runtime?.CloseLauncher();
+                break;
+            case AwShellOverlayKind.QrPairing:
+                Runtime?.CloseQrPairing();
+                break;
+            case AwShellOverlayKind.Settings:
+                CloseSettings();
+                break;
+            default:
+                return false;
+        }
+
+        BumpRender();
+        return true;
+    }
+
+    private void HandleShellKeyDown(global::AwAUI.UI.KeyEvent e) =>
+        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions());
+
+    private AwShellShortcutActions CreateShortcutActions() => new()
+    {
+        OpenQuickJump = () => OpenQuickJump(commandMode: false),
+        OpenQuickJumpCommands = () => OpenQuickJump(commandMode: true),
+        ToggleSettings = ToggleSettings,
+        ToggleLeftSidebar = ToggleLeftSidebarShortcut,
+        ToggleRightPanel = ToggleRightPanel,
+        NewTab = CreateNewTabShortcut,
+        CloseActiveTab = CloseActiveTab,
+        SplitWorkspaceRight = HandleSplitActiveWorkspaceRight,
+        DismissTopmostOverlay = TryDismissTopmostOverlay,
+    };
+
+    private void ToggleSettings()
+    {
+        if (IsSettingsOpen)
+        {
+            CloseSettings();
+        }
+        else
+        {
+            OpenSettings();
+        }
+    }
+
+    private void ToggleLeftSidebarShortcut()
+    {
+        if (IsSidebarHidden)
+        {
+            ExpandSidebar();
+        }
+        else
+        {
+            ToggleSidebar();
+        }
+    }
+
+    private void CreateNewTabShortcut()
+    {
+        if (IsBotMode)
+        {
+            CreateNewBotChatTab();
+        }
+        else
+        {
+            CreateNewTerminalTab();
+        }
+    }
+
+    private void CloseActiveTab()
+    {
+        if (IsBotMode)
+        {
+            if (EffectiveBotDock?.ActivePane is { } botPane)
+            {
+                _ = EffectiveBotDock.CloseTabAsync(botPane.Id);
+            }
+        }
+        else if (EffectiveProjectDock?.ActivePane is not null)
+        {
+            _ = EffectiveProjectDock.CloseActiveAsync();
+        }
+
+        BumpRender();
+    }
+
     public void OpenSettings(string section = "general")
     {
         if (Runtime is not null)
@@ -1285,6 +1601,56 @@
 
         LocalSettingsOpen = false;
     }
+
+    public void OpenAccountMenu()
+    {
+        if (Runtime is not null)
+        {
+            if (!Runtime.IsAccountMenuOpen)
+            {
+                Runtime.OpenAccountMenu();
+            }
+
+            return;
+        }
+
+        LocalAccountMenuOpen = true;
+    }
+
+    public void OpenAccountSignIn()
+    {
+        CloseAccountMenu();
+        IsAccountSignInOpen = true;
+    }
+
+    public void CloseAccountSignIn()
+    {
+        IsAccountSignInOpen = false;
+    }
+
+    public void OpenBotModal(string modalKey)
+    {
+        if (string.Equals(modalKey, "channel-setup", StringComparison.Ordinal))
+        {
+            HandleOpenChannelModal();
+            return;
+        }
+
+        ActiveBotModal = modalKey ?? string.Empty;
+    }
+
+    public void CloseBotModal()
+    {
+        ActiveBotModal = string.Empty;
+    }
+
+    public void PresentCoWorkPrompt() => ShowCoWorkPrompt = true;
+
+    public void DismissCoWorkPrompt() => ShowCoWorkPrompt = false;
+
+    public void PresentStarPrompt() => ShowStarPrompt = true;
+
+    public void DismissStarPrompt() => ShowStarPrompt = false;
 
     public void SetBotSubMode(string mode)
     {
@@ -1322,6 +1688,24 @@
         LocalAccountMenuOpen = false;
     }
 
+    private void HandleAccountSignInStarted(string serverUrl)
+    {
+        LastSignInServerUrl = serverUrl;
+        OnAccountSignInStarted?.Invoke(serverUrl);
+        BumpRender();
+    }
+
+    private void HandleAccountSignOut()
+    {
+        CloseAccountMenu();
+        IsAccountSignedIn = false;
+        AccountDisplayName = "Octopus";
+        AccountEmail = string.Empty;
+        AccountRelayState = "offline";
+        OnAccountSignOut?.Invoke();
+        BumpRender();
+    }
+
     private void HandleOpenAccountDevices()
     {
         if (Runtime is not null)
@@ -1334,10 +1718,12 @@
         OpenSettings("account-devices");
     }
 
-    private void OpenQuickJump()
+    private void OpenQuickJump() => OpenQuickJump(commandMode: false);
+
+    private void OpenQuickJump(bool commandMode)
     {
         RefreshQuickJumpSources();
-        EffectiveQuickJumpState.Open();
+        EffectiveQuickJumpState.Open(commandMode);
     }
 
     private void OpenLayoutCustomizer() => EffectiveLayoutState.Open();
@@ -1493,6 +1879,276 @@
     {
         BotChannelWizardIsRemote = SelectedBot is { HostDeviceKey: not "local" };
         ActiveBotModal = "channel-setup";
+    }
+
+    private void HandleOpenShareBotModal() => ActiveBotModal = "share-bot";
+
+    private void HandleOpenImportBotModal() => ActiveBotModal = "import-bot";
+
+    public void OpenBotCategoryModal() => ActiveBotModal = "category";
+
+    private void HandleBotShareExported(string setupNotes)
+    {
+        var bot = SelectedBot;
+        if (bot is not null)
+        {
+            bot.SetupNotes = string.IsNullOrWhiteSpace(setupNotes) ? null : setupNotes;
+        }
+
+        var payload = bot is null
+            ? setupNotes
+            : string.IsNullOrWhiteSpace(setupNotes)
+                ? $"octopus://bot/{bot.Slug}?name={Uri.EscapeDataString(bot.Name)}&agent={Uri.EscapeDataString(bot.AgentId)}"
+                : $"octopus://bot/{bot.Slug}?name={Uri.EscapeDataString(bot.Name)}&agent={Uri.EscapeDataString(bot.AgentId)}&notes={Uri.EscapeDataString(setupNotes)}";
+
+        LastBotSharePayload = payload;
+        if (Runtime is not null && !string.IsNullOrWhiteSpace(payload))
+        {
+            _ = Runtime.PlatformServices.Clipboard.SetTextAsync(payload);
+        }
+
+        ActiveBotModal = "";
+        BumpRender();
+    }
+
+    private void HandleBotImported(string bundlePath)
+    {
+        if (!string.IsNullOrWhiteSpace(bundlePath))
+        {
+            var rawName = Path.GetFileNameWithoutExtension(bundlePath.TrimEnd('/', '\\'));
+            var name = string.IsNullOrWhiteSpace(rawName) ? "Imported Bot" : rawName;
+            var imported = new BotDefinition
+            {
+                Name = name,
+                Slug = name.ToLowerInvariant().Replace(' ', '-'),
+                AgentId = "claude",
+            };
+            HandleBotCreated(imported);
+            return;
+        }
+
+        ActiveBotModal = "";
+        BumpRender();
+    }
+
+    private void HandleBotCategoryConfirmed(string category)
+    {
+        if (SelectedBot is { } bot)
+        {
+            bot.Group = string.IsNullOrWhiteSpace(category) ? null : category;
+        }
+
+        ActiveBotModal = "";
+        BumpRender();
+    }
+
+    private void HandleCoWorkLinkNow()
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.PlatformServices.Launcher.LaunchUriAsync(new Uri("https://octoterm.si"));
+        }
+    }
+
+    private void HandleStarRepository()
+    {
+        if (Runtime is not null)
+        {
+            _ = Runtime.PlatformServices.Launcher.LaunchUriAsync(new Uri("https://github.com/AIDotNet/Octopus"));
+        }
+    }
+
+    private Node? RenderExplorerPluginPanel(string panelId)
+    {
+        if (string.IsNullOrWhiteSpace(panelId) || Runtime?.PluginHost is not { } pluginHost)
+        {
+            return null;
+        }
+
+        var descriptor = pluginHost.Panels.Find(panelId);
+        if (descriptor is null)
+        {
+            return null;
+        }
+
+        if (descriptor.Contribution.Renderer == ViewRendererKind.Webview)
+        {
+            if (_pluginPanelWebviews.TryGetValue(panelId, out var webviewSession))
+            {
+                return webviewSession.CreateWebviewHost();
+            }
+
+            if (_pluginPanelErrors.TryGetValue(panelId, out var webviewError))
+            {
+                return new AwPluginPanelHost
+                {
+                    PanelId = panelId,
+                    Title = descriptor.DisplayTitle,
+                    ErrorMessage = webviewError,
+                    OnRefresh = () => ReloadPluginPanel(pluginHost, panelId, isWebview: true),
+                };
+            }
+
+            if (_pluginPanelLoading.Add(panelId))
+            {
+                _ = OpenPluginWebviewPanelAsync(pluginHost, panelId);
+            }
+
+            return new AwPluginPanelHost
+            {
+                PanelId = panelId,
+                Title = descriptor.DisplayTitle,
+                IsLoading = true,
+            };
+        }
+
+        if (_pluginPanelSurfaces.TryGetValue(panelId, out var surface))
+        {
+            return surface.CreatePanelHost();
+        }
+
+        if (_pluginPanelErrors.TryGetValue(panelId, out var error))
+        {
+            return new AwPluginPanelHost
+            {
+                PanelId = panelId,
+                Title = descriptor.DisplayTitle,
+                ErrorMessage = error,
+                OnRefresh = () => ReloadPluginPanel(pluginHost, panelId, isWebview: false),
+            };
+        }
+
+        if (_pluginPanelLoading.Add(panelId))
+        {
+            _ = OpenPluginDeclarativePanelAsync(pluginHost, panelId);
+        }
+
+        return new AwPluginPanelHost
+        {
+            PanelId = panelId,
+            Title = descriptor.DisplayTitle,
+            IsLoading = true,
+        };
+    }
+
+    private void ReloadPluginPanel(AwPluginRuntimeHost pluginHost, string panelId, bool isWebview)
+    {
+        _pluginPanelErrors.Remove(panelId);
+        if (_pluginPanelLoading.Add(panelId))
+        {
+            _ = isWebview
+                ? OpenPluginWebviewPanelAsync(pluginHost, panelId)
+                : OpenPluginDeclarativePanelAsync(pluginHost, panelId);
+        }
+
+        BumpRender();
+    }
+
+    private async Task OpenPluginDeclarativePanelAsync(AwPluginRuntimeHost pluginHost, string panelId)
+    {
+        try
+        {
+            var surface = await pluginHost.Panels.OpenPanelAsync(panelId).ConfigureAwait(false);
+            if (_isUnmounted)
+            {
+                await surface.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+
+            DispatchUi(() =>
+            {
+                _pluginPanelLoading.Remove(panelId);
+                if (_isUnmounted)
+                {
+                    _ = surface.DisposeAsync();
+                    return;
+                }
+
+                surface.Updated += OnPluginPanelSurfaceUpdated;
+                _pluginPanelSurfaces[panelId] = surface;
+                _pluginPanelErrors.Remove(panelId);
+                BumpRender();
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            DispatchUi(() =>
+            {
+                _pluginPanelLoading.Remove(panelId);
+                _pluginPanelErrors[panelId] = ex.Message;
+                BumpRender();
+            });
+        }
+    }
+
+    private async Task OpenPluginWebviewPanelAsync(AwPluginRuntimeHost pluginHost, string panelId)
+    {
+        try
+        {
+            var session = await pluginHost.Panels.OpenWebviewPanelAsync(panelId).ConfigureAwait(false);
+            if (_isUnmounted)
+            {
+                await session.DisposeAsync().ConfigureAwait(false);
+                return;
+            }
+
+            DispatchUi(() =>
+            {
+                _pluginPanelLoading.Remove(panelId);
+                if (_isUnmounted)
+                {
+                    _ = session.DisposeAsync();
+                    return;
+                }
+
+                _pluginPanelWebviews[panelId] = session;
+                _pluginPanelErrors.Remove(panelId);
+                BumpRender();
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            DispatchUi(() =>
+            {
+                _pluginPanelLoading.Remove(panelId);
+                _pluginPanelErrors[panelId] = ex.Message;
+                BumpRender();
+            });
+        }
+    }
+
+    private void OnPluginPanelSurfaceUpdated(object? sender, EventArgs e) => DispatchUi(BumpRender);
+
+    private void DispatchUi(Action action)
+    {
+        if (Runtime?.PlatformServices.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(action);
+        }
+        else
+        {
+            action();
+        }
+    }
+
+    private void DisposePluginPanelCaches()
+    {
+        foreach (var surface in _pluginPanelSurfaces.Values)
+        {
+            surface.Updated -= OnPluginPanelSurfaceUpdated;
+            _ = surface.DisposeAsync();
+        }
+
+        _pluginPanelSurfaces.Clear();
+
+        foreach (var webview in _pluginPanelWebviews.Values)
+        {
+            _ = webview.DisposeAsync();
+        }
+
+        _pluginPanelWebviews.Clear();
+        _pluginPanelErrors.Clear();
+        _pluginPanelLoading.Clear();
     }
 
     private void HandleBotCreated(BotDefinition bot)

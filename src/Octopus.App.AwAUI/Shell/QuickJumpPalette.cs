@@ -306,6 +306,8 @@ public sealed class QuickJumpPalette : Component
                 else if (e.Key is "Escape")
                 {
                     state.Close();
+                    e.PreventDefault();
+                    e.StopPropagation();
                 }
                 else if (e.Key is "Enter")
                 {
