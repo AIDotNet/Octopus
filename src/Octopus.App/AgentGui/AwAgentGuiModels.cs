@@ -779,7 +779,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     private string _liveElapsedText = string.Empty;
 
     [ObservableProperty]
-    private bool _isCollapsedUserTurn;
+    private bool _isCollapsedUserTurn = true;
 
     [ObservableProperty]
     private AwApprovalCardState? _approval;
@@ -825,7 +825,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         {
             var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
             var parts = new List<string>(6);
-            foreach (var grp in ToolCalls.GroupBy(static t => string.IsNullOrWhiteSpace(t.Title) ? "Tool" : t.Title.Trim(), StringComparer.OrdinalIgnoreCase))
+            foreach (var grp in ToolCalls.GroupBy(static t => NormalizeWorkGroupLabel(t), StringComparer.OrdinalIgnoreCase))
             {
                 parts.Add($"{grp.Key} {grp.Count()}");
             }
@@ -837,6 +837,44 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
             return parts.Count > 0 ? "· " + string.Join(" · ", parts) : string.Empty;
         }
+    }
+
+    private static string NormalizeWorkGroupLabel(AwToolCallStep step)
+    {
+        var raw = step.Title?.Trim() ?? string.Empty;
+        if (string.IsNullOrEmpty(raw))
+        {
+            if (step.HasDiff)
+            {
+                return "Edit";
+            }
+
+            return !string.IsNullOrWhiteSpace(step.CommandPreview) ? "Bash" : "Tool";
+        }
+
+        // Collapse raw shell command strings or file-path titles into concise category verbs
+        // so the work-group summary stays compact (matching Avalonia's WorkGroupViewModel).
+        if (raw.StartsWith("File ", StringComparison.OrdinalIgnoreCase))
+        {
+            return step.HasDiff ? "Edit" : "File";
+        }
+
+        if (raw.Contains('\n') || raw.Contains("&&", StringComparison.Ordinal) || raw.Contains('|') || raw.Contains('/'))
+        {
+            if (step.HasDiff)
+            {
+                return "Edit";
+            }
+
+            return !string.IsNullOrWhiteSpace(step.CommandPreview) || raw.Contains(' ') ? "Bash" : "File";
+        }
+
+        if (raw.Length > 26 && raw.Contains(' '))
+        {
+            return step.HasDiff ? "Edit" : "Bash";
+        }
+
+        return raw;
     }
 
     public string WorkGroupFailedText
@@ -868,10 +906,107 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     public bool HasAttachments => Attachments.Count > 0;
 
-    public bool CanCollapseUserTurn => Kind == AwTimelineItemKind.User && Text.Length > 240;
+    public bool CanCollapseUserTurn
+    {
+        get
+        {
+            if (Kind != AwTimelineItemKind.User)
+            {
+                return false;
+            }
+
+            var visible = VisibleUserText;
+            if (visible.Length > 420)
+            {
+                return true;
+            }
+
+            var newlines = 0;
+            foreach (var ch in visible)
+            {
+                if (ch == '\n' && ++newlines >= 8)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// User-visible prompt text with injected internal context wrappers (e.g. <c>&lt;octopus-edited-context&gt;</c>
+    /// and <c>&lt;octopus-mentions&gt;</c>) stripped, matching Avalonia <c>UserMessageItem.VisibleText</c>.
+    /// </summary>
+    public string VisibleUserText => StripInternalPromptWrappers(Text);
 
     public string EffectiveSearchableText =>
-        !string.IsNullOrEmpty(Text) ? Text : MarkdownText;
+        !string.IsNullOrEmpty(Text) ? VisibleUserText : MarkdownText;
+
+    public static string StripInternalPromptWrappers(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw))
+        {
+            return string.Empty;
+        }
+
+        var text = raw;
+        text = StripTagBlock(text, "<octopus-edited-context>", "</octopus-edited-context>");
+        text = StripTagBlock(text, "<octopus-mentions>", "</octopus-mentions>");
+        text = text.Trim();
+        return string.IsNullOrEmpty(text) ? raw.Trim() : text;
+    }
+
+    public static string BuildCollapsedUserPreview(string visible)
+    {
+        if (string.IsNullOrEmpty(visible))
+        {
+            return string.Empty;
+        }
+
+        const int maxLines = 8;
+        const int maxChars = 420;
+        var limit = Math.Min(visible.Length, maxChars);
+        var lineCount = 0;
+        var cut = limit;
+        for (var i = 0; i < limit; i++)
+        {
+            if (visible[i] == '\n')
+            {
+                lineCount++;
+                if (lineCount >= maxLines)
+                {
+                    cut = i;
+                    break;
+                }
+            }
+        }
+
+        return cut < visible.Length ? visible[..cut].TrimEnd() + "…" : visible;
+    }
+
+    private static string StripTagBlock(string input, string openTag, string closeTag)
+    {
+        var current = input;
+        while (true)
+        {
+            var start = current.IndexOf(openTag, StringComparison.OrdinalIgnoreCase);
+            if (start < 0)
+            {
+                break;
+            }
+
+            var end = current.IndexOf(closeTag, start + openTag.Length, StringComparison.OrdinalIgnoreCase);
+            if (end < 0)
+            {
+                break;
+            }
+
+            current = current[..start] + current[(end + closeTag.Length)..];
+        }
+
+        return current;
+    }
 }
 
 public sealed record AwAttachmentChip(

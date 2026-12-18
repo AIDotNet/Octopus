@@ -9,6 +9,7 @@
 
 <div class="aw-timeline-item" data-slot="timeline-item" data-item-id="@Item.Id" data-kind="@Item.Kind">
     <ContextMenu Items="@ContextMenuItems">
+        <div class="aw-timeline-context-host">
         @if (Item.Kind == AwTimelineItemKind.User)
         {
             <div class="aw-user-turn">
@@ -40,23 +41,33 @@
                         </div>
                     }
 
-                    <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
-                        @{
-                            var segments = AwMentionHighlighter.Parse(DisplayUserText);
-                        }
-                        @for (var i = 0; i < segments.Count; i++)
-                        {
-                            var seg = segments[i];
-                            @if (seg.IsMention)
+                    @{
+                        var segments = AwMentionHighlighter.Parse(DisplayUserText);
+                        var hasMentionSegment = segments.Any(static s => s.IsMention);
+                    }
+                    @if (!hasMentionSegment)
+                    {
+                        <div class="aw-user-body-plain" data-slot="timeline-user-body">
+                            <text class="aw-user-body-text">@DisplayUserText</text>
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
+                            @for (var i = 0; i < segments.Count; i++)
                             {
-                                <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
+                                var seg = segments[i];
+                                @if (seg.IsMention)
+                                {
+                                    <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
+                                }
+                                else
+                                {
+                                    <text @key="@($"t-{i}")" class="aw-user-body-text">@seg.Text</text>
+                                }
                             }
-                            else
-                            {
-                                <text @key="@($"t-{i}")" style="font-size: var(--arc-type-sm, 13px); line-height: 1.48; white-space: pre-wrap;">@seg.Text</text>
-                            }
-                        }
-                    </div>
+                        </div>
+                    }
 
                     @if (Item.CanCollapseUserTurn)
                     {
@@ -526,6 +537,7 @@
                 <div class="aw-system-divider-rule"></div>
             </div>
         }
+        </div>
     </ContextMenu>
 </div>
 
@@ -571,10 +583,16 @@
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
 
-    private string DisplayUserText =>
-        Item.IsCollapsedUserTurn && Item.Text.Length > 240
-            ? Item.Text[..240] + "…"
-            : Item.Text;
+    private string DisplayUserText
+    {
+        get
+        {
+            var visible = Item.VisibleUserText;
+            return Item.IsCollapsedUserTurn && Item.CanCollapseUserTurn
+                ? AwTimelineMessageItem.BuildCollapsedUserPreview(visible)
+                : visible;
+        }
+    }
 
     private IReadOnlyList<ArcMenuItem> ContextMenuItems =>
         AwTimelinePathContextHelper.BuildContextMenuItems(

@@ -15,9 +15,9 @@
                        ItemHeight="@((double?)null)"
                        EstimatedItemHeight="96"
                        Overscan="6"
-                       RowGap="8"
+                       RowGap="4"
                        ScrollController="@_scrollController"
-                       Style="@("flex: 1; width: 100%; height: 100%;")" />
+                       Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
     </div>
 
     @if (ShowJumpToBottom)
@@ -62,6 +62,7 @@
 
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
     private AwAgentGuiTabState? _subscribedState;
+    private bool _hasScrolledInitialHistory;
 
     public void ScrollToBottom()
     {
@@ -72,6 +73,10 @@
     {
         AwAgentGuiStyles.EnsureRegistered();
         SyncStateSubscription();
+        if (State.Messages.Count > 0)
+        {
+            ScheduleInitialScrollToBottom();
+        }
     }
 
     protected override void OnUnmount()
@@ -82,6 +87,7 @@
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentTimelineView)other;
+        var stateChanged = !ReferenceEquals(State, next.State);
         State = next.State;
         MarkdownServices = next.MarkdownServices;
         PathExistsCheck = next.PathExistsCheck;
@@ -98,6 +104,14 @@
         if (IsMounted)
         {
             SyncStateSubscription();
+            if (stateChanged)
+            {
+                _hasScrolledInitialHistory = false;
+                if (State.Messages.Count > 0)
+                {
+                    ScheduleInitialScrollToBottom();
+                }
+            }
         }
     }
 
@@ -134,6 +148,25 @@
     private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Invalidate();
+        if (!_hasScrolledInitialHistory && State.Messages.Count > 0)
+        {
+            ScheduleInitialScrollToBottom();
+        }
+    }
+
+    private void ScheduleInitialScrollToBottom()
+    {
+        _hasScrolledInitialHistory = true;
+        if (Root is { } root)
+        {
+            root.RequestAfterLayout(() =>
+            {
+                if (IsMounted && State.Messages.Count > 0)
+                {
+                    ScrollToBottom();
+                }
+            });
+        }
     }
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)

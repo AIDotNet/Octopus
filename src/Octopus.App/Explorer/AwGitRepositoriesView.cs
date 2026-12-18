@@ -180,13 +180,13 @@ public sealed class AwGitRepositoriesView : Component
             },
             Children =
             {
-                new Icon { Document = ArcIcons.GitBranch, Size = "13px" },
+                new Span { Style = "display: inline-flex; flex-shrink: 0;", Children = { new Icon { Document = ArcIcons.GitBranch, Size = "13px" } } },
                 new Span
                 {
-                    Style = "white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                    Style = "flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
                     Children = { new Text(repo.Branch) },
                 },
-                new Icon { Document = ArcIcons.ChevronDown, Size = "11px" },
+                new Span { Style = "display: inline-flex; flex-shrink: 0;", Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "11px" } } },
             },
         });
 

@@ -405,18 +405,25 @@ public static class AwAgentGuiStyles
             flex-direction: column;
             flex: 1;
             min-height: 0;
-            overflow-y: auto;
-            padding: 12px 18px 24px 18px;
+            overflow: hidden;
+            padding: 0;
         }
 
         .aw-timeline-item {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 4px;
             width: 100%;
             max-width: 880px;
             margin: 0 auto;
-            padding: 4px 0;
+            padding: 2px 0;
+        }
+
+        /* ContextMenu wraps children inside a non-flex PopperAnchor div; restore full-width flex layout here. */
+        .aw-timeline-context-host {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
         }
 
         /* Right-aligned compact user turn capsule (02-agent-conversation.dark.png) */
@@ -425,8 +432,9 @@ public static class AwAgentGuiStyles
             flex-direction: column;
             align-items: flex-end;
             align-self: flex-end;
-            max-width: 640px;
-            margin-left: 28px;
+            margin-left: auto;
+            padding-left: 28px;
+            max-width: 668px;
             gap: 2px;
         }
 
@@ -434,10 +442,25 @@ public static class AwAgentGuiStyles
             display: flex;
             flex-direction: column;
             gap: 6px;
+            max-width: 100%;
             padding: 6px 10px;
             border-radius: 9px;
             background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+        }
+
+        .aw-user-body-plain {
+            display: flex;
+            flex-direction: column;
+            max-width: 100%;
+        }
+
+        .aw-user-body-text {
+            font-size: var(--arc-type-sm, 13px);
+            line-height: 1.48;
+            white-space: pre-wrap;
+            word-break: break-word;
             color: var(--arc-foreground);
         }
 
@@ -447,8 +470,20 @@ public static class AwAgentGuiStyles
             align-items: center;
             justify-content: flex-end;
             gap: 2px;
+            height: 22px;
+            min-height: 22px;
             opacity: 0;
             transition: opacity 140ms ease;
+        }
+
+        .aw-user-turn-actions .arc-btn,
+        .aw-assistant-actions .arc-btn,
+        .aw-work-step-copy .arc-btn,
+        .aw-tool-action-strip .arc-btn {
+            min-height: 22px;
+            height: 22px;
+            width: 22px;
+            padding: 0;
         }
 
         .aw-user-turn:hover .aw-user-turn-actions,
@@ -1014,6 +1049,9 @@ public static class AwAgentGuiStyles
         .aw-activity-tray {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 880px;
+            margin: 0 auto;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border);
             border-radius: 9px;
@@ -1024,7 +1062,7 @@ public static class AwAgentGuiStyles
 
         .aw-activity-tray.muted {
             border-color: var(--arc-border-subtle);
-            opacity: 0.78;
+            opacity: 0.86;
         }
 
         .aw-activity-tray.muted:hover {
@@ -1045,7 +1083,12 @@ public static class AwAgentGuiStyles
             height: 30px;
             min-height: 30px;
             padding: 0 9px;
-            background-color: var(--arc-surface-muted);
+            background-color: transparent;
+        }
+
+        .aw-activity-tray-header .aw-disclosure-chevron {
+            color: var(--arc-text-secondary);
+            opacity: 0.82;
         }
 
         .aw-activity-dot {
@@ -1167,6 +1210,9 @@ public static class AwAgentGuiStyles
         .aw-queue-tray {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 880px;
+            margin: 0 auto;
             border-radius: 9px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border);
@@ -1257,6 +1303,9 @@ public static class AwAgentGuiStyles
             flex-direction: column;
             gap: 4px;
             position: relative;
+            width: 100%;
+            max-width: 880px;
+            margin: 0 auto;
         }
 
         .aw-composer-card {

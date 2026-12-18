@@ -821,6 +821,75 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
     }
 
+    [Fact]
+    public void User_bubble_right_aligns_strips_edited_context_and_collapses_long_prompts_by_default()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+        };
+        var shortUser = new AwTimelineMessageItem
+        {
+            Id = "u-short",
+            Kind = AwTimelineItemKind.User,
+            Text = "<octopus-edited-context>\nPrior context\n</octopus-edited-context>\n继续",
+        };
+        var longUser = new AwTimelineMessageItem
+        {
+            Id = "u-long",
+            Kind = AwTimelineItemKind.User,
+            Text = string.Join('\n', Enumerable.Range(1, 14).Select(static i => $"Line {i} of a very long user prompt")),
+        };
+        var assistant = new AwTimelineMessageItem
+        {
+            Id = "a-norm",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "agy",
+            AuthorName = "Antigravity CLI",
+        };
+        assistant.ToolCalls.Add(new AwToolCallStep
+        {
+            Id = "t-shell",
+            Title = "ls -la /Users/token/code/Octopus/Octopus/design/ui-reference 2>&1 || true",
+            Status = "done",
+        });
+        state.Messages.Add(shortUser);
+        state.Messages.Add(longUser);
+        state.Messages.Add(assistant);
+
+        Assert.Equal("继续", shortUser.VisibleUserText);
+        Assert.False(shortUser.CanCollapseUserTurn);
+        Assert.True(longUser.CanCollapseUserTurn);
+        Assert.True(longUser.IsCollapsedUserTurn);
+        Assert.Equal("· Bash 1", assistant.WorkGroupHeaderCounts);
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(900, 620));
+        session.PumpFrames(3);
+
+        var items = FindAllByAttr(mounted.Root.RootElement, "data-slot", "timeline-item");
+        Assert.Equal(3, items.Count);
+
+        var shortItemRect = items[0].GetBoundingRect();
+        var shortBubble = FindByAttr(items[0], "data-slot", "timeline-user-message");
+        Assert.NotNull(shortBubble);
+        var shortBubbleRect = shortBubble!.GetBoundingRect();
+
+        // Regression guard: user bubble must hug the right edge of its timeline item inside ContextMenu's PopperAnchor.
+        Assert.True(
+            Math.Abs((shortItemRect.X + shortItemRect.Width) - (shortBubbleRect.X + shortBubbleRect.Width)) < 4.0f,
+            $"Expected user bubble right edge ({shortBubbleRect.X + shortBubbleRect.Width}) to align with timeline item right edge ({shortItemRect.X + shortItemRect.Width}).");
+        Assert.True(shortBubbleRect.Width < 160f, $"Expected short '继续' bubble to remain compact, got width {shortBubbleRect.Width}px.");
+    }
+
     private static T? FindFirstElementOfType<T>(Element root) where T : Element
     {
         if (root is T match)

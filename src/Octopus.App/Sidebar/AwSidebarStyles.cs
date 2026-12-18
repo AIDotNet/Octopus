@@ -900,8 +900,8 @@ public static class AwSidebarStyles
 
         .octopus-rail-pin-mini {
             position: absolute;
-            right: -1px;
-            top: -1px;
+            right: 1px;
+            top: 0px;
             display: inline-flex;
             align-items: center;
             justify-content: center;
