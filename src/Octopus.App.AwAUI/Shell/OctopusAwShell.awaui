@@ -145,13 +145,17 @@
                             <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar">
                                 @if (IsBotMode)
                                 {
-                                    <AwBotPanelView Bots="@EffectiveBots"
-                                                    Groups="@_botGroups"
+                                    <AwBotPanelView Bridge="@Runtime?.BotBridge"
+                                                    Bots="@EffectiveBots"
+                                                    Groups="@EffectiveBotGroups"
                                                     ActiveMode="@BotSubMode"
                                                     SelectedBotId="@EffectiveSelectedBotId"
                                                     SelectedGroupId="@EffectiveSelectedBotGroupId"
                                                     OnSelectBot="HandleSelectBot"
                                                     OnSelectGroup="HandleSelectBotGroup"
+                                                    OnSelectChat="HandleSelectBotChat"
+                                                    OnNewChat="HandleNewBotChat"
+                                                    OnCloseChat="HandleCloseBotChat"
                                                     OnOpenCalendar="HandleOpenBotCalendar"
                                                     OnOpenConnectors="HandleOpenBotConnectors"
                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
@@ -327,27 +331,29 @@
                     <div class="octopus-right-content">
                         @if (IsBotMode)
                         {
-                            @if (BotSubMode == "group" && ActiveBotGroup is { } rightGroup)
+                            @if (BotSubMode == "group")
                             {
-                                <AwBotGroupRightPanelView Group="@rightGroup" Members="@ResolveBotGroupMembers(rightGroup)" />
+                                <AwBotGroupRightPanelView Group="@ActiveBotGroup" Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])" />
                             }
                             else if (BotSubMode == "calendar")
                             {
                                 <AwBotCalendarInspectorView />
                             }
-                            else if (SelectedBot is { } rightBot)
-                            {
-                                <AwBotRightPanelView Bot="@rightBot"
-                                                     Channels="@_botChannels"
-                                                     OnAddWorkItem="HandleOpenWorkItemModal"
-                                                     OnAddChannel="HandleOpenChannelModal" />
-                            }
                             else
                             {
-                                <div style="display: flex; flex-direction: column; padding: 14px 12px; gap: 6px;">
-                                    <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.BotRightEmptyTitle)</text>
-                                    <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.BotRightEmptyDescription)</text>
-                                </div>
+                                <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
+                                                     Bot="@SelectedBot"
+                                                     Channels="@EffectiveBotChannels"
+                                                     OnAddWorkItem="HandleOpenWorkItemModal"
+                                                     OnAddChannel="HandleOpenChannelModal"
+                                                     OnOpenConnectorCatalog="HandleOpenBotConnectors"
+                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
+                                                     OnOpenCalendar="HandleOpenBotCalendar"
+                                                     OnSelectChat="HandleSelectBotChat"
+                                                     OnNewChat="HandleNewBotChat"
+                                                     OnCloseChat="HandleCloseBotChat"
+                                                     OnDeleteBot="HandleDeleteBot"
+                                                     OnOpenFile="HandleOpenBotFile" />
                             }
                         }
                         else if (Runtime is { } explorerRuntime)
@@ -702,6 +708,11 @@
     {
         get
         {
+            if (Runtime?.BotBridge is { } bridge)
+            {
+                return bridge.Bots;
+            }
+
             if (Runtime is { Bots.Count: > 0 } rt)
             {
                 return rt.Bots;
@@ -711,10 +722,16 @@
         }
     }
 
+    private IReadOnlyList<AwBotGroupEntry> EffectiveBotGroups =>
+        Runtime?.BotBridge is { } bridge ? bridge.Groups : _botGroups;
+
+    private IReadOnlyList<AwBotChannelEntry> EffectiveBotChannels =>
+        Runtime?.BotBridge is { } bridge && bridge.Channels.Count > 0 ? bridge.Channels : _botChannels;
+
     private string EffectiveSelectedBotId =>
         !string.IsNullOrEmpty(SelectedBotId)
             ? SelectedBotId
-            : (EffectiveBots.FirstOrDefault()?.Id ?? string.Empty);
+            : (Runtime?.BotBridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? string.Empty);
 
     private BotDefinition? SelectedBot =>
         EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, EffectiveSelectedBotId, StringComparison.Ordinal))
@@ -723,11 +740,11 @@
     private string EffectiveSelectedBotGroupId =>
         !string.IsNullOrEmpty(SelectedBotGroupId)
             ? SelectedBotGroupId
-            : (_botGroups.FirstOrDefault()?.Id ?? string.Empty);
+            : (EffectiveBotGroups.FirstOrDefault()?.Id ?? string.Empty);
 
     private AwBotGroupEntry? ActiveBotGroup =>
-        _botGroups.FirstOrDefault(g => string.Equals(g.Id, EffectiveSelectedBotGroupId, StringComparison.Ordinal))
-        ?? _botGroups.FirstOrDefault();
+        EffectiveBotGroups.FirstOrDefault(g => string.Equals(g.Id, EffectiveSelectedBotGroupId, StringComparison.Ordinal))
+        ?? EffectiveBotGroups.FirstOrDefault();
 
     private string ActiveSessionTitle
     {
@@ -1138,6 +1155,7 @@
     {
         SelectedBotId = botId;
         BotSubMode = "bot";
+        Runtime?.BotBridge?.SelectBot(botId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         if (bot is not null)
         {
@@ -1151,6 +1169,69 @@
     {
         SelectedBotGroupId = groupId;
         BotSubMode = "group";
+        Runtime?.BotBridge?.SelectGroup(groupId);
+        BumpRender();
+    }
+
+    private void HandleSelectBotChat(string botId, string chatId)
+    {
+        SelectedBotId = botId;
+        BotSubMode = "bot";
+        Runtime?.BotBridge?.OpenChatExplicitly(botId, chatId);
+        var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var chat = bot?.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+        EffectiveBotDock?.OpenChatTab(chatId, chat?.DisplayTitle ?? bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat), bot?.AgentId ?? "claude", activate: true);
+        BumpRender();
+    }
+
+    private void HandleNewBotChat(string botId)
+    {
+        SelectedBotId = botId;
+        BotSubMode = "bot";
+        var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var created = Runtime?.BotBridge?.CreateChat(botId, bot?.AgentId, activate: true);
+        var chatId = created?.Id ?? ("bot-chat-" + Guid.NewGuid().ToString("N")[..8]);
+        var title = created?.DisplayTitle ?? bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat);
+        EffectiveBotDock?.OpenChatTab(chatId, title, bot?.AgentId ?? "claude", activate: true);
+        BumpRender();
+    }
+
+    private void HandleCloseBotChat(string botId, string chatId)
+    {
+        Runtime?.BotBridge?.CloseChat(botId, chatId);
+        if (EffectiveBotDock is { } dock)
+        {
+            _ = dock.CloseTabAsync(chatId, force: true);
+        }
+
+        BumpRender();
+    }
+
+    private void HandleDeleteBot(string botId)
+    {
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            bridge.DeleteBot(botId);
+        }
+        else
+        {
+            _localBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        }
+
+        if (string.Equals(SelectedBotId, botId, StringComparison.Ordinal))
+        {
+            SelectedBotId = EffectiveBots.FirstOrDefault()?.Id ?? "";
+        }
+
+        BumpRender();
+    }
+
+    private void HandleOpenBotFile(string filePath)
+    {
+        if (!string.IsNullOrWhiteSpace(filePath))
+        {
+            Runtime?.OpenFileTab(filePath);
+        }
     }
 
     private void HandleOpenBotCalendar() => BotSubMode = "calendar";
@@ -1173,11 +1254,28 @@
 
     private void HandleBotCreated(BotDefinition bot)
     {
-        _localBots.Add(bot);
-        SelectedBotId = bot.Id;
+        var persisted = bot;
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            persisted = bridge.CreateBot(new Octopus.App.Bots.NewBotRequest(
+                bot.Name,
+                bot.AgentId,
+                bot.Color,
+                bot.TemplateId,
+                Soul: null,
+                HostDeviceKey: bot.HostDeviceKey,
+                Model: bot.Model,
+                Group: bot.Group));
+        }
+        else
+        {
+            _localBots.Add(bot);
+        }
+
+        SelectedBotId = persisted.Id;
         BotSubMode = "bot";
         ActiveBotModal = "";
-        EffectiveBotDock?.OpenChatTab($"bot-home-{bot.Id}", bot.Name, bot.AgentId, activate: true);
+        EffectiveBotDock?.OpenChatTab($"bot-home-{persisted.Id}", persisted.Name, persisted.AgentId, activate: true);
         BumpRender();
     }
 
