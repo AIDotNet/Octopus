@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Headless AwAUI.Arc.Mobile + xUnit v3 test suite: deterministic software rendering,
+         simulated phone viewport (390x844), zero dependency on Android/iOS workloads or ~/.octopus. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>Octopus.Mobile.Tests</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="xunit.v3" />
+        <PackageReference Include="xunit.runner.visualstudio" />
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.Headless" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../../src/Octopus.Mobile.AwAUI/Octopus.Mobile.AwAUI.csproj" />
+    </ItemGroup>
+</Project>

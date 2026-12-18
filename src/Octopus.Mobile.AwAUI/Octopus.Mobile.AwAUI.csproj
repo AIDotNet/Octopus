@@ -1,0 +1,85 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Shared mobile UI layer on AwAUI + AwAUI.Arc.Mobile: plain net11.0, NativeAOT-compatible, no SQLite,
+         no Android/iOS workload dependency so desktop preview and CI headless tests build directly. -->
+    <PropertyGroup>
+        <AssemblyName>Octopus.Mobile.AwAUI</AssemblyName>
+        <!-- RootNamespace omits '.AwAUI' so AwAUI.Markup.Generator's emitted `using AwAUI.UI;` resolves cleanly. -->
+        <RootNamespace>Octopus.Mobile</RootNamespace>
+        <IsAotCompatible>true</IsAotCompatible>
+        <!-- Disable AwAUI.Controls built-in tag namespace so Arc & Arc.Mobile controls resolve unambiguously. -->
+        <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Octopus.Mobile.AwAUI.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- AwAUI core, markup, MVVM, platform, vector/icon, and media stack (never AwAUI.Shadcn). -->
+        <PackageReference Include="AwAUI.UI" />
+        <PackageReference Include="AwAUI.Markup" />
+        <PackageReference Include="AwAUI.Mvvm" />
+        <PackageReference Include="AwAUI.Platform" />
+        <PackageReference Include="AwAUI.Svg" />
+        <PackageReference Include="AwAUI.Icons.Lucide" />
+        <PackageReference Include="AwAUI.Media" />
+
+        <!-- AwAUI.Arc visual & mobile touch control stack. -->
+        <PackageReference Include="AwAUI.Arc" />
+        <PackageReference Include="AwAUI.Arc.Core" />
+        <PackageReference Include="AwAUI.Arc.Mobile" />
+        <PackageReference Include="AwAUI.Arc.Markdown" />
+        <PackageReference Include="AwAUI.Arc.StreamMark" />
+        <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
+        <PackageReference Include="AwAUI.Arc.Special" />
+        <PackageReference Include="AwAUI.Arc.Fonts" />
+        <PackageReference Include="AwAUI.Arc.Themes.Corners" />
+        <PackageReference Include="AwAUI.Arc.Video" />
+        <PackageReference Include="AwAUI.Arc.QrCode" />
+
+        <PackageReference Include="CommunityToolkit.Mvvm" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- UI-free Octopus core/remote/terminal/updates projects (zero Avalonia or SQLite dependencies). -->
+        <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
+        <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
+        <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
+        <ProjectReference Include="../Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+        <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
+        <ProjectReference Include="../Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Compile-time UI-agnostic .xlf localization: all 1,579 MobileLangResourceKind entries. -->
+        <Compile Include="../Octopus.Mobile/Localization/MobileLangResourceKind.cs" Link="Localization/MobileLangResourceKind.cs" />
+        <AdditionalFiles Include="../Octopus.Mobile/Localization/en-US.xlf" Link="Localization/en-US.xlf" />
+        <AdditionalFiles Include="../Octopus.Mobile/Localization/zh-CN.xlf" Link="Localization/zh-CN.xlf" />
+
+        <!-- Shared UI-free text/mention/image logic from Octopus.App. -->
+        <Compile Include="../Octopus.App/Common/Mentions/MentionText.cs" Link="Common/Mentions/MentionText.cs" />
+        <Compile Include="../Octopus.App/Common/Mentions/SlashCommandText.cs" Link="Common/Mentions/SlashCommandText.cs" />
+        <Compile Include="../Octopus.App/Common/Mentions/QuoteText.cs" Link="Common/Mentions/QuoteText.cs" />
+        <Compile Include="../Octopus.App/Files/Images/ImageProbe.cs" Link="Files/Images/ImageProbe.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Shared assets linked from Octopus.App without duplicating files. -->
+        <EmbeddedResource Include="../Octopus.App/Assets/Icon/logo.png"
+                          Link="Assets/logo.png"
+                          LogicalName="Octopus.Mobile.Assets.logo.png" />
+        <EmbeddedResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json"
+                          Link="Assets/PixelIcons/pixel-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.PixelIcons.pixel-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json"
+                          Link="Assets/ModelIcons/model-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.ModelIcons.model-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json"
+                          Link="Assets/ConnectorIcons/connector-icons.json"
+                          LogicalName="Octopus.Mobile.Assets.ConnectorIcons.connector-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/AgentLogos/*.json"
+                          Link="Assets/AgentLogos/%(Filename)%(Extension)"
+                          LogicalName="Octopus.Mobile.Assets.AgentLogos.%(Filename)%(Extension)" />
+    </ItemGroup>
+</Project>
