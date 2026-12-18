@@ -1,5 +1,0 @@
-@using AwA.Arc.QrCode
-@using global::AwAUI.Controls.Primitives
-@using Octopus.App.Localization
-@using Octopus.App.AwAUI.Bots
-@using Octopus.App.AwAUI.Settings

@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Android.Util;
 using Java.Net;
 using Java.Security;
 using Java.Security.Cert;
@@ -10,14 +12,13 @@ using JavaX509Certificate = Java.Security.Cert.X509Certificate;
 namespace Octopus.Mobile.Android;
 
 /// <summary>
-/// Builds a single cached <see cref="SSLSocketFactory"/> that delegates TLS validation to Android's default trust
-/// manager first (preserving system CAs, user-installed CAs, and <c>network_security_config.xml</c>) and falls back
-/// to the bundled public root CAs loaded individually as DER certificates when the platform trust store rejects a
-/// chain. This protects HarmonyOS and older Android OEM ROMs (e.g. MIUI 14 / Android 12) whose Conscrypt or
-/// NetworkSecurityConfig implementations lack newer roots like ISRG Root X2 or fail to parse multi-cert PEM bundles.
+/// Builds a cached <see cref="SSLSocketFactory"/> delegating TLS validation to Android's default trust manager
+/// first and falling back to the bundled public root CAs (<c>ca_roots.pem</c>) when older OEM ROMs lack modern
+/// roots (e.g. ISRG Root X2). Also supplies a combined <see cref="X509ChainPolicy"/> for <c>wss://</c> WebSockets.
 /// </summary>
 internal static class AndroidTlsTrust
 {
+    private const string LogTag = "OctopusTls";
     private static Lazy<X509Certificate2Collection>? s_webSocketRoots;
 
     public static SSLSocketFactory? SocketFactory { get; private set; }
@@ -37,10 +38,6 @@ internal static class AndroidTlsTrust
             primary = FindX509TrustManager(defaultTmf.GetTrustManagers());
         }
 
-        // Build the combined system + user + bundled root store lazily off the UI thread on the first wss://
-        // handshake so app startup pays no extra JNI decoding cost and ClientWebSocket can use CertificateChainPolicy
-        // without setting RemoteCertificateValidationCallback (which triggers .NET 11's early SSLStreamGetCipherSuite
-        // query on Android 8.1/9).
         s_webSocketRoots = new Lazy<X509Certificate2Collection>(
             () => BuildCombinedRoots(primary, bundledRoots),
             LazyThreadSafetyMode.ExecutionAndPublication);
@@ -71,10 +68,9 @@ internal static class AndroidTlsTrust
                     loaded++;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is Java.Lang.Exception or CryptographicException)
             {
-                // Skip any single root unsupported by an older device's provider rather than losing the whole bundle.
-                Diagnostics.MobileDiagnostics.Warn("NET", $"Skipped bundled root CA #{i}: {ex.Message}");
+                Log.Warn(LogTag, $"Skipped bundled root CA #{i}: {ex.Message}");
             }
         }
 
@@ -131,9 +127,9 @@ internal static class AndroidTlsTrust
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is Java.Lang.Exception or CryptographicException)
             {
-                Diagnostics.MobileDiagnostics.Warn("NET", $"Could not enumerate default TrustManager roots: {ex.Message}");
+                Log.Warn(LogTag, $"Could not enumerate default TrustManager roots: {ex.Message}");
             }
         }
 
@@ -180,9 +176,9 @@ internal static class AndroidTlsTrust
                 }
             }
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is Java.Lang.Exception or CryptographicException)
         {
-            Diagnostics.MobileDiagnostics.Warn("NET", $"Could not enumerate AndroidCAStore roots: {ex.Message}");
+            Log.Warn(LogTag, $"Could not enumerate AndroidCAStore roots: {ex.Message}");
         }
     }
 
@@ -211,9 +207,9 @@ internal static class AndroidTlsTrust
             cert.Dispose();
             return false;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is Java.Lang.Exception or CryptographicException)
         {
-            Diagnostics.MobileDiagnostics.Warn("NET", $"Skipped platform root CA: {ex.Message}");
+            Log.Warn(LogTag, $"Skipped platform root CA: {ex.Message}");
             return false;
         }
     }
@@ -236,41 +232,32 @@ internal static class AndroidTlsTrust
         return null;
     }
 
-    private sealed class CompositeTrustManager : X509ExtendedTrustManager
+    private sealed class CompositeTrustManager(IX509TrustManager primary, IX509TrustManager fallback) : X509ExtendedTrustManager
     {
-        private readonly IX509TrustManager _primary;
-        private readonly IX509TrustManager _fallback;
-
-        public CompositeTrustManager(IX509TrustManager primary, IX509TrustManager fallback)
-        {
-            _primary = primary;
-            _fallback = fallback;
-        }
-
         public override void CheckClientTrusted(JavaX509Certificate[]? chain, string? authType) =>
-            _primary.CheckClientTrusted(chain, authType);
+            primary.CheckClientTrusted(chain, authType);
 
         public override void CheckClientTrusted(JavaX509Certificate[]? chain, string? authType, Socket? socket)
         {
-            if (_primary is X509ExtendedTrustManager extended)
+            if (primary is X509ExtendedTrustManager extended)
             {
                 extended.CheckClientTrusted(chain, authType, socket);
             }
             else
             {
-                _primary.CheckClientTrusted(chain, authType);
+                primary.CheckClientTrusted(chain, authType);
             }
         }
 
         public override void CheckClientTrusted(JavaX509Certificate[]? chain, string? authType, SSLEngine? engine)
         {
-            if (_primary is X509ExtendedTrustManager extended)
+            if (primary is X509ExtendedTrustManager extended)
             {
                 extended.CheckClientTrusted(chain, authType, engine);
             }
             else
             {
-                _primary.CheckClientTrusted(chain, authType);
+                primary.CheckClientTrusted(chain, authType);
             }
         }
 
@@ -278,13 +265,13 @@ internal static class AndroidTlsTrust
         {
             try
             {
-                _primary.CheckServerTrusted(chain, authType);
+                primary.CheckServerTrusted(chain, authType);
             }
             catch (CertificateException primaryError)
             {
                 try
                 {
-                    _fallback.CheckServerTrusted(chain, authType);
+                    fallback.CheckServerTrusted(chain, authType);
                 }
                 catch (CertificateException)
                 {
@@ -297,13 +284,13 @@ internal static class AndroidTlsTrust
         {
             try
             {
-                VerifyServer(_primary, chain, authType, socket);
+                VerifyServer(primary, chain, authType, socket);
             }
             catch (CertificateException primaryError)
             {
                 try
                 {
-                    VerifyServer(_fallback, chain, authType, socket);
+                    VerifyServer(fallback, chain, authType, socket);
                 }
                 catch (CertificateException)
                 {
@@ -316,13 +303,13 @@ internal static class AndroidTlsTrust
         {
             try
             {
-                VerifyServer(_primary, chain, authType, engine);
+                VerifyServer(primary, chain, authType, engine);
             }
             catch (CertificateException primaryError)
             {
                 try
                 {
-                    VerifyServer(_fallback, chain, authType, engine);
+                    VerifyServer(fallback, chain, authType, engine);
                 }
                 catch (CertificateException)
                 {
@@ -332,7 +319,7 @@ internal static class AndroidTlsTrust
         }
 
         public override JavaX509Certificate[]? GetAcceptedIssuers() =>
-            _primary.GetAcceptedIssuers() ?? [];
+            primary.GetAcceptedIssuers() ?? [];
 
         private static void VerifyServer(IX509TrustManager manager, JavaX509Certificate[]? chain, string? authType, Socket? socket)
         {
@@ -361,8 +348,8 @@ internal static class AndroidTlsTrust
 }
 
 /// <summary>
-/// <see cref="AndroidMessageHandler"/> that reuses <see cref="AndroidTlsTrust.SocketFactory"/> across requests so
-/// OkHttp keeps TLS connection pooling active while honoring both platform CAs and bundled fallback roots.
+/// <see cref="AndroidMessageHandler"/> reusing <see cref="AndroidTlsTrust.SocketFactory"/> so OkHttp keeps TLS
+/// connection pooling active while honoring both platform CAs and bundled fallback roots.
 /// </summary>
 internal sealed class BundledRootsAndroidMessageHandler : AndroidMessageHandler
 {

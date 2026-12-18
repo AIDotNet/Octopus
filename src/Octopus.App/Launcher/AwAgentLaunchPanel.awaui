@@ -1,0 +1,166 @@
+@namespace Octopus.App.AgentLauncher
+
+<div class="octo-settings-card" style="width: 380px; max-width: 96vw;" data-slot="agent-launch-panel" data-lang="@LangVersion">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <AgentIcon AgentId="@SelectedAgentId" AgentName="@SelectedAgentName" Size="20" />
+            <text style="font-weight: 600;">@SelectedAgentName</text>
+        </div>
+        @if (IsSandboxActive)
+        {
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("沙盒隔离", "Sandbox")</AwA.Arc.Badge>
+        }
+    </div>
+
+    <!-- Project Selector -->
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwSettingsText.Bi("目标项目", "Target Project")</text>
+        <AwA.Arc.Select Value="@SelectedProjectId"
+                        ValueChanged="@(v => SelectedProjectId = v)"
+                        Options="@ProjectOptions"
+                        Size="ControlSize.Small" />
+    </div>
+
+    <!-- Unified Backend Source Selector -->
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.BackendSourceLabel)</text>
+        <AwA.Arc.Select Value="@SelectedBackend"
+                        ValueChanged="@(v => SelectedBackend = v)"
+                        Options="@BackendOptions"
+                        Size="ControlSize.Small" />
+    </div>
+
+    <!-- Model Search + Provider Filter Chips + Model List -->
+    <div class="octo-col" style="gap: 6px;">
+        <AwA.Arc.SearchField Value="@ModelQuery"
+                             ValueChanged="@(v => ModelQuery = v)"
+                             Placeholder="@AppLangResources.Get(AppLangResourceKind.SearchModels)"
+                             Size="ControlSize.Small" />
+        <div class="octo-settings-group-body" style="max-height: 164px; overflow-y: auto;">
+            @foreach (var model in FilteredModels)
+            {
+                var captured = model;
+                var selected = SelectedModelId == captured.Id;
+                <div @key="@captured.Id"
+                     class="@(selected ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                     @onclick="@(() => SelectedModelId = captured.Id)">
+                    <ModelIconView IconKey="@ModelIcons.KeyFor(captured.Id)" Size="14" />
+                    <text style="flex: 1;">@captured.Label</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Provider</AwA.Arc.Badge>
+                </div>
+            }
+        </div>
+    </div>
+
+    <!-- Effort & Fast Mode -->
+    <div class="octo-row-between">
+        <text class="octo-settings-row-desc">@AwSettingsText.Bi("推理强度", "Reasoning Effort")</text>
+        <AwA.Arc.SegmentedControl Value="@Effort" ValueChanged="@(v => Effort = v)" Options="@EffortOptions" Size="ControlSize.Small" />
+    </div>
+
+    <div class="octo-row-between">
+        <text style="font-size: var(--arc-type-sm);">@AppLangResources.Get(AppLangResourceKind.FastMode)</text>
+        <AwA.Arc.Switch Checked="@FastMode" CheckedChanged="@(v => FastMode = v)" />
+    </div>
+
+    <!-- Initial Prompt -->
+    <AwA.Arc.Textarea Value="@PromptText"
+                      ValueChanged="@(v => PromptText = v)"
+                      Rows="3"
+                      Placeholder="@AppLangResources.Get(AppLangResourceKind.AddPrompt)" />
+
+    <!-- Launch Footer -->
+    <div class="octo-row-between">
+        <text class="octo-settings-row-desc">@($"{AppLangResources.Get(AppLangResourceKind.PermissionPrefix)} Ask")</text>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Launch("terminal"))">
+                @AwSettingsText.Bi("终端启动", "Terminal")
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Launch("gui"))">
+                <Icon Document="@ArcIcons.Play" Size="13px" />
+                <span>@AwSettingsText.Bi("启动会话", "Launch")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    private sealed record ModelChoice(string Id, string Label, string Provider);
+
+    public string SelectedAgentId { get; set; } = "claude";
+    public string SelectedAgentName { get; set; } = "Claude Code";
+    public bool IsSandboxActive { get; set; }
+    public Action<string, string, string, string>? OnLaunchRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _selectedProjectId = "octopus";
+
+    [State]
+    private string _selectedBackend = "account:default";
+
+    [State]
+    private string _modelQuery = "";
+
+    [State]
+    private string _selectedModelId = "claude-sonnet-4-5";
+
+    [State]
+    private string _effort = "high";
+
+    [State]
+    private bool _fastMode;
+
+    [State]
+    private string _promptText = "";
+
+    private static readonly IReadOnlyList<SelectOption> ProjectOptions =
+    [
+        new("octopus", "Octopus (~/code/Octopus)"),
+        new("opensandbox", "OpenSandbox (~/code/OpenSandbox)"),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> BackendOptions =
+    [
+        new("account:default", "Default Subscription Account"),
+        new("provider:anthropic", "Anthropic Managed Provider"),
+        new("provider:openrouter", "OpenRouter Aggregator"),
+    ];
+
+    private static readonly IReadOnlyList<ModelChoice> Models =
+    [
+        new("claude-sonnet-4-5", "Claude Sonnet 4.5", "Anthropic"),
+        new("claude-opus-4-5", "Claude Opus 4.5", "Anthropic"),
+        new("gpt-5", "GPT-5", "OpenAI"),
+        new("gemini-2.5-pro", "Gemini 2.5 Pro", "Google"),
+    ];
+
+    private static readonly IReadOnlyList<SegmentedOption> EffortOptions =
+    [
+        new("low", "Low"),
+        new("medium", "Med"),
+        new("high", "High"),
+    ];
+
+    private IEnumerable<ModelChoice> FilteredModels => Models.Where(m =>
+        string.IsNullOrWhiteSpace(ModelQuery)
+        || m.Label.Contains(ModelQuery, StringComparison.OrdinalIgnoreCase)
+        || m.Provider.Contains(ModelQuery, StringComparison.OrdinalIgnoreCase));
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void Launch(string surface)
+    {
+        OnLaunchRequested?.Invoke(SelectedProjectId, SelectedAgentId, SelectedModelId, surface);
+    }
+}

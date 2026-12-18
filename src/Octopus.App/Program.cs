@@ -1,69 +1,61 @@
-using Avalonia;
+using AwA.Arc;
+using AwA.Arc.Fonts;
+using AwAUI.Desktop;
+using AwAUI.DevTools;
+using AwAUI.Media.Desktop;
+using AwAUI.UI;
+using AwAUI.WebView.Desktop;
+using Octopus.App.Composition;
 
 namespace Octopus.App;
 
 internal static class Program
 {
-    // Avalonia is not ready until Main runs: do not use any Avalonia or Arc API before BuildAvaloniaApp().
     [STAThread]
-    public static void Main(string[] args)
+    public static int Main(string[] args)
     {
-        Services.StartupTrace.Install(args);
-        Services.StartupTrace.Log("main:enter");
-        if (Services.UninstallHookCleanup.TryHandleCommandLine(args))
-        {
-            Services.StartupTrace.Log("main:uninstall-hooks-command");
-            return;
-        }
-        Services.CrashLog.Install();
-        Services.StartupTrace.Log("crashlog:installed");
-        if (!Services.SingleInstanceGuard.TryAcquireOrForward(args, out var instanceGuard))
-        {
-            return;
-        }
-        using var _ = instanceGuard;
+        var preferGpu = Array.IndexOf(args, "--software") < 0;
+        var openDevTools = Array.IndexOf(args, "--devtools") >= 0;
+        var initialDark = Array.IndexOf(args, "--dark") >= 0;
+
+        var application = OctopusAwApplication.CreateLive(
+            initialDarkOverride: initialDark,
+            shutdownMode: ShutdownMode.OnLastWindowClose);
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatformDetect()
+            .UseGpuRenderer(preferGpu)
+            .UseDefaultTextEngine()
+            .ConfigureFonts(fonts => fonts.UseArcFonts())
+            .UseMedia()
+            .UseWebView()
+            .UseAppId("dev.octopus.desktop")
+            .ConfigureHost((host, ctx) =>
+            {
+                host.Root.UseArcFonts();
+                if (application.ThemeService is not null)
+                {
+                    application.ThemeService.Attach(host.Root);
+                }
+                else
+                {
+                    ArcTheme.Attach(host.Root);
+                }
+
+                var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
+                if (openDevTools)
+                {
+                    panel.Open();
+                }
+            });
+
         try
         {
-            Services.StartupTrace.Log("avalonia:build");
-            BuildAvaloniaApp()
-                .AfterSetup(_ =>
-                {
-                    Services.StartupTrace.Log("avalonia:after-setup");
-                    TKCode.Arc.ArcVideoNative.Use();
-                    Services.LinuxRenderingOptions.StartRuntimeGraphicsProbe();
-                    Services.CrashLog.AttachDispatcher();
-                })
-                .StartWithClassicDesktopLifetime(args);
-            Services.StartupTrace.Log("lifetime:returned");
-        }
-        catch (Exception ex)
-        {
-            Services.StartupTrace.LogException("main:catch", ex);
-            Services.CrashLog.WriteCrash("Main", ex, isTerminating: true);
-            throw;
+            return builder.RunApplication(application, args);
         }
         finally
         {
-            Services.StartupTrace.Log("main:end");
+            AwAppHost.Reset();
         }
-    }
-
-    // Also used by the XAML previewer of your IDE. UseArcApp() (AppSetup.cs) sets up the fonts, Arc and the theme.
-    public static AppBuilder BuildAvaloniaApp()
-    {
-        var builder = AppBuilder.Configure<App>()
-                                .UsePlatformDetect()
-                                .With(new SkiaOptions { MaxGpuResourceSizeBytes = 48 * 1024 * 1024 })
-                                .UseArcApp();
-        if (OperatingSystem.IsLinux())
-        {
-            var x11Options = Services.LinuxRenderingOptions.Create();
-            Services.LinuxRenderingOptions.LogConfiguredOptions(x11Options);
-            builder = builder.With(x11Options);
-        }
-#if DEBUG
-        builder = builder.LogToTrace();
-#endif
-        return builder;
     }
 }

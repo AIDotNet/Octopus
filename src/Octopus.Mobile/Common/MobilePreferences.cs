@@ -1,14 +1,11 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Avalonia;
-using Avalonia.Styling;
-using Avalonia.Threading;
+using AwA.Arc;
+using AwA.Arc.Fonts;
+using AwA.Arc.Themes.Corners;
 using Octopus.Core.Updates;
-using TKCode.Arc;
-using TKCode.Arc.Localization;
-using TKCode.Arc.Mobile.DesignTokens;
-using TKCode.Arc.Themes.Corners;
+using Octopus.Mobile.Localization;
 
 namespace Octopus.Mobile.Common;
 
@@ -38,21 +35,25 @@ public enum MobileSessionSortOrder
 /// <summary>Three-tier background notification preset controlling OS interrupt intensity.</summary>
 public enum MobileNotificationTier
 {
-    /// <summary>Honors individual category toggles (Approvals, Completed, Failed).</summary>
     All = 0,
-    /// <summary>Interrupts only for actionable items (Approvals &amp; Failed); suppresses Completed banners.</summary>
     ActionRequiredOnly = 1,
-    /// <summary>Suppresses all local OS background banners while keeping Activity badges updated.</summary>
     Silent = 2,
 }
 
 /// <summary>
-/// Persisted mobile app preferences (appearance, background anti-freeze stream protection, terminal defaults).
-/// Uses source-generated JSON serialization so it stays 100% NativeAOT-safe.
+/// Persisted mobile app preferences (appearance, localization, background anti-freeze stream protection,
+/// terminal defaults, and notification policy). Uses source-generated JSON so it stays 100% NativeAOT-safe.
 /// </summary>
 public sealed class MobilePreferences
 {
     private const string FileName = "mobile-prefs.json";
+    public const double ArcCornerScale = 0.5;
+    public const int DefaultImageCacheMaxMb = 128;
+    public const int MinImageCacheMaxMb = 32;
+    public const int MaxImageCacheMaxMb = 1024;
+    public const int DefaultQuietHoursStartHour = 23;
+    public const int DefaultQuietHoursEndHour = 8;
+
     private readonly object _gate = new();
     private readonly object _ioGate = new();
     private string? _filePath;
@@ -80,15 +81,8 @@ public sealed class MobilePreferences
     private DateTimeOffset? _updateDeferredUntil;
     private string? _updateLastSeenVersion;
 
-    public const int DefaultImageCacheMaxMb = 128;
-    public const int MinImageCacheMaxMb = 32;
-    public const int MaxImageCacheMaxMb = 1024;
-    public const int DefaultQuietHoursStartHour = 23;
-    public const int DefaultQuietHoursEndHour = 8;
-
     public static MobilePreferences Current { get; } = new();
 
-    /// <summary>Active data directory passed to <see cref="Load"/>, or null when running purely in-memory.</summary>
     public string? DataDirectory
     {
         get
@@ -109,7 +103,7 @@ public sealed class MobilePreferences
         {
             if (_themeMode == value) return;
             _themeMode = value;
-            ApplyThemeToApplication(value);
+            ApplyTheme();
             SaveAndNotify();
         }
     }
@@ -121,7 +115,7 @@ public sealed class MobilePreferences
         {
             if (_languageMode == value) return;
             _languageMode = value;
-            ApplyLanguageToApplication(value);
+            ApplyLanguage();
             SaveAndNotify();
         }
     }
@@ -133,11 +127,11 @@ public sealed class MobilePreferences
         {
             if (_compactDensity == value) return;
             _compactDensity = value;
+            ApplyTheme();
             SaveAndNotify();
         }
     }
 
-    /// <summary>When true, pauses live ACP streaming UI updates while the app is backgrounded to avoid wakeup freezes.</summary>
     public bool SuspendStreamInBackground
     {
         get => _suspendStreamInBackground;
@@ -149,7 +143,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>When true, returning from background replaces stale streaming bursts with one clean snapshot sync.</summary>
     public bool SnapshotResyncOnResume
     {
         get => _snapshotResyncOnResume;
@@ -184,10 +177,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>
-    /// Opt-in consent for local crash and diagnostic log collection. Always defaults to <c>false</c> (disabled)
-    /// until the user explicitly enables it.
-    /// </summary>
     public bool DiagnosticsCollectionEnabled
     {
         get => _diagnosticsCollectionEnabled;
@@ -195,12 +184,10 @@ public sealed class MobilePreferences
         {
             if (_diagnosticsCollectionEnabled == value) return;
             _diagnosticsCollectionEnabled = value;
-            Diagnostics.MobileDiagnostics.SetCollectionEnabled(value);
             SaveAndNotify();
         }
     }
 
-    /// <summary>Maximum disk cache size (in MiB) for Markdown and remote-host images.</summary>
     public int MarkdownImageCacheMaxMb
     {
         get => _markdownImageCacheMaxMb;
@@ -213,7 +200,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Session list sort direction (defaults to newest first).</summary>
     public MobileSessionSortOrder SessionSortOrder
     {
         get => _sessionSortOrder;
@@ -225,7 +211,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Master switch for local background notifications when remote agents need attention or finish.</summary>
     public bool BackgroundNotificationsEnabled
     {
         get => _backgroundNotificationsEnabled;
@@ -237,7 +222,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>When true, sends a local notification while backgrounded when a remote agent waits for approval.</summary>
     public bool NotifyApprovals
     {
         get => _notifyApprovals;
@@ -249,7 +233,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>When true, sends a local notification while backgrounded when a running agent completes its task.</summary>
     public bool NotifyCompleted
     {
         get => _notifyCompleted;
@@ -261,7 +244,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>When true, sends a local notification while backgrounded when a running agent fails with an error.</summary>
     public bool NotifyFailed
     {
         get => _notifyFailed;
@@ -273,7 +255,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Three-tier background notification preset (All / ActionRequiredOnly / Silent).</summary>
     public MobileNotificationTier NotificationTier
     {
         get => _notificationTier;
@@ -285,7 +266,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>When true, suppresses local OS background notification banners during the configured quiet-hours window.</summary>
     public bool QuietHoursEnabled
     {
         get => _quietHoursEnabled;
@@ -297,7 +277,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Local start hour (0–23) for quiet hours (inclusive). Defaults to 23:00.</summary>
     public int QuietHoursStartHour
     {
         get => _quietHoursStartHour;
@@ -310,7 +289,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Local end hour (0–23) for quiet hours (exclusive). Defaults to 08:00.</summary>
     public int QuietHoursEndHour
     {
         get => _quietHoursEndHour;
@@ -323,26 +301,55 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Returns true when quiet hours are enabled and <paramref name="localNow"/> falls inside the window.</summary>
-    public bool IsInQuietHours(DateTimeOffset localNow)
+    public int UpdateDeferDays
     {
-        bool enabled;
-        int start;
-        int end;
-        lock (_gate)
+        get => _updateDeferDays;
+        set
         {
-            enabled = _quietHoursEnabled;
-            start = _quietHoursStartHour;
-            end = _quietHoursEndHour;
+            var normalized = UpdateSettingValues.NormalizeDeferDays(value);
+            if (_updateDeferDays == normalized) return;
+            _updateDeferDays = normalized;
+            if (normalized > 0 && _updateCooldownBaselineAt is null)
+            {
+                _updateCooldownBaselineAt = DateTimeOffset.UtcNow;
+            }
+            SaveAndNotify();
         }
-        if (!enabled || start == end) return false;
-        var hour = localNow.Hour;
-        return start < end
-            ? hour >= start && hour < end
-            : hour >= start || hour < end;
     }
 
-    /// <summary>Snapshot of host IDs muted from local OS background notification banners (Activity badges remain active).</summary>
+    public DateTimeOffset? UpdateCooldownBaselineAt
+    {
+        get => _updateCooldownBaselineAt;
+        set
+        {
+            if (_updateCooldownBaselineAt == value) return;
+            _updateCooldownBaselineAt = value;
+            SaveAndNotify();
+        }
+    }
+
+    public DateTimeOffset? UpdateDeferredUntil
+    {
+        get => _updateDeferredUntil;
+        set
+        {
+            if (_updateDeferredUntil == value) return;
+            _updateDeferredUntil = value;
+            SaveAndNotify();
+        }
+    }
+
+    public string? UpdateLastSeenVersion
+    {
+        get => _updateLastSeenVersion;
+        set
+        {
+            if (string.Equals(_updateLastSeenVersion, value, StringComparison.Ordinal)) return;
+            _updateLastSeenVersion = value;
+            SaveAndNotify();
+        }
+    }
+
     public IReadOnlyList<string> MutedNotificationHostIds
     {
         get
@@ -354,7 +361,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Returns true if local OS notifications from <paramref name="hostId"/> are muted.</summary>
     public bool IsHostNotificationMuted(string? hostId)
     {
         if (string.IsNullOrWhiteSpace(hostId)) return false;
@@ -364,7 +370,6 @@ public sealed class MobilePreferences
         }
     }
 
-    /// <summary>Mutes or unmutes local OS notifications for a specific host ID (persisted via source-generated JSON).</summary>
     public void SetHostNotificationMuted(string hostId, bool muted)
     {
         if (string.IsNullOrWhiteSpace(hostId)) return;
@@ -378,63 +383,22 @@ public sealed class MobilePreferences
         if (changed) SaveAndNotify();
     }
 
-    /// <summary>Minimum days between quiet startup update checks on mobile: 0 (immediate), 3, 7, 14, or 30.</summary>
-    public int UpdateDeferDays
+    public bool IsInQuietHours(DateTimeOffset localNow)
     {
-        get => _updateDeferDays;
-        set => SetUpdateDeferDays(value, DateTimeOffset.UtcNow);
-    }
-
-    internal void SetUpdateDeferDays(int days, DateTimeOffset now)
-    {
-        var normalized = UpdateSettingValues.NormalizeDeferDays(days);
-        if (_updateDeferDays == normalized) return;
-        var previous = _updateDeferDays;
-        _updateDeferDays = normalized;
-        if (normalized > 0 && (previous == 0 || _updateCooldownBaselineAt is null))
+        bool enabled;
+        int start;
+        int end;
+        lock (_gate)
         {
-            _updateCooldownBaselineAt = now;
+            enabled = _quietHoursEnabled;
+            start = _quietHoursStartHour;
+            end = _quietHoursEndHour;
         }
-        SaveAndNotify();
+        if (!enabled || start == end) return false;
+        var hour = localNow.Hour;
+        return start < end ? hour >= start && hour < end : hour >= start || hour < end;
     }
 
-    /// <summary>UTC baseline timestamp used with <see cref="UpdateDeferDays"/> to determine the next automatic check.</summary>
-    public DateTimeOffset? UpdateCooldownBaselineAt
-    {
-        get => _updateCooldownBaselineAt;
-        set
-        {
-            if (_updateCooldownBaselineAt == value) return;
-            _updateCooldownBaselineAt = value;
-            SaveAndNotify();
-        }
-    }
-
-    /// <summary>UTC deadline set when the user explicitly defers an update banner or sheet.</summary>
-    public DateTimeOffset? UpdateDeferredUntil
-    {
-        get => _updateDeferredUntil;
-        set
-        {
-            if (_updateDeferredUntil == value) return;
-            _updateDeferredUntil = value;
-            SaveAndNotify();
-        }
-    }
-
-    /// <summary>Last installed mobile version seen by the updater, used to reset cooldown after an upgrade.</summary>
-    public string? UpdateLastSeenVersion
-    {
-        get => _updateLastSeenVersion;
-        set
-        {
-            if (string.Equals(_updateLastSeenVersion, value, StringComparison.Ordinal)) return;
-            _updateLastSeenVersion = value;
-            SaveAndNotify();
-        }
-    }
-
-    /// <summary>Loads persisted preferences from <paramref name="dataDirectory"/> if present and applies theme.</summary>
     public void Load(string? dataDirectory)
     {
         lock (_gate)
@@ -486,51 +450,46 @@ public sealed class MobilePreferences
                 }
             }
         }
-        Diagnostics.MobileDiagnostics.SetCollectionEnabled(_diagnosticsCollectionEnabled);
-        ApplyThemeToApplication(_themeMode);
-        ApplyLanguageToApplication(_languageMode);
+        ApplyTheme();
+        ApplyLanguage();
         Changed?.Invoke();
     }
 
-    /// <summary>Scale applied to all Arc component corner radii on mobile (half of Arc's default radii; pills stay round).</summary>
-    public const double ArcCornerScale = 0.5;
-
-    /// <summary>Applies the saved appearance and halved Arc component corners during <c>AppBuilder.UseArc(arc => arc.WithTheme(...))</c> before the first frame.</summary>
-    public void ApplyStartupTheme(ArcThemeBuilder theme)
+    public bool ResolveDark(bool systemPrefersDark = false) => _themeMode switch
     {
-        theme.Appearance(ToArcAppearance(_themeMode))
-             .Corners(ArcCornerStyle.Scale(ArcCornerScale))
-             // TKCode.Arc.Themes.Corners covers ArcDesign + desktop control tokens; halve TKCode.Arc.Mobile's own radius tokens too.
-             .Token(SheetTokens.Identity, "PanelRadius", "8,8,0,0")
-             .Token(ModalPageTokens.Identity, "SheetRadius", "8,8,0,0")
-             .Token(BannerNotificationTokens.Identity, "CardRadius", "7")
-             .Token(RadioCardTokens.Identity, "FocusRingRadius", "9.5")
-             .Token(SegmentedTokens.Identity, "TrackRadius", "5")
-             .Token(SegmentedItemTokens.Identity, "ItemRadius", "4")
-             .Token(CheckboxTokens.Identity, "BoxRadius", "3");
-    }
-
-    /// <summary>Applies the active theme and language preferences to Arc and Avalonia (safe from any thread).</summary>
-    public void ApplyTheme()
-    {
-        ApplyThemeToApplication(_themeMode);
-        ApplyLanguageToApplication(_languageMode);
-    }
-
-    /// <summary>Applies the active display language preference to <see cref="ArcLanguage"/>.</summary>
-    public void ApplyLanguage() => ApplyLanguageToApplication(_languageMode);
-
-    /// <summary>Resolves the effective <see cref="LanguageTag"/> for <paramref name="mode"/>.</summary>
-    public static LanguageTag ResolveLanguageTag(MobileLanguageMode mode) => mode switch
-    {
-        MobileLanguageMode.ZhCN => LanguageTags.ZhCN,
-        MobileLanguageMode.EnUS => LanguageTags.EnUS,
-        _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
-            ? LanguageTags.ZhCN
-            : LanguageTags.EnUS,
+        MobileThemeMode.Dark => true,
+        MobileThemeMode.Light => false,
+        _ => systemPrefersDark,
     };
 
-    /// <summary>Resets all preferences to defaults (useful for tests).</summary>
+    public void ApplyTheme(bool systemPrefersDark = false)
+    {
+        var dark = ResolveDark(systemPrefersDark);
+        ArcTheme.Apply(builder => builder
+            .Dark(dark)
+            .Accent(ArcAccentPreset.Blue)
+            .Compact(_compactDensity)
+            .CornerScale(ArcCornerScale)
+            .HalfCorners()
+            .UseArcFonts());
+        MobileHost.PlatformBridge?.SyncSystemBars(dark);
+    }
+
+    public void ApplyLanguage()
+    {
+        var target = ResolveLanguageTag(_languageMode);
+        MobileLangResources.TrySetLanguage(target);
+    }
+
+    public static string ResolveLanguageTag(MobileLanguageMode mode) => mode switch
+    {
+        MobileLanguageMode.ZhCN => "zh-CN",
+        MobileLanguageMode.EnUS => "en-US",
+        _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("zh", StringComparison.OrdinalIgnoreCase)
+            ? "zh-CN"
+            : "en-US",
+    };
+
     internal void ResetToDefaults()
     {
         lock (_gate)
@@ -560,9 +519,8 @@ public sealed class MobilePreferences
             _updateDeferredUntil = null;
             _updateLastSeenVersion = null;
         }
-        Diagnostics.MobileDiagnostics.SetCollectionEnabled(false);
-        ApplyThemeToApplication(_themeMode);
-        ApplyLanguageToApplication(_languageMode);
+        ApplyTheme();
+        ApplyLanguage();
         Changed?.Invoke();
     }
 
@@ -600,6 +558,7 @@ public sealed class MobilePreferences
                 UpdateLastSeenVersion = _updateLastSeenVersion,
             };
         }
+
         if (path is not null)
         {
             lock (_ioGate)
@@ -628,87 +587,8 @@ public sealed class MobilePreferences
                 }
             }
         }
+
         Changed?.Invoke();
-    }
-
-    private static ArcAppearance ToArcAppearance(MobileThemeMode mode) => mode switch
-    {
-        MobileThemeMode.Dark => ArcAppearance.Dark,
-        MobileThemeMode.Light => ArcAppearance.Light,
-        _ => ArcAppearance.System,
-    };
-
-    private static void ApplyThemeToApplication(MobileThemeMode mode)
-    {
-        var appearance = ToArcAppearance(mode);
-        var variant = mode switch
-        {
-            MobileThemeMode.Dark => ThemeVariant.Dark,
-            MobileThemeMode.Light => ThemeVariant.Light,
-            _ => ThemeVariant.Default,
-        };
-
-        void ApplyNow()
-        {
-            try
-            {
-                // Update Arc's design token palette (Background, Surface, Foreground, Border, etc.) — setting
-                // RequestedThemeVariant alone does not update ArcDesignTokenResource bindings.
-                ArcTheme.Apply(t => t.Appearance(appearance));
-            }
-            catch (InvalidOperationException)
-            {
-                // ArcRuntime may not be initialized yet in pure unit tests without a headless Avalonia app.
-            }
-
-            if (Application.Current is { } app)
-            {
-                app.RequestedThemeVariant = variant;
-            }
-        }
-
-        if (Application.Current is null)
-        {
-            ApplyNow();
-            return;
-        }
-
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            ApplyNow();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(ApplyNow);
-        }
-    }
-
-    private static void ApplyLanguageToApplication(MobileLanguageMode mode)
-    {
-        var target = ResolveLanguageTag(mode);
-        void ApplyNow()
-        {
-            try
-            {
-                if (ArcLanguage.Current != target)
-                {
-                    ArcLanguage.Set(target);
-                }
-            }
-            catch (InvalidOperationException)
-            {
-                // ArcRuntime / ArcLanguage may not be initialized yet in pure unit tests.
-            }
-        }
-
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            ApplyNow();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(ApplyNow);
-        }
     }
 }
 

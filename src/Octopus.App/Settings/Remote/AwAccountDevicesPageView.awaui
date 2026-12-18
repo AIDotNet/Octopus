@@ -1,0 +1,211 @@
+@using global::Octopus.App.Remote
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-account-devices-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesSubtitle)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesAccountHint)">
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AccountLabel</AwA.Arc.Badge>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStart)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStartHint)">
+            <AwA.Arc.Switch Checked="@AutoStartCloud" CheckedChanged="OnAutoStartCloudChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccess)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccessHint)">
+            <AwA.Arc.Switch Checked="@PasswordAccessEnabled" CheckedChanged="OnPasswordAccessChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)">
+            <div class="octo-row-inline">
+                <text class="octo-settings-mono" style="font-size: var(--arc-type-base); font-weight: 700; letter-spacing: 2px;">
+                    @(string.IsNullOrEmpty(AccessPassword) ? "—" : RevealPassword ? AccessPassword : "••••••••")
+                </text>
+                @if (!string.IsNullOrEmpty(AccessPassword))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPassword = !RevealPassword)">
+                        @(RevealPassword
+                            ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide)
+                            : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
+                    @AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
+        @foreach (var dev in _devices)
+        {
+            <div @key="@dev.Id" class="octo-settings-row" data-slot="account-device-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <text style="font-weight: 600;">@dev.Name</text>
+                        <AwA.Arc.Badge Variant="@(dev.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(dev.Online ? AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline) : AwSettingsText.Bi("离线", "Offline"))
+                        </AwA.Arc.Badge>
+                    </div>
+                    <text class="octo-settings-mono">@dev.Platform</text>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@dev.RoleLabel</AwA.Arc.Badge>
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record DeviceEntry(string Id, string Name, string Platform, string RoleLabel, bool Online);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwRemoteHostBridge? RemoteHostBridge { get; set; }
+
+    public string AccountLabel { get; set; } = "octoterm.si";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _autoStartCloud = true;
+
+    [State]
+    private bool _passwordAccessEnabled = true;
+
+    [State]
+    private bool _revealPassword;
+
+    [State]
+    private string _accessPassword = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<DeviceEntry> _devices = [];
+    private AwRemoteHostBridge? _subscribedBridge;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwRemoteHostBridge? EffectiveBridge => AwSettingsServices.Resolve(RemoteHostBridge);
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (EffectiveSettings is { } store)
+        {
+            AutoStartCloud = store.Current.Remote.AutoStartCloud;
+            PasswordAccessEnabled = store.Current.Remote.PasswordAccessEnabled;
+        }
+
+        _subscribedBridge = EffectiveBridge;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed += OnBridgeChanged;
+        }
+
+        ReloadDevices();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnBridgeChanged;
+            _subscribedBridge = null;
+        }
+    }
+
+    private void ReloadDevices()
+    {
+        _devices.Clear();
+        var localName = !string.IsNullOrWhiteSpace(EffectiveSettings?.Current.Remote.DeviceName)
+            ? EffectiveSettings!.Current.Remote.DeviceName!.Trim()
+            : Environment.MachineName;
+        var osLabel = OperatingSystem.IsMacOS() ? "macOS" : OperatingSystem.IsWindows() ? "Windows" : "Linux";
+        _devices.Add(new DeviceEntry(
+            "local",
+            localName,
+            $"{osLabel} · Desktop",
+            AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer),
+            Online: true));
+
+        if (EffectiveBridge is { } bridge)
+        {
+            foreach (var peer in bridge.PairedDevices)
+            {
+                _devices.Add(new DeviceEntry(
+                    peer.DeviceId,
+                    peer.Name,
+                    peer.Kind.ToString(),
+                    peer.Kind.ToString(),
+                    peer.IsOnline));
+            }
+        }
+
+        Revision++;
+    }
+
+    private void OnBridgeChanged(object? sender, EventArgs e) => ReloadDevices();
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        LangVersion++;
+        ReloadDevices();
+    }
+
+    private void OnAutoStartCloudChanged(bool v)
+    {
+        AutoStartCloud = v;
+        EffectiveSettings?.Update(s => s.Remote.AutoStartCloud = v);
+    }
+
+    private void OnPasswordAccessChanged(bool v)
+    {
+        PasswordAccessEnabled = v;
+        EffectiveSettings?.Update(s => s.Remote.PasswordAccessEnabled = v);
+    }
+
+    private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveBridge is { } bridge)
+        {
+            _ = RegenerateViaBridgeAsync(bridge);
+            return;
+        }
+
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[8];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = alphabet[System.Security.Cryptography.RandomNumberGenerator.GetInt32(alphabet.Length)];
+        }
+
+        AccessPassword = $"{new string(chars, 0, 4)}-{new string(chars, 4, 4)}";
+        RevealPassword = true;
+    }
+
+    private async Task RegenerateViaBridgeAsync(AwRemoteHostBridge bridge)
+    {
+        try
+        {
+            var formatted = await bridge.RegenerateAccessPasswordAsync().ConfigureAwait(false);
+            AccessPassword = formatted;
+            RevealPassword = true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
+    }
+}

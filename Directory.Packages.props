@@ -1,55 +1,13 @@
 <Project>
-    <!-- Every package version lives here. Arc is built against one exact Avalonia version: keep all Avalonia
-         packages on it, and all TKCode.Arc packages on the same Arc version. -->
+    <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AvaloniaVersion>12.2.1</AvaloniaVersion>
-        <ArcVersion>1.3.5-preview.2</ArcVersion>
         <AwAUIVersion>0.2.26</AwAUIVersion>
         <AwAUIArcVersion>0.1.15</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
-        <PackageVersion Include="Avalonia" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Desktop" Version="$(AvaloniaVersion)" />
-        <!-- The phone app's platform heads (src/Octopus.Mobile.Android, .iOS): only in Octopus.Mobile.slnx, they need the workloads. -->
-        <PackageVersion Include="Avalonia.Android" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.iOS" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Fonts.Inter" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Headless" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="Avalonia.Headless.XUnit" Version="$(AvaloniaVersion)" />
-        <!-- Real drawing in the phone app's headless tests (the desktop app's tests get it through Avalonia.Desktop). -->
-        <PackageVersion Include="Avalonia.Skia" Version="$(AvaloniaVersion)" />
-        <!-- Direct HarfBuzz reference for the HarmonyOS NativeAOT head (see packaging/ohos/PORTING-NOTES.md). -->
-        <PackageVersion Include="Avalonia.HarfBuzz" Version="$(AvaloniaVersion)" />
-        <PackageVersion Include="TKCode.Arc" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Markdown" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.RichTextEditor" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Blocks.App" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Blocks.Screens" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Blocks.Ai" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Special" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Special.Ai" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Dock" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Editor.Controls" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Fonts" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Highlighting" Version="$(ArcVersion)" />
-        <!-- Mermaid diagrams in the Markdown preview (Mermaider and Svg.Skia, no browser). -->
-        <PackageVersion Include="TKCode.Arc.StreamMark.Mermaid" Version="$(ArcVersion)" />
-        <!-- Native LaTeX math typesetting in Agent GUI chat and Markdown preview. -->
-        <PackageVersion Include="TKCode.Arc.StreamMark.RaTeX" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Icons.Lucide" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Themes.Corners" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Terminal" Version="$(ArcVersion)" />
-        <!-- Touch-first controls for the phone app (src/Octopus.Mobile). -->
-        <PackageVersion Include="TKCode.Arc.Mobile" Version="$(ArcVersion)" />
-        <!-- Video playback controls (VideoPlayer, VideoSurface) and desktop native system backends (AVFoundation, Media Foundation, GStreamer). -->
-        <PackageVersion Include="TKCode.Arc.Video" Version="$(ArcVersion)" />
-        <PackageVersion Include="TKCode.Arc.Video.Native" Version="$(ArcVersion)" />
         <PackageVersion Include="MiniPty" Version="1.7.1" />
         <!-- JavaScript engine for plugins (design/plugins/02). Referenced only by the plugin runtime adapter. -->
         <PackageVersion Include="Jaunt" Version="1.0.5" />
-        <!-- SVG files in the image viewer. 5.1.x is the last line built on SkiaSharp 3.119, the version Avalonia's Skia backend uses. -->
-        <PackageVersion Include="Svg.Skia" Version="5.1.1" />
-        <PackageVersion Include="SkiaSharp.Skottie" Version="3.119.4" />
         <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageVersion Include="Xamarin.Google.MLKit.BarcodeScanning" Version="117.3.0.9" />
         <!-- Pure managed QR code decoding used by Octopus.Remote.Tests to verify generated pairing QR codes. -->
@@ -63,14 +21,14 @@
         <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="11.0.1" />
         <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
-        <!-- Avalonia.Headless.XUnit 12.2.x is built against xunit.v3 3.2.2; xunit.v3 4.x breaks IXunitTestAssembly at run time. -->
+        <!-- Pinned to xunit.v3 3.2.x: the headless AwAUI test suites were validated on it; check them before moving to 4.x. -->
         <PackageVersion Include="xunit.v3" Version="3.2.2" />
         <PackageVersion Include="xunit.runner.visualstudio" Version="4.0.2" />
         <!-- Windows Terminal's ConPTY preserves DA1/color queries that the in-box host drops. -->
         <PackageVersion Include="Microsoft.Windows.Console.ConPTY" Version="1.25.261109001" />
         <!-- Native WebView2Loader.dll only (IncludeAssets="native") for AOT-safe Windows WebView2 preview. -->
         <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3240.44" />
-        <!-- AwAUI migration stack (design/32-AwAUI替代Avalonia迁移与里程碑设计.md). -->
+        <!-- AwAUI UI stack. -->
         <PackageVersion Include="AwAUI" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Foundation" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Graphics" Version="$(AwAUIVersion)" />

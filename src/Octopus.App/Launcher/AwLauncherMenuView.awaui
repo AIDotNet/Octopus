@@ -1,0 +1,45 @@
+@namespace Octopus.App.AgentLauncher
+
+<div class="octo-settings-card" style="width: 300px;" data-slot="launcher-menu-view">
+    <text style="font-weight: 600;">@AwSettingsText.Bi("快速启动智能体", "Quick Launch Agent")</text>
+    <AwA.Arc.SearchField Value="@Query" ValueChanged="@(v => Query = v)" Placeholder="@AwSettingsText.Bi("过滤智能体…", "Filter agents…")" Size="ControlSize.Small" />
+    <div class="octo-col" style="gap: 2px;">
+        @foreach (var item in FilteredAgents)
+        {
+            var captured = item;
+            <div @key="@captured.Id" class="octo-settings-nav-item" @onclick="@(() => OnPickAgent?.Invoke(captured.Id))">
+                <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="18" />
+                <text style="flex: 1;">@captured.Name</text>
+                @if (captured.Acp)
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record LaunchAgentEntry(string Id, string Name, bool Acp);
+
+    public Action<string>? OnPickAgent { get; set; }
+
+    [State]
+    private string _query = "";
+
+    private static readonly IReadOnlyList<LaunchAgentEntry> Agents =
+    [
+        new("claude", "Claude Code", true),
+        new("codex", "Codex CLI", true),
+        new("gemini", "Gemini CLI", true),
+        new("agy", "Antigravity CLI", true),
+        new("opencode", "OpenCode", true),
+    ];
+
+    private IEnumerable<LaunchAgentEntry> FilteredAgents => Agents.Where(a =>
+        string.IsNullOrWhiteSpace(Query)
+        || a.Name.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || a.Id.Contains(Query, StringComparison.OrdinalIgnoreCase));
+
+    protected override void OnMount() => AwSettingsStyles.EnsureRegistered();
+}

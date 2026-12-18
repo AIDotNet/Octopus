@@ -1,6 +1,0 @@
-@using global::AwA.Arc
-@using global::AwA.Arc.Themes.Corners
-@using global::AwAUI.Icons.Lucide
-@using global::AwAUI.Svg
-@using Octopus.App.AwAUI.Appearance
-@using Octopus.App.AwAUI.Common.Icons

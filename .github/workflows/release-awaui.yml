@@ -1,7 +1,7 @@
 name: Release (AwAUI)
 
-# Standalone AwAUI release pipeline covering all 5 Desktop targets (Octopus.App.AwAUI),
-# Android AwAUI APK (Octopus.Mobile.Android.AwAUI), HarmonyOS AwAUI HAP (Octopus.Mobile.Ohos.AwAUI +
+# Standalone AwAUI release pipeline covering all 5 Desktop targets (Octopus.App),
+# Android AwAUI APK (Octopus.Mobile.Android), HarmonyOS AwAUI HAP (Octopus.Mobile.Ohos +
 # official AwAUI.HarmonyOS -> libAwAUIApp.so, zero Avalonia.OpenHarmony), CLI targets, and signed
 # update.json / update.json.sig publication via ./.github/actions/publish-release.
 #
@@ -330,7 +330,7 @@ jobs:
       contents: write
     defaults:
       run:
-        working-directory: src/Octopus.Mobile.Android.AwAUI
+        working-directory: src/Octopus.Mobile.Android
     steps:
       - uses: actions/checkout@v4
         with:
@@ -338,7 +338,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          global-json-file: src/Octopus.Mobile.Android.AwAUI/global.json
+          global-json-file: src/Octopus.Mobile.Android/global.json
 
       - uses: actions/setup-java@v4
         with:

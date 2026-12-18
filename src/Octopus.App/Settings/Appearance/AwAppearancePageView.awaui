@@ -1,0 +1,544 @@
+@using global::System.Globalization
+@using global::Octopus.App.Appearance.Overlays
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+@using global::StreamMark.AwAUI
+@using global::StreamMark.AwAUI.Extensions
+
+<div class="octo-settings-page" data-slot="settings-appearance-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavAppearance)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AppearanceDescription)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTheme)">
+            <AwA.Arc.SegmentedControl Value="@ThemeMode"
+                              ValueChanged="OnThemeModeChanged"
+                              Options="@ThemeModeOptions"
+                              Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsDensity)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsDensityHint)">
+            <AwA.Arc.SegmentedControl Value="@DensityMode"
+                              ValueChanged="OnDensityChanged"
+                              Options="@DensityOptions"
+                              Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Accent)">
+            <div class="octo-settings-swatch-row" data-slot="accent-swatches">
+                @foreach (var preset in AwThemeChoices.AllAccents)
+                {
+                    var isSelected = SelectedAccent == preset;
+                    var seedHex = AwThemeChoices.ToCssHex(ArcPalette.GetSeed(preset));
+                    var label = AccentLabel(preset);
+                    <div @key="@preset"
+                         class="@(isSelected ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                         data-accent="@preset.ToString().ToLowerInvariant()"
+                         title="@label"
+                         @onclick="@(() => SelectAccent(preset))">
+                        <div class="octo-settings-swatch-dot" style="@($"background-color:{seedHex};")" />
+                    </div>
+                }
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsTypographyGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUiFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontHint)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Select Value="@SelectedFontFamily"
+                        ValueChanged="OnFontFamilyChanged"
+                        Options="@FontOptions"
+                        Size="ControlSize.Small" />
+                @if (HasCustomFontFamily)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetFontFamily">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUiFontSizeHint)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Slider Value="@FontSize"
+                        ValueChanged="OnFontSizeChanged"
+                        Min="8"
+                        Max="24"
+                        Step="1" />
+                <AwA.Arc.NumberField Value="@FontSize"
+                             ValueChanged="OnFontSizeChanged"
+                             Min="8"
+                             Max="24"
+                             Step="1"
+                             Size="ControlSize.Small" />
+                @if (HasCustomFontSize)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetFontSize">
+                        @AppLangResources.Get(AppLangResourceKind.SettingsTypographyReset)
+                    </AwA.Arc.Button>
+                }
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffect)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectHint)">
+            <AwA.Arc.Select Value="@StreamRevealEffect"
+                    ValueChanged="OnStreamRevealEffectChanged"
+                    Options="@StreamRevealEffectOptions"
+                    Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnit)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitHint)">
+            <AwA.Arc.SegmentedControl Value="@StreamRevealUnit"
+                              ValueChanged="OnStreamRevealUnitChanged"
+                              Options="@StreamRevealUnitOptions"
+                              Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Three-sentence lighthouse streaming entrance animation live preview -->
+    <div class="octo-settings-card" data-slot="stream-reveal-preview">
+        <div class="octo-row-between">
+            <text class="octo-settings-subtitle">@StreamRevealDescription</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnReplayClicked">
+                <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealReplay)</span>
+            </AwA.Arc.Button>
+        </div>
+        <div style="min-height: 76px; padding: 6px 2px;">
+            <AwA.Arc.Markdown Stream="@_previewStream"
+                      Services="@_previewServices"
+                      StreamReveal="@AwStreamRevealHelper.ResolveRevealOptions(StreamRevealEffect, StreamRevealUnit)"
+                      ShowStreamCaret="false"
+                      IsPaced="true" />
+        </div>
+    </div>
+
+    <!-- Glass & Ambient Surface Effects -->
+    <AwSettingsGroup Header="@AwSettingsText.Bi("毛玻璃与动态效果", "Glass & Ambient Effects")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("减弱透明度（关闭毛玻璃材质）", "Reduce Transparency (Disable Glass)")">
+            <AwA.Arc.Switch Checked="@ReduceTransparency" CheckedChanged="OnReduceTransparencyChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("减弱动态与环境光效", "Reduce Motion & Ambient Effects")">
+            <AwA.Arc.Switch Checked="@ReduceMotion" CheckedChanged="OnReduceMotionChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Workbench layout preset (Classic vs. Codex) -->
+    <AwSettingsGroup Header="@AwSettingsText.Bi("工作台布局", "Workbench Layout")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("布局预设", "Layout Preset")"
+                       Description="@AwSettingsText.Bi("在经典图标栏与 Codex 简洁侧栏之间切换。", "Switch between Classic rail sidebar and Codex compact layout.")">
+            <AwA.Arc.SegmentedControl Value="@LayoutPreset"
+                              ValueChanged="OnLayoutPresetChanged"
+                              Options="@LayoutPresetOptions"
+                              Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public AwThemeService? ThemeService { get; set; }
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeEffectsState? EffectsState { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _themeMode = "system";
+
+    [State]
+    private string _densityMode = UiDensityValues.Compact;
+
+    [State]
+    private ArcAccentPreset _selectedAccent = ArcAccentPreset.Neutral;
+
+    [State]
+    private string _selectedFontFamily = "";
+
+    [State]
+    private bool _hasCustomFontFamily;
+
+    [State]
+    private double _fontSize = 13.0;
+
+    [State]
+    private bool _hasCustomFontSize;
+
+    [State]
+    private string _streamRevealEffect = StreamRevealEffectValues.Fade;
+
+    [State]
+    private string _streamRevealUnit = StreamRevealUnitValues.Character;
+
+    [State]
+    private int _previewRevision;
+
+    [State]
+    private bool _reduceTransparency;
+
+    [State]
+    private bool _reduceMotion;
+
+    [State]
+    private string _layoutPreset = WorkbenchLayoutPresets.Classic;
+
+    private MarkdownServices? _previewServices;
+    private MarkdownStream? _previewStream;
+    private CancellationTokenSource? _previewCts;
+    private AwThemeService? _subscribedTheme;
+
+    private AwThemeService? EffectiveThemeService => AwSettingsServices.Resolve(ThemeService);
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private AwThemeEffectsState EffectiveEffectsState =>
+        AwSettingsServices.Resolve(EffectsState) ?? AwThemeEffectsState.Current;
+
+    private IReadOnlyList<SegmentedOption> ThemeModeOptions =>
+    [
+        new("system", AppLangResources.Get(AppLangResourceKind.AppearanceSystem)),
+        new("light", AppLangResources.Get(AppLangResourceKind.AppearanceLight)),
+        new("dark", AppLangResources.Get(AppLangResourceKind.AppearanceDark)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> DensityOptions =>
+    [
+        new(UiDensityValues.Compact, AppLangResources.Get(AppLangResourceKind.DensityCompact)),
+        new(UiDensityValues.Comfortable, AppLangResources.Get(AppLangResourceKind.DensityComfortable)),
+    ];
+
+    private IReadOnlyList<SelectOption> FontOptions =>
+    [
+        new("", AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault)),
+        new("Geist", "Geist"),
+        new("Inter", "Inter"),
+        new("SF Pro Text", "SF Pro Text"),
+        new("Segoe UI", "Segoe UI"),
+        new("PingFang SC", "PingFang SC"),
+        new("Noto Sans SC", "Noto Sans SC"),
+    ];
+
+    private IReadOnlyList<SelectOption> StreamRevealEffectOptions =>
+    [
+        new(StreamRevealEffectValues.Fade, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectFade)),
+        new(StreamRevealEffectValues.SoftEdge, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectSoftEdge)),
+        new(StreamRevealEffectValues.Decode, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectDecode)),
+        new(StreamRevealEffectValues.PixelTrail, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectPixelTrail)),
+        new(StreamRevealEffectValues.BlurIn, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectBlurIn)),
+        new(StreamRevealEffectValues.Rise, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectRise)),
+        new(StreamRevealEffectValues.None, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealEffectNone)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> StreamRevealUnitOptions =>
+    [
+        new(StreamRevealUnitValues.Character, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitCharacter)),
+        new(StreamRevealUnitValues.Word, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitWord)),
+        new(StreamRevealUnitValues.Phrase, AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealUnitPhrase)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> LayoutPresetOptions =>
+    [
+        new(WorkbenchLayoutPresets.Classic, AppLangResources.Get(AppLangResourceKind.OnboardingLayoutClassicName)),
+        new(WorkbenchLayoutPresets.Codex, AppLangResources.Get(AppLangResourceKind.OnboardingLayoutCodexName)),
+    ];
+
+    private string StreamRevealDescription => AwStreamRevealHelper.ResolveDescription(StreamRevealEffect);
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        _previewServices = AwStreamRevealHelper.CreatePreviewServices();
+        SyncFromThemeService();
+        ReplayStreamPreview();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+        _subscribedTheme = EffectiveThemeService;
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeApplied += OnThemeApplied;
+        }
+    }
+
+    protected override void OnUnmount()
+    {
+        StopPreviewPlayback();
+        _previewStream?.Dispose();
+        _previewStream = null;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedTheme is not null)
+        {
+            _subscribedTheme.ThemeApplied -= OnThemeApplied;
+            _subscribedTheme = null;
+        }
+    }
+
+    public void SelectThemeMode(string mode) => OnThemeModeChanged(mode);
+
+    public void SelectAccent(ArcAccentPreset preset)
+    {
+        SelectedAccent = preset;
+        EffectiveThemeService?.SetAccent(preset);
+    }
+
+    public void SelectDensity(string density) => OnDensityChanged(density);
+
+    public void SelectLayoutPreset(string preset) => OnLayoutPresetChanged(preset);
+
+    public void ReplayStreamPreview()
+    {
+        StopPreviewPlayback();
+        var services = _previewServices ??= AwStreamRevealHelper.CreatePreviewServices();
+        var previous = _previewStream;
+        var stream = AwStreamRevealHelper.CreatePreviewStream(services, StreamRevealEffect, StreamRevealUnit);
+        _previewStream = stream;
+        previous?.Dispose();
+
+        var sample = AppLangResources.Get(AppLangResourceKind.SettingsStreamRevealSampleText);
+        if (string.IsNullOrEmpty(sample))
+        {
+            stream.Complete();
+            PreviewRevision++;
+            return;
+        }
+
+        // Push initial opening chunk immediately so headless snapshots & first frame show live lighthouse text.
+        var initialLen = Math.Min(sample.Length, 16);
+        stream.Push(sample[..initialLen]);
+        PreviewRevision++;
+
+        if (initialLen >= sample.Length)
+        {
+            stream.Complete();
+            return;
+        }
+
+        var cts = new CancellationTokenSource();
+        _previewCts = cts;
+        _ = StreamSampleAsync(stream, sample, initialLen, cts.Token);
+    }
+
+    private static async Task StreamSampleAsync(MarkdownStream stream, string sample, int offset, CancellationToken ct)
+    {
+        var isCjk = sample.Any(static ch => ch >= 0x2E80);
+        var delayMs = isCjk ? 28 : 26;
+        var chunkSize = isCjk ? 2 : 4;
+        try
+        {
+            while (offset < sample.Length && !ct.IsCancellationRequested)
+            {
+                await Task.Delay(delayMs, ct).ConfigureAwait(false);
+                var next = Math.Min(sample.Length, offset + chunkSize);
+                if (next < sample.Length && char.IsHighSurrogate(sample[next - 1]))
+                {
+                    next++;
+                }
+
+                stream.Push(sample[offset..next]);
+                offset = next;
+            }
+
+            if (!ct.IsCancellationRequested)
+            {
+                stream.Complete();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void StopPreviewPlayback()
+    {
+        if (_previewCts is not null)
+        {
+            _previewCts.Cancel();
+            _previewCts.Dispose();
+            _previewCts = null;
+        }
+    }
+
+    private void SyncFromThemeService()
+    {
+        if (EffectiveThemeService is { } theme)
+        {
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+            SelectedFontFamily = theme.FontFamily ?? "";
+            HasCustomFontFamily = theme.FontFamily is not null;
+            FontSize = theme.EffectiveFontSize;
+            HasCustomFontSize = theme.FontSize is not null;
+            StreamRevealEffect = theme.StreamRevealEffect;
+            StreamRevealUnit = theme.StreamRevealUnit;
+            ReduceTransparency = theme.WindowGlassRuntime.ReduceTransparency;
+            ReduceMotion = theme.WindowGlassRuntime.ReduceMotion;
+        }
+
+        if (EffectiveSettings is { Current.Layout.Preset: { } preset } && !string.IsNullOrWhiteSpace(preset))
+        {
+            LayoutPreset = preset;
+        }
+
+        var currentTokens = ArcThemeManager.Tokens;
+        SelectedAccent = ParsePreset(currentTokens.AccentPreset);
+    }
+
+    private void OnThemeApplied(object? sender, ArcThemeState state)
+    {
+        if (EffectiveThemeService is { } theme)
+        {
+            ThemeMode = theme.ThemeMode;
+            DensityMode = theme.Density;
+            ReduceTransparency = theme.WindowGlassRuntime.ReduceTransparency;
+            ReduceMotion = theme.WindowGlassRuntime.ReduceMotion;
+        }
+
+        SelectedAccent = ParsePreset(ArcThemeManager.Tokens.AccentPreset);
+    }
+
+    private static ArcAccentPreset ParsePreset(string? raw) =>
+        Enum.TryParse<ArcAccentPreset>(raw, ignoreCase: true, out var preset)
+            ? preset
+            : ArcAccentPreset.Neutral;
+
+    private void OnLanguageChanged(object? sender, string language)
+    {
+        LangVersion++;
+        ReplayStreamPreview();
+    }
+
+    private void OnThemeModeChanged(string value)
+    {
+        var normalized = AwThemeService.NormalizeThemeMode(value);
+        ThemeMode = normalized;
+        EffectiveThemeService?.SetTheme(normalized);
+    }
+
+    private void OnDensityChanged(string value)
+    {
+        var normalized = AwUiDensityMetrics.Normalize(value);
+        DensityMode = normalized;
+        if (EffectiveThemeService is { } theme)
+        {
+            theme.SetDensity(normalized);
+            FontSize = theme.EffectiveFontSize;
+        }
+    }
+
+    private void OnFontFamilyChanged(string value)
+    {
+        SelectedFontFamily = value;
+        var normalized = AppearanceSettings.NormalizeFontFamily(value);
+        HasCustomFontFamily = normalized is not null;
+        EffectiveThemeService?.SetFontFamily(normalized);
+    }
+
+    private void OnResetFontFamily(global::AwAUI.UI.PointerEvent _)
+    {
+        SelectedFontFamily = "";
+        HasCustomFontFamily = false;
+        EffectiveThemeService?.SetFontFamily(null);
+    }
+
+    private void OnFontSizeChanged(double value)
+    {
+        var clamped = AppearanceSettings.NormalizeFontSize(value) ?? 13.0;
+        FontSize = clamped;
+        HasCustomFontSize = true;
+        EffectiveThemeService?.SetFontSize(clamped);
+    }
+
+    private void OnResetFontSize(global::AwAUI.UI.PointerEvent _)
+    {
+        HasCustomFontSize = false;
+        EffectiveThemeService?.SetFontSize(null);
+        FontSize = EffectiveThemeService?.EffectiveFontSize ?? 13.0;
+    }
+
+    private void OnStreamRevealEffectChanged(string value)
+    {
+        var normalized = StreamRevealEffectValues.Normalize(value);
+        StreamRevealEffect = normalized;
+        EffectiveThemeService?.SetStreamRevealEffect(normalized);
+        ReplayStreamPreview();
+    }
+
+    private void OnStreamRevealUnitChanged(string value)
+    {
+        var normalized = StreamRevealUnitValues.Normalize(value);
+        StreamRevealUnit = normalized;
+        EffectiveThemeService?.SetStreamRevealUnit(normalized);
+        ReplayStreamPreview();
+    }
+
+    private void OnReduceTransparencyChanged(bool value)
+    {
+        ReduceTransparency = value;
+        ApplyGlassRuntime();
+    }
+
+    private void OnReduceMotionChanged(bool value)
+    {
+        ReduceMotion = value;
+        ApplyGlassRuntime();
+    }
+
+    private void ApplyGlassRuntime()
+    {
+        var baseRuntime = EffectiveThemeService?.WindowGlassRuntime ?? EffectiveEffectsState.GlassRuntime;
+        var updated = baseRuntime with
+        {
+            ReduceTransparency = ReduceTransparency,
+            ReduceMotion = ReduceMotion,
+        };
+        EffectiveThemeService?.UpdateWindowGlassRuntime(updated);
+        EffectiveEffectsState.SetGlassRuntime(updated);
+    }
+
+    private void OnReplayClicked(global::AwAUI.UI.PointerEvent _)
+    {
+        ReplayStreamPreview();
+    }
+
+    private void OnLayoutPresetChanged(string value)
+    {
+        LayoutPreset = value;
+        EffectiveSettings?.Update(s =>
+        {
+            s.Layout.Preset = value;
+            if (string.Equals(value, WorkbenchLayoutPresets.Codex, StringComparison.Ordinal))
+            {
+                s.Layout.ShowActivityBar = false;
+                s.Layout.SidebarMode = SidebarLayoutModes.CodexTree;
+            }
+            else if (string.Equals(value, WorkbenchLayoutPresets.Classic, StringComparison.Ordinal))
+            {
+                s.Layout.ShowActivityBar = true;
+                s.Layout.SidebarMode = SidebarLayoutModes.Classic;
+            }
+        });
+    }
+
+    private static string AccentLabel(ArcAccentPreset preset) => preset switch
+    {
+        ArcAccentPreset.Neutral => AppLangResources.Get(AppLangResourceKind.AccentNeutral),
+        ArcAccentPreset.Violet => AppLangResources.Get(AppLangResourceKind.AccentViolet),
+        ArcAccentPreset.Blue => AppLangResources.Get(AppLangResourceKind.AccentBlue),
+        ArcAccentPreset.Green => AppLangResources.Get(AppLangResourceKind.AccentGreen),
+        ArcAccentPreset.Amber => AppLangResources.Get(AppLangResourceKind.AccentAmber),
+        ArcAccentPreset.Orange => AppLangResources.Get(AppLangResourceKind.AccentOrange),
+        ArcAccentPreset.Coral => AppLangResources.Get(AppLangResourceKind.AccentCoral),
+        ArcAccentPreset.Rose => AppLangResources.Get(AppLangResourceKind.AccentRose),
+        _ => preset.ToString(),
+    };
+}
