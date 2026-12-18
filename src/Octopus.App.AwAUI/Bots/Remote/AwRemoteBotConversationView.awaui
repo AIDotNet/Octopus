@@ -1,54 +1,98 @@
+@using global::System.Globalization
 @using global::Octopus.Core.Bots
 
-<div class="octo-bots-center" data-slot="remote-bot-conversation" data-rev="@Revision">
-    <div class="octo-bots-topbar">
-        <div class="octo-row-inline">
-            <Icon Document="@ArcIcons.Cloud" Size="16px" />
-            <text style="font-weight: 600;">@Bot.Name</text>
-            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@Bot.HostDeviceKey</AwA.Arc.Badge>
-        </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureRemoteChannel?.Invoke())">
-            <Icon Document="@ArcIcons.MessageSquare" Size="13px" />
-            <span>@AwSettingsText.Bi("配置远端 IM 频道 (#406)", "Configure Remote Channel (#406)")</span>
-        </AwA.Arc.Button>
-    </div>
-
-    <div class="octo-bot-chat-stream">
-        @foreach (var msg in _messages)
-        {
-            <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
-                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
-                <text>@msg.Content</text>
+<div class="octo-bots-center" data-slot="remote-bot-conversation" data-lang="@LangVersion" data-rev="@Revision">
+    @if (Bot is null)
+    {
+        <div class="octo-bots-workspace-empty">
+            <div class="octo-bots-empty-icon-box">
+                <Icon Document="@ArcIcons.Cloud" Size="18px" />
             </div>
-        }
-    </div>
-
-    <div class="octo-bot-composer">
-        <div style="flex: 1;">
-            <AwA.Arc.Input Value="@Draft" ValueChanged="@(v => Draft = v)" Placeholder="@AwSettingsText.Bi("向远端 Bot 发送消息…", "Message remote Bot…")" Size="ControlSize.Small" />
+            <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyTitle)</text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyDescription)</text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
-            @AwSettingsText.Bi("发送", "Send")
-        </AwA.Arc.Button>
-    </div>
+    }
+    else
+    {
+        <div class="octo-bots-topbar">
+            <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                <Icon Document="@ArcIcons.Cloud" Size="15px" />
+                <text style="font-size: 13.5px; font-weight: 600;">@Bot.Name</text>
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.FormatHostLabel(Bot.HostDeviceKey)</AwA.Arc.Badge>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureRemoteChannel?.Invoke())">
+                <Icon Document="@ArcIcons.MessageSquare" Size="13px" />
+                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
+            </AwA.Arc.Button>
+        </div>
+
+        <div class="octo-bot-chat-stream">
+            @if (_messages.Count == 0)
+            {
+                <div class="octo-bots-workspace-empty">
+                    <div class="octo-bot-avatar-lg" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(Bot.Color)};")">
+                        @AwBotUiHelpers.GetInitial(Bot.Name)
+                    </div>
+                    <text style="font-size: 14px; font-weight: 600;">@Bot.Name</text>
+                    <text style="font-size: 12px; color: var(--arc-text-secondary);">
+                        @AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, Bot.Name)
+                    </text>
+                </div>
+            }
+            else
+            {
+                @foreach (var msg in _messages)
+                {
+                    <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                        <div class="octo-row-between">
+                            <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
+                            <text class="octo-settings-mono">@msg.Timestamp</text>
+                        </div>
+                        <text>@msg.Content</text>
+                    </div>
+                }
+            }
+        </div>
+
+        <div class="octo-bot-composer">
+            <div style="flex: 1;">
+                <AwA.Arc.Input Value="@Draft"
+                               ValueChanged="@(v => Draft = v)"
+                               Placeholder="@AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, Bot.Name)"
+                               Size="ControlSize.Small" />
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
+                <Icon Document="@ArcIcons.Send" Size="13px" />
+            </AwA.Arc.Button>
+        </div>
+    }
 </div>
 
 @code {
-    public BotDefinition Bot { get; set; } = new() { Name = "Cloud Ops Bot", HostDeviceKey = "remote:cloud-hk-01" };
+    public BotDefinition? Bot { get; set; }
     public Action? OnConfigureRemoteChannel { get; set; }
 
     [State]
     private string _draft = "";
 
     [State]
+    private int _langVersion;
+
+    [State]
     private int _revision;
 
-    private readonly List<AwBotMessageItem> _messages =
-    [
-        new("r1", "Cloud Ops Bot", "assistant", "Connected to Octopus Cloud host via E2E encrypted relay. Ready for commands.", "16:05"),
-    ];
+    private readonly List<AwBotMessageItem> _messages = [];
 
-    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
     private void OnSend(global::AwAUI.UI.PointerEvent _)
     {
@@ -58,7 +102,12 @@
             return;
         }
 
-        _messages.Add(new AwBotMessageItem(Guid.NewGuid().ToString("N"), "You", "user", text, DateTime.Now.ToString("HH:mm")));
+        _messages.Add(new AwBotMessageItem(
+            Guid.NewGuid().ToString("N"),
+            AwBotUiHelpers.IsZh ? "你" : "You",
+            "user",
+            text,
+            DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)));
         Draft = "";
         Revision++;
     }

@@ -1,14 +1,21 @@
-<div class="octo-bot-dialog-card" data-slot="bot-import-dialog">
+<div class="octo-bot-dialog-card" data-slot="bot-import-dialog" data-lang="@LangVersion">
     <div class="octo-row-between">
-        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("导入 Bot 模板包", "Import Bot Bundle")</text>
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle)</text>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
-    <AwA.Arc.Input Value="@BundlePath" ValueChanged="@(v => BundlePath = v)" Placeholder="path/to/bot.octobot" Size="ControlSize.Small" />
+    <AwA.Arc.Input Value="@BundlePath"
+                   ValueChanged="@(v => BundlePath = v)"
+                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotImportLinkPlaceholder)"
+                   Size="ControlSize.Small" />
     <div class="octo-row-between">
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnImport?.Invoke(BundlePath.Trim()))">@AwSettingsText.Bi("导入 Bot", "Import Bot")</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnImport?.Invoke(BundlePath.Trim()))">
+            @AwBotUiHelpers.L(AppLangResourceKind.BotImportConfirm)
+        </AwA.Arc.Button>
     </div>
 </div>
 
@@ -19,5 +26,17 @@
     [State]
     private string _bundlePath = "";
 
-    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 }

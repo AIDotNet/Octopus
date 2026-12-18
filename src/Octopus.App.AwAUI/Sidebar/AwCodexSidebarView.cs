@@ -67,7 +67,7 @@ public sealed class AwCodexSidebarView : Component
         var treeChildren = new NodeList();
 
         // 1. Projects tree section
-        treeChildren.Add(BuildSectionHeader("Projects", _projectsExpanded, () =>
+        treeChildren.Add(BuildSectionHeader(AppLangResources.Get(AppLangResourceKind.WelcomeTitle), _projectsExpanded, () =>
         {
             _projectsExpanded = !_projectsExpanded;
             Invalidate();
@@ -142,7 +142,7 @@ public sealed class AwCodexSidebarView : Component
         }
 
         // 2. Recent section
-        treeChildren.Add(BuildSectionHeader("Recent", _recentExpanded, () =>
+        treeChildren.Add(BuildSectionHeader(AppLangResources.Get(AppLangResourceKind.SidebarFilterAll), _recentExpanded, () =>
         {
             _recentExpanded = !_recentExpanded;
             Invalidate();
@@ -168,7 +168,7 @@ public sealed class AwCodexSidebarView : Component
         }
 
         // 3. Bots section
-        treeChildren.Add(BuildSectionHeader("Bots", _botsExpanded, () =>
+        treeChildren.Add(BuildSectionHeader(AppLangResources.Get(AppLangResourceKind.BotRailTooltip), _botsExpanded, () =>
         {
             _botsExpanded = !_botsExpanded;
             Invalidate();
@@ -183,8 +183,8 @@ public sealed class AwCodexSidebarView : Component
                 OnClick = _ => state.EnterBotMode(),
                 Children =
                 [
-                    new Svg(ArcIcons.Sparkles) { Style = "width:14px;height:14px;color:var(--arc-accent-strong);" },
-                    new Text("Bots") { Style = "font-size:12px;flex:1;" },
+                    new Svg(AwSidebarStyles.BotIcon) { Style = "width:14px;height:14px;color:var(--arc-accent-strong);" },
+                    new Text(AppLangResources.Get(AppLangResourceKind.BotRailTooltip)) { Style = "font-size:12px;flex:1;" },
                     new Text(state.BotCount.ToString(System.Globalization.CultureInfo.InvariantCulture)) { Style = "font-size:11px;color:var(--arc-text-muted);" },
                 ],
             });

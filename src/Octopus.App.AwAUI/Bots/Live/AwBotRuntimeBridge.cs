@@ -467,9 +467,10 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public string ExportCalendarIcs(string? scopeBotId = null, TimeZoneInfo? timeZone = null) =>
         BotCalendarIcsExporter.Export(_bots.Bots, scopeBotId ?? _bots.CalendarScopeBotId, timeZone, _timeProvider.GetUtcNow());
 
-    /// <summary>Creates a live <see cref="AwBotsWorkspaceView"/> seeded with the real <see cref="IBotService"/> bots.</summary>
+    /// <summary>Creates a live <see cref="AwBotsWorkspaceView"/> bound directly to this bridge.</summary>
     public AwBotsWorkspaceView CreateWorkspaceView(string? initialMode = null) => new()
     {
+        Bridge = this,
         InitialBots = Bots,
         InitialMode = string.IsNullOrWhiteSpace(initialMode) ? ActiveMode : initialMode,
     };
@@ -488,8 +489,10 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
         return new AwBotDetailView
         {
-            Bot = bot ?? new BotDefinition { Name = "Bot" },
+            Bridge = this,
+            Bot = bot,
             Channels = bot is null ? [] : ProjectChannels(bot),
+            SelectedChatId = SelectedChatId,
             OnAddWorkItem = onAddWorkItem,
             OnAddChannel = onAddChannel,
             OnShareRequested = onShareRequested,
@@ -504,12 +507,13 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             ? SelectedGroup
             : Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal));
 
-        var resolved = group ?? new AwBotGroupEntry("grp-empty", "Bot Group", "local", [], string.Empty, 0);
-        var members = Bots.Where(b => resolved.MemberBotIds.Contains(b.Id, StringComparer.Ordinal)).ToList();
+        var members = group is null
+            ? []
+            : Bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal)).ToList();
 
         return new AwBotGroupRoomView
         {
-            Group = resolved,
+            Group = group,
             Members = members,
         };
     }
@@ -517,6 +521,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     /// <summary>Creates a live <see cref="AwBotCalendarView"/> backed by the real bots' work items and schedules.</summary>
     public AwBotCalendarView CreateCalendarView(Action? onCreateScheduleRequested = null) => new()
     {
+        Bridge = this,
         Bots = Bots,
         OnCreateScheduleRequested = onCreateScheduleRequested,
     };

@@ -1,13 +1,14 @@
+using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.AwAUI.Shell;
 using Octopus.App.Localization;
-using ArcButton = AwA.Arc.Button;
 
 namespace Octopus.App.AwAUI.Sidebar;
 
 /// <summary>
-/// Git worktree / default workspace group header and nested session items inside <see cref="AwProjectPanelView"/>.
+/// Collapsible Git worktree / default workspace group header (branch icon, ellipsis branch name,
+/// dirty count pill, task badge, and compact `+` worktree session trigger) and nested session rows.
 /// 1:1 AwAUI counterpart of <c>WorkspaceGroupView</c>.
 /// </summary>
 public sealed class AwWorkspaceGroupView : Component
@@ -23,10 +24,12 @@ public sealed class AwWorkspaceGroupView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
     }
 
     protected override Node Build()
     {
+        AwSidebarStyles.EnsureRegistered();
         var workspace = Workspace;
         if (workspace is null)
         {
@@ -44,13 +47,25 @@ public sealed class AwWorkspaceGroupView : Component
             },
             new Text(workspace.DisplayName)
             {
-                Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);flex:1;min-width:0;",
+                Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                Attributes = { ["title"] = workspace.DisplayName },
             },
         };
 
+        if (workspace.DirtyCount > 0)
+        {
+            var dirtyPill = new Div
+            {
+                Class = "octopus-ws-dirty-pill",
+                Children = [new Text(string.Create(CultureInfo.InvariantCulture, $"*{workspace.DirtyCount}"))],
+            };
+            dirtyPill.Attributes["data-slot"] = "workspace-dirty-pill";
+            headerLine1.Add(dirtyPill);
+        }
+
         if (workspace.IsPinned)
         {
-            headerLine1.Add(new Svg(ArcIcons.Pin) { Style = "width:11px;height:11px;color:var(--arc-text-muted);" });
+            headerLine1.Add(new Svg(ArcIcons.Pin) { Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;" });
         }
 
         if (!string.IsNullOrWhiteSpace(workspace.TaskKey))
@@ -64,14 +79,14 @@ public sealed class AwWorkspaceGroupView : Component
 
         headerLine1.Add(new Svg(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)
         {
-            Style = "width:12px;height:12px;color:var(--arc-text-muted);",
+            Style = "width:12px;height:12px;color:var(--arc-text-muted);flex-shrink:0;",
         });
 
         var headerRows = new NodeList
         {
             new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:5px;width:100%;",
+                Style = "display:flex;flex-direction:row;align-items:center;gap:5px;width:100%;min-width:0;",
                 Children = headerLine1,
             },
         };
@@ -88,52 +103,55 @@ public sealed class AwWorkspaceGroupView : Component
                 meta.Add(new Text(workspace.DeviceName)
                 {
                     Style = workspace.IsDeviceCloud
-                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);"
-                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);",
+                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);white-space:nowrap;"
+                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);white-space:nowrap;",
                 });
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.OriginBadge))
             {
-                meta.Add(new Text(workspace.OriginBadge) { Style = "font-size:10px;color:var(--arc-warning);" });
+                meta.Add(new Text(workspace.OriginBadge) { Style = "font-size:10px;color:var(--arc-warning);white-space:nowrap;" });
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.SyncBadge))
             {
-                meta.Add(new Text(workspace.SyncBadge) { Style = "font-size:10px;color:var(--arc-text-secondary);" });
+                meta.Add(new Text(workspace.SyncBadge) { Style = "font-size:10px;color:var(--arc-text-secondary);white-space:nowrap;" });
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.SandboxBadge))
             {
-                meta.Add(new Text(workspace.SandboxBadge) { Style = "font-size:10px;color:var(--arc-text-secondary);" });
+                meta.Add(new Text(workspace.SandboxBadge) { Style = "font-size:10px;color:var(--arc-text-secondary);white-space:nowrap;" });
             }
 
             headerRows.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:5px;padding-left:18px;",
+                Style = "display:flex;flex-direction:row;align-items:center;gap:5px;padding-left:18px;overflow:hidden;",
                 Children = meta,
             });
         }
 
+        var addSessionBtn = new Div
+        {
+            Class = "octopus-panel-icon-btn",
+            OnClick = _ => State?.RequestNewSession(workspace.Id),
+            Children = [new Svg(ArcIcons.Plus) { Style = "width:12px;height:12px;" }],
+        };
+        addSessionBtn.Attributes["data-slot"] = "workspace-add-session";
+        addSessionBtn.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.NewItem);
+
         var headerBar = new Div
         {
-            Style = "display:flex;flex-direction:row;align-items:center;gap:4px;",
+            Class = "octopus-ws-header",
             Children =
             [
                 new Div
                 {
                     Class = "octopus-row",
-                    Style = "flex-direction:column;align-items:stretch;flex:1;padding:4px 6px;gap:2px;",
+                    Style = "flex-direction:column;align-items:stretch;flex:1;min-width:0;padding:4px 6px;gap:2px;",
                     OnClick = _ => State?.ToggleWorkspaceExpanded(workspace.Id),
                     Children = headerRows,
                 },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => State?.RequestNewSession(workspace.Id),
-                    Children = [new Svg(ArcIcons.Plus) { Style = "width:12px;height:12px;" }],
-                },
+                addSessionBtn,
             ],
         };
 
@@ -166,7 +184,7 @@ public sealed class AwWorkspaceGroupView : Component
 
             groupChildren.Add(new Div
             {
-                Style = "display:flex;flex-direction:column;gap:2px;margin-left:10px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
+                Style = "display:flex;flex-direction:column;gap:1px;margin-left:10px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
                 Children = itemsList,
             });
         }

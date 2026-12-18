@@ -2,15 +2,15 @@ using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.AwAUI.Common.Icons;
-using ArcButton = AwA.Arc.Button;
+using Octopus.App.Localization;
 using ArcInput = AwA.Arc.Input;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.AwAUI.Explorer;
 
 /// <summary>
-/// Global workspace text search panel with case/whole-word/regex toggles, include glob filter, and
-/// file-grouped match results that navigate directly to line &amp; column.
+/// Global workspace text search panel with crisp regex / case / whole-word toggle pills,
+/// include glob filter, and file-grouped match results with line number badges and match highlights.
 /// </summary>
 public sealed class AwSearchPanelView : Component
 {
@@ -40,8 +40,14 @@ public sealed class AwSearchPanelView : Component
 
     public Action<AwSearchResultMatch>? OnMatchClicked { get; set; }
 
+    protected override void OnMount()
+    {
+        AwExplorerStyles.EnsureRegistered();
+    }
+
     protected override Node Build()
     {
+        AwExplorerStyles.EnsureRegistered();
         var resultNodes = new NodeList();
         var totalMatches = 0;
 
@@ -57,13 +63,15 @@ public sealed class AwSearchPanelView : Component
                 {
                     new Div
                     {
-                        Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 3px 4px;",
+                        Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 3px 4px; min-width: 0;",
                         Children =
                         {
                             new FileIconView { IconKey = FileIcons.KeyFor(group.RelativePath, isDirectory: false), Size = 14 },
                             new Span
                             {
-                                Style = "font-size: var(--arc-type-xs); font-weight: 600; flex: 1;",
+                                Class = "octopus-tree-name",
+                                Style = "font-size: 11.5px; font-weight: 600; color: var(--arc-foreground);",
+                                Attributes = { ["title"] = group.RelativePath },
                                 Children = { new Text(group.RelativePath) },
                             },
                             new Badge
@@ -82,28 +90,27 @@ public sealed class AwSearchPanelView : Component
                 groupDiv.Children.Add(new Div
                 {
                     Key = $"{match.FilePath}:{match.LineNumber}:{match.Column}",
-                    Class = "octopus-row",
+                    Class = "octopus-file-tree-row",
                     Attributes = { ["data-slot"] = "search-match-row" },
-                    Style = "padding: 2px 6px 2px 22px; gap: 6px;",
+                    Style = "padding: 2px 6px 2px 18px; gap: 6px;",
                     OnClick = _ => OnMatchClicked?.Invoke(captured),
                     Children =
                     {
                         new Span
                         {
-                            Style = "font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); min-width: 28px;",
+                            Class = "octopus-search-line-badge",
+                            Attributes = { ["data-slot"] = "search-line-badge" },
                             Children = { new Text(match.LineNumber.ToString(CultureInfo.InvariantCulture)) },
                         },
-                        new Span
-                        {
-                            Style = "font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); flex: 1;",
-                            Children = { new Text(match.LineText.Trim()) },
-                        },
+                        BuildHighlightedLine(match, Query),
                     },
                 });
             }
 
             resultNodes.Add(groupDiv);
         }
+
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
         return new Div
         {
@@ -112,52 +119,61 @@ public sealed class AwSearchPanelView : Component
                 ["data-slot"] = "search-panel-view",
                 ["data-match-count"] = totalMatches.ToString(CultureInfo.InvariantCulture),
             },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px; gap: 6px;",
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px; gap: 6px; min-height: 0;",
             Children =
             {
                 new SearchField
                 {
                     Size = ControlSize.Small,
                     Value = Query,
-                    Placeholder = "Search across files...",
+                    Placeholder = AppLangResources.Get(AppLangResourceKind.ExplorerSearchContentPlaceholder),
                     ValueChanged = v => OnQueryChanged?.Invoke(v),
                     OnSubmit = v => OnSearchSubmitted?.Invoke(v),
                     Rest = new AttributeDictionary { ["data-slot"] = "search-query-input" },
                 },
                 new Div
                 {
-                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
                     Children =
                     {
-                        new ArcButton
+                        new Div
                         {
-                            Variant = CaseSensitive ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
+                            Class = CaseSensitive ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-case-toggle",
+                                ["title"] = isZh ? "区分大小写" : "Match Case",
+                            },
                             OnClick = _ => OnCaseSensitiveChanged?.Invoke(!CaseSensitive),
-                            Rest = new AttributeDictionary { ["data-slot"] = "search-case-toggle" },
-                            Children = new NodeList { new Text("Aa") },
+                            Children = [new Text("Aa")],
                         },
-                        new ArcButton
+                        new Div
                         {
-                            Variant = WholeWord ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
+                            Class = WholeWord ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-word-toggle",
+                                ["title"] = isZh ? "全词匹配" : "Match Whole Word",
+                            },
                             OnClick = _ => OnWholeWordChanged?.Invoke(!WholeWord),
-                            Rest = new AttributeDictionary { ["data-slot"] = "search-word-toggle" },
-                            Children = new NodeList { new Text("ab") },
+                            Children = [new Text("ab")],
                         },
-                        new ArcButton
+                        new Div
                         {
-                            Variant = UseRegex ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
+                            Class = UseRegex ? "octopus-search-toggle active" : "octopus-search-toggle",
+                            Attributes =
+                            {
+                                ["data-slot"] = "search-regex-toggle",
+                                ["title"] = isZh ? "使用正则表达式" : "Use Regular Expression",
+                            },
                             OnClick = _ => OnUseRegexChanged?.Invoke(!UseRegex),
-                            Rest = new AttributeDictionary { ["data-slot"] = "search-regex-toggle" },
-                            Children = new NodeList { new Text(".*") },
+                            Children = [new Text(".*")],
                         },
                         new ArcInput
                         {
                             Size = ControlSize.Small,
                             Value = IncludeGlob,
-                            Placeholder = "files to include (e.g. *.cs)",
+                            Placeholder = isZh ? "包含文件 (如 *.cs)" : "files to include (e.g. *.cs)",
                             ValueChanged = v => OnIncludeGlobChanged?.Invoke(v),
                             Class = "flex-1",
                         },
@@ -167,14 +183,16 @@ public sealed class AwSearchPanelView : Component
                 {
                     Orientation = ScrollOrientation.Vertical,
                     ShowFadeMask = false,
-                    Class = "flex-1",
+                    Class = "flex-1 min-h-0",
                     Children = new NodeList
                     {
                         resultNodes.Count == 0
                             ? new EmptyState
                             {
                                 Icon = ArcIcons.Search,
-                                Description = string.IsNullOrWhiteSpace(Query) ? "Enter text to search the workspace." : "No results found.",
+                                Description = string.IsNullOrWhiteSpace(Query)
+                                    ? AppLangResources.Get(AppLangResourceKind.ExplorerSearchContentPlaceholder)
+                                    : AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches),
                             }
                             : new Div
                             {
@@ -184,6 +202,55 @@ public sealed class AwSearchPanelView : Component
                     },
                 },
             },
+        };
+    }
+
+    private static Node BuildHighlightedLine(AwSearchResultMatch match, string query)
+    {
+        var raw = match.LineText ?? string.Empty;
+        var leadingTrim = 0;
+        while (leadingTrim < raw.Length && char.IsWhiteSpace(raw[leadingTrim]))
+        {
+            leadingTrim++;
+        }
+
+        var trimmed = raw[leadingTrim..].TrimEnd();
+        var start = match.MatchLength > 0 ? match.MatchStart - leadingTrim : -1;
+        var length = match.MatchLength;
+
+        if ((start < 0 || start + length > trimmed.Length) && !string.IsNullOrEmpty(query))
+        {
+            start = trimmed.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            length = start >= 0 ? query.Length : 0;
+        }
+
+        if (start >= 0 && length > 0 && start + length <= trimmed.Length)
+        {
+            var before = trimmed[..start];
+            var hit = trimmed[start..(start + length)];
+            var after = trimmed[(start + length)..];
+            return new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; flex: 1; min-width: 0; overflow: hidden; font-family: var(--arc-font-mono); font-size: 11.5px; white-space: nowrap;",
+                Children =
+                [
+                    new Text(before),
+                    new Span
+                    {
+                        Class = "octopus-search-highlight",
+                        Attributes = { ["data-slot"] = "search-match-highlight" },
+                        Children = { new Text(hit) },
+                    },
+                    new Text(after),
+                ],
+            };
+        }
+
+        return new Span
+        {
+            Class = "octopus-tree-name",
+            Style = "font-family: var(--arc-font-mono); font-size: 11.5px;",
+            Children = { new Text(trimmed) },
         };
     }
 

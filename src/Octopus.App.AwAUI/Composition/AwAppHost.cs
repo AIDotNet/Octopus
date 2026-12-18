@@ -116,7 +116,11 @@ public static class AwAppHost
             {
             }
 
-            if (previous is IDisposable disposable)
+            if (previous is IAsyncDisposable asyncDisposable)
+            {
+                asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+            }
+            else if (previous is IDisposable disposable)
             {
                 disposable.Dispose();
             }

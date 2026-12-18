@@ -1,47 +1,73 @@
-<div class="octo-settings-page" data-slot="channel-detail-view">
-    <div class="octo-row-between">
-        <div class="octo-row-inline">
-            <Icon Document="@ArcIcons.MessageSquare" Size="18px" />
-            <text class="octo-settings-title">@Channel.DisplayName</text>
-            <AwA.Arc.Badge Variant="@(Channel.IsConnected ? BadgeVariant.Success : BadgeVariant.Danger)">
-                @Channel.StatusText
-            </AwA.Arc.Badge>
+<div class="octo-settings-page" data-slot="channel-detail-view" data-lang="@LangVersion">
+    @if (Channel is null)
+    {
+        <AwA.Arc.EmptyState Icon="@ArcIcons.MessageSquare"
+                            Title="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyTitle)"
+                            Description="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)" />
+    }
+    else
+    {
+        <div class="octo-row-between">
+            <div class="octo-row-inline" style="gap: 8px;">
+                @if (OnBack is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnBack.Invoke())">
+                        <Icon Document="@ArcIcons.ChevronLeft" Size="14px" />
+                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailBack)</span>
+                    </AwA.Arc.Button>
+                }
+                <Icon Document="@ArcIcons.MessageSquare" Size="16px" />
+                <text class="octo-settings-title" style="font-size: 15px;">@Channel.DisplayName</text>
+                <AwA.Arc.Badge Variant="@(Channel.IsConnected ? BadgeVariant.Success : BadgeVariant.Danger)">
+                    @Channel.StatusText
+                </AwA.Arc.Badge>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke(Channel.Id))">
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelReconnect)</span>
+            </AwA.Arc.Button>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke(Channel.Id))">
-            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
-            <span>@AwSettingsText.Bi("重新连接", "Reconnect")</span>
-        </AwA.Arc.Button>
-    </div>
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi("频道配置", "Channel Configuration")">
-        <AwSettingsRow Header="@AwSettingsText.Bi("平台", "Platform")">
-            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@Channel.Platform</AwA.Arc.Badge>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("回复策略", "Delivery Mode")">
-            <text class="octo-settings-mono">@Channel.DeliveryMode</text>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("群聊策略", "Group Policy")">
-            <text class="octo-settings-mono">@Channel.GroupPolicy</text>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("权限策略", "Permission")">
-            <text class="octo-settings-mono">@Channel.PermissionMode</text>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("运行位置", "Host")">
-            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">
-                @(Channel.IsRemoteHost ? AwSettingsText.Bi("远端主机", "Remote Host") : AwSettingsText.Bi("本机", "Local"))
-            </AwA.Arc.Badge>
-        </AwSettingsRow>
-    </AwSettingsGroup>
+        <AwSettingsGroup Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailDeliverySection)">
+            <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels)">
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@Channel.Platform</AwA.Arc.Badge>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailStreamMode)">
+                <text class="octo-settings-mono">@Channel.DeliveryMode</text>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicy)">
+                <text class="octo-settings-mono">@Channel.GroupPolicy</text>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)">
+                <text class="octo-settings-mono">@AwBotUiHelpers.FormatPermissionMode(Channel.PermissionMode)</text>
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailRunningOn)">
+                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">
+                    @(Channel.IsRemoteHost ? AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote) : AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal))
+                </AwA.Arc.Badge>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    }
 </div>
 
 @code {
-    public AwBotChannelEntry Channel { get; set; } = new("ch-1", "telegram", "Telegram Bot", "stream_edit", "mention_only", "ask", true, false, "Connected");
+    public AwBotChannelEntry? Channel { get; set; }
 
     public Action<string>? OnReconnect { get; set; }
+
+    public Action? OnBack { get; set; }
+
+    [State]
+    private int _langVersion;
 
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
     }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 }

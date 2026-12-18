@@ -7,7 +7,6 @@ using AwAUI.UI;
 using Octopus.App.AwAUI.RunConfigs;
 using Octopus.App.Localization;
 using Octopus.Git;
-using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.AwAUI.Explorer;
@@ -49,6 +48,7 @@ public sealed class AwExplorerPanelView : Component
 
     protected override void OnMount()
     {
+        AwExplorerStyles.EnsureRegistered();
         SubscribeState(State);
     }
 
@@ -59,10 +59,12 @@ public sealed class AwExplorerPanelView : Component
 
     protected override Node Build()
     {
+        AwExplorerStyles.EnsureRegistered();
         SubscribeState(State);
 
         var root = new Div
         {
+            Class = "octopus-explorer-root",
             Attributes =
             {
                 ["data-slot"] = "explorer-panel-view",
@@ -70,8 +72,6 @@ public sealed class AwExplorerPanelView : Component
                     ? $"plugin:{State.ActivePluginPanelId}"
                     : State.ActiveTab.ToString().ToLowerInvariant(),
             },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; "
-                + "background-color: var(--octopus-theme-panel-background, var(--arc-surface)); min-height: 0;",
             Children = { BuildTabBar() },
         };
 
@@ -115,22 +115,42 @@ public sealed class AwExplorerPanelView : Component
     {
         var tabs = new NodeList
         {
-            BuildBuiltInTabButton(AwExplorerTabKind.Files, "Files", ArcIcons.Folder, "explorer-tab-files"),
+            BuildBuiltInTabButton(
+                AwExplorerTabKind.Files,
+                AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles),
+                ArcIcons.Folder,
+                "explorer-tab-files"),
         };
 
         if (State.HasGitRepositories)
         {
-            tabs.Add(BuildBuiltInTabButton(AwExplorerTabKind.Git, "Git", ArcIcons.GitBranch, "explorer-tab-git"));
+            tabs.Add(BuildBuiltInTabButton(
+                AwExplorerTabKind.Git,
+                AppLangResources.Get(AppLangResourceKind.ExplorerTabGit),
+                ArcIcons.GitBranch,
+                "explorer-tab-git"));
         }
 
-        tabs.Add(BuildBuiltInTabButton(AwExplorerTabKind.Search, "Search", ArcIcons.Search, "explorer-tab-search"));
+        tabs.Add(BuildBuiltInTabButton(
+            AwExplorerTabKind.Search,
+            AppLangResources.Get(AppLangResourceKind.ExplorerSearchByContent),
+            ArcIcons.Search,
+            "explorer-tab-search"));
 
         if (State.ShowTunnelsTab || State.Tunnels.Count > 0)
         {
-            tabs.Add(BuildBuiltInTabButton(AwExplorerTabKind.Tunnels, "Tunnels", ArcIcons.Server, "explorer-tab-tunnels"));
+            tabs.Add(BuildBuiltInTabButton(
+                AwExplorerTabKind.Tunnels,
+                AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels),
+                ArcIcons.Server,
+                "explorer-tab-tunnels"));
         }
 
-        tabs.Add(BuildBuiltInTabButton(AwExplorerTabKind.RunConfigs, "Run", ArcIcons.Play, "explorer-tab-runconfigs"));
+        tabs.Add(BuildBuiltInTabButton(
+            AwExplorerTabKind.RunConfigs,
+            AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "运行" : "Run",
+            ArcIcons.Play,
+            "explorer-tab-runconfigs"));
 
         var (inlinePlugins, overflowPlugins) = State.SplitPluginPanels();
         foreach (var plugin in inlinePlugins)
@@ -145,22 +165,23 @@ public sealed class AwExplorerPanelView : Component
             };
             if (isActive)
             {
-                buttonChildren.Add(new Span { Style = "margin-left: 4px;", Children = { new Text(plugin.Title) } });
+                buttonChildren.Add(new Text(plugin.Title));
             }
 
-            tabs.Add(new ArcButton
+            var pluginBtn = new Div
             {
                 Key = $"plugin-tab-{panelId}",
-                Variant = isActive ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                Size = ControlSize.Small,
+                Class = isActive ? "octopus-explorer-tab-btn active" : "octopus-explorer-tab-btn",
                 OnClick = _ => State.SelectPluginPanel(panelId),
-                Rest = new AttributeDictionary
+                Attributes =
                 {
                     ["data-slot"] = "explorer-plugin-tab",
                     ["data-plugin-panel-id"] = panelId,
+                    ["title"] = plugin.Title,
                 },
                 Children = buttonChildren,
-            });
+            };
+            tabs.Add(pluginBtn);
         }
 
         if (overflowPlugins.Count > 0)
@@ -176,7 +197,9 @@ public sealed class AwExplorerPanelView : Component
                     OnClick: () => State.SelectPluginPanel(panelId)));
                 overflowItems.Add(new ArcMenuItem(
                     Id: $"pin-first-{panelId}",
-                    Label: $"Pin \"{plugin.Title}\" first",
+                    Label: AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? $"置顶「{plugin.Title}」"
+                        : $"Pin \"{plugin.Title}\" first",
                     Icon: ArcIcons.Pin,
                     OnClick: () => State.MovePluginPanel(panelId, 0)));
             }
@@ -187,20 +210,21 @@ public sealed class AwExplorerPanelView : Component
                 {
                     ["data-slot"] = "plugin-overflow-button",
                     ["data-overflow-count"] = overflowPlugins.Count.ToString(CultureInfo.InvariantCulture),
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerPluginOverflowTooltip),
                 },
                 Children =
                 {
                     new DropdownMenu
                     {
-                        Trigger = new ArcButton
+                        Trigger = new Div
                         {
-                            Variant = ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
-                            Rest = new AttributeDictionary
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes =
                             {
                                 ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ExplorerPluginOverflowTooltip),
+                                ["title"] = AppLangResources.Get(AppLangResourceKind.ExplorerPluginOverflowTooltip),
                             },
-                            Children = new NodeList { new Icon { Document = ArcIcons.Ellipsis, Size = "14px" } },
+                            Children = new NodeList { new Text("»") { Style = "font-size: 13px; font-weight: 700;" } },
                         },
                         Items = overflowItems,
                     },
@@ -210,14 +234,13 @@ public sealed class AwExplorerPanelView : Component
 
         return new Div
         {
+            Class = "octopus-explorer-tabbar",
             Attributes =
             {
                 ["data-slot"] = "explorer-tab-bar",
                 ["data-inline-plugin-count"] = inlinePlugins.Count.ToString(CultureInfo.InvariantCulture),
                 ["data-overflow-plugin-count"] = overflowPlugins.Count.ToString(CultureInfo.InvariantCulture),
             },
-            Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; padding: 6px 8px; "
-                + "border-bottom: 1px solid var(--arc-border-subtle); flex-wrap: nowrap; overflow: hidden;",
             Children = tabs,
         };
     }
@@ -228,16 +251,20 @@ public sealed class AwExplorerPanelView : Component
         var children = new NodeList { new Icon { Document = icon, Size = "13px" } };
         if (isActive)
         {
-            children.Add(new Span { Style = "margin-left: 4px;", Children = { new Text(label) } });
+            children.Add(new Text(label));
         }
 
-        return new ArcButton
+        return new Div
         {
             Key = slot,
-            Variant = isActive ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-            Size = ControlSize.Small,
+            Class = isActive ? "octopus-explorer-tab-btn active" : "octopus-explorer-tab-btn",
             OnClick = _ => State.SelectBuiltInTab(tab),
-            Rest = new AttributeDictionary { ["data-slot"] = slot },
+            Attributes =
+            {
+                ["data-slot"] = slot,
+                ["title"] = label,
+                ["aria-label"] = label,
+            },
             Children = children,
         };
     }
@@ -297,6 +324,11 @@ public sealed class AwExplorerPanelView : Component
                 OnCopyRelativePath = OnCopyRelativePath,
                 OnRevealInFileManager = OnRevealFile,
                 OnDragToSession = OnDragFileToSession,
+                OnCollapseAll = () =>
+                {
+                    State.CollapseAllFolders();
+                    Invalidate();
+                },
             },
             AwExplorerTabKind.Git => new AwGitRepositoriesView
             {

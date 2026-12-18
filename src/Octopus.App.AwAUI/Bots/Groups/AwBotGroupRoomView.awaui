@@ -1,53 +1,105 @@
+@using global::System.Globalization
 @using global::Octopus.Core.Bots
 
-<div class="octo-bots-workspace" data-slot="bot-group-room" data-rev="@Revision">
-    <div class="octo-bots-center">
-        <div class="octo-bots-topbar">
-            <div class="octo-row-inline">
-                <Icon Document="@ArcIcons.Users" Size="16px" />
-                <text style="font-weight: 600;">@Group.Name</text>
-                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{Members.Count} 位成员", $"{Members.Count} members")</AwA.Arc.Badge>
-            </div>
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowInspector = !ShowInspector)">
-                <Icon Document="@ArcIcons.PanelRight" Size="14px" />
-            </AwA.Arc.Button>
-        </div>
-
-        <div class="octo-bot-chat-stream">
-            @foreach (var msg in _messages)
-            {
-                <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
-                    <div class="octo-row-between">
-                        <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
-                        <text class="octo-settings-mono">@msg.Timestamp</text>
-                    </div>
-                    <text>@msg.Content</text>
-                </div>
-            }
-        </div>
-
-        <div class="octo-bot-composer">
-            <div style="flex: 1;">
-                <AwA.Arc.Input Value="@DraftMessage"
-                               ValueChanged="@(v => DraftMessage = v)"
-                               Placeholder="@AwSettingsText.Bi("使用 @Bot 名称点名协作，或直接发消息给群组…", "Use @BotName to route a task, or message the group…")"
-                               Size="ControlSize.Small" />
-            </div>
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
-                <Icon Document="@ArcIcons.Send" Size="13px" />
-                <span>@AwSettingsText.Bi("发送", "Send")</span>
-            </AwA.Arc.Button>
-        </div>
-    </div>
-
-    @if (ShowInspector)
+<div class="octo-bots-workspace" data-slot="bot-group-room" data-lang="@LangVersion" data-rev="@Revision">
+    @if (Group is null)
     {
-        <AwBotGroupRightPanelView Group="@Group" Members="@Members" />
+        <div class="octo-bots-workspace-empty" data-slot="bot-group-room-empty">
+            <div class="octo-bots-empty-icon-box">
+                <Icon Document="@ArcIcons.Users" Size="18px" />
+            </div>
+            <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyTitle)</text>
+            <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 300px;">
+                @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRightEmptyDescription)
+            </text>
+        </div>
+    }
+    else
+    {
+        <div class="octo-bots-center">
+            <div class="octo-bots-topbar">
+                <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                    <div class="octo-group-avatar-cluster">
+                        @if (Members.Count == 0)
+                        {
+                            <Icon Document="@ArcIcons.Users" Size="12px" />
+                        }
+                        else if (Members.Count == 1)
+                        {
+                            <div class="octo-group-avatar-tile-single" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(Members[0].Color)};")">
+                                @AwBotUiHelpers.GetInitial(Members[0].Name)
+                            </div>
+                        }
+                        else
+                        {
+                            @foreach (var member in Members.Take(4))
+                            {
+                                <div @key="@member.Id" class="octo-group-avatar-tile" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(member.Color)};")">
+                                    @AwBotUiHelpers.GetInitial(member.Name)
+                                </div>
+                            }
+                        }
+                    </div>
+                    <text style="font-size: 13.5px; font-weight: 600;">@Group.Name</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupMemberCount, Members.Count)</AwA.Arc.Badge>
+                </div>
+
+                <div class="@(ShowInspector ? "octo-bots-icon-btn active" : "octo-bots-icon-btn")"
+                     @onclick="@(() => ShowInspector = !ShowInspector)">
+                    <Icon Document="@ArcIcons.PanelRight" Size="14px" />
+                </div>
+            </div>
+
+            <div class="octo-bot-chat-stream">
+                @if (_messages.Count == 0)
+                {
+                    <div class="octo-bots-workspace-empty" data-slot="bot-group-messages-empty">
+                        <div class="octo-bots-empty-icon-box">
+                            <Icon Document="@ArcIcons.Users" Size="18px" />
+                        </div>
+                        <text style="font-size: 14px; font-weight: 600;">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyTitle)</text>
+                        <text style="font-size: 12px; color: var(--arc-text-secondary); max-width: 320px;">
+                            @AwBotUiHelpers.L(AppLangResourceKind.BotGroupRoomEmptyDescription)
+                        </text>
+                    </div>
+                }
+                else
+                {
+                    @foreach (var msg in _messages)
+                    {
+                        <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                            <div class="octo-row-between">
+                                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
+                                <text class="octo-settings-mono">@msg.Timestamp</text>
+                            </div>
+                            <text>@msg.Content</text>
+                        </div>
+                    }
+                }
+            </div>
+
+            <div class="octo-bot-composer">
+                <div style="flex: 1;">
+                    <AwA.Arc.Input Value="@DraftMessage"
+                                   ValueChanged="@(v => DraftMessage = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
+                    <Icon Document="@ArcIcons.Send" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        @if (ShowInspector)
+        {
+            <AwBotGroupRightPanelView Group="@Group" Members="@Members" />
+        }
     }
 </div>
 
 @code {
-    public AwBotGroupEntry Group { get; set; } = new("grp-1", "Release War Room", "local", [], "~/code/Octopus", 0);
+    public AwBotGroupEntry? Group { get; set; }
     public IReadOnlyList<BotDefinition> Members { get; set; } = [];
 
     [State]
@@ -57,15 +109,23 @@
     private string _draftMessage = "";
 
     [State]
+    private int _langVersion;
+
+    [State]
     private int _revision;
 
-    private readonly List<AwBotMessageItem> _messages =
-    [
-        new("m1", "PR Guardian", "assistant", "Wave 2 Settings & Bots migration build is green with 0 warnings.", "16:10"),
-        new("m2", "Cloud Ops Bot", "assistant", "All 3 cloud nodes healthy; egress metering verified.", "16:12"),
-    ];
+    private readonly List<AwBotMessageItem> _messages = [];
 
-    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
     private void OnSend(global::AwAUI.UI.PointerEvent _)
     {
@@ -75,7 +135,12 @@
             return;
         }
 
-        _messages.Add(new AwBotMessageItem(Guid.NewGuid().ToString("N"), "You", "user", text, DateTime.Now.ToString("HH:mm")));
+        _messages.Add(new AwBotMessageItem(
+            Guid.NewGuid().ToString("N"),
+            AwBotUiHelpers.IsZh ? "你" : "You",
+            "user",
+            text,
+            DateTime.Now.ToString("HH:mm", CultureInfo.InvariantCulture)));
         DraftMessage = "";
         Revision++;
     }

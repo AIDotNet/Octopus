@@ -1,25 +1,53 @@
-<div class="octo-bot-dialog-card" data-slot="bot-share-dialog">
+<div class="octo-bot-dialog-card" data-slot="bot-share-dialog" data-lang="@LangVersion">
     <div class="octo-row-between">
-        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi($"分享 Bot · {BotName}", $"Share Bot · {BotName}")</text>
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">
+            @(string.IsNullOrWhiteSpace(BotName)
+                ? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)
+                : $"{AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)} · {BotName}")
+        </text>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
-    <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AwSettingsText.Bi("导出包会自动剔除 API 密钥、频道 Token 与对话历史。", "Exported bundle automatically strips API keys, channel tokens, and chat history.")" />
-    <AwA.Arc.Textarea Value="@SetupNotes" ValueChanged="@(v => SetupNotes = v)" Rows="4" Placeholder="@AwSettingsText.Bi("给接收者的安装说明…", "Setup notes for recipients…")" />
+    <AwA.Arc.Alert Tone="AlertTone.Info"
+                   Title="@AwBotUiHelpers.L(AppLangResourceKind.BotShareSecurityCheck)"
+                   Description="@AwBotUiHelpers.L(AppLangResourceKind.BotShareFooterHint)" />
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotes)</text>
+        <AwA.Arc.Textarea Value="@SetupNotes"
+                          ValueChanged="@(v => SetupNotes = v)"
+                          Rows="4"
+                          Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotesPlaceholder)" />
+    </div>
     <div class="octo-row-between">
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
-        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnExport?.Invoke(SetupNotes))">@AwSettingsText.Bi("导出 .octobot", "Export .octobot")</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnExport?.Invoke(SetupNotes))">
+            @AwBotUiHelpers.L(AppLangResourceKind.BotShareCopyConfig)
+        </AwA.Arc.Button>
     </div>
 </div>
 
 @code {
-    public string BotName { get; set; } = "Bot";
+    public string BotName { get; set; } = "";
     public Action<string>? OnExport { get; set; }
     public Action? OnClose { get; set; }
 
     [State]
     private string _setupNotes = "";
 
-    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 }

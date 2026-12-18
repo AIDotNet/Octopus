@@ -1,15 +1,17 @@
 @using System.ComponentModel
-@using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Localization
 
 <div class="aw-agent-empty" data-slot="agent-conversation-empty">
-    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="32" />
+    <div class="aw-empty-logo-ring">
+        <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="32" />
+    </div>
 
-    <text style="font-size: var(--arc-type-lg); font-weight: 600;" data-slot="agent-empty-title">
+    <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground); text-align: center;"
+          data-slot="agent-empty-title">
         @State.EmptyTitle
     </text>
 
-    <text style="font-size: var(--arc-type-sm); color: var(--arc-text-muted); text-align: center; max-width: 440px;">
+    <text style="font-size: var(--arc-type-sm); color: var(--arc-text-muted); text-align: center; max-width: 460px; line-height: 1.45;">
         @AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyHint)
     </text>
 
@@ -20,8 +22,8 @@
             {
                 var badge = State.Composer.CapabilityBadges[i];
                 <div @key="@($"cap-{i}-{badge}")"
-                     style="padding: 2px 8px; border-radius: 8px; background-color: var(--arc-surface-muted);">
-                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">@badge</text>
+                     style="padding: 2px 9px; border-radius: 999px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);">
+                    <text style="font-size: 11px; color: var(--arc-text-muted); font-weight: 500;">@badge</text>
                 </div>
             }
         </div>
@@ -29,16 +31,16 @@
 
     @if (State.QuickPrompts.Count > 0)
     {
-        <div class="aw-agent-empty-chips" style="margin-top: 4px;" data-slot="agent-empty-quick-prompts">
+        <div class="aw-agent-empty-chips" style="margin-top: 6px;" data-slot="agent-empty-quick-prompts">
             @for (var i = 0; i < State.QuickPrompts.Count; i++)
             {
                 var prompt = State.QuickPrompts[i];
-                <div @key="@($"qp-{i}-{prompt}")" data-slot="agent-quick-prompt-chip">
-                    <ArcButton Variant="ButtonVariant.Secondary"
-                               Size="ControlSize.Small"
-                               OnClick="@(_ => OnQuickPromptSelected?.Invoke(prompt))">
-                        <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@prompt</text>
-                    </ArcButton>
+                <div @key="@($"qp-{i}-{prompt}")"
+                     class="aw-prompt-chip"
+                     data-slot="agent-quick-prompt-chip"
+                     @onclick="@(_ => OnQuickPromptSelected?.Invoke(prompt))">
+                    <Icon Document="@ArcIcons.Sparkles" Size="12px" />
+                    <text>@prompt</text>
                 </div>
             }
         </div>

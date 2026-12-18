@@ -24,10 +24,12 @@ public sealed class AwProjectGroupView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
     }
 
     protected override Node Build()
     {
+        AwSidebarStyles.EnsureRegistered();
         var group = Group;
         if (group is null)
         {
@@ -43,26 +45,39 @@ public sealed class AwProjectGroupView : Component
                 var bg = i < Members.Count ? Members[i].BackgroundHex : "var(--arc-surface-muted)";
                 tiles.Add(new Div
                 {
-                    Style = $"width:11px;height:11px;border-radius:3px;background-color:{bg};",
+                    Style = $"width:10px;height:10px;border-radius:3px;background-color:{bg};",
                 });
             }
 
             var folder = new Div
             {
-                Class = hasActive ? "octopus-rail-chip active" : "octopus-rail-chip",
+                Class = hasActive ? "octopus-rail-tile active" : "octopus-rail-tile inactive",
                 OnClick = _ => OnToggleGroup?.Invoke(group.Id),
                 Style = "padding:3px;",
                 Children =
                 [
                     new Div
                     {
-                        Style = "display:flex;flex-wrap:wrap;width:24px;height:24px;gap:2px;align-items:center;justify-content:center;",
+                        Style = "display:flex;flex-wrap:wrap;width:22px;height:22px;gap:2px;align-items:center;justify-content:center;",
                         Children = tiles,
                     },
                 ],
             };
             folder.Attributes["data-project-group"] = group.Id;
-            return folder;
+            folder.Attributes["title"] = group.Name;
+
+            var slotChildren = new NodeList();
+            if (hasActive)
+            {
+                slotChildren.Add(new Div { Class = "octopus-rail-active-pill" });
+            }
+
+            slotChildren.Add(folder);
+            return new Div
+            {
+                Class = "octopus-rail-slot",
+                Children = slotChildren,
+            };
         }
 
         var capsuleChildren = new NodeList
@@ -70,9 +85,9 @@ public sealed class AwProjectGroupView : Component
             new Div
             {
                 Class = "octopus-row",
-                Style = "width:30px;height:24px;justify-content:center;",
+                Style = "width:30px;height:22px;justify-content:center;",
                 OnClick = _ => OnToggleGroup?.Invoke(group.Id),
-                Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:15px;height:15px;color:{group.TintHex};" }],
+                Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:14px;height:14px;color:{group.TintHex};" }],
             },
         };
 

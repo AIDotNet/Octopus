@@ -5,7 +5,7 @@
 </div>
 
 @code {
-    public BotDefinition Bot { get; set; } = new() { Name = "Cloud Ops Bot", HostDeviceKey = "remote:cloud-hk-01" };
+    public BotDefinition? Bot { get; set; }
     public Action? OnConfigureRemoteChannel { get; set; }
 
     protected override void OnMount() => AwBotsStyles.EnsureRegistered();

@@ -18,7 +18,9 @@ public static class AwSettingsStyles
             flex-direction: row;
             width: 100%;
             height: 100%;
+            min-width: 0;
             min-height: 0;
+            overflow: hidden;
             background-color: var(--octopus-theme-settings-background, var(--arc-background));
             color: var(--arc-foreground);
             font-family: var(--arc-font-body);
@@ -28,19 +30,23 @@ public static class AwSettingsStyles
         .octo-settings-sidebar {
             display: flex;
             flex-direction: column;
-            width: var(--octopus-settings-nav-width, 236px);
+            width: var(--octopus-settings-nav-width, 220px);
+            min-width: 220px;
             flex-shrink: 0;
             min-height: 0;
+            overflow: hidden;
             background-color: var(--octopus-theme-settings-sidebar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
         }
 
         .octo-settings-sidebar-header {
             display: flex;
             flex-direction: column;
             gap: 8px;
-            padding: 12px 10px 8px 10px;
+            padding: 10px 10px 8px 10px;
             border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
         }
 
         .octo-settings-nav-scroll {
@@ -49,8 +55,9 @@ public static class AwSettingsStyles
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            padding: 8px 10px 16px 10px;
-            gap: 12px;
+            overflow-x: hidden;
+            padding: 8px 8px 16px 8px;
+            gap: 10px;
         }
 
         .octo-settings-nav-group {
@@ -60,10 +67,13 @@ public static class AwSettingsStyles
         }
 
         .octo-settings-nav-group-header {
-            font-size: var(--arc-type-xs);
+            font-size: 11px;
             font-weight: 600;
             color: var(--arc-text-muted);
-            padding: 4px 8px 3px 8px;
+            padding: 4px 8px 2px 8px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .octo-settings-nav-item {
@@ -71,12 +81,17 @@ public static class AwSettingsStyles
             flex-direction: row;
             align-items: center;
             gap: 8px;
-            padding: 6px 8px;
-            border-radius: var(--arc-radius-control, 6px);
+            min-height: 30px;
+            padding: 5px 9px;
+            border-radius: 7px;
             color: var(--arc-text-secondary);
             background-color: transparent;
             cursor: pointer;
             font-size: var(--arc-type-sm);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octo-settings-nav-item:hover {
@@ -112,6 +127,7 @@ public static class AwSettingsStyles
             flex: 1;
             min-width: 0;
             min-height: 0;
+            overflow: hidden;
         }
 
         .octo-settings-context-bar {
@@ -123,23 +139,28 @@ public static class AwSettingsStyles
             padding: 9px 22px;
             background-color: var(--arc-surface-muted);
             border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
         }
 
         .octo-settings-content-scroll {
             display: flex;
             flex-direction: column;
             flex: 1;
+            min-width: 0;
             min-height: 0;
             overflow-y: auto;
+            overflow-x: hidden;
         }
 
         .octo-settings-content-inner {
             display: flex;
             flex-direction: column;
             width: 100%;
-            max-width: 820px;
-            padding: 24px 28px 40px 28px;
+            max-width: 760px;
+            margin: 0 auto;
+            padding: 24px 28px 44px 28px;
             gap: 18px;
+            box-sizing: border-box;
         }
 
         .octo-settings-page {
@@ -203,9 +224,11 @@ public static class AwSettingsStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
+            min-height: 44px;
             gap: 16px;
-            padding: 11px 14px;
+            padding: 10px 14px;
             border-bottom: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
         }
 
         .octo-settings-row:last-child {

@@ -139,6 +139,19 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
         return true;
     }
 
+    public bool DiscardChange(string relativePath)
+    {
+        var idx = FindIndex(UnstagedChanges, relativePath);
+        if (idx < 0)
+        {
+            return false;
+        }
+
+        UnstagedChanges.RemoveAt(idx);
+        OnPropertyChanged(nameof(TotalChangeCount));
+        return true;
+    }
+
     public void StageAll()
     {
         while (UnstagedChanges.Count > 0)
@@ -311,6 +324,27 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public bool HasGitRepositories => GitRepositories.Count > 0;
 
     public bool HasMultipleGitRepositories => GitRepositories.Count > 1;
+
+    public void CollapseAllFolders()
+    {
+        CollapseRecursive(RootFiles);
+        OnPropertyChanged(nameof(RootFiles));
+
+        static void CollapseRecursive(IEnumerable<AwFileTreeNode> nodes)
+        {
+            foreach (var node in nodes)
+            {
+                if (node.IsDirectory)
+                {
+                    node.IsExpanded = false;
+                    if (node.Children.Count > 0)
+                    {
+                        CollapseRecursive(node.Children);
+                    }
+                }
+            }
+        }
+    }
 
     public void SelectBuiltInTab(AwExplorerTabKind tab)
     {
