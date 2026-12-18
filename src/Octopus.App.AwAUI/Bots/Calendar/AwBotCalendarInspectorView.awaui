@@ -1,0 +1,52 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-right-panel" data-slot="bot-calendar-inspector">
+    <div class="octo-row-between">
+        <text style="font-weight: 600;">@AwSettingsText.Bi("排期详情", "Schedule Inspector")</text>
+        @if (OnClose is not null)
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose.Invoke())">
+                <Icon Document="@ArcIcons.X" Size="13px" />
+            </AwA.Arc.Button>
+        }
+    </div>
+
+    @if (SelectedTask is { } task)
+    {
+        <div class="octo-settings-card">
+            <div class="octo-row-inline">
+                <div class="octo-bot-avatar" style="@($"background-color:{task.BotColor};")">@task.BotName[..1].ToUpperInvariant()</div>
+                <div class="octo-col" style="gap: 1px;">
+                    <text style="font-weight: 600;">@task.Item.Title</text>
+                    <text class="octo-settings-row-desc">@task.BotName</text>
+                </div>
+            </div>
+            <div class="octo-row-inline">
+                <AwA.Arc.Badge Variant="@(task.IsOverdue ? BadgeVariant.Danger : BadgeVariant.Accent)">@task.Item.Status.ToString()</AwA.Arc.Badge>
+                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@task.Item.Priority.ToString()</AwA.Arc.Badge>
+            </div>
+            <text class="octo-settings-mono">@($"{task.EffectiveStart.LocalDateTime:MM-dd HH:mm} → {task.EffectiveEnd.LocalDateTime:MM-dd HH:mm}")</text>
+            @if (task.Item.Progress is { } pct)
+            {
+                <AwA.Arc.Progress Value="@pct" Max="100" ShowLabel="true" />
+            }
+        </div>
+    }
+    else
+    {
+        <AwA.Arc.EmptyState Icon="@ArcIcons.Calendar"
+                            Title="@AwSettingsText.Bi("未选择排期项", "No Schedule Selected")"
+                            Description="@AwSettingsText.Bi("点击时间线或日历中的任务条以查看详情与关联定时任务。", "Click a task bar on the timeline or calendar to inspect details.")" />
+    }
+</div>
+
+@code {
+    public BotCalendarTaskBar? SelectedTask { get; set; }
+    public Action? OnClose { get; set; }
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+}

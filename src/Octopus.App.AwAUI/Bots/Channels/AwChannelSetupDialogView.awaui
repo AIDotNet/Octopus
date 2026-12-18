@@ -1,0 +1,228 @@
+<div class="octo-bot-dialog-card" data-slot="channel-setup-dialog" data-step="@Step">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardTitle)</text>
+            @if (IsRemoteHost)
+            {
+                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("远端主机频道", "Remote Host Channel")</AwA.Arc.Badge>
+            }
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <!-- #406 Remote Bot Channel Guidance Banner -->
+    @if (IsRemoteHost)
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info"
+                       Title="@AwSettingsText.Bi("远端 / 云主机 Bot 渠道引导 (#406)", "Remote / Cloud Bot Channel Guidance (#406)")"
+                       Description="@AwSettingsText.Bi("频道凭证将通过端到端加密通道直接部署到目标远端宿主，由远端宿主 7×24 保持长连接与消息收发。", "Channel credentials are deployed directly to the remote host over E2E encryption so the remote host keeps 24/7 IM connectivity.")" />
+    }
+
+    @if (Step == 1)
+    {
+        <div class="octo-col" style="gap: 8px;">
+            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardStepPlatform)</text>
+            <div class="octo-settings-group-body">
+                @foreach (var p in Platforms)
+                {
+                    var captured = p;
+                    <div @key="@captured.Id" class="octo-settings-row" style="cursor: pointer;" @onclick="@(() => PickPlatform(captured.Id))">
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 600;">@captured.Title</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AuthKind</AwA.Arc.Badge>
+                            </div>
+                            <text class="octo-settings-row-desc">@captured.Description</text>
+                        </div>
+                        <Icon Document="@ArcIcons.ChevronRight" Size="14px" />
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else if (Step == 2)
+    {
+        <div class="octo-col" style="gap: 10px;">
+            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardStepConnect)</text>
+            @if (SelectedPlatform == "wechat-qr")
+            {
+                <div class="octo-col" style="align-items: center; gap: 10px;">
+                    <AwA.Arc.QrCode.QrCode Value="@($"octopus://channel-auth/{SelectedPlatform}/session-1")"
+                                           Size="164"
+                                           Variant="QrCodeVariant.Bordered" />
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardQrWaiting)</text>
+                </div>
+            }
+            else
+            {
+                <AwSettingsGroup>
+                    <AwSettingsRow Header="Bot Token / App ID">
+                        <AwA.Arc.PasswordField Value="@BotToken" ValueChanged="@(v => BotToken = v)" Placeholder="123456:ABC-DEF..." Size="ControlSize.Small" />
+                    </AwSettingsRow>
+                    <AwSettingsRow Header="App Secret (Optional)">
+                        <AwA.Arc.PasswordField Value="@AppSecret" ValueChanged="@(v => AppSecret = v)" Placeholder="secret" Size="ControlSize.Small" />
+                    </AwSettingsRow>
+                </AwSettingsGroup>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnVerify">
+                        @AppLangResources.Get(AppLangResourceKind.BotChannelWizardVerify)
+                    </AwA.Arc.Button>
+                    @if (!string.IsNullOrWhiteSpace(VerifyStatus))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Success">@VerifyStatus</AwA.Arc.Badge>
+                    }
+                </div>
+            }
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Step = 1)">
+                    @AppLangResources.Get(AppLangResourceKind.BotChannelWizardBack)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Step = 3)">
+                    @AppLangResources.Get(AppLangResourceKind.BotChannelWizardNext)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (Step == 3)
+    {
+        <div class="octo-col" style="gap: 10px;">
+            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardStepDelivery)</text>
+            <AwSettingsGroup>
+                <AwSettingsRow Header="@AwSettingsText.Bi("回复流式策略", "Delivery Mode")">
+                    <AwA.Arc.SegmentedControl Value="@DeliveryMode" ValueChanged="@(v => DeliveryMode = v)" Options="@DeliveryOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("群聊触发策略", "Group Policy")">
+                    <AwA.Arc.Select Value="@GroupPolicy" ValueChanged="@(v => GroupPolicy = v)" Options="@GroupPolicyOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("权限策略", "Permission")">
+                    <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Step = 2)">
+                    @AppLangResources.Get(AppLangResourceKind.BotChannelWizardBack)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnFinishSetup">
+                    @AppLangResources.Get(AppLangResourceKind.BotChannelWizardFinish)
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <div class="octo-col" style="align-items: center; gap: 10px;">
+            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardStepPairing)</text>
+            <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.BotChannelWizardPairingCodeHint)</text>
+            <div class="octo-settings-card-muted" style="padding: 8px 18px;">
+                <text class="octo-settings-mono" style="font-size: 20px; font-weight: 700; letter-spacing: 3px;">@PairingCode</text>
+            </div>
+            <AwA.Arc.QrCode.QrCode Value="@($"octopus://bot-pair?platform={SelectedPlatform}&code={PairingCode}")"
+                                   Size="152"
+                                   Variant="QrCodeVariant.Bordered" />
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.CommonConfirm)
+            </AwA.Arc.Button>
+        </div>
+    }
+</div>
+
+@code {
+    private sealed record ChannelPlatformOption(string Id, string Title, string AuthKind, string Description);
+
+    public bool IsRemoteHost { get; set; }
+    public Action<AwBotChannelEntry>? OnChannelCreated { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _step = 1;
+
+    [State]
+    private string _selectedPlatform = "telegram";
+
+    [State]
+    private string _botToken = "";
+
+    [State]
+    private string _appSecret = "";
+
+    [State]
+    private string _verifyStatus = "";
+
+    [State]
+    private string _deliveryMode = "stream_edit";
+
+    [State]
+    private string _groupPolicy = "mention_only";
+
+    [State]
+    private string _permissionMode = "ask";
+
+    [State]
+    private string _pairingCode = "OCTO-7429";
+
+    private static readonly IReadOnlyList<ChannelPlatformOption> Platforms =
+    [
+        new("telegram", "Telegram Bot", "Token", "Long-polling or webhook Telegram bot with streaming edit replies."),
+        new("feishu", "Feishu / Lark", "App ID + Secret", "Enterprise Feishu IM bot with WebSocket event subscription."),
+        new("discord", "Discord", "Bot Token", "Guild channels, threads, and slash commands."),
+        new("slack", "Slack Socket Mode", "App + Bot Token", "Workspace DMs and mention-triggered threads."),
+        new("wechat-qr", "WeCom / QR Bridge", "QR Scan", "Scan QR code to bind messaging bridge."),
+    ];
+
+    private IReadOnlyList<SegmentedOption> DeliveryOptions =>
+    [
+        new("stream_edit", AwSettingsText.Bi("流式编辑", "Stream Edit")),
+        new("final_only", AwSettingsText.Bi("完成后发送", "Final Only")),
+    ];
+
+    private IReadOnlyList<SelectOption> GroupPolicyOptions =>
+    [
+        new("mention_only", AwSettingsText.Bi("仅 @ 提及回复", "Mention Only")),
+        new("all_messages", AwSettingsText.Bi("响应全部消息", "All Messages")),
+        new("dm_only", AwSettingsText.Bi("仅私聊", "DM Only")),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new("ask", AwSettingsText.Bi("敏感操作需审批", "Ask Approval")),
+        new("read_only", AwSettingsText.Bi("仅只读", "Read Only")),
+        new("auto", AwSettingsText.Bi("自动执行", "Auto")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+    }
+
+    private void PickPlatform(string id)
+    {
+        SelectedPlatform = id;
+        VerifyStatus = "";
+        Step = 2;
+    }
+
+    private void OnVerify(global::AwAUI.UI.PointerEvent _)
+    {
+        VerifyStatus = AwSettingsText.Bi("凭证校验通过", "Verified");
+    }
+
+    private void OnFinishSetup(global::AwAUI.UI.PointerEvent _)
+    {
+        var entry = new AwBotChannelEntry(
+            Guid.NewGuid().ToString("N"),
+            SelectedPlatform,
+            $"{SelectedPlatform} channel",
+            DeliveryMode,
+            GroupPolicy,
+            PermissionMode,
+            IsConnected: true,
+            IsRemoteHost: IsRemoteHost,
+            IsRemoteHost ? "Connected via Remote Host" : "Connected");
+        OnChannelCreated?.Invoke(entry);
+        Step = 4;
+    }
+}

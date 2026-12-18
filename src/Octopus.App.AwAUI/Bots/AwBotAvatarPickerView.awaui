@@ -1,0 +1,56 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-col" style="gap: 12px;" data-slot="bot-avatar-picker">
+    <div class="octo-row-inline">
+        <div class="octo-bot-avatar" style="@($"width:40px;height:40px;font-size:16px;background-color:{SelectedColor};")">
+            @Initial
+        </div>
+        <div class="octo-col" style="gap: 2px;">
+            <text style="font-weight: 600;">@AwSettingsText.Bi("选择 Bot 头像配色", "Choose Bot Avatar Color")</text>
+            <text class="octo-settings-row-desc">@SelectedColor</text>
+        </div>
+    </div>
+    <div class="octo-settings-swatch-row">
+        @foreach (var hex in Palette)
+        {
+            var captured = hex;
+            var active = string.Equals(SelectedColor, captured, StringComparison.OrdinalIgnoreCase);
+            <div @key="@captured"
+                 class="@(active ? "octo-settings-swatch selected" : "octo-settings-swatch")"
+                 @onclick="@(() => PickColor(captured))">
+                <div class="octo-settings-swatch-dot" style="@($"background-color:{captured};")" />
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private static readonly string[] Palette =
+    [
+        "#5B5BD6", "#0284C7", "#16A34A", "#D97706", "#EA580C", "#E11D48", "#7C3AED", "#0F766E",
+    ];
+
+    public string Initial { get; set; } = "B";
+
+    public string InitialColor { get; set; } = "#5B5BD6";
+
+    public Action<string>? OnColorChanged { get; set; }
+
+    [State]
+    private string _selectedColor = "#5B5BD6";
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        if (!string.IsNullOrWhiteSpace(InitialColor))
+        {
+            SelectedColor = InitialColor;
+        }
+    }
+
+    private void PickColor(string hex)
+    {
+        SelectedColor = hex;
+        OnColorChanged?.Invoke(hex);
+    }
+}

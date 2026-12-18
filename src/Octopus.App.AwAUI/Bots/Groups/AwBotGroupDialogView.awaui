@@ -1,0 +1,96 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bot-dialog-card" data-slot="bot-group-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("创建 Bot 群组", "Create Bot Group")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AwSettingsText.Bi("群组名称", "Group Name")">
+            <AwA.Arc.Input Value="@GroupName" ValueChanged="@(v => GroupName = v)" Placeholder="Release War Room" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("共享工作目录", "Shared Directory")">
+            <AwA.Arc.Input Value="@SharedDir" ValueChanged="@(v => SharedDir = v)" Placeholder="~/code/Octopus" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <div class="octo-col" style="gap: 6px;">
+        <text class="octo-settings-group-header">@AwSettingsText.Bi("选择群成员 Bot", "Select Member Bots")</text>
+        <div class="octo-settings-group-body">
+            @foreach (var bot in AvailableBots)
+            {
+                var captured = bot;
+                var picked = _selectedIds.Contains(captured.Id);
+                <div @key="@captured.Id" class="octo-settings-row">
+                    <div class="octo-row-inline">
+                        <AwA.Arc.Checkbox Checked="@picked" CheckedChanged="@(v => SetMember(captured.Id, v))" />
+                        <div class="octo-bot-avatar" style="@($"background-color:{captured.Color};")">@captured.Name[..1].ToUpperInvariant()</div>
+                        <text style="font-weight: 500;">@captured.Name</text>
+                    </div>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgentId</AwA.Arc.Badge>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnCreateGroup">@AwSettingsText.Bi("创建群组", "Create Group")</AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public IReadOnlyList<BotDefinition> AvailableBots { get; set; } = [];
+    public Action<AwBotGroupEntry>? OnCreated { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _groupName = "";
+
+    [State]
+    private string _sharedDir = "~/code/Octopus";
+
+    [State]
+    private int _revision;
+
+    private readonly HashSet<string> _selectedIds = new(StringComparer.Ordinal);
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        foreach (var b in AvailableBots.Take(2))
+        {
+            _selectedIds.Add(b.Id);
+        }
+    }
+
+    private void SetMember(string id, bool selected)
+    {
+        if (selected)
+        {
+            _selectedIds.Add(id);
+        }
+        else
+        {
+            _selectedIds.Remove(id);
+        }
+
+        Revision++;
+    }
+
+    private void OnCreateGroup(global::AwAUI.UI.PointerEvent _)
+    {
+        var name = string.IsNullOrWhiteSpace(GroupName) ? "Bot Group" : GroupName.Trim();
+        OnCreated?.Invoke(new AwBotGroupEntry(
+            $"grp-{Guid.NewGuid():N}",
+            name,
+            "local",
+            [.. _selectedIds],
+            SharedDir.Trim(),
+            PendingApprovals: 0));
+    }
+}

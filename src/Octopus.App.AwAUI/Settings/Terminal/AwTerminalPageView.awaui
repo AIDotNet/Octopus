@@ -1,0 +1,102 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-terminal-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavTerminal)</text>
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置内置终端 Shell、等宽字体、光标样式与回滚缓冲行数。", "Configure built-in terminal shell, monospace font, cursor style, and scrollback lines.")" />
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("终端引擎与外观", "Shell & Display")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认 Shell", "Default Shell")">
+            <AwA.Arc.Input Value="@ShellPath" ValueChanged="OnShellChanged" Placeholder="/bin/zsh" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("终端字体", "Terminal Font")">
+            <AwA.Arc.Input Value="@FontFamily" ValueChanged="OnFontFamilyChanged" Placeholder="GeistMono" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("字号 (px)", "Font Size (px)")">
+            <AwA.Arc.NumberField Value="@FontSize" ValueChanged="OnFontSizeChanged" Min="9" Max="28" Step="1" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("光标样式", "Cursor Style")">
+            <AwA.Arc.SegmentedControl Value="@CursorStyle" ValueChanged="@(v => CursorStyle = v)" Options="@CursorOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("光标闪烁", "Cursor Blink")">
+            <AwA.Arc.Switch Checked="@CursorBlink" CheckedChanged="@(v => CursorBlink = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("回滚缓冲行数", "Scrollback Lines")">
+            <AwA.Arc.NumberField Value="@ScrollbackLines" ValueChanged="@(v => ScrollbackLines = v)" Min="500" Max="50000" Step="500" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("选中自动复制", "Copy on Select")">
+            <AwA.Arc.Switch Checked="@CopyOnSelect" CheckedChanged="@(v => CopyOnSelect = v)" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _shellPath = "";
+
+    [State]
+    private string _fontFamily = "GeistMono";
+
+    [State]
+    private double _fontSize = 13;
+
+    [State]
+    private string _cursorStyle = "bar";
+
+    [State]
+    private bool _cursorBlink = true;
+
+    [State]
+    private double _scrollbackLines = 5000;
+
+    [State]
+    private bool _copyOnSelect;
+
+    private IReadOnlyList<SegmentedOption> CursorOptions =>
+    [
+        new("block", AwSettingsText.Bi("方块", "Block")),
+        new("bar", AwSettingsText.Bi("竖线", "Bar")),
+        new("underline", AwSettingsText.Bi("下划线", "Underline")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (Settings is not null)
+        {
+            ShellPath = Settings.Current.Terminal.Shell ?? "";
+            FontFamily = string.IsNullOrWhiteSpace(Settings.Current.Terminal.FontFamily) ? "GeistMono" : Settings.Current.Terminal.FontFamily;
+            FontSize = Settings.Current.Terminal.FontSize > 0 ? Settings.Current.Terminal.FontSize : 13;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnShellChanged(string v)
+    {
+        ShellPath = v;
+        Settings?.Update(s => s.Terminal.Shell = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnFontFamilyChanged(string v)
+    {
+        FontFamily = v;
+        Settings?.Update(s => s.Terminal.FontFamily = v.Trim());
+    }
+
+    private void OnFontSizeChanged(double v)
+    {
+        FontSize = v;
+        Settings?.Update(s => s.Terminal.FontSize = v);
+    }
+}

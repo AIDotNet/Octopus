@@ -1,0 +1,26 @@
+<div class="octo-row-inline" data-slot="account-avatar-view">
+    <AwA.Arc.Avatar Name="@DisplayName"
+                    Initials="@Initials"
+                    Src="@AvatarUrl"
+                    Size="@Size"
+                    Status="@(IsOnline ? PresenceStatus.Online : PresenceStatus.Offline)" />
+    @if (AllowUpload)
+    {
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnUploadAvatarRequested?.Invoke())">
+            <Icon Document="@ArcIcons.Camera" Size="13px" />
+            <span>@AwSettingsText.Bi("更换头像", "Upload Avatar")</span>
+        </AwA.Arc.Button>
+    }
+</div>
+
+@code {
+    public string DisplayName { get; set; } = "Octopus User";
+    public string? Initials { get; set; }
+    public string? AvatarUrl { get; set; }
+    public ControlSize Size { get; set; } = ControlSize.Medium;
+    public bool IsOnline { get; set; } = true;
+    public bool AllowUpload { get; set; }
+    public Action? OnUploadAvatarRequested { get; set; }
+
+    protected override void OnMount() => AwAccountStyles.EnsureRegistered();
+}

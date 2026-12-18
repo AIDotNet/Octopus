@@ -1,0 +1,65 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-center" data-slot="remote-bot-conversation" data-rev="@Revision">
+    <div class="octo-bots-topbar">
+        <div class="octo-row-inline">
+            <Icon Document="@ArcIcons.Cloud" Size="16px" />
+            <text style="font-weight: 600;">@Bot.Name</text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@Bot.HostDeviceKey</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureRemoteChannel?.Invoke())">
+            <Icon Document="@ArcIcons.MessageSquare" Size="13px" />
+            <span>@AwSettingsText.Bi("配置远端 IM 频道 (#406)", "Configure Remote Channel (#406)")</span>
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-bot-chat-stream">
+        @foreach (var msg in _messages)
+        {
+            <div @key="@msg.Id" class="@(msg.Role == "user" ? "octo-bot-bubble user" : "octo-bot-bubble")">
+                <text style="font-weight: 600; font-size: var(--arc-type-xs);">@msg.SenderName</text>
+                <text>@msg.Content</text>
+            </div>
+        }
+    </div>
+
+    <div class="octo-bot-composer">
+        <div style="flex: 1;">
+            <AwA.Arc.Input Value="@Draft" ValueChanged="@(v => Draft = v)" Placeholder="@AwSettingsText.Bi("向远端 Bot 发送消息…", "Message remote Bot…")" Size="ControlSize.Small" />
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSend">
+            @AwSettingsText.Bi("发送", "Send")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public BotDefinition Bot { get; set; } = new() { Name = "Cloud Ops Bot", HostDeviceKey = "remote:cloud-hk-01" };
+    public Action? OnConfigureRemoteChannel { get; set; }
+
+    [State]
+    private string _draft = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<AwBotMessageItem> _messages =
+    [
+        new("r1", "Cloud Ops Bot", "assistant", "Connected to Octopus Cloud host via E2E encrypted relay. Ready for commands.", "16:05"),
+    ];
+
+    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+
+    private void OnSend(global::AwAUI.UI.PointerEvent _)
+    {
+        var text = Draft.Trim();
+        if (text.Length == 0)
+        {
+            return;
+        }
+
+        _messages.Add(new AwBotMessageItem(Guid.NewGuid().ToString("N"), "You", "user", text, DateTime.Now.ToString("HH:mm")));
+        Draft = "";
+        Revision++;
+    }
+}

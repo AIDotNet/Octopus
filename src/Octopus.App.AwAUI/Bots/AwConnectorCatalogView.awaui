@@ -1,0 +1,80 @@
+<div class="octo-settings-page" data-slot="connector-catalog-view" data-rev="@Revision">
+    <div class="octo-row-between">
+        <text class="octo-settings-title">@AwSettingsText.Bi("外部连接器目录", "Connector Catalog")</text>
+        <AwA.Arc.SearchField Value="@Query" ValueChanged="@(v => Query = v)" Placeholder="@AwSettingsText.Bi("搜索连接器…", "Search connectors…")" Size="ControlSize.Small" />
+    </div>
+
+    <div class="octo-settings-option-grid">
+        @foreach (var item in FilteredConnectors)
+        {
+            var captured = item;
+            var connected = _connectedIds.Contains(captured.AppId);
+            <div @key="@captured.AppId" class="octo-settings-card" style="min-width: 240px; flex: 1;">
+                <div class="octo-row-between">
+                    <div class="octo-row-inline">
+                        <ConnectorIconView AppId="@captured.AppId" Size="24" CornerRadius="6" IconPadding="4" />
+                        <text style="font-weight: 600;">@captured.Name</text>
+                    </div>
+                    <AwA.Arc.Badge Variant="@(connected ? BadgeVariant.Success : BadgeVariant.Secondary)">
+                        @(connected ? AwSettingsText.Bi("已连接", "Connected") : captured.Category)
+                    </AwA.Arc.Badge>
+                </div>
+                <text class="octo-settings-row-desc">@captured.Description</text>
+                <AwA.Arc.Button Variant="@(connected ? ButtonVariant.Secondary : ButtonVariant.Primary)"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => ToggleConnect(captured.AppId))">
+                    @(connected ? AwSettingsText.Bi("断开", "Disconnect") : AwSettingsText.Bi("连接", "Connect"))
+                </AwA.Arc.Button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record ConnectorCard(string AppId, string Name, string Category, string Description);
+
+    public Action<string, bool>? OnConnectorToggled { get; set; }
+
+    [State]
+    private string _query = "";
+
+    [State]
+    private int _revision;
+
+    private readonly HashSet<string> _connectedIds = new(StringComparer.OrdinalIgnoreCase) { "github" };
+
+    private static readonly IReadOnlyList<ConnectorCard> Catalog =
+    [
+        new("github", "GitHub", "Coding", "Issues, Pull Requests, CI Checks, and Releases."),
+        new("linear", "Linear", "Project", "Sync team tickets, cycles, and triage queues."),
+        new("slack", "Slack", "Messaging", "Read channels and post status updates."),
+        new("notion", "Notion", "Docs", "Query databases and publish runbooks."),
+    ];
+
+    private IEnumerable<ConnectorCard> FilteredConnectors => Catalog.Where(c =>
+        string.IsNullOrWhiteSpace(Query)
+        || c.Name.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || c.Category.Contains(Query, StringComparison.OrdinalIgnoreCase));
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+
+    private void ToggleConnect(string appId)
+    {
+        var nowConnected = !_connectedIds.Contains(appId);
+        if (nowConnected)
+        {
+            _connectedIds.Add(appId);
+        }
+        else
+        {
+            _connectedIds.Remove(appId);
+        }
+
+        Revision++;
+        OnConnectorToggled?.Invoke(appId, nowConnected);
+    }
+}

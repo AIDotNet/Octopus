@@ -1,0 +1,213 @@
+@using global::Octopus.App.AwAUI.Bots.Calendar
+@using global::Octopus.App.AwAUI.Bots.Channels
+@using global::Octopus.App.AwAUI.Bots.Groups
+@using global::Octopus.App.AwAUI.Bots.Remote
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-workspace" data-slot="bots-workspace-view" data-mode="@ActiveMode" data-rev="@Revision">
+    <AwBotPanelView Bots="@_bots"
+                    Groups="@_groups"
+                    ActiveMode="@ActiveMode"
+                    SelectedBotId="@SelectedBotId"
+                    SelectedGroupId="@SelectedGroupId"
+                    OnSelectBot="SelectBot"
+                    OnSelectGroup="SelectGroup"
+                    OnOpenCalendar="@(() => ActiveMode = "calendar")"
+                    OnOpenConnectors="@(() => ActiveMode = "connectors")"
+                    OnOpenAuthorizedRoots="@(() => ActiveMode = "roots")"
+                    OnNewBotRequested="@(() => ActiveModal = "new-bot")"
+                    OnNewGroupRequested="@(() => ActiveModal = "new-group")" />
+
+    <div class="octo-bots-center">
+        @if (ActiveMode == "calendar")
+        {
+            <AwBotCalendarView Bots="@_bots" OnCreateScheduleRequested="@(() => ActiveModal = "work-item")" />
+        }
+        else if (ActiveMode == "connectors")
+        {
+            <div style="padding: 20px; overflow-y: auto;">
+                <AwConnectorCatalogView />
+            </div>
+        }
+        else if (ActiveMode == "roots")
+        {
+            <div style="padding: 20px; overflow-y: auto;">
+                <AwBotAuthorizedRootsView />
+            </div>
+        }
+        else if (ActiveMode == "channel" && _selectedChannel is { } channel)
+        {
+            <div style="padding: 20px; overflow-y: auto;">
+                <AwChannelDetailView Channel="@channel" />
+            </div>
+        }
+        else if (ActiveMode == "group" && SelectedGroup is { } grp)
+        {
+            <AwBotGroupRoomView Group="@grp" Members="@ResolveGroupMembers(grp)" />
+        }
+        else if (SelectedBot is { } bot)
+        {
+            @if (bot.HostDeviceKey != "local")
+            {
+                <AwSharedBotWorkspaceView Bot="@bot" OnConfigureRemoteChannel="@(() => OpenChannelWizard(isRemote: true))" />
+            }
+            else
+            {
+                <AwBotDetailView Bot="@bot"
+                                 Channels="@_channels"
+                                 OnAddWorkItem="@(() => ActiveModal = "work-item")"
+                                 OnAddChannel="@(() => OpenChannelWizard(isRemote: false))"
+                                 OnShareRequested="@(() => ActiveModal = "share-bot")"
+                                 OnSelectChannel="OpenChannelDetail" />
+            }
+        }
+    </div>
+
+    @if (!string.IsNullOrEmpty(ActiveModal))
+    {
+        <div class="octo-settings-modal-backdrop" data-slot="bots-modal-overlay">
+            @switch (ActiveModal)
+            {
+                case "new-bot":
+                    <AwNewBotDialogView OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "new-group":
+                    <AwBotGroupDialogView AvailableBots="@_bots" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "work-item":
+                    <AwBotWorkItemDialogView OnSaved="OnWorkItemCreated" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "channel-setup":
+                    <AwChannelSetupDialogView IsRemoteHost="@ChannelWizardIsRemote" OnChannelCreated="OnChannelCreated" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "share-bot":
+                    <AwBotShareDialogView BotName="@(SelectedBot?.Name ?? "Bot")" OnExport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "import-bot":
+                    <AwBotImportDialogView OnImport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
+                    break;
+                case "category":
+                    <AwBotCategoryDialogView OnConfirm="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
+                    break;
+            }
+        </div>
+    }
+</div>
+
+@code {
+    public IReadOnlyList<BotDefinition>? InitialBots { get; set; }
+
+    public string InitialMode { get; set; } = "bot";
+
+    [State]
+    private string _activeMode = "bot";
+
+    [State]
+    private string _selectedBotId = "";
+
+    [State]
+    private string _selectedGroupId = "";
+
+    [State]
+    private string _activeModal = "";
+
+    [State]
+    private bool _channelWizardIsRemote;
+
+    [State]
+    private int _revision;
+
+    private readonly List<BotDefinition> _bots = [];
+    private readonly List<AwBotGroupEntry> _groups = [];
+    private readonly List<AwBotChannelEntry> _channels = [];
+    private AwBotChannelEntry? _selectedChannel;
+
+    public string CurrentMode => ActiveMode;
+
+    private BotDefinition? SelectedBot =>
+        _bots.FirstOrDefault(b => b.Id == SelectedBotId) ?? _bots.FirstOrDefault();
+
+    private AwBotGroupEntry? SelectedGroup =>
+        _groups.FirstOrDefault(g => g.Id == SelectedGroupId) ?? _groups.FirstOrDefault();
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        _bots.Clear();
+        _bots.AddRange(InitialBots is { Count: > 0 } ? InitialBots : AwBotSampleData.CreateDefaultBots());
+        _groups.Clear();
+        _groups.AddRange(AwBotSampleData.CreateDefaultGroups());
+        _channels.Clear();
+        _channels.AddRange(AwBotSampleData.CreateDefaultChannels());
+
+        SelectedBotId = _bots.FirstOrDefault()?.Id ?? "";
+        SelectedGroupId = _groups.FirstOrDefault()?.Id ?? "";
+        if (!string.IsNullOrWhiteSpace(InitialMode))
+        {
+            ActiveMode = InitialMode;
+        }
+
+        Revision++;
+    }
+
+    public void SwitchMode(string mode) => ActiveMode = mode;
+
+    public void OpenChannelWizard(bool isRemote)
+    {
+        ChannelWizardIsRemote = isRemote;
+        ActiveModal = "channel-setup";
+    }
+
+    private void SelectBot(string botId)
+    {
+        SelectedBotId = botId;
+        ActiveMode = "bot";
+    }
+
+    private void SelectGroup(string groupId)
+    {
+        SelectedGroupId = groupId;
+        ActiveMode = "group";
+    }
+
+    private void OpenChannelDetail(AwBotChannelEntry ch)
+    {
+        _selectedChannel = ch;
+        ActiveMode = "channel";
+    }
+
+    private IReadOnlyList<BotDefinition> ResolveGroupMembers(AwBotGroupEntry grp) =>
+        [.. _bots.Where(b => grp.MemberBotIds.Contains(b.Id))];
+
+    private void OnBotCreated(BotDefinition bot)
+    {
+        _bots.Add(bot);
+        SelectedBotId = bot.Id;
+        ActiveMode = "bot";
+        ActiveModal = "";
+        Revision++;
+    }
+
+    private void OnGroupCreated(AwBotGroupEntry grp)
+    {
+        _groups.Add(grp);
+        SelectedGroupId = grp.Id;
+        ActiveMode = "group";
+        ActiveModal = "";
+        Revision++;
+    }
+
+    private void OnWorkItemCreated(BotWorkItem item)
+    {
+        SelectedBot?.Items.Add(item);
+        ActiveModal = "";
+        Revision++;
+    }
+
+    private void OnChannelCreated(AwBotChannelEntry entry)
+    {
+        _channels.Add(entry);
+        Revision++;
+    }
+}

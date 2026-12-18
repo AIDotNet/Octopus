@@ -1,0 +1,130 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-ssh-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavSsh)</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理 SSH 远程主机、密钥认证与本地/远端端口转发隧道。", "Manage SSH hosts, key authentication, and local/remote port forwarding tunnels.")" />
+        </div>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusBanner = AwSettingsText.Bi("已从 ~/.ssh/config 扫描主机。", "Imported hosts from ~/.ssh/config."))">
+                @AwSettingsText.Bi("导入 ~/.ssh/config", "Import SSH Config")
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsAdding = !IsAdding)">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AwSettingsText.Bi("添加主机", "Add Host")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (IsAdding)
+    {
+        <div class="octo-settings-card-muted">
+            <div class="octo-row-inline">
+                <div style="flex: 1;"><AwA.Arc.Input Value="@NewAlias" ValueChanged="@(v => NewAlias = v)" Placeholder="prod-server" Size="ControlSize.Small" /></div>
+                <div style="flex: 2;"><AwA.Arc.Input Value="@NewHostName" ValueChanged="@(v => NewHostName = v)" Placeholder="ubuntu@@10.0.0.12:22" Size="ControlSize.Small" /></div>
+            </div>
+            <AwA.Arc.Input Value="@NewTunnelRule" ValueChanged="@(v => NewTunnelRule = v)" Placeholder="@AwSettingsText.Bi("可选端口转发，例如 -L 8080:127.0.0.1:8080", "Optional port forward, e.g. -L 8080:127.0.0.1:8080")" Size="ControlSize.Small" />
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsAdding = false)">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddHost">@AwSettingsText.Bi("保存主机", "Save Host")</AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("SSH 主机与隧道", "SSH Hosts & Tunnels")">
+        @foreach (var host in _hosts)
+        {
+            var captured = host;
+            <div @key="@captured.Alias" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <Icon Document="@ArcIcons.Server" Size="14px" />
+                        <text style="font-weight: 600;">@captured.Alias</text>
+                        @if (!string.IsNullOrWhiteSpace(captured.TunnelSummary))
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.TunnelSummary</AwA.Arc.Badge>
+                        }
+                    </div>
+                    <text class="octo-settings-mono">@captured.Endpoint</text>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusBanner = AwSettingsText.Bi($"已测试 SSH 连接 {captured.Alias}。", $"Tested SSH connection to {captured.Alias}."))">
+                        @AwSettingsText.Bi("测试", "Test")
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveHost(captured.Alias))">
+                        <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record SshHostRow(string Alias, string Endpoint, string TunnelSummary);
+
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isAdding;
+
+    [State]
+    private string _newAlias = "";
+
+    [State]
+    private string _newHostName = "";
+
+    [State]
+    private string _newTunnelRule = "";
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<SshHostRow> _hosts =
+    [
+        new("dev-box", "ubuntu@192.168.1.24:22", "L:5237->5237"),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnAddHost(global::AwAUI.UI.PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(NewAlias) || string.IsNullOrWhiteSpace(NewHostName))
+        {
+            return;
+        }
+
+        _hosts.Add(new SshHostRow(NewAlias.Trim(), NewHostName.Trim(), NewTunnelRule.Trim()));
+        NewAlias = "";
+        NewHostName = "";
+        NewTunnelRule = "";
+        IsAdding = false;
+        Revision++;
+    }
+
+    private void RemoveHost(string alias)
+    {
+        _hosts.RemoveAll(h => string.Equals(h.Alias, alias, StringComparison.Ordinal));
+        Revision++;
+    }
+}

@@ -1,0 +1,25 @@
+<div class="octo-bot-dialog-card" data-slot="bot-share-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi($"分享 Bot · {BotName}", $"Share Bot · {BotName}")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+    <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AwSettingsText.Bi("导出包会自动剔除 API 密钥、频道 Token 与对话历史。", "Exported bundle automatically strips API keys, channel tokens, and chat history.")" />
+    <AwA.Arc.Textarea Value="@SetupNotes" ValueChanged="@(v => SetupNotes = v)" Rows="4" Placeholder="@AwSettingsText.Bi("给接收者的安装说明…", "Setup notes for recipients…")" />
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnExport?.Invoke(SetupNotes))">@AwSettingsText.Bi("导出 .octobot", "Export .octobot")</AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string BotName { get; set; } = "Bot";
+    public Action<string>? OnExport { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _setupNotes = "";
+
+    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+}

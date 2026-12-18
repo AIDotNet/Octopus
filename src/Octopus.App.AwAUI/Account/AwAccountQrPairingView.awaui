@@ -1,0 +1,146 @@
+<div class="octo-account-qr-panel" data-slot="account-qr-pairing-view" data-lang="@LangVersion">
+    <div class="octo-row-between">
+        <div class="octo-col" style="gap: 2px;">
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)
+            </text>
+            <text class="octo-settings-row-desc">
+                @AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrHint)
+            </text>
+        </div>
+        <AwA.Arc.Badge Variant="@(QrStatus == QrCodeStatus.Active ? BadgeVariant.Success : BadgeVariant.Warning)">
+            @QrStatus.ToString()
+        </AwA.Arc.Badge>
+    </div>
+
+    <!-- Real AwA.Arc.QrCode.QrCode pairing matrix -->
+    <div class="octo-row-inline" style="gap: 18px; align-items: flex-start;">
+        <AwA.Arc.QrCode.QrCode Value="@PairingPayload"
+                               Size="176"
+                               ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
+                               Variant="QrCodeVariant.Bordered"
+                               Status="@QrStatus"
+                               OnRefresh="RefreshPairingCode"
+                               AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
+
+        <div class="octo-col" style="flex: 1; min-width: 0; gap: 10px;">
+            <!-- 8-character access password -->
+            <div class="octo-settings-card-muted">
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)</text>
+                <text class="octo-account-code-digits" data-slot="access-password-value">
+                    @(RevealPassword ? AccessPassword : "••••••••")
+                </text>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPassword = !RevealPassword)">
+                        @(RevealPassword
+                            ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide)
+                            : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
+                        @AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+
+            <text class="octo-settings-mono">@PairingPayload</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => RefreshPairingCode())">
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                <span>@AwSettingsText.Bi("刷新配对二维码", "Refresh Pairing QR")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    <!-- Paired Account Devices -->
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
+        @foreach (var d in _devices)
+        {
+            <div @key="@d.DeviceId" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <Icon Document="@(d.IsMobile ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                        <text style="font-weight: 600;">@d.Name</text>
+                        <AwA.Arc.Badge Variant="@(d.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(d.Online ? AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline) : AwSettingsText.Bi("离线", "Offline"))
+                        </AwA.Arc.Badge>
+                    </div>
+                    <text class="octo-settings-mono">@d.DeviceId</text>
+                </div>
+                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@d.LastSeen</AwA.Arc.Badge>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record PairedDeviceRow(string DeviceId, string Name, bool IsMobile, bool Online, string LastSeen);
+
+    public string HostName { get; set; } = Environment.MachineName;
+
+    public string InitialPairingUri { get; set; } = "";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _accessPassword = "K7M4-P9X2";
+
+    [State]
+    private bool _revealPassword = true;
+
+    [State]
+    private string _pairingPayload = "";
+
+    [State]
+    private QrCodeStatus _qrStatus = QrCodeStatus.Active;
+
+    private readonly List<PairedDeviceRow> _devices =
+    [
+        new("dev-mac-01", Environment.MachineName, IsMobile: false, Online: true, "Now"),
+        new("dev-ios-02", "iPhone Companion", IsMobile: true, Online: true, "2m ago"),
+    ];
+
+    public string CurrentPairingPayload => PairingPayload;
+
+    public string CurrentAccessPassword => AccessPassword;
+
+    protected override void OnMount()
+    {
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+
+        PairingPayload = string.IsNullOrWhiteSpace(InitialPairingUri)
+            ? BuildPairingUri()
+            : InitialPairingUri;
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void RefreshPairingCode()
+    {
+        AccessPassword = GenerateEightCharPassword();
+        PairingPayload = BuildPairingUri();
+        QrStatus = QrCodeStatus.Active;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent _) => RefreshPairingCode();
+
+    private string BuildPairingUri() =>
+        $"octopus://pair?v=1&host={Uri.EscapeDataString(HostName)}&code={Uri.EscapeDataString(AccessPassword)}";
+
+    private static string GenerateEightCharPassword()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var buf = new char[8];
+        for (var i = 0; i < buf.Length; i++)
+        {
+            buf[i] = chars[Random.Shared.Next(chars.Length)];
+        }
+
+        return $"{new string(buf, 0, 4)}-{new string(buf, 4, 4)}";
+    }
+}

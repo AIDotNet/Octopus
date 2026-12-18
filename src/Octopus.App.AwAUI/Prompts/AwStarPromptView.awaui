@@ -1,0 +1,102 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+@if (IsOpen)
+{
+    <div class="octo-col" style="align-items: flex-end; gap: 6px;" data-slot="star-prompt-view" data-lang="@LangVersion">
+        @if (IsCloseMenuOpen && !ShowThanks)
+        {
+            <div class="octo-settings-card" style="flex-direction: row; padding: 4px 6px; gap: 4px; border-radius: 10px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
+                    @AppLangResources.Format(AppLangResourceKind.StarPromptSnoozeDays, StarPromptSettings.DefaultFirstSnoozeDays)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissForever">
+                    @AppLangResources.Get(AppLangResourceKind.StarPromptDismissForever)
+                </AwA.Arc.Button>
+            </div>
+        }
+
+        @if (!ShowThanks)
+        {
+            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 10px; gap: 10px; border-radius: 999px;">
+                <Icon Document="@ArcIcons.Star" Size="15px" />
+                <div class="octo-col" style="gap: 1px;">
+                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.StarPromptTitle)</text>
+                    <text class="octo-settings-mono">@RepositoryDisplay</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStarClicked">
+                    <Icon Document="@ArcIcons.Star" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.StarPromptStar)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsCloseMenuOpen = !IsCloseMenuOpen)">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        }
+        else
+        {
+            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 14px; gap: 10px; border-radius: 999px;">
+                <Icon Document="@ArcIcons.Check" Size="14px" />
+                <div class="octo-col" style="gap: 1px;">
+                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksTitle)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.StarPromptThanksDetail)</text>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+    public string RepositoryDisplay { get; set; } = "AIDotNet/Octopus";
+    public Action? OnStarred { get; set; }
+    public Action? OnDismissed { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isOpen = true;
+
+    [State]
+    private bool _isCloseMenuOpen;
+
+    [State]
+    private bool _showThanks;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStarClicked(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.StarPrompt.Starred = true);
+        ShowThanks = true;
+        IsCloseMenuOpen = false;
+        OnStarred?.Invoke();
+    }
+
+    private void OnSnooze(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s =>
+        {
+            s.StarPrompt.PromptCount++;
+            s.StarPrompt.SnoozeUntilUtc = DateTimeOffset.UtcNow.AddDays(StarPromptSettings.DefaultFirstSnoozeDays);
+        });
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+
+    private void OnDismissForever(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.StarPrompt.DismissedForever = true);
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+}

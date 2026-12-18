@@ -1,0 +1,92 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bot-dialog-card" data-slot="bot-work-item-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("新建 / 编辑 Bot 任务", "Bot Work Item")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AwSettingsText.Bi("任务标题", "Title")">
+            <AwA.Arc.Input Value="@Title" ValueChanged="@(v => Title = v)" Placeholder="@AwSettingsText.Bi("例如 检查夜间构建回归", "e.g. Audit nightly build regressions")" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("状态", "Status")">
+            <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("优先级", "Priority")">
+            <AwA.Arc.SegmentedControl Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("完成进度 (%)", "Progress (%)")">
+            <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSave">
+            @AwSettingsText.Bi("保存任务", "Save Work Item")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public Action<BotWorkItem>? OnSaved { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _title = "";
+
+    [State]
+    private string _statusKey = nameof(BotWorkItemStatus.Planned);
+
+    [State]
+    private string _priorityKey = nameof(BotWorkItemPriority.Normal);
+
+    [State]
+    private double _progressValue;
+
+    private static readonly IReadOnlyList<SelectOption> StatusOptions =
+    [
+        new(nameof(BotWorkItemStatus.Planned), "Planned"),
+        new(nameof(BotWorkItemStatus.Working), "Working"),
+        new(nameof(BotWorkItemStatus.NeedsYou), "Needs You"),
+        new(nameof(BotWorkItemStatus.Done), "Done"),
+    ];
+
+    private static readonly IReadOnlyList<SegmentedOption> PriorityOptions =
+    [
+        new(nameof(BotWorkItemPriority.Low), "Low"),
+        new(nameof(BotWorkItemPriority.Normal), "Normal"),
+        new(nameof(BotWorkItemPriority.High), "High"),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+
+    private void OnSave(global::AwAUI.UI.PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(Title))
+        {
+            return;
+        }
+
+        var status = Enum.TryParse<BotWorkItemStatus>(StatusKey, out var st) ? st : BotWorkItemStatus.Planned;
+        var priority = Enum.TryParse<BotWorkItemPriority>(PriorityKey, out var pr) ? pr : BotWorkItemPriority.Normal;
+        OnSaved?.Invoke(new BotWorkItem
+        {
+            Title = Title.Trim(),
+            Status = status,
+            Priority = priority,
+            Progress = (int)Math.Round(ProgressValue),
+            StartAt = DateTimeOffset.UtcNow,
+            DueAt = DateTimeOffset.UtcNow.AddDays(1),
+        });
+    }
+}

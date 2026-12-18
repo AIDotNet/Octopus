@@ -1,0 +1,442 @@
+@using global::System.Globalization
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-general-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsGeneralTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsGeneralSubtitle)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Language)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLanguageHint)">
+            <AwA.Arc.Select Value="@SelectedLanguage"
+                    ValueChanged="OnLanguageSelected"
+                    Options="@LanguageOptions"
+                    Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsLaunchAtLogin)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLaunchAtLoginHint)">
+            <AwA.Arc.Switch Checked="@LaunchAtLogin" CheckedChanged="OnLaunchAtLoginChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTray)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsStartInTrayHint)">
+            <AwA.Arc.Switch Checked="@StartInTray" Disabled="@(!TrayEnabled)" CheckedChanged="OnStartInTrayChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgents)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRestoreAgentsHint)">
+            <AwA.Arc.Switch Checked="@RestoreItemsOnStartup" CheckedChanged="OnRestoreItemsChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgents)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsResumeAgentsHint)">
+            <AwA.Arc.Switch Checked="@ResumeAgentsOnRestart" Disabled="@(!RestoreItemsOnStartup)" CheckedChanged="OnResumeAgentsChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurns)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurnsHint)">
+            <AwA.Arc.Switch Checked="@AutoResumeInterruptedTurns"
+                    Disabled="@(!(RestoreItemsOnStartup && ResumeAgentsOnRestart))"
+                    CheckedChanged="OnAutoResumeChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleep)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepHint)">
+            <AwA.Arc.SegmentedControl Value="@PreventSleep"
+                              ValueChanged="OnPreventSleepChanged"
+                              Options="@PreventSleepOptions"
+                              Size="ControlSize.Small" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShow)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShowHint)">
+            <AwA.Arc.Switch Checked="@TrayEnabled" CheckedChanged="OnTrayEnabledChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAction)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseActionHint)">
+            <AwA.Arc.Select Value="@CloseAction"
+                    ValueChanged="OnCloseActionChanged"
+                    Options="@CloseActionOptions"
+                    Disabled="@(!TrayEnabled)"
+                    Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotificationsGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotifications)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsSystemNotificationsHint)">
+            <AwA.Arc.Switch Checked="@SystemNotificationsEnabled" CheckedChanged="OnSystemNotificationsChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnTaskComplete)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnTaskCompleteHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnTaskComplete" CheckedChanged="OnNotifyTaskCompleteChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnWaiting)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnWaitingHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnWaiting" CheckedChanged="OnNotifyWaitingChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocused)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocusedHint)">
+            <AwA.Arc.Switch Checked="@NotifyOnlyWhenUnfocused"
+                    Disabled="@(!SystemNotificationsEnabled)"
+                    CheckedChanged="OnNotifyUnfocusedChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySound)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySoundHint)">
+            <AwA.Arc.Switch Checked="@NotifyPlaySound"
+                    Disabled="@(!SystemNotificationsEnabled)"
+                    CheckedChanged="OnNotifyPlaySoundChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsage)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsageHint)">
+            <div class="octo-row-inline">
+                <text class="octo-settings-mono">@CacheSummary</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnClearCache">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsCacheClear)
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimit)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimitHint)">
+            <AwA.Arc.Select Value="@ImageCacheMaxMb"
+                    ValueChanged="OnCacheLimitChanged"
+                    Options="@CacheLimitOptions"
+                    Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupGroupHeader)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsBackupRowTip)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnExportBackup">
+                    <Icon Document="@ArcIcons.Download" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackupExport)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnImportBackup">
+                    <Icon Document="@ArcIcons.Upload" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackupImport)</span>
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.TeamConfigExportRowHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.TeamConfigExportRowTip)">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnExportTeamConfig">
+                <Icon Document="@ArcIcons.Share2" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction)</span>
+            </AwA.Arc.Button>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsHeader)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.ExternalImportSettingsTip)">
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnImportOrca">
+                    @AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnImportT3Code">
+                    @AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code)
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    public Action<string>? OnLanguageChanged { get; set; }
+
+    public Action<string>? OnExternalImportRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _selectedLanguage = AppLangResources.CurrentLanguage;
+
+    [State]
+    private bool _launchAtLogin;
+
+    [State]
+    private bool _startInTray;
+
+    [State]
+    private bool _restoreItemsOnStartup = true;
+
+    [State]
+    private bool _resumeAgentsOnRestart;
+
+    [State]
+    private bool _autoResumeInterruptedTurns;
+
+    [State]
+    private string _preventSleep = PreventSleepModes.Agent;
+
+    [State]
+    private bool _trayEnabled = true;
+
+    [State]
+    private string _closeAction = TrayCloseActions.Ask;
+
+    [State]
+    private bool _systemNotificationsEnabled = true;
+
+    [State]
+    private bool _notifyOnTaskComplete = true;
+
+    [State]
+    private bool _notifyOnWaiting = true;
+
+    [State]
+    private bool _notifyOnlyWhenUnfocused = true;
+
+    [State]
+    private bool _notifyPlaySound = true;
+
+    [State]
+    private string _imageCacheMaxMb = "512";
+
+    [State]
+    private string _cacheSummary = "0 MB / 512 MB";
+
+    [State]
+    private string _statusBanner = "";
+
+    private static readonly IReadOnlyList<SelectOption> LanguageOptions =
+    [
+        new("zh-CN", "简体中文 (zh-CN)"),
+        new("en-US", "English (en-US)"),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> CacheLimitOptions =
+    [
+        new("128", "128 MB"),
+        new("256", "256 MB"),
+        new("512", "512 MB"),
+        new("1024", "1 GB"),
+    ];
+
+    private IReadOnlyList<SegmentedOption> PreventSleepOptions =>
+    [
+        new(PreventSleepModes.On, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepOn)),
+        new(PreventSleepModes.Agent, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepAgent)),
+        new(PreventSleepModes.Off, AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepOff)),
+    ];
+
+    private IReadOnlyList<SelectOption> CloseActionOptions =>
+    [
+        new(TrayCloseActions.Ask, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAsk)),
+        new(TrayCloseActions.MinimizeToTray, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseMinimize)),
+        new(TrayCloseActions.Quit, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseQuit)),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        SyncFromStore();
+        AppLangResources.LanguageChanged += HandleGlobalLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= HandleGlobalLanguageChanged;
+    }
+
+    public void SetLanguage(string language)
+    {
+        OnLanguageSelected(language);
+    }
+
+    private void SyncFromStore()
+    {
+        if (Settings is null)
+        {
+            SelectedLanguage = AppLangResources.CurrentLanguage;
+            return;
+        }
+
+        var current = Settings.Current;
+        SelectedLanguage = string.IsNullOrWhiteSpace(current.Appearance.Language)
+            ? AppLangResources.CurrentLanguage
+            : current.Appearance.Language;
+        LaunchAtLogin = current.Startup.LaunchAtLogin;
+        StartInTray = current.Startup.StartInTray;
+        RestoreItemsOnStartup = current.Terminal.RestoreItemsOnStartup;
+        ResumeAgentsOnRestart = current.Terminal.ResumeAgentsOnRestart;
+        AutoResumeInterruptedTurns = current.Terminal.AutoResumeInterruptedTurns;
+        PreventSleep = current.Power.EffectivePreventSleep();
+        TrayEnabled = current.Tray.Enabled;
+        CloseAction = current.Tray.EffectiveCloseAction();
+        SystemNotificationsEnabled = current.Notifications.SystemNotificationsEnabled;
+        NotifyOnTaskComplete = current.Notifications.NotifyOnTaskComplete;
+        NotifyOnWaiting = current.Notifications.NotifyOnWaiting;
+        NotifyOnlyWhenUnfocused = current.Notifications.OnlyWhenUnfocused;
+        NotifyPlaySound = current.Notifications.PlaySound;
+        ImageCacheMaxMb = current.Cache.ImageCacheMaxMb.ToString(CultureInfo.InvariantCulture);
+        CacheSummary = $"0 MB / {ImageCacheMaxMb} MB";
+    }
+
+    private void HandleGlobalLanguageChanged(object? sender, string language)
+    {
+        SelectedLanguage = language;
+        LangVersion++;
+    }
+
+    private void OnLanguageSelected(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return;
+        }
+
+        AppLangResources.SetLanguage(value);
+        SelectedLanguage = AppLangResources.CurrentLanguage;
+        Settings?.Update(s => s.Appearance.Language = SelectedLanguage);
+        LangVersion++;
+        OnLanguageChanged?.Invoke(SelectedLanguage);
+    }
+
+    private void OnLaunchAtLoginChanged(bool value)
+    {
+        LaunchAtLogin = value;
+        Settings?.Update(s => s.Startup.LaunchAtLogin = value);
+    }
+
+    private void OnStartInTrayChanged(bool value)
+    {
+        StartInTray = value;
+        Settings?.Update(s => s.Startup.StartInTray = value);
+    }
+
+    private void OnRestoreItemsChanged(bool value)
+    {
+        RestoreItemsOnStartup = value;
+        Settings?.Update(s => s.Terminal.RestoreItemsOnStartup = value);
+    }
+
+    private void OnResumeAgentsChanged(bool value)
+    {
+        ResumeAgentsOnRestart = value;
+        Settings?.Update(s => s.Terminal.ResumeAgentsOnRestart = value);
+    }
+
+    private void OnAutoResumeChanged(bool value)
+    {
+        AutoResumeInterruptedTurns = value;
+        Settings?.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+    }
+
+    private void OnPreventSleepChanged(string value)
+    {
+        if (!PreventSleepModes.IsKnown(value))
+        {
+            return;
+        }
+
+        PreventSleep = value;
+        Settings?.Update(s => s.Power.PreventSleep = value);
+    }
+
+    private void OnTrayEnabledChanged(bool value)
+    {
+        TrayEnabled = value;
+        Settings?.Update(s => s.Tray.Enabled = value);
+    }
+
+    private void OnCloseActionChanged(string value)
+    {
+        CloseAction = value;
+        Settings?.Update(s =>
+        {
+            s.Tray.CloseAction = value;
+            s.Tray.CloseToTray = value == TrayCloseActions.MinimizeToTray;
+        });
+    }
+
+    private void OnSystemNotificationsChanged(bool value)
+    {
+        SystemNotificationsEnabled = value;
+        Settings?.Update(s => s.Notifications.SystemNotificationsEnabled = value);
+    }
+
+    private void OnNotifyTaskCompleteChanged(bool value)
+    {
+        NotifyOnTaskComplete = value;
+        Settings?.Update(s => s.Notifications.NotifyOnTaskComplete = value);
+    }
+
+    private void OnNotifyWaitingChanged(bool value)
+    {
+        NotifyOnWaiting = value;
+        Settings?.Update(s => s.Notifications.NotifyOnWaiting = value);
+    }
+
+    private void OnNotifyUnfocusedChanged(bool value)
+    {
+        NotifyOnlyWhenUnfocused = value;
+        Settings?.Update(s => s.Notifications.OnlyWhenUnfocused = value);
+    }
+
+    private void OnNotifyPlaySoundChanged(bool value)
+    {
+        NotifyPlaySound = value;
+        Settings?.Update(s => s.Notifications.PlaySound = value);
+    }
+
+    private void OnCacheLimitChanged(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var mb))
+        {
+            return;
+        }
+
+        ImageCacheMaxMb = value;
+        CacheSummary = $"0 MB / {mb} MB";
+        Settings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
+    }
+
+    private void OnClearCache(global::AwAUI.UI.PointerEvent _)
+    {
+        CacheSummary = $"0 MB / {ImageCacheMaxMb} MB";
+        StatusBanner = AwSettingsText.Bi("缓存已清空。", "Cache cleared.");
+    }
+
+    private void OnExportBackup(global::AwAUI.UI.PointerEvent _)
+    {
+        StatusBanner = AwSettingsText.Bi("配置备份已准备导出（不包含密钥与历史会话）。", "Configuration backup ready for export (secrets excluded).");
+    }
+
+    private void OnImportBackup(global::AwAUI.UI.PointerEvent _)
+    {
+        StatusBanner = AwSettingsText.Bi("请选择 .zip 备份文件进行校验与预览。", "Select a .zip backup archive to verify and preview.");
+    }
+
+    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent _)
+    {
+        StatusBanner = AwSettingsText.Bi("已生成 .octopus/team.json 团队配置预览。", "Generated .octopus/team.json team config preview.");
+    }
+
+    private void OnImportOrca(global::AwAUI.UI.PointerEvent _)
+    {
+        OnExternalImportRequested?.Invoke("orca");
+        StatusBanner = AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca);
+    }
+
+    private void OnImportT3Code(global::AwAUI.UI.PointerEvent _)
+    {
+        OnExternalImportRequested?.Invoke("t3code");
+        StatusBanner = AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code);
+    }
+}

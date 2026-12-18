@@ -1,0 +1,66 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-budget-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AwSettingsText.Bi("用量预算", "Usage Budget")</text>
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("设置每日与每月消费预算上限及提醒阈值，防止 Token 超支。", "Configure daily and monthly spend limits and warning thresholds.")" />
+    </div>
+
+    <div class="octo-settings-option-grid">
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("今日已用", "Today Spend")" Value="$4.20" Delta="+12%" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月累计", "Monthly Spend")" Value="$38.60" Subtext="@AwSettingsText.Bi($"预算上限 ${MonthlyCapUsd:0}", $"Cap ${MonthlyCapUsd:0}")" />
+    </div>
+
+    <div class="octo-settings-card">
+        <AwA.Arc.UsageMeter Label="@AwSettingsText.Bi("月度预算使用率", "Monthly Budget Utilization")"
+                    Used="38.6"
+                    Total="@MonthlyCapUsd"
+                    Unit="USD"
+                    WarningThreshold="0.75"
+                    DangerThreshold="0.92" />
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("预算规则", "Budget Rules")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用预算预警", "Enable Budget Alerts")">
+            <AwA.Arc.Switch Checked="@BudgetEnabled" CheckedChanged="@(v => BudgetEnabled = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("每日上限 (USD)", "Daily Cap (USD)")">
+            <AwA.Arc.NumberField Value="@DailyCapUsd" ValueChanged="@(v => DailyCapUsd = v)" Min="1" Max="500" Step="5" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("每月上限 (USD)", "Monthly Cap (USD)")">
+            <AwA.Arc.NumberField Value="@MonthlyCapUsd" ValueChanged="@(v => MonthlyCapUsd = v)" Min="5" Max="5000" Step="10" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("预警阈值 (%)", "Warning Threshold (%)")">
+            <AwA.Arc.Slider Value="@WarningPercent" ValueChanged="@(v => WarningPercent = v)" Min="50" Max="95" Step="5" ShowValue="true" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _budgetEnabled = true;
+
+    [State]
+    private double _dailyCapUsd = 20;
+
+    [State]
+    private double _monthlyCapUsd = 100;
+
+    [State]
+    private double _warningPercent = 80;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

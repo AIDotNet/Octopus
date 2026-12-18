@@ -1,0 +1,59 @@
+<div class="octo-account-menu" data-slot="account-menu-view" data-lang="@LangVersion">
+    <div class="octo-row-inline" style="gap: 10px;">
+        <AwAccountAvatarView DisplayName="@DisplayName" AvatarUrl="@AvatarUrl" IsOnline="@IsSignedIn" />
+        <div class="octo-col" style="flex: 1; min-width: 0; gap: 2px;">
+            <text style="font-weight: 600;">@DisplayName</text>
+            <text class="octo-settings-mono">@(IsSignedIn ? Email : AwSettingsText.Bi("未登录", "Not signed in"))</text>
+        </div>
+    </div>
+
+    @if (IsSignedIn)
+    {
+        <div class="octo-col" style="gap: 4px;">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnUploadAvatar?.Invoke())">
+                <Icon Document="@ArcIcons.Camera" Size="14px" />
+                <span>@AwSettingsText.Bi("上传头像", "Upload Avatar")</span>
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenDevices?.Invoke())">
+                <Icon Document="@ArcIcons.Smartphone" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</span>
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSignOut?.Invoke())">
+                <Icon Document="@ArcIcons.LogOut" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignOut)</span>
+            </AwA.Arc.Button>
+        </div>
+    }
+    else
+    {
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnSignIn?.Invoke())">
+            <Icon Document="@ArcIcons.User" Size="14px" />
+            <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignIn)</span>
+        </AwA.Arc.Button>
+    }
+</div>
+
+@code {
+    public bool IsSignedIn { get; set; } = true;
+    public string DisplayName { get; set; } = "Octopus Developer";
+    public string Email { get; set; } = "dev@@octoterm.si";
+    public string? AvatarUrl { get; set; }
+    public Action? OnUploadAvatar { get; set; }
+    public Action? OnOpenDevices { get; set; }
+    public Action? OnSignIn { get; set; }
+    public Action? OnSignOut { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

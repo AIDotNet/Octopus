@@ -1,0 +1,42 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-right-panel" data-slot="bot-group-right-panel">
+    <div class="octo-row-between">
+        <text style="font-weight: 600;">@AwSettingsText.Bi("群组信息", "Group Inspector")</text>
+        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"{Members.Count} Bots")</AwA.Arc.Badge>
+    </div>
+
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwSettingsText.Bi("成员列表", "Members")</text>
+        @foreach (var member in Members)
+        {
+            <div @key="@member.Id" class="octo-settings-card" style="padding: 8px 10px;">
+                <div class="octo-row-between">
+                    <div class="octo-row-inline">
+                        <div class="octo-bot-avatar" style="@($"background-color:{member.Color};")">@member.Name[..1].ToUpperInvariant()</div>
+                        <text style="font-weight: 500;">@member.Name</text>
+                    </div>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@member.AgentId</AwA.Arc.Badge>
+                </div>
+            </div>
+        }
+    </div>
+
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwSettingsText.Bi("共享工作目录", "Shared Directory")</text>
+        <div class="octo-settings-card-muted" style="padding: 8px 10px;">
+            <text class="octo-settings-mono">@Group.SharedDirectory</text>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AwBotGroupEntry Group { get; set; } = new("grp-1", "Group", "local", [], "~", 0);
+    public IReadOnlyList<BotDefinition> Members { get; set; } = [];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+}

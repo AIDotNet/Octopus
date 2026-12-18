@@ -1,0 +1,144 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-remote-access-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteSubtitle)" />
+    </div>
+
+    <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteWarning)" />
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceName)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteDeviceNameHint)">
+            <AwA.Arc.Input Value="@DeviceName" ValueChanged="OnDeviceNameChanged" Placeholder="@Environment.MachineName" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLan)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteLanHint)">
+            <AwA.Arc.Switch Checked="@LanEnabled" CheckedChanged="OnLanEnabledChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePort)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePortHint)">
+            <AwA.Arc.Input Value="@LanPort" ValueChanged="OnLanPortChanged" Placeholder="47600" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelay)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrl)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayUrlHint)">
+            <AwA.Arc.Input Value="@RelayUrl" ValueChanged="OnRelayUrlChanged" Placeholder="https://octoterm.si" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHost)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayHostHint)">
+            <AwA.Arc.Switch Checked="@RelayHostEnabled" CheckedChanged="OnRelayHostEnabledChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <div class="octo-settings-card" data-slot="remote-pairing-card">
+        <div class="octo-row-between">
+            <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairing)</text>
+            <AwA.Arc.Button Variant="@(IsPairing ? ButtonVariant.Secondary : ButtonVariant.Primary)" Size="ControlSize.Small" OnClick="@(_ => IsPairing = !IsPairing)">
+                @(IsPairing
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingStop)
+                    : AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingStart))
+            </AwA.Arc.Button>
+        </div>
+        @if (IsPairing)
+        {
+            <div class="octo-row-inline" style="gap: 16px;">
+                <AwA.Arc.QrCode.QrCode Value="@PairingLink"
+                        Size="148"
+                        ErrorCorrectionLevel="global::AwA.Arc.Qr.QrErrorCorrectionLevel.Medium"
+                        Variant="QrCodeVariant.Bordered"
+                        AccessibleLabel="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)" />
+                <div class="octo-col" style="flex: 1; min-width: 0;">
+                    <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingLink)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingQrHint)</text>
+                    <text class="octo-settings-mono">@PairingLink</text>
+                </div>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _deviceName = "";
+
+    [State]
+    private bool _lanEnabled;
+
+    [State]
+    private string _lanPort = "47600";
+
+    [State]
+    private string _relayUrl = "https://octoterm.si";
+
+    [State]
+    private bool _relayHostEnabled;
+
+    [State]
+    private bool _isPairing = true;
+
+    private string PairingLink => $"octopus://pair?host={Uri.EscapeDataString(string.IsNullOrWhiteSpace(DeviceName) ? Environment.MachineName : DeviceName)}&port={LanPort}";
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        ArcQrCodeControls.Register();
+        if (Settings is not null)
+        {
+            var r = Settings.Current.Remote;
+            DeviceName = r.DeviceName ?? "";
+            LanEnabled = r.LanEnabled;
+            LanPort = r.LanPort.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            RelayUrl = string.IsNullOrWhiteSpace(r.RelayUrl) ? "https://octoterm.si" : r.RelayUrl;
+            RelayHostEnabled = r.RelayHostEnabled;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnDeviceNameChanged(string v)
+    {
+        DeviceName = v;
+        Settings?.Update(s => s.Remote.DeviceName = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnLanEnabledChanged(bool v)
+    {
+        LanEnabled = v;
+        Settings?.Update(s => s.Remote.LanEnabled = v);
+    }
+
+    private void OnLanPortChanged(string v)
+    {
+        LanPort = v;
+        if (int.TryParse(v, out var port) && port is > 0 and <= 65535)
+        {
+            Settings?.Update(s => s.Remote.LanPort = port);
+        }
+    }
+
+    private void OnRelayUrlChanged(string v)
+    {
+        RelayUrl = v;
+        Settings?.Update(s => s.Remote.RelayUrl = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+    }
+
+    private void OnRelayHostEnabledChanged(bool v)
+    {
+        RelayHostEnabled = v;
+        Settings?.Update(s => s.Remote.RelayHostEnabled = v);
+    }
+}

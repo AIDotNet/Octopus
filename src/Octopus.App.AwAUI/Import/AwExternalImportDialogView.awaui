@@ -1,0 +1,48 @@
+<div class="octo-settings-card" style="width: 480px; max-width: 94vw;" data-slot="external-import-dialog">
+    <div class="octo-row-between">
+        <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+            @AwSettingsText.Bi($"从 {SourceName} 导入", $"Import from {SourceName}")
+        </text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <text class="octo-settings-row-desc">
+        @AwSettingsText.Bi("选择要迁移到 Octopus 的项目、分支工作区、历史会话与 Bots。", "Select projects, workspaces, sessions, and bots to migrate into Octopus.")
+    </text>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AwSettingsText.Bi("项目与工作区", "Projects & Workspaces")">
+            <AwA.Arc.Switch Checked="@IncludeProjects" CheckedChanged="@(v => IncludeProjects = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("会话历史", "Session History")">
+            <AwA.Arc.Switch Checked="@IncludeSessions" CheckedChanged="@(v => IncludeSessions = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("Bots 配置", "Bots")">
+            <AwA.Arc.Switch Checked="@IncludeBots" CheckedChanged="@(v => IncludeBots = v)" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnImport?.Invoke())">@AwSettingsText.Bi("开始导入", "Start Import")</AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string SourceName { get; set; } = "Orca";
+    public Action? OnImport { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private bool _includeProjects = true;
+
+    [State]
+    private bool _includeSessions = true;
+
+    [State]
+    private bool _includeBots = true;
+
+    protected override void OnMount() => AwSettingsStyles.EnsureRegistered();
+}
