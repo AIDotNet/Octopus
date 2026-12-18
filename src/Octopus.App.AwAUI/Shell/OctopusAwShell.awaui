@@ -1,0 +1,58 @@
+<div class="octopus-shell" data-slot="octopus-shell">
+    <div class="octopus-topbar" data-slot="octopus-topbar">
+        <div class="octopus-icon-inline">
+            <AgentIcon AgentId="claude" AgentName="Claude" Size="18" />
+            <text style="margin-left: 8px; font-weight: 600;">Octopus</text>
+        </div>
+        <div class="octopus-icon-inline">
+            <text style="color: var(--arc-text-secondary); font-size: var(--arc-type-sm);">@_themeSummary</text>
+        </div>
+    </div>
+    <div class="octopus-workbench" data-slot="octopus-workbench">
+        <div class="octopus-rail" data-slot="octopus-rail">
+            <AgentIcon AgentId="claude" AgentName="Claude" Size="20" />
+            <AgentIcon AgentId="codex" AgentName="Codex" Size="20" />
+            <AgentIcon AgentId="gemini" AgentName="Gemini" Size="20" />
+        </div>
+        <div class="octopus-workspace" data-slot="octopus-workspace">
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">Octopus AwAUI Workbench</text>
+            <div class="octopus-icon-inline" style="gap: 8px;">
+                <FileIconView IconKey="@FileIcons.KeyFor("Program.cs", isDirectory: false)" Size="16" />
+                <ModelIconView IconKey="@ModelIcons.KeyFor("claude-sonnet-4-5")" Size="16" />
+                <ConnectorIconView AppId="github" Size="24" CornerRadius="6" IconPadding="4" />
+                @if (PixelIcons.All.Count > 0)
+                {
+                    <PixelIconView Icon="@PixelIcons.All[0]" Size="20" />
+                }
+            </div>
+        </div>
+    </div>
+</div>
+
+@code {
+    public AwThemeService? ThemeService { get; set; }
+
+    private string _themeSummary => BuildThemeSummary();
+
+    protected override void OnMount()
+    {
+        if (Root is not null)
+        {
+            if (ThemeService is not null)
+            {
+                ThemeService.Attach(Root);
+            }
+            else
+            {
+                ArcTheme.Attach(Root);
+            }
+        }
+    }
+
+    private string BuildThemeSummary()
+    {
+        var state = ArcThemeManager.Current;
+        var tokens = ArcThemeManager.Tokens;
+        return $"{state.Appearance} · {tokens.AccentPreset} · {state.Density}";
+    }
+}

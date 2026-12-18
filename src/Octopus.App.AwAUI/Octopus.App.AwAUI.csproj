@@ -1,0 +1,114 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>WinExe</OutputType>
+        <AssemblyName>Octopus.App.AwAUI</AssemblyName>
+        <RootNamespace>Octopus.App.AwAUI</RootNamespace>
+        <ApplicationIcon>../Octopus.App/Assets/Icon/octopus.ico</ApplicationIcon>
+        <BuiltInComInteropSupport>false</BuiltInComInteropSupport>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!-- Disable AwAUI.Controls built-in tag namespace so Arc controls resolve unambiguously. -->
+        <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+    </PropertyGroup>
+
+    <!-- NativeAOT release publishing aligned with src/Octopus.App/Octopus.App.csproj. -->
+    <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
+        <PublishAot>true</PublishAot>
+        <OptimizationPreference>Speed</OptimizationPreference>
+        <IlcDehydrate>false</IlcDehydrate>
+        <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
+        <StripSymbols>true</StripSymbols>
+        <EventSourceSupport>false</EventSourceSupport>
+        <DebuggerSupport>false</DebuggerSupport>
+        <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+        <MetricsSupport>false</MetricsSupport>
+        <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
+        <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
+        <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="6" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <InternalsVisibleTo Include="Octopus.App.AwAUI.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- AwAUI core, desktop, media, webview, icons, and DevTools stack (never AwAUI.Shadcn). -->
+        <PackageReference Include="AwAUI.Desktop" />
+        <PackageReference Include="AwAUI.UI" />
+        <PackageReference Include="AwAUI.Markup" />
+        <PackageReference Include="AwAUI.Mvvm" />
+        <PackageReference Include="AwAUI.DevTools" />
+        <PackageReference Include="AwAUI.Icons.Lucide" />
+        <PackageReference Include="AwAUI.Svg" />
+        <PackageReference Include="AwAUI.WebView" />
+        <PackageReference Include="AwAUI.WebView.Desktop" />
+        <PackageReference Include="AwAUI.Media" />
+        <PackageReference Include="AwAUI.Media.Desktop" />
+
+        <!-- AwAUI.Arc visual system (1:1 parity with TKCode.Arc). -->
+        <PackageReference Include="AwAUI.Arc" />
+        <PackageReference Include="AwAUI.Arc.Core" />
+        <PackageReference Include="AwAUI.Arc.Themes.Corners" />
+        <PackageReference Include="AwAUI.Arc.Fonts" />
+        <PackageReference Include="AwAUI.Arc.Blocks.App" />
+        <PackageReference Include="AwAUI.Arc.Blocks.Ai" />
+        <PackageReference Include="AwAUI.Arc.Special" />
+        <PackageReference Include="AwAUI.Arc.Special.Ai" />
+        <PackageReference Include="AwAUI.Arc.Special.Motion" />
+        <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
+
+        <PackageReference Include="CommunityToolkit.Mvvm" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- UI-free Octopus foundation projects (zero Avalonia dependencies). -->
+        <ProjectReference Include="../Octopus.Core/Octopus.Core.csproj" />
+        <ProjectReference Include="../Octopus.Storage/Octopus.Storage.csproj" />
+        <ProjectReference Include="../Octopus.Platform/Octopus.Platform.csproj" />
+        <ProjectReference Include="../Octopus.Platform.MacOS/Octopus.Platform.MacOS.csproj" />
+        <ProjectReference Include="../Octopus.Platform.Linux/Octopus.Platform.Linux.csproj" />
+        <ProjectReference Include="../Octopus.Platform.Windows/Octopus.Platform.Windows.csproj" />
+        <ProjectReference Include="../Octopus.Agents/Octopus.Agents.csproj" />
+        <ProjectReference Include="../Octopus.Acp/Octopus.Acp.csproj" />
+        <ProjectReference Include="../Octopus.FileSystem/Octopus.FileSystem.csproj" />
+        <ProjectReference Include="../Octopus.Git/Octopus.Git.csproj" />
+        <ProjectReference Include="../Octopus.Ssh/Octopus.Ssh.csproj" />
+        <ProjectReference Include="../Octopus.Sandbox/Octopus.Sandbox.csproj" />
+        <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
+        <ProjectReference Include="../Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
+        <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
+        <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
+        <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
+        <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+        <ProjectReference Include="../Octopus.Runtime/Octopus.Runtime.csproj" />
+        <ProjectReference Include="../Octopus.Plugins/Octopus.Plugins.csproj" />
+        <ProjectReference Include="../Octopus.Plugins.Jaunt/Octopus.Plugins.Jaunt.csproj" />
+        <ProjectReference Include="../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj" ReferenceOutputAssembly="false" Private="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Reuse built-in JSON and PNG assets from src/Octopus.App without duplicating files. -->
+        <EmbeddedResource Include="../Octopus.App/Assets/AgentLogos/*.json"
+                          Link="Assets/AgentLogos/%(Filename)%(Extension)"
+                          LogicalName="Octopus.App.AwAUI.Assets.AgentLogos.%(Filename)%(Extension)" />
+        <EmbeddedResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json"
+                          Link="Assets/PixelIcons/pixel-icons.json"
+                          LogicalName="Octopus.App.AwAUI.Assets.PixelIcons.pixel-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/FileIcons/file-icons.json"
+                          Link="Assets/FileIcons/file-icons.json"
+                          LogicalName="Octopus.App.AwAUI.Assets.FileIcons.file-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json"
+                          Link="Assets/ModelIcons/model-icons.json"
+                          LogicalName="Octopus.App.AwAUI.Assets.ModelIcons.model-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json"
+                          Link="Assets/ConnectorIcons/connector-icons.json"
+                          LogicalName="Octopus.App.AwAUI.Assets.ConnectorIcons.connector-icons.json" />
+        <EmbeddedResource Include="../Octopus.App/Assets/Icon/*.png"
+                          Link="Assets/Icon/%(Filename)%(Extension)"
+                          LogicalName="Octopus.App.AwAUI.Assets.Icon.%(Filename)%(Extension)" />
+    </ItemGroup>
+</Project>
