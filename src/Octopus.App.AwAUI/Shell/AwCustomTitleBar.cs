@@ -1,7 +1,7 @@
 using AwA.Arc;
 using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
-using Octopus.App.AwAUI.Common.Icons;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 
@@ -9,15 +9,36 @@ namespace Octopus.App.AwAUI.Shell;
 
 /// <summary>
 /// Frameless custom desktop title bar supporting window drag-move, double-click maximize toggle,
-/// collapsed sidebar capsule, Quick Jump &amp; Layout Customizer triggers, right-panel toggle, and
-/// <see cref="WindowCaptionButtons"/> (macOS / Windows style).
+/// Octopus brand logo, collapsed sidebar capsule, Quick Jump &amp; Layout Customizer triggers,
+/// right-panel toggle, Settings back-to-app entry, and <see cref="WindowCaptionButtons"/> (macOS / Windows style).
 /// </summary>
 public sealed class AwCustomTitleBar : Component
 {
+    private const string AppLogoResourceName = "Octopus.App.AwAUI.Assets.Icon.logo.png";
+    private const string AppLogoCacheKey = "octopus-app-logo";
+
+    // Minimal geometric octopus vector used only if the embedded PNG asset cannot be loaded.
+    private const string FallbackOctopusLogoSvg =
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 11a6 6 0 1 1 12 0c0 2.1-.9 3.6-2 4.4V18a1.5 1.5 0 0 1-3 0v-1.2a5 5 0 0 1-2 0V18a1.5 1.5 0 0 1-3 0v-2.6C6.9 14.6 6 13.1 6 11Z"/>
+          <path d="M6.2 14.2C4.5 15 3.5 16.4 3.5 18"/>
+          <path d="M17.8 14.2c1.7.8 2.7 2.2 2.7 3.8"/>
+          <circle cx="9.75" cy="11" r="1" fill="currentColor" stroke="none"/>
+          <circle cx="14.25" cy="11" r="1" fill="currentColor" stroke="none"/>
+        </svg>
+        """;
+
+    private static readonly ImageSource? AppLogoSource = LoadAppLogoSource();
+    private static readonly SvgDocument? FallbackOctopusSvg = ParseFallbackOctopusSvg();
+
+    private string _renderedLanguage = string.Empty;
+
     public AwWindowChromeController? Chrome { get; set; }
 
     public string Title { get; set; } = "Octopus";
 
+    /// <summary>Optional secondary title bar label; omitted by default to keep the chrome clean.</summary>
     public string? Subtitle { get; set; }
 
     public string? ActiveSessionTitle { get; set; }
@@ -26,11 +47,15 @@ public sealed class AwCustomTitleBar : Component
 
     public bool HasSidebarAttention { get; set; }
 
+    public bool IsSettingsOpen { get; set; }
+
     public bool ShowCaptionButtons { get; set; } = true;
 
     public bool ShowRightPanelToggle { get; set; } = true;
 
     public Action? OnToggleSidebar { get; set; }
+
+    public Action? OnBackFromSettings { get; set; }
 
     public Action? OnOpenQuickJump { get; set; }
 
@@ -47,10 +72,20 @@ public sealed class AwCustomTitleBar : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
     }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, string language) => Invalidate();
 
     protected override Node Build()
     {
+        _renderedLanguage = AppLangResources.CurrentLanguage;
+
         var chrome = Chrome;
         var window = chrome?.Window ?? HostWindow;
         var captionStyle = chrome?.CaptionStyle ?? (OperatingSystem.IsMacOS() ? WindowCaptionStyle.MacOS : WindowCaptionStyle.Windows);
@@ -59,24 +94,64 @@ public sealed class AwCustomTitleBar : Component
         var leftChildren = new NodeList();
         if (ShowCaptionButtons && captionStyle == WindowCaptionStyle.MacOS)
         {
-            leftChildren.Add(BuildCaptionButtons(captionStyle, isMaximized, window));
+            var trafficLights = new Div
+            {
+                Class = "octopus-traffic-lights",
+                OnPointerDown = static e => e.StopPropagation(),
+                Children = [BuildCaptionButtons(captionStyle, isMaximized, window)],
+            };
+            trafficLights.Attributes["data-slot"] = "octopus-traffic-lights";
+            leftChildren.Add(trafficLights);
         }
 
-        if (IsSidebarCollapsed)
+        if (IsSettingsOpen)
         {
+            leftChildren.Add(BuildBrandNode());
+
+            if (OnBackFromSettings is not null)
+            {
+                leftChildren.Add(new Div { Class = "octopus-titlebar-divider" });
+                var backBtn = new Div
+                {
+                    Class = "octopus-titlebar-back-btn",
+                    OnPointerDown = static e => e.StopPropagation(),
+                    OnClick = _ => OnBackFromSettings(),
+                    Children =
+                    [
+                        new Svg(ArcIcons.ArrowLeft) { Style = "width:13px;height:13px;flex-shrink:0;" },
+                        new Text(AppLangResources.Get(AppLangResourceKind.SettingsBackToApp))
+                        {
+                            Style = "font-size:12px;font-weight:500;white-space:nowrap;",
+                        },
+                    ],
+                };
+                backBtn.Attributes["data-action"] = "titlebar-back-from-settings";
+                backBtn.Attributes["aria-label"] = AppLangResources.Get(AppLangResourceKind.SettingsBackToApp);
+                leftChildren.Add(backBtn);
+            }
+        }
+        else if (IsSidebarCollapsed)
+        {
+            var expandBtn = new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                Class = "octopus-titlebar-icon-btn octopus-collapsed-expand",
+                OnClick = _ => OnToggleSidebar?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-action"] = "toggle-sidebar",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
+                },
+                Children = [new Svg(ArcIcons.PanelLeft) { Style = "width:14px;height:14px;" }],
+            };
+
             var capsuleChildren = new NodeList
             {
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    Class = "octopus-icon-inline",
-                    OnClick = _ => OnToggleSidebar?.Invoke(),
-                    Children = [new Svg(ArcIcons.PanelLeft) { Style = "width:14px;height:14px;" }],
-                },
+                expandBtn,
                 new Text(string.IsNullOrWhiteSpace(ActiveSessionTitle) ? Title : ActiveSessionTitle)
                 {
-                    Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);",
+                    Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;",
                 },
             };
 
@@ -88,6 +163,7 @@ public sealed class AwCustomTitleBar : Component
             var capsule = new Div
             {
                 Class = "octopus-collapsed-capsule",
+                OnPointerDown = static e => e.StopPropagation(),
                 Children = capsuleChildren,
             };
             capsule.Attributes["data-slot"] = "octopus-collapsed-lead";
@@ -95,32 +171,37 @@ public sealed class AwCustomTitleBar : Component
         }
         else
         {
-            var brand = new Div
+            leftChildren.Add(BuildBrandNode());
+
+            var toggleSidebarWrap = new Div
             {
                 Class = "octopus-icon-inline",
-                Style = "gap:6px;",
+                OnPointerDown = static e => e.StopPropagation(),
                 Children =
                 [
-                    new AgentIcon { AgentId = "claude", AgentName = Title, Size = 18 },
-                    new Text(Title) { Style = "font-weight:600;font-size:var(--arc-type-base);" },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        Class = "octopus-titlebar-icon-btn",
+                        OnClick = _ => OnToggleSidebar?.Invoke(),
+                        Rest = new AttributeDictionary
+                        {
+                            ["data-action"] = "toggle-sidebar",
+                            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
+                        },
+                        Children = [new Svg(ArcIcons.PanelLeft) { Style = "width:14px;height:14px;" }],
+                    },
                 ],
             };
-            leftChildren.Add(brand);
-
-            leftChildren.Add(new ArcButton
-            {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => OnToggleSidebar?.Invoke(),
-                Children = [new Svg(ArcIcons.PanelLeft) { Style = "width:14px;height:14px;" }],
-            });
+            leftChildren.Add(toggleSidebarWrap);
         }
 
         if (!string.IsNullOrWhiteSpace(Subtitle))
         {
             leftChildren.Add(new Text(Subtitle)
             {
-                Style = "color:var(--arc-text-secondary);font-size:var(--arc-type-sm);margin-left:6px;",
+                Style = "color:var(--arc-text-secondary);font-size:var(--arc-type-xs);margin-left:4px;white-space:nowrap;",
             });
         }
 
@@ -161,52 +242,78 @@ public sealed class AwCustomTitleBar : Component
         dragStrip.Attributes["data-slot"] = "octopus-titlebar-drag";
 
         var rightActions = new NodeList();
-        if (OnOpenQuickJump is not null)
+        if (!IsSettingsOpen)
         {
-            var quickJumpBtn = new ArcButton
+            if (OnOpenQuickJump is not null)
             {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => OnOpenQuickJump(),
-                Rest = new AttributeDictionary { ["data-action"] = "open-quick-jump" },
-                Children =
-                [
-                    new Svg(ArcIcons.Search) { Style = "width:13px;height:13px;" },
-                    new Text(AppLangResources.Get(AppLangResourceKind.SearchInProject)) { Style = "font-size:11.5px;margin-left:4px;" },
-                ],
-            };
-            rightActions.Add(quickJumpBtn);
-        }
+                var searchLabel = AppLangResources.Get(AppLangResourceKind.SearchInProject);
+                var shortcutHint = OperatingSystem.IsMacOS() ? "⌘P" : "Ctrl+P";
+                var quickJumpBtn = new Div
+                {
+                    Class = "octopus-titlebar-search",
+                    OnClick = _ => OnOpenQuickJump(),
+                    Children =
+                    [
+                        new Svg(ArcIcons.Search) { Style = "width:13px;height:13px;flex-shrink:0;" },
+                        new Text(searchLabel) { Style = "font-size:12px;white-space:nowrap;" },
+                        new Div
+                        {
+                            Class = "octopus-titlebar-kbd",
+                            Children = [new Text(shortcutHint)],
+                        },
+                    ],
+                };
+                quickJumpBtn.Attributes["data-action"] = "open-quick-jump";
+                quickJumpBtn.Attributes["aria-label"] = searchLabel;
+                rightActions.Add(quickJumpBtn);
+            }
 
-        if (OnOpenLayoutCustomizer is not null)
-        {
-            var customizerBtn = new ArcButton
+            if (OnOpenLayoutCustomizer is not null)
             {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => OnOpenLayoutCustomizer(),
-                Rest = new AttributeDictionary { ["data-action"] = "open-layout-customizer" },
-                Children = [new Svg(ArcIcons.SlidersHorizontal) { Style = "width:13px;height:13px;" }],
-            };
-            rightActions.Add(customizerBtn);
-        }
+                var customizerBtn = new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    Class = "octopus-titlebar-icon-btn",
+                    OnClick = _ => OnOpenLayoutCustomizer(),
+                    Rest = new AttributeDictionary
+                    {
+                        ["data-action"] = "open-layout-customizer",
+                        ["aria-label"] = AppLangResources.Get(AppLangResourceKind.SettingsNavAppearance),
+                    },
+                    Children = [new Svg(ArcIcons.SlidersHorizontal) { Style = "width:13px;height:13px;" }],
+                };
+                rightActions.Add(customizerBtn);
+            }
 
-        if (ShowRightPanelToggle && OnToggleRightPanel is not null)
-        {
-            var rightBtn = new ArcButton
+            if (ShowRightPanelToggle && OnToggleRightPanel is not null)
             {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => OnToggleRightPanel(),
-                Rest = new AttributeDictionary { ["data-action"] = "toggle-right-panel" },
-                Children = [new Svg(ArcIcons.PanelRight) { Style = "width:14px;height:14px;" }],
-            };
-            rightActions.Add(rightBtn);
+                var rightBtn = new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    Class = "octopus-titlebar-icon-btn",
+                    OnClick = _ => OnToggleRightPanel(),
+                    Rest = new AttributeDictionary
+                    {
+                        ["data-action"] = "toggle-right-panel",
+                        ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleRightPanel),
+                    },
+                    Children = [new Svg(ArcIcons.PanelRight) { Style = "width:14px;height:14px;" }],
+                };
+                rightActions.Add(rightBtn);
+            }
         }
 
         if (ShowCaptionButtons && captionStyle == WindowCaptionStyle.Windows)
         {
-            rightActions.Add(BuildCaptionButtons(captionStyle, isMaximized, window));
+            var winCaptions = new Div
+            {
+                Class = "octopus-win-captions",
+                Children = [BuildCaptionButtons(captionStyle, isMaximized, window)],
+            };
+            winCaptions.Attributes["data-slot"] = "octopus-win-captions";
+            rightActions.Add(winCaptions);
         }
 
         var topbar = new Div
@@ -224,6 +331,79 @@ public sealed class AwCustomTitleBar : Component
         };
         topbar.Attributes["data-slot"] = "octopus-topbar";
         return topbar;
+    }
+
+    private Div BuildBrandNode()
+    {
+        var brand = new Div
+        {
+            Class = "octopus-titlebar-brand",
+            Children =
+            [
+                BuildBrandLogo(),
+                new Text(Title) { Class = "octopus-titlebar-brand-text" },
+            ],
+        };
+        brand.Attributes["data-slot"] = "octopus-brand";
+        return brand;
+    }
+
+    private Node BuildBrandLogo()
+    {
+        if (AppLogoSource is { } logoSource)
+        {
+            var image = new Image
+            {
+                Source = logoSource,
+                Alt = Title,
+                Width = 18f,
+                Height = 18f,
+                Class = "octopus-brand-logo",
+            };
+            image.Attributes["data-slot"] = "octopus-brand-logo";
+            return image;
+        }
+
+        var fallback = new Svg(FallbackOctopusSvg ?? ArcIcons.Sparkles)
+        {
+            Class = "octopus-brand-logo",
+            Style = "width:18px;height:18px;color:var(--octopus-brand-accent, #FF7A38);",
+        };
+        fallback.Attributes["data-slot"] = "octopus-brand-logo";
+        return fallback;
+    }
+
+    private static ImageSource? LoadAppLogoSource()
+    {
+        try
+        {
+            using var stream = typeof(AwCustomTitleBar).Assembly.GetManifestResourceStream(AppLogoResourceName);
+            if (stream is null)
+            {
+                return null;
+            }
+
+            using var buffer = new MemoryStream(stream.CanSeek ? (int)stream.Length : 4096);
+            stream.CopyTo(buffer);
+            var bytes = buffer.ToArray();
+            return bytes.Length > 0 ? ImageSource.FromBytes(bytes, AppLogoCacheKey) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private static SvgDocument? ParseFallbackOctopusSvg()
+    {
+        try
+        {
+            return SvgDocument.Parse(FallbackOctopusLogoSvg);
+        }
+        catch (SvgParseException)
+        {
+            return null;
+        }
     }
 
     private WindowCaptionButtons BuildCaptionButtons(WindowCaptionStyle style, bool isMaximized, Window? window) =>
@@ -325,8 +505,11 @@ public sealed class AwCustomTitleBar : Component
         && string.Equals(o.ActiveSessionTitle, ActiveSessionTitle, StringComparison.Ordinal)
         && o.IsSidebarCollapsed == IsSidebarCollapsed
         && o.HasSidebarAttention == HasSidebarAttention
+        && o.IsSettingsOpen == IsSettingsOpen
         && o.ShowCaptionButtons == ShowCaptionButtons
-        && o.ShowRightPanelToggle == ShowRightPanelToggle;
+        && o.ShowRightPanelToggle == ShowRightPanelToggle
+        && (o.OnBackFromSettings is not null) == (OnBackFromSettings is not null)
+        && string.Equals(_renderedLanguage, AppLangResources.CurrentLanguage, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {
@@ -337,9 +520,11 @@ public sealed class AwCustomTitleBar : Component
         ActiveSessionTitle = o.ActiveSessionTitle;
         IsSidebarCollapsed = o.IsSidebarCollapsed;
         HasSidebarAttention = o.HasSidebarAttention;
+        IsSettingsOpen = o.IsSettingsOpen;
         ShowCaptionButtons = o.ShowCaptionButtons;
         ShowRightPanelToggle = o.ShowRightPanelToggle;
         OnToggleSidebar = o.OnToggleSidebar;
+        OnBackFromSettings = o.OnBackFromSettings;
         OnOpenQuickJump = o.OnOpenQuickJump;
         OnOpenLayoutCustomizer = o.OnOpenLayoutCustomizer;
         OnToggleRightPanel = o.OnToggleRightPanel;
