@@ -1,7 +1,7 @@
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.App.Activity;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -1590,15 +1590,9 @@ public sealed class RemoteProjects : IDisposable
 
     private static bool IsSession(ProjectItem item) => item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent;
 
-    private static Task<T> OnUi<T>(Func<T> func) =>
-        Dispatcher.UIThread.CheckAccess() ? Task.FromResult(func()) : Dispatcher.UIThread.InvokeAsync(func).GetTask();
+    private static Task<T> OnUi<T>(Func<T> func) => UiDispatcher.Current.InvokeAsync(func);
 
-    private static Task OnUi(Action action)
-    {
-        if (!Dispatcher.UIThread.CheckAccess()) return Dispatcher.UIThread.InvokeAsync(action).GetTask();
-        action();
-        return Task.CompletedTask;
-    }
+    private static Task OnUi(Action action) => UiDispatcher.Current.InvokeAsync(action);
 
     /// <summary>
     /// Starts the terminal of an item on a host. While the host is not connected the terminal says so and ends; starting

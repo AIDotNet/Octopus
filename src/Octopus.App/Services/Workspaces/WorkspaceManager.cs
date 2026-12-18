@@ -1,7 +1,7 @@
 using System.Text;
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -627,18 +627,9 @@ public sealed class WorkspaceManager(
         return file.StartsWith(root, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
     }
 
-    private static Task RunOnUiAsync(Action action)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return Task.CompletedTask;
-        }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
-    }
+    private static Task RunOnUiAsync(Action action) => UiDispatcher.Current.InvokeAsync(action);
 
-    private static Task<T> RunOnUiAsync<T>(Func<Task<T>> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private static Task<T> RunOnUiAsync<T>(Func<Task<T>> action) => UiDispatcher.Current.InvokeAsync(action);
 
     private void LaunchInitialItem(ProjectWorkspace workspace, CreateWorkspaceRequest request)
     {

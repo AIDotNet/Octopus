@@ -1,8 +1,8 @@
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Terminals;
 using Octopus.App.Windows;
 using Octopus.App.Workspace;
@@ -73,7 +73,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
     private readonly TimeProvider _time;
     private readonly Func<Project, ProjectSchedule, ProjectScheduleRunRecord, CancellationToken, Task<ScheduledSessionLaunchResult>>? _launchOverride;
 
-    private DispatcherTimer? _timer;
+    private IUiTimer? _timer;
     private bool _started;
     private bool _ticking;
     private bool _disposed;
@@ -109,14 +109,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
         _started = true;
         _store.Load();
 
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            StartOnUi();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(StartOnUi);
-        }
+        UiDispatcher.Run(StartOnUi);
     }
 
     private void StartOnUi()
@@ -147,14 +140,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
     private void SyncTimerState()
     {
         if (_disposed || !_started) return;
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            SyncTimerOnUi();
-        }
-        else
-        {
-            Dispatcher.UIThread.Post(SyncTimerOnUi);
-        }
+        UiDispatcher.Run(SyncTimerOnUi);
     }
 
     private void SyncTimerOnUi()
@@ -164,14 +150,14 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
         {
             if (_timer is null)
             {
-                _timer = new DispatcherTimer(TickInterval, DispatcherPriority.Background, (_, _) => _ = TickAsync());
+                _timer = UiDispatcher.Current.CreateTimer(TickInterval, () => _ = TickAsync(), UiDispatchPriority.Background);
                 _timer.Start();
             }
         }
         else if (_timer is { } timer)
         {
             _timer = null;
-            timer.Stop();
+            timer.Dispose();
         }
     }
 
@@ -535,7 +521,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
             ProjectItem? created = null;
             AgentGuiTabViewModel? guiVm = null;
 
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 created = _opener.OpenAgentInProject(
                     project,
@@ -747,7 +733,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
         SyncTimerState();
         if (_store.Current.Schedules.Any(s => s.RunNowRequestedAt is not null))
         {
-            Dispatcher.UIThread.Post(() => _ = TickAsync());
+            UiDispatcher.Current.Post(() => _ = TickAsync());
         }
     }
 
@@ -759,7 +745,7 @@ public sealed class ProjectScheduler : IProjectScheduler, IDisposable
         if (_timer is { } timer)
         {
             _timer = null;
-            timer.Stop();
+            timer.Dispose();
         }
     }
 }

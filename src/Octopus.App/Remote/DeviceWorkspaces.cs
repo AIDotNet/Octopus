@@ -1,4 +1,4 @@
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Projects;
@@ -496,16 +496,7 @@ public sealed class DeviceWorkspaces(
         $"「{runtime.HostName(device.HostId)}」上的 Octopus 版本过旧，请先升级。",
         $"Octopus on \"{runtime.HostName(device.HostId)}\" is too old. Update it first.");
 
-    private static Task OnUi(Action action)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return Task.CompletedTask;
-        }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
-    }
+    private static Task OnUi(Action action) => UiDispatcher.Current.InvokeAsync(action);
 
-    private static Task<T> OnUi<T>(Func<T> func) =>
-        Dispatcher.UIThread.CheckAccess() ? Task.FromResult(func()) : Dispatcher.UIThread.InvokeAsync(func).GetTask();
+    private static Task<T> OnUi<T>(Func<T> func) => UiDispatcher.Current.InvokeAsync(func);
 }

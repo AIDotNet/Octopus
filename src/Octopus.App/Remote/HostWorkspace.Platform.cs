@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
@@ -651,7 +652,7 @@ public sealed partial class HostWorkspace
     private HostSettingsSnapshotMessage BuildHostSettingsSnapshot(int cleanupCandidates, Dictionary<string, bool> providerSecrets)
     {
         var cfg = _settings.Current;
-        var isHeadless = Avalonia.Application.Current?.ApplicationLifetime is null;
+        var isHeadless = (_windowService ?? Composition.AppHost.TryGetExisting<IAppWindowService>())?.IsHeadless ?? true;
         var snapshot = new HostSettingsSnapshotMessage
         {
             DeviceName = string.IsNullOrWhiteSpace(cfg.Remote.DeviceName) ? Environment.MachineName : cfg.Remote.DeviceName!.Trim(),

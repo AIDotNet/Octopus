@@ -1,6 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp;
 using Octopus.Agents;
+using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
+using Octopus.Runtime;
 using Octopus.Sandbox;
 using Octopus.Ssh;
 using Octopus.Storage;
@@ -31,11 +34,17 @@ public static class AppHost
     /// Disposes the container and drops it, so the next use builds a fresh one (tests, and the end of the app).
     /// Safe to call more than once.
     /// </summary>
-    public static void Reset() => (Interlocked.Exchange(ref s_services, null) as IDisposable)?.Dispose();
+    public static void Reset()
+    {
+        UiDispatcher.Configure(AvaloniaUiDispatcher.Instance);
+        HostDispatcher.Configure(AvaloniaHostDispatcher.Instance);
+        (Interlocked.Exchange(ref s_services, null) as IDisposable)?.Dispose();
+    }
 
     private static IServiceProvider Build()
     {
-        Octopus.Runtime.HostDispatcher.Configure(Octopus.App.Common.AvaloniaHostDispatcher.Instance);
+        UiDispatcher.Configure(AvaloniaUiDispatcher.Instance);
+        HostDispatcher.Configure(AvaloniaHostDispatcher.Instance);
         var services = new ServiceCollection();
         services.AddCurrentPlatform();     // shell, environment, paths: the only OS switch in the app
         services.AddOctopusStorage();      // projects.json, settings.json
@@ -50,6 +59,12 @@ public static class AppHost
         services.AddOctopusApp();          // app services and view models
         ConfigureOverrides?.Invoke(services);
         var provider = services.BuildServiceProvider();
+        var uiDispatcher = provider.GetRequiredService<IUiDispatcher>();
+        UiDispatcher.Configure(uiDispatcher);
+        HostDispatcher.Configure(
+            ReferenceEquals(uiDispatcher, AvaloniaUiDispatcher.Instance)
+                ? AvaloniaHostDispatcher.Instance
+                : new AvaloniaHostDispatcher(uiDispatcher));
         provider.GetRequiredService<ISettingsStore>().Load();
         // Restore enablement, grants and theme choices before any catalog read or state update.
         provider.GetRequiredService<IPluginStateStore>().Load();
