@@ -1,6 +1,7 @@
 @using global::System.Globalization
 @using global::Octopus.Core.Settings
 @using global::Octopus.Core.Updates
+@using global::Octopus.Platform
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-general-page" data-lang="@LangVersion">
@@ -12,10 +13,12 @@
     <AwSettingsGroup>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.Language)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsLanguageHint)">
-            <AwA.Arc.Select Value="@SelectedLanguage"
-                    ValueChanged="OnLanguageSelected"
-                    Options="@LanguageOptions"
-                    Size="ControlSize.Small" />
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@SelectedLanguage"
+                                ValueChanged="OnLanguageSelected"
+                                Options="@LanguageOptions"
+                                Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsLaunchAtLogin)"
@@ -41,16 +44,16 @@
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurns)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoResumeInterruptedTurnsHint)">
             <AwA.Arc.Switch Checked="@AutoResumeInterruptedTurns"
-                    Disabled="@(!(RestoreItemsOnStartup && ResumeAgentsOnRestart))"
-                    CheckedChanged="OnAutoResumeChanged" />
+                            Disabled="@(!(RestoreItemsOnStartup && ResumeAgentsOnRestart))"
+                            CheckedChanged="OnAutoResumeChanged" />
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleep)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepHint)">
             <AwA.Arc.SegmentedControl Value="@PreventSleep"
-                              ValueChanged="OnPreventSleepChanged"
-                              Options="@PreventSleepOptions"
-                              Size="ControlSize.Small" />
+                                      ValueChanged="OnPreventSleepChanged"
+                                      Options="@PreventSleepOptions"
+                                      Size="ControlSize.Small" />
         </AwSettingsRow>
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayShow)"
@@ -60,28 +63,13 @@
 
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseAction)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseActionHint)">
-            <AwA.Arc.Select Value="@CloseAction"
-                    ValueChanged="OnCloseActionChanged"
-                    Options="@CloseActionOptions"
-                    Disabled="@(!TrayEnabled)"
-                    Size="ControlSize.Small" />
-        </AwSettingsRow>
-    </AwSettingsGroup>
-
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdates)">
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateMode)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeHint)">
-            <AwA.Arc.SegmentedControl Value="@UpdateMode"
-                                      ValueChanged="OnUpdateModeChanged"
-                                      Options="@UpdateModeOptions"
-                                      Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannel)"
-                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelHint)">
-            <AwA.Arc.SegmentedControl Value="@UpdateChannel"
-                                      ValueChanged="OnUpdateChannelChanged"
-                                      Options="@UpdateChannelOptions"
-                                      Size="ControlSize.Small" />
+            <div style="width: 200px;">
+                <AwA.Arc.Select Value="@CloseAction"
+                                ValueChanged="OnCloseActionChanged"
+                                Options="@CloseActionOptions"
+                                Disabled="@(!TrayEnabled)"
+                                Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
     </AwSettingsGroup>
 
@@ -101,14 +89,14 @@
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocused)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyOnlyWhenUnfocusedHint)">
             <AwA.Arc.Switch Checked="@NotifyOnlyWhenUnfocused"
-                    Disabled="@(!SystemNotificationsEnabled)"
-                    CheckedChanged="OnNotifyUnfocusedChanged" />
+                            Disabled="@(!SystemNotificationsEnabled)"
+                            CheckedChanged="OnNotifyUnfocusedChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySound)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsNotifyPlaySoundHint)">
             <AwA.Arc.Switch Checked="@NotifyPlaySound"
-                    Disabled="@(!SystemNotificationsEnabled)"
-                    CheckedChanged="OnNotifyPlaySoundChanged" />
+                            Disabled="@(!SystemNotificationsEnabled)"
+                            CheckedChanged="OnNotifyPlaySoundChanged" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
@@ -116,18 +104,36 @@
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsage)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheUsageHint)">
             <div class="octo-row-inline">
-                <text class="octo-settings-mono">@CacheSummary</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnClearCache">
+                <div class="octo-col" style="gap: 1px; align-items: flex-end;">
+                    <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@CacheSummary</text>
+                    <text class="octo-settings-row-desc">@CacheDetail</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="OnRefreshCache">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="OnClearCache">
                     @AppLangResources.Get(AppLangResourceKind.SettingsCacheClear)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="OnOpenDataDirectory">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AwSettingsText.Bi("打开数据目录", "Open Data Dir")</span>
                 </AwA.Arc.Button>
             </div>
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimit)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsCacheLimitHint)">
-            <AwA.Arc.Select Value="@ImageCacheMaxMb"
-                    ValueChanged="OnCacheLimitChanged"
-                    Options="@CacheLimitOptions"
-                    Size="ControlSize.Small" />
+            <div style="width: 160px;">
+                <AwA.Arc.Select Value="@ImageCacheMaxMb"
+                                ValueChanged="OnCacheLimitChanged"
+                                Options="@CacheLimitOptions"
+                                Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
     </AwSettingsGroup>
 
@@ -159,13 +165,15 @@
                                 Size="ControlSize.Small"
                                 Rest="@(new AttributeDictionary { ["data-action"] = "external-import-orca" })"
                                 OnClick="OnImportOrca">
-                    @AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca)
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportFromOrca)</span>
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                 Size="ControlSize.Small"
                                 Rest="@(new AttributeDictionary { ["data-action"] = "external-import-t3code" })"
                                 OnClick="OnImportT3Code">
-                    @AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code)
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportFromT3Code)</span>
                 </AwA.Arc.Button>
             </div>
         </AwSettingsRow>
@@ -247,17 +255,31 @@
     private string _imageCacheMaxMb = "512";
 
     [State]
-    private string _cacheSummary = "0 MB / 512 MB";
+    private long _cacheBytes;
 
     [State]
     private string _statusBanner = "";
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
+    private IAppPaths? EffectivePaths => AwSettingsServices.Resolve<IAppPaths>(null);
+
+    private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
+
+    private string CacheSummary =>
+        AwSettingsText.Bi(
+            $"已用 {AwSettingsText.FormatBytes(CacheBytes)} / 上限 {ImageCacheMaxMb} MB",
+            $"{AwSettingsText.FormatBytes(CacheBytes)} used / {ImageCacheMaxMb} MB cap");
+
+    private string CacheDetail =>
+        AwSettingsText.Bi(
+            $"图片 {AwSettingsText.FormatBytes(CacheBytes)} · 远程文件 0 B · 内存 0 B",
+            $"Images {AwSettingsText.FormatBytes(CacheBytes)} · Remote 0 B · Memory 0 B");
+
     private static readonly IReadOnlyList<SelectOption> LanguageOptions =
     [
-        new("zh-CN", "简体中文 (zh-CN)"),
-        new("en-US", "English (en-US)"),
+        new("zh-CN", "简体中文"),
+        new("en-US", "English"),
     ];
 
     private static readonly IReadOnlyList<SelectOption> CacheLimitOptions =
@@ -282,23 +304,11 @@
         new(TrayCloseActions.Quit, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseQuit)),
     ];
 
-    private IReadOnlyList<SegmentedOption> UpdateModeOptions =>
-    [
-        new(UpdateSettingValues.Auto, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeAuto)),
-        new(UpdateSettingValues.Notify, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeNotify)),
-        new(UpdateSettingValues.Off, AppLangResources.Get(AppLangResourceKind.SettingsUpdateModeOff)),
-    ];
-
-    private IReadOnlyList<SegmentedOption> UpdateChannelOptions =>
-    [
-        new(UpdateSettingValues.Stable, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelStable)),
-        new(UpdateSettingValues.Preview, AppLangResources.Get(AppLangResourceKind.SettingsUpdateChannelPreview)),
-    ];
-
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
         SyncFromStore();
+        RefreshCacheUsage();
         AppLangResources.LanguageChanged += HandleGlobalLanguageChanged;
     }
 
@@ -343,7 +353,37 @@
         NotifyOnlyWhenUnfocused = current.Notifications.OnlyWhenUnfocused;
         NotifyPlaySound = current.Notifications.PlaySound;
         ImageCacheMaxMb = current.Cache.ImageCacheMaxMb.ToString(CultureInfo.InvariantCulture);
-        CacheSummary = $"0 MB / {ImageCacheMaxMb} MB";
+    }
+
+    private void RefreshCacheUsage()
+    {
+        var cacheDir = EffectivePaths?.CacheDirectory;
+        if (string.IsNullOrWhiteSpace(cacheDir) || !Directory.Exists(cacheDir))
+        {
+            CacheBytes = 0;
+            return;
+        }
+
+        try
+        {
+            long total = 0;
+            foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    total += new FileInfo(file).Length;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+
+            CacheBytes = total;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            CacheBytes = 0;
+        }
     }
 
     private void HandleGlobalLanguageChanged(object? sender, string language)
@@ -473,14 +513,58 @@
         }
 
         ImageCacheMaxMb = value;
-        CacheSummary = $"0 MB / {mb} MB";
         EffectiveSettings?.Update(s => s.Cache.ImageCacheMaxMb = mb);
     }
+
+    private void OnRefreshCache(global::AwAUI.UI.PointerEvent _) => RefreshCacheUsage();
 
     private void OnClearCache(global::AwAUI.UI.PointerEvent _)
     {
         OnClearCacheRequested?.Invoke();
-        CacheSummary = $"0 MB / {ImageCacheMaxMb} MB";
+        var cacheDir = EffectivePaths?.CacheDirectory;
+        if (!string.IsNullOrWhiteSpace(cacheDir) && Directory.Exists(cacheDir))
+        {
+            try
+            {
+                foreach (var file in Directory.EnumerateFiles(cacheDir, "*", SearchOption.AllDirectories))
+                {
+                    try
+                    {
+                        File.Delete(file);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        RefreshCacheUsage();
+        StatusBanner = AwSettingsText.Bi("缓存已清空。", "Cache cleared.");
+    }
+
+    private void OnOpenDataDirectory(global::AwAUI.UI.PointerEvent _)
+    {
+        var dataDir = EffectivePaths?.DataDirectory;
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            StatusBanner = AwSettingsText.Bi("默认数据目录：~/.octopus", "Default data directory: ~/.octopus");
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(dataDir);
+            EffectiveFileOpener?.Reveal(dataDir);
+            StatusBanner = AwSettingsText.Bi($"数据目录：{dataDir}", $"Data directory: {dataDir}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusBanner = ex.Message;
+        }
     }
 
     private void OnExportBackup(global::AwAUI.UI.PointerEvent _)
@@ -492,13 +576,30 @@
         }
 
         EffectiveSettings?.Flush();
+        StatusBanner = AwSettingsText.Bi("已刷新配置到数据目录，可随时备份 settings.json。", "Flushed settings to disk for backup.");
     }
 
-    private void OnImportBackup(global::AwAUI.UI.PointerEvent _) =>
-        OnImportBackupRequested?.Invoke();
+    private void OnImportBackup(global::AwAUI.UI.PointerEvent _)
+    {
+        if (OnImportBackupRequested is not null)
+        {
+            OnImportBackupRequested.Invoke();
+            return;
+        }
 
-    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent _) =>
-        OnExportTeamConfigRequested?.Invoke();
+        StatusBanner = AwSettingsText.Bi("请通过备份文件导入配置。", "Select a backup archive to restore.");
+    }
+
+    private void OnExportTeamConfig(global::AwAUI.UI.PointerEvent _)
+    {
+        if (OnExportTeamConfigRequested is not null)
+        {
+            OnExportTeamConfigRequested.Invoke();
+            return;
+        }
+
+        StatusBanner = AwSettingsText.Bi("将在当前项目下生成 .octopus/team.json 团队配置。", "Exports team config to .octopus/team.json in the active project.");
+    }
 
     private void OnImportOrca(global::AwAUI.UI.PointerEvent _) =>
         OnExternalImportRequested?.Invoke("orca");

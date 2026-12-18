@@ -1,5 +1,7 @@
 using AwA.Arc;
+using AwAUI;
 using AwAUI.UI;
+using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 
@@ -70,10 +72,28 @@ public sealed class AwProjectGroupView : Component
                     }
                     else
                     {
+                        Node miniInner;
+                        if (member.Pixel is { } pixel)
+                        {
+                            miniInner = new PixelIconView { Icon = pixel, Size = 8, Foreground = Color.White };
+                        }
+                        else if (AwSidebarStyles.ResolveProjectLucideIcon(member.EffectiveLucideIconName) is { } lucideSvg)
+                        {
+                            miniInner = new Svg(lucideSvg) { Style = "width:7px;height:7px;color:#FFFFFF;flex-shrink:0;" };
+                        }
+                        else
+                        {
+                            miniInner = new Text(member.Initial)
+                            {
+                                Style = "font-size:7px;font-weight:700;line-height:1;color:#FFFFFF;",
+                            };
+                        }
+
                         tiles.Add(new Div
                         {
                             Class = "octopus-rail-group-preview-cell",
                             Style = $"background-color:{member.BackgroundHex};",
+                            Children = [miniInner],
                         });
                     }
                 }

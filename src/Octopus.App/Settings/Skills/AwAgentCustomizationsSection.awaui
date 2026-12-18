@@ -20,11 +20,15 @@
         <text class="octo-settings-row-desc">
             @AwSettingsText.Bi("指定存放技能（SKILL.md）的目录。相对路径基于当前项目根目录，~ 表示用户目录。", "Specify locations of agent skills (SKILL.md). Relative paths resolve from the current project root; ~ is your home folder.")
         </text>
-        <div class="octo-settings-group-body" data-slot="skill-locations-table">
+        <div class="octo-settings-list-card" data-slot="skill-locations-table">
+            <div class="octo-row-between" style="padding: 6px 14px; border-bottom: 1px solid var(--arc-border-subtle);">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("目录路径", "Item")</text>
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("状态 / 启用", "Value")</text>
+            </div>
             @foreach (var row in _skillLocations)
             {
                 var captured = row;
-                <div @key="@captured.Path" class="octo-settings-row">
+                <div @key="@captured.Path" class="octo-settings-list-row">
                     <div class="octo-settings-row-info">
                         <text class="octo-settings-mono">@captured.Path</text>
                     </div>
@@ -38,12 +42,12 @@
                     </div>
                 </div>
             }
-            <div class="octo-settings-row">
+            <div class="octo-settings-list-row">
                 <div style="flex: 1; min-width: 0;">
                     <AwA.Arc.Input Value="@NewSkillLocation"
-                           ValueChanged="@(v => NewSkillLocation = v)"
-                           Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/skills 或 .github/skills", "e.g. ~/dev-collection/skills or .github/skills")"
-                           Size="ControlSize.Small" />
+                                   ValueChanged="@(v => NewSkillLocation = v)"
+                                   Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/skills 或 .github/skills", "e.g. ~/dev-collection/skills or .github/skills")"
+                                   Size="ControlSize.Small" />
                 </div>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddSkillLocation">
                     @AwSettingsText.Bi("添加", "Add Item")
@@ -63,11 +67,15 @@
         <text class="octo-settings-row-desc">
             @AwSettingsText.Bi("指定存放自定义 agent 文件的目录：*.agent.md（Copilot 格式）或 *.md（Claude 格式），每个文件是一个 agent。", "Specify locations of custom agent files: *.agent.md (Copilot format) or *.md (Claude format), one agent per file.")
         </text>
-        <div class="octo-settings-group-body" data-slot="agent-file-locations-table">
+        <div class="octo-settings-list-card" data-slot="agent-file-locations-table">
+            <div class="octo-row-between" style="padding: 6px 14px; border-bottom: 1px solid var(--arc-border-subtle);">
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("目录路径", "Item")</text>
+                <text class="octo-settings-section-label">@AwSettingsText.Bi("状态 / 启用", "Value")</text>
+            </div>
             @foreach (var row in _agentFileLocations)
             {
                 var captured = row;
-                <div @key="@captured.Path" class="octo-settings-row">
+                <div @key="@captured.Path" class="octo-settings-list-row">
                     <div class="octo-settings-row-info">
                         <text class="octo-settings-mono">@captured.Path</text>
                     </div>
@@ -81,12 +89,12 @@
                     </div>
                 </div>
             }
-            <div class="octo-settings-row">
+            <div class="octo-settings-list-row">
                 <div style="flex: 1; min-width: 0;">
                     <AwA.Arc.Input Value="@NewAgentLocation"
-                           ValueChanged="@(v => NewAgentLocation = v)"
-                           Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/agents 或 .claude/agents", "e.g. ~/dev-collection/agents or .claude/agents")"
-                           Size="ControlSize.Small" />
+                                   ValueChanged="@(v => NewAgentLocation = v)"
+                                   Placeholder="@AwSettingsText.Bi("例如 ~/dev-collection/agents 或 .claude/agents", "e.g. ~/dev-collection/agents or .claude/agents")"
+                                   Size="ControlSize.Small" />
                 </div>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddAgentLocation">
                     @AwSettingsText.Bi("添加", "Add Item")
@@ -153,10 +161,10 @@
         }
         else
         {
-            <div class="octo-settings-group-body">
+            <div class="octo-settings-list-card">
                 @foreach (var item in _discoveredItems)
                 {
-                    <div @key="@($"{item.Kind}:{item.SourcePath}")" class="octo-settings-row">
+                    <div @key="@($"{item.Kind}:{item.SourcePath}")" class="octo-settings-list-row">
                         <div class="octo-settings-row-info">
                             <div class="octo-row-inline">
                                 <text style="font-weight: 500;">@item.DisplayName</text>

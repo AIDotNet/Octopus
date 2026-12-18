@@ -157,6 +157,25 @@ public static class AwSidebarStyles
         </svg>
         """);
 
+    private static SvgDocument PlugIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22v-5" />
+          <path d="M9 8V2" />
+          <path d="M15 8V2" />
+          <path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+        </svg>
+        """);
+
+    /// <summary>Ordered Lucide icon names offered in the Project/Device Appearance dialog (1:1 with Avalonia's <c>ProjectIcons.Offered</c>).</summary>
+    public static IReadOnlyList<string> OfferedProjectIconNames { get; } =
+    [
+        "Code", "Terminal", "Globe", "Server", "Database", "Cloud", "Smartphone", "Monitor", "Laptop",
+        "Cpu", "Bot", "Brain", "Sparkles", "Rocket", "Zap", "Flame", "Star", "Heart", "Gamepad2",
+        "Music", "Camera", "BookOpen", "FileText", "Package", "Puzzle", "Wrench", "FlaskConical",
+        "Shield", "Leaf", "Plug",
+    ];
+
     /// <summary>Resolves a Lucide icon name stored on a project, device, or bot to a cached <see cref="SvgDocument"/>.</summary>
     public static SvgDocument? ResolveProjectLucideIcon(string? name)
     {
@@ -197,8 +216,25 @@ public static class AwSidebarStyles
             "FlaskConical" or "flask-conical" => FlaskConicalIcon,
             "Shield" or "shield" => ArcIcons.Shield,
             "Leaf" or "leaf" => LeafIcon,
+            "Plug" or "plug" => PlugIcon,
+            "Blocks" or "blocks" => BlocksIcon,
             "Folder" or "folder" => ArcIcons.Folder,
             "FolderOpen" or "folder-open" => ArcIcons.FolderOpen,
+            "Box" or "box" => ArcIcons.Box,
+            "Layers" or "layers" => ArcIcons.Layers,
+            "Bug" or "bug" => ArcIcons.Bug,
+            "Key" or "key" => ArcIcons.Key,
+            "Lock" or "lock" => ArcIcons.Lock,
+            "Activity" or "activity" => ArcIcons.Activity,
+            "Bell" or "bell" => ArcIcons.Bell,
+            "Calendar" or "calendar" => ArcIcons.Calendar,
+            "Mail" or "mail" => ArcIcons.Mail,
+            "MessageSquare" or "message-square" => ArcIcons.MessageSquare,
+            "Settings" or "settings" => ArcIcons.Settings,
+            "Users" or "users" => ArcIcons.Users,
+            "Tag" or "tag" => ArcIcons.Tag,
+            "Link2" or "link-2" or "Link" or "link" => ArcIcons.Link2,
+            "GitBranch" or "git-branch" => ArcIcons.GitBranch,
             _ => null,
         };
     }
@@ -593,15 +629,18 @@ public static class AwSidebarStyles
             border-radius: 3px;
             overflow: hidden;
             color: #FFFFFF;
-            font-size: 8px;
+            font-size: 7.5px;
             font-weight: 700;
+            line-height: 1;
             flex-shrink: 0;
+            box-sizing: border-box;
         }
 
         .octopus-rail-chip-img {
             width: 100%;
             height: 100%;
             object-fit: cover;
+            border-radius: inherit;
             display: block;
         }
 
@@ -647,11 +686,19 @@ public static class AwSidebarStyles
         }
 
         .octopus-rail-group-preview-cell {
+            display: flex;
+            align-items: center;
+            justify-content: center;
             width: calc(50% - 1px);
             height: calc(50% - 1px);
             border-radius: 3px;
             overflow: hidden;
+            color: #FFFFFF;
+            font-size: 7px;
+            font-weight: 700;
+            line-height: 1;
             flex-shrink: 0;
+            box-sizing: border-box;
         }
 
         /* Rail ghost icon buttons (+, FolderInput, Settings) */
@@ -1603,6 +1650,254 @@ public static class AwSidebarStyles
             0% { opacity: 1; }
             50% { opacity: 0.35; }
             100% { opacity: 1; }
+        }
+
+        /* ===================================================================== */
+        /* Merged Account + Device Switcher Popover (1:1 with 09d reference)     */
+        /* ===================================================================== */
+        .octopus-device-popover {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 10px;
+            width: 332px;
+            max-width: 92vw;
+            border-radius: 12px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
+            color: var(--arc-foreground);
+            font-family: var(--arc-font-body);
+            box-sizing: border-box;
+            animation: octopus-popover-in 120ms ease-out;
+        }
+
+        .octopus-device-popover-account-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            width: 100%;
+            padding: 6px 8px;
+            border-radius: 8px;
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-device-popover-account-row:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-device-popover-account-avatar {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border);
+            color: var(--arc-text-secondary);
+            font-size: 13px;
+            font-weight: 700;
+            overflow: hidden;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octopus-device-popover-account-avatar.signed-in {
+            background-color: var(--arc-accent);
+            border-color: transparent;
+            color: #FFFFFF;
+        }
+
+        .octopus-device-popover-divider {
+            height: 1px;
+            width: 100%;
+            background-color: var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octopus-device-popover-scroll {
+            max-height: 360px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+
+        .octopus-device-section-header {
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--arc-text-muted);
+            padding: 2px 6px 0 6px;
+        }
+
+        .octopus-device-row-wrap {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 2px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .octopus-device-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            flex: 1;
+            min-width: 0;
+            gap: 8px;
+            padding: 6px 8px;
+            border-radius: 8px;
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: background-color 120ms ease;
+        }
+
+        .octopus-device-row:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-device-row.selected {
+            background-color: var(--octopus-theme-list-active-background, var(--arc-surface-muted));
+        }
+
+        .octopus-device-avatar-wrap {
+            position: relative;
+            width: 30px;
+            height: 30px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+
+        .octopus-device-avatar {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 999px;
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .octopus-device-status-ring {
+            position: absolute;
+            right: 0;
+            bottom: 0;
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background-color: var(--arc-surface);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
+        }
+
+        .octopus-device-status-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 5px;
+            border-radius: 4px;
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-muted);
+            font-size: 10px;
+            font-weight: 500;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .octopus-device-relay-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 1px 6px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 600;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .octopus-device-relay-pill.online {
+            background-color: var(--arc-success-subtle, rgba(76, 214, 118, 0.16));
+            color: var(--arc-success);
+        }
+
+        .octopus-device-relay-pill.connecting {
+            background-color: var(--arc-warning-subtle, rgba(245, 158, 11, 0.16));
+            color: var(--arc-warning);
+        }
+
+        .octopus-device-relay-pill.offline {
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-muted);
+        }
+
+        .octopus-device-customize-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octopus-device-customize-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-device-popover-footer {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .octopus-device-popover-footer-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            flex: 1;
+            min-width: 0;
+            gap: 5px;
+            height: 28px;
+            padding: 0 8px;
+            border-radius: 6px;
+            color: var(--arc-text-secondary);
+            font-size: 12px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octopus-device-popover-footer-btn:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-device-popover-footer-btn.danger {
+            color: var(--arc-danger);
+        }
+
+        .octopus-device-popover-footer-btn.danger:hover {
+            background-color: var(--arc-danger-subtle);
+            color: var(--arc-danger);
         }
         """;
 

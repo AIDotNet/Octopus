@@ -1,4 +1,7 @@
+@using System.Globalization
+@using global::Octopus.App.Platform
 @using global::Octopus.Core.Settings
+@using global::Octopus.Platform
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-terminal-page" data-lang="@LangVersion">
@@ -7,48 +10,194 @@
         <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalSubtitle)" />
     </div>
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi("终端引擎与外观", "Shell & Display")">
+    <AwSettingsGroup>
+        <!-- Shell selector + detected shell / custom path -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsShellHint)">
-            <AwA.Arc.Input Value="@ShellPath" ValueChanged="OnShellChanged" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsShellPathPlaceholder)" Size="ControlSize.Small" />
+            <div class="octo-col" style="width: 340px; max-width: 100%; gap: 6px;">
+                <AwA.Arc.Select Value="@ShellMode"
+                                ValueChanged="OnShellModeChanged"
+                                Options="@ShellModeOptions"
+                                Size="ControlSize.Small" />
+                @if (ShellMode == ShellModeAuto)
+                {
+                    <text class="octo-settings-mono">@AwSettingsText.Bi($"检测到: {DetectedShellPath}", $"Detected: {DetectedShellPath}")</text>
+                }
+                else if (ShellMode == ShellModeCustom)
+                {
+                    <AwA.Arc.Input Value="@ShellPath"
+                                   ValueChanged="OnShellPathChanged"
+                                   Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsShellPathPlaceholder)"
+                                   Size="ControlSize.Small" />
+                }
+            </div>
         </AwSettingsRow>
+
+        <!-- Font family preset dropdown + custom font stack input -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFont)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontHint)">
-            <AwA.Arc.Input Value="@FontFamily" ValueChanged="OnFontFamilyChanged" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsFontPlaceholder)" Size="ControlSize.Small" />
+            <div class="octo-col" style="width: 340px; max-width: 100%; gap: 6px;">
+                <AwA.Arc.Select Value="@SelectedFontPreset"
+                                ValueChanged="OnFontPresetChanged"
+                                Options="@FontPresetOptions"
+                                Size="ControlSize.Small" />
+                <AwA.Arc.Input Value="@FontFamily"
+                               ValueChanged="OnFontFamilyChanged"
+                               Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsFontPlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
+
+        <!-- Font size stepper -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFontSize)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontSizeHint)">
-            <AwA.Arc.NumberField Value="@FontSize" ValueChanged="OnFontSizeChanged" Min="9" Max="28" Step="1" Size="ControlSize.Small" />
+            <div style="width: 150px;">
+                <AwA.Arc.NumberField Value="@FontSize"
+                                     ValueChanged="OnFontSizeChanged"
+                                     Min="9"
+                                     Max="28"
+                                     Step="1"
+                                     Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
+
+        <!-- Line height stepper -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeight)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeightHint)">
-            <AwA.Arc.NumberField Value="@LineHeight" ValueChanged="OnLineHeightChanged" Min="0.8" Max="2.5" Step="0.05" Size="ControlSize.Small" />
+            <div style="width: 150px;">
+                <AwA.Arc.NumberField Value="@LineHeight"
+                                     ValueChanged="OnLineHeightChanged"
+                                     Min="0.8"
+                                     Max="2.5"
+                                     Step="0.05"
+                                     Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
+
+        <!-- Scrollback lines -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsScrollback)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsScrollbackHint)">
-            <AwA.Arc.NumberField Value="@ScrollbackLines" ValueChanged="OnScrollbackChanged" Min="500" Max="50000" Step="500" Size="ControlSize.Small" />
+            <div style="width: 160px;">
+                <AwA.Arc.NumberField Value="@ScrollbackLines"
+                                     ValueChanged="OnScrollbackChanged"
+                                     Min="100"
+                                     Max="100000"
+                                     Step="500"
+                                     Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
+
+        <!-- Confirm multiline paste -->
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirmHint)">
             <AwA.Arc.Switch Checked="@ConfirmMultilinePaste" CheckedChanged="OnConfirmPasteChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("启用终端内联图片 (Kitty / iTerm2)", "Enable Inline Terminal Images")">
+
+        <!-- Inline images -->
+        <AwSettingsRow Header="@AwSettingsText.Bi("终端内联图片", "Inline Terminal Images")"
+                       Tip="@AwSettingsText.Bi("支持 Kitty 图形协议与 iTerm2 (OSC 1337) 在终端内直接显示图片。", "Render inline images using Kitty graphics and iTerm2 (OSC 1337) protocols.")">
             <AwA.Arc.Switch Checked="@EnableInlineImages" CheckedChanged="OnInlineImagesChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("启用 Shell 集成 (OSC 133/633)", "Enable Shell Integration (OSC 133/633)")">
+
+        @if (EnableInlineImages)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("内联图片缓存上限 (MB)", "Inline Image Cache Limit (MB)")"
+                           Tip="@AwSettingsText.Bi("单个终端标签页允许缓存的内联图片最大内存，超出后按 LRU 自动淘汰。", "Maximum decoded inline image cache per terminal tab (LRU evicted above this cap).")">
+                <div style="width: 150px;">
+                    <AwA.Arc.NumberField Value="@InlineImageMaxMemoryMb"
+                                         ValueChanged="OnInlineImageMemoryChanged"
+                                         Min="4"
+                                         Max="256"
+                                         Step="4"
+                                         Size="ControlSize.Small" />
+                </div>
+            </AwSettingsRow>
+        }
+
+        <!-- Shell integration -->
+        <AwSettingsRow Header="@AwSettingsText.Bi("Shell 集成（命令块）", "Shell Integration (Command Blocks)")"
+                       Tip="@AwSettingsText.Bi("自动注入 OSC 133/633 钩子，识别命令边界、退出码并启用命令块导航。", "Injects OSC 133/633 hooks to track command boundaries, exit codes, and interactive blocks.")">
             <AwA.Arc.Switch Checked="@EnableShellIntegration" CheckedChanged="OnShellIntegrationChanged" />
         </AwSettingsRow>
+
+        @if (EnableShellIntegration)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("远程 / SSH 手动集成脚本", "Remote / SSH Integration Snippet")">
+                <div class="octo-col" style="max-width: 440px; gap: 6px; align-items: flex-end;">
+                    <text class="octo-settings-mono" style="word-break: break-all;">@ShellIntegrationSnippet</text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCopySnippet">
+                        <Icon Document="@(SnippetCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        <span>@(SnippetCopied ? AppLangResources.Get(AppLangResourceKind.SettingsAboutCopied) : AppLangResources.Get(AppLangResourceKind.SettingsRemoteCopy))</span>
+                    </AwA.Arc.Button>
+                </div>
+            </AwSettingsRow>
+        }
     </AwSettingsGroup>
+
+    <!-- Live Styled Dark Terminal Preview Strip -->
+    <div class="octo-settings-card" style="gap: 10px;" data-slot="terminal-live-preview">
+        <div class="octo-row-between">
+            <div class="octo-row-inline">
+                <Icon Document="@ArcIcons.Terminal" Size="14px" />
+                <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("终端实时预览", "Live Terminal Preview")</text>
+                <text class="octo-settings-mono">@($"{EffectivePreviewFont} · {FontSize:0}px · {LineHeight:0.00}×")</text>
+            </div>
+            <AwA.Arc.SegmentedControl Value="@PreviewCursorStyle"
+                                      ValueChanged="@(v => PreviewCursorStyle = v)"
+                                      Options="@CursorStyleOptions"
+                                      Size="ControlSize.Small" />
+        </div>
+        <div style="@PreviewSurfaceStyle">
+            <div class="octo-row-inline" style="gap: 6px;">
+                <text style="@($"color: #34D399; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">~/workspace/octopus</text>
+                <text style="@($"color: #60A5FA; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">main</text>
+                <text style="@($"color: #E5E7EB; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">$ git status -sb</text>
+            </div>
+            <text style="@($"color: #9CA3AF; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">## main...origin/main [clean]</text>
+            <div class="octo-row-inline" style="gap: 4px; align-items: center;">
+                <text style="@($"color: #34D399; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">></text>
+                <text style="@($"color: #E5E7EB; font-family: {PreviewCssFont}; font-size: {FontSize.ToString("0.#", CultureInfo.InvariantCulture)}px; line-height: {LineHeight.ToString("0.00", CultureInfo.InvariantCulture)};")">dotnet build Octopus.slnx</text>
+                <div style="@CursorStyleCss"></div>
+            </div>
+        </div>
+    </div>
 </div>
 
 @code {
+    private const string ShellModeAuto = "__auto__";
+    private const string ShellModeCustom = "__custom__";
+    private const string FontPresetDefault = "__default__";
+
+    private const string ShellIntegrationSnippet =
+        """[[ "$TERM_PROGRAM" == "Octopus" ]] && precmd() { printf '\033]133;D;%d\007\033]133;A\007' $?; } && preexec() { printf '\033]133;E;%s\007\033]133;C\007' "$1"; }""";
+
+    private static readonly string[] KnownFonts =
+    [
+        "JetBrains Mono",
+        "SF Mono",
+        "Fira Code",
+        "Cascadia Code",
+        "Menlo",
+        "Consolas",
+        "MesloLGS NF",
+        "Monaco",
+    ];
+
     public ISettingsStore? Settings { get; set; }
+
+    public IShellResolver? ShellResolver { get; set; }
 
     [State]
     private int _langVersion;
 
     [State]
+    private string _shellMode = ShellModeAuto;
+
+    [State]
     private string _shellPath = "";
+
+    [State]
+    private string _selectedFontPreset = FontPresetDefault;
 
     [State]
     private string _fontFamily = "";
@@ -69,22 +218,112 @@
     private bool _enableInlineImages = true;
 
     [State]
+    private double _inlineImageMaxMemoryMb = 32;
+
+    [State]
     private bool _enableShellIntegration = true;
 
+    [State]
+    private string _previewCursorStyle = "block";
+
+    [State]
+    private bool _snippetCopied;
+
+    private readonly List<ShellInfo> _availableShells = [];
+
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IShellResolver? EffectiveShellResolver => AwSettingsServices.Resolve(ShellResolver);
+
+    private string DetectedShellPath
+    {
+        get
+        {
+            if (EffectiveShellResolver is { } resolver)
+            {
+                return resolver.GetDefaultShell().Path;
+            }
+
+            return Environment.GetEnvironmentVariable("SHELL")
+                ?? (OperatingSystem.IsWindows() ? "pwsh.exe" : "/bin/zsh");
+        }
+    }
+
+    private IReadOnlyList<SelectOption> ShellModeOptions
+    {
+        get
+        {
+            var options = new List<SelectOption>
+            {
+                new(ShellModeAuto, AwSettingsText.Bi("自动检测", "Auto-detect")),
+            };
+
+            foreach (var shell in _availableShells)
+            {
+                options.Add(new SelectOption(shell.Path, $"{shell.Name} ({shell.Path})"));
+            }
+
+            options.Add(new SelectOption(ShellModeCustom, AwSettingsText.Bi("自定义路径…", "Custom path…")));
+            return options;
+        }
+    }
+
+    private IReadOnlyList<SelectOption> FontPresetOptions
+    {
+        get
+        {
+            var options = new List<SelectOption>
+            {
+                new(FontPresetDefault, AwSettingsText.Bi("默认", "Default")),
+            };
+            foreach (var font in KnownFonts)
+            {
+                options.Add(new SelectOption(font, font));
+            }
+
+            return options;
+        }
+    }
+
+    private IReadOnlyList<SegmentedOption> CursorStyleOptions =>
+    [
+        new("block", AwSettingsText.Bi("块状", "Block")),
+        new("underline", AwSettingsText.Bi("下划线", "Underline")),
+        new("bar", AwSettingsText.Bi("竖线", "Bar")),
+    ];
+
+    private string EffectivePreviewFont =>
+        string.IsNullOrWhiteSpace(FontFamily) ? AwSettingsText.Bi("系统等宽", "System Mono") : FontFamily.Trim();
+
+    private string PreviewCssFont =>
+        string.IsNullOrWhiteSpace(FontFamily) ? "var(--arc-font-mono)" : $"{FontFamily.Trim()}, var(--arc-font-mono)";
+
+    private string PreviewSurfaceStyle =>
+        "display: flex; flex-direction: column; gap: 3px; padding: 12px 14px; border-radius: 8px; background-color: #0D1117; border: 1px solid var(--arc-border-subtle);";
+
+    private string CursorStyleCss => PreviewCursorStyle switch
+    {
+        "underline" => "width: 8px; height: 2px; background-color: #60A5FA; align-self: flex-end; margin-bottom: 2px;",
+        "bar" => "width: 2px; height: 14px; background-color: #60A5FA;",
+        _ => "width: 8px; height: 14px; background-color: #60A5FA; border-radius: 1px;",
+    };
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
+        LoadAvailableShells();
         if (EffectiveSettings is { Current.Terminal: { } term })
         {
             ShellPath = term.Shell ?? "";
+            ShellMode = ResolveShellMode(term.Shell);
             FontFamily = term.FontFamily ?? "";
+            SelectedFontPreset = ResolveFontPreset(term.FontFamily);
             FontSize = term.FontSize > 0 ? term.FontSize : 13;
             LineHeight = TerminalSettings.NormalizeLineHeight(term.LineHeight);
             ScrollbackLines = term.ScrollbackLines > 0 ? term.ScrollbackLines : 10_000;
             ConfirmMultilinePaste = term.ConfirmMultilinePaste;
             EnableInlineImages = term.EnableInlineImages;
+            InlineImageMaxMemoryMb = term.InlineImageMaxMemoryMb > 0 ? term.InlineImageMaxMemoryMb : 32;
             EnableShellIntegration = term.EnableShellIntegration;
         }
 
@@ -93,24 +332,89 @@
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
 
+    private void LoadAvailableShells()
+    {
+        _availableShells.Clear();
+        if (EffectiveShellResolver is { } resolver)
+        {
+            _availableShells.AddRange(resolver.GetAvailableShells());
+        }
+    }
+
+    private string ResolveShellMode(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved))
+        {
+            return ShellModeAuto;
+        }
+
+        return _availableShells.Any(s => string.Equals(s.Path, saved, StringComparison.Ordinal))
+            ? saved
+            : ShellModeCustom;
+    }
+
+    private static string ResolveFontPreset(string? saved)
+    {
+        if (string.IsNullOrWhiteSpace(saved))
+        {
+            return FontPresetDefault;
+        }
+
+        var trimmed = saved.Trim();
+        var match = KnownFonts.FirstOrDefault(f => string.Equals(f, trimmed, StringComparison.OrdinalIgnoreCase));
+        return match ?? FontPresetDefault;
+    }
+
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void OnShellChanged(string v)
+    private void OnShellModeChanged(string value)
+    {
+        ShellMode = value;
+        if (value == ShellModeAuto)
+        {
+            ShellPath = "";
+            EffectiveSettings?.Update(static s => s.Terminal.Shell = null);
+        }
+        else if (value != ShellModeCustom)
+        {
+            ShellPath = value;
+            EffectiveSettings?.Update(s => s.Terminal.Shell = value);
+        }
+    }
+
+    private void OnShellPathChanged(string v)
     {
         ShellPath = v;
         EffectiveSettings?.Update(s => s.Terminal.Shell = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
     }
 
+    private void OnFontPresetChanged(string value)
+    {
+        SelectedFontPreset = value;
+        if (value == FontPresetDefault)
+        {
+            FontFamily = "";
+            EffectiveSettings?.Update(static s => s.Terminal.FontFamily = null);
+        }
+        else
+        {
+            FontFamily = value;
+            EffectiveSettings?.Update(s => s.Terminal.FontFamily = value);
+        }
+    }
+
     private void OnFontFamilyChanged(string v)
     {
         FontFamily = v;
+        SelectedFontPreset = ResolveFontPreset(v);
         EffectiveSettings?.Update(s => s.Terminal.FontFamily = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
     }
 
     private void OnFontSizeChanged(double v)
     {
-        FontSize = v;
-        EffectiveSettings?.Update(s => s.Terminal.FontSize = v);
+        var clamped = Math.Clamp(Math.Round(v), 9, 28);
+        FontSize = clamped;
+        EffectiveSettings?.Update(s => s.Terminal.FontSize = clamped);
     }
 
     private void OnLineHeightChanged(double v)
@@ -122,7 +426,7 @@
 
     private void OnScrollbackChanged(double v)
     {
-        var lines = Math.Clamp((int)Math.Round(v), 500, 50_000);
+        var lines = Math.Clamp((int)Math.Round(v), 100, 100_000);
         ScrollbackLines = lines;
         EffectiveSettings?.Update(s => s.Terminal.ScrollbackLines = lines);
     }
@@ -139,9 +443,25 @@
         EffectiveSettings?.Update(s => s.Terminal.EnableInlineImages = v);
     }
 
+    private void OnInlineImageMemoryChanged(double v)
+    {
+        var mb = Math.Clamp((int)Math.Round(v), 4, 256);
+        InlineImageMaxMemoryMb = mb;
+        EffectiveSettings?.Update(s => s.Terminal.InlineImageMaxMemoryMb = mb);
+    }
+
     private void OnShellIntegrationChanged(bool v)
     {
         EnableShellIntegration = v;
         EffectiveSettings?.Update(s => s.Terminal.EnableShellIntegration = v);
+    }
+
+    private void OnCopySnippet(global::AwAUI.UI.PointerEvent e)
+    {
+        SnippetCopied = true;
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(ShellIntegrationSnippet);
+        }
     }
 }

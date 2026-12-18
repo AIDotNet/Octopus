@@ -17,6 +17,7 @@
 @using Octopus.App.Onboarding
 @using Octopus.App.Plugins
 @using Octopus.App.Plugins.Live
+@using Octopus.App.Plugins.Marketplace
 @using Octopus.App.Prompts
 @using Octopus.App.RunConfigs
 @using Octopus.App.Runtime
@@ -54,15 +55,11 @@
                         <AwWindowCaptionHost Chrome="@ChromeController" />
                     }
 
-                    <div class="octopus-titlebar-back-btn"
-                         data-action="titlebar-back-from-settings"
+                    <div data-action="titlebar-back-from-settings"
                          data-window-region="client"
                          aria-label="@AppLangResources.Get(AppLangResourceKind.SettingsBackToApp)"
-                         @onpointerdown="@(e => e.StopPropagation())"
-                         @onclick="CloseSettings">
-                        <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
-                        <text style="font-size: 12px; font-weight: 500; white-space: nowrap;">@AppLangResources.Get(AppLangResourceKind.SettingsBackToApp)</text>
-                    </div>
+                         style="width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;"
+                         @onclick="CloseSettings"></div>
                 </div>
 
                 <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
@@ -171,7 +168,12 @@
                             @if (ShowPrimarySidebar)
                             {
                                 <div class="octopus-primary-panel-slot" data-slot="octopus-primary-sidebar">
-                                    @if (IsBotMode)
+                                    @if (IsPluginMarketplaceMode)
+                                    {
+                                        <AwPluginMarketplaceSidebarView State="@EffectiveMarketplaceState"
+                                                                        OnClose="ClosePluginMarketplace" />
+                                    }
+                                    else if (IsBotMode)
                                     {
                                         <AwBotPanelView Bridge="@Runtime?.BotBridge"
                                                         Bots="@EffectiveBots"
@@ -221,7 +223,16 @@
 
             <div class="octopus-workspace-island octopus-chrome-island" data-slot="octopus-workspace-island">
                 <div style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                    @if (IsBotMode && BotSubMode != "bot")
+                    @if (IsPluginMarketplaceMode)
+                    {
+                        <AwPluginMarketplaceWorkspaceView State="@EffectiveMarketplaceState"
+                                                          Chrome="@ChromeController"
+                                                          ShowCollapsedSidebarTools="@IsSidebarHidden"
+                                                          TopLeadingContent="@BuildWorkspaceTopLeading()"
+                                                          TopTrailingContent="@BuildWorkspaceTopTrailing()"
+                                                          OnClose="ClosePluginMarketplace" />
+                    }
+                    else if (IsBotMode && BotSubMode != "bot")
                     {
                         <div data-slot="bots-workspace-view"
                              data-mode="@BotSubMode"
@@ -465,9 +476,20 @@
 
             @if (IsDeviceSwitcherOpen)
             {
-                <div style="position: absolute; inset: 0; z-index: 44;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
-                <div style="position: absolute; bottom: 12px; left: 54px; z-index: 45;" data-slot="octopus-device-popover">
-                    <AwDeviceSwitcherView State="@EffectiveSidebarState" />
+                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
+                <div style="position: absolute; top: 40px; left: 52px; z-index: 48;" data-slot="octopus-device-popover">
+                    <AwDeviceSwitcherView State="@EffectiveSidebarState"
+                                          IsAccountSignedIn="@EffectiveIsAccountSignedIn"
+                                          AccountDisplayName="@EffectiveAccountDisplayName"
+                                          AccountEmail="@EffectiveAccountEmail"
+                                          AccountAvatarUrl="@EffectiveAccountAvatarUrl"
+                                          AccountRelayState="@EffectiveAccountRelayState"
+                                          OnSignIn="HandleDevicePopoverSignIn"
+                                          OnSignOut="HandleAccountSignOut"
+                                          OnOpenAccountSettings="HandleOpenAccountDevices"
+                                          OnManageRemoteHosts="HandleManageRemoteHosts"
+                                          OnManageSshHosts="HandleManageSshHosts"
+                                          OnCustomizeDevice="HandleCustomizeDevice" />
                 </div>
             }
 
@@ -793,6 +815,8 @@
     private readonly HashSet<string> _pluginPanelLoading = new(StringComparer.Ordinal);
 
     private AwWorkbenchRuntime? _runtime;
+    private AwPluginMarketplaceState? _marketplaceState;
+    private bool _marketplaceLoaded;
     private DetachedSessionWindowManager? _detachedWindows;
     private DetachedSessionWindowManager? _ownedDetachedWindows;
     private bool _isUnmounted;
@@ -906,7 +930,7 @@
 
     private bool IsSidebarHidden => IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar);
 
-    private bool ShowSecondarySidebar => EffectiveLayoutState.ShowSecondarySidebar;
+    private bool ShowSecondarySidebar => !IsPluginMarketplaceMode && EffectiveLayoutState.ShowSecondarySidebar;
 
     private bool ShowStatusBar => EffectiveLayoutState.ShowStatusBar;
 
@@ -1013,7 +1037,33 @@
 
     private string EffectiveAccountEmail => Runtime?.AccountEmail ?? AccountEmail;
 
+    private string? EffectiveAccountAvatarUrl => Runtime?.AccountAvatarUrl;
+
     private string EffectiveAccountRelayState => Runtime?.AccountRelayState ?? AccountRelayState;
+
+    public bool IsPluginMarketplaceMode => Runtime?.IsPluginMarketplaceMode ?? EffectiveSidebarState.IsPluginMarketplaceActive;
+
+    private AwPluginMarketplaceState EffectiveMarketplaceState
+    {
+        get
+        {
+            if (_marketplaceState is null)
+            {
+                _marketplaceState = Runtime is { } rt
+                    ? AwPluginMarketplaceState.FromRuntime(rt)
+                    : new AwPluginMarketplaceState();
+                _marketplaceState.Changed += OnMarketplaceStateChanged;
+            }
+
+            if (!_marketplaceLoaded && IsPluginMarketplaceMode)
+            {
+                _marketplaceLoaded = true;
+                _ = _marketplaceState.LoadCatalogAsync();
+            }
+
+            return _marketplaceState;
+        }
+    }
 
     private string AccountInitial =>
         string.IsNullOrWhiteSpace(EffectiveAccountDisplayName) ? "O" : EffectiveAccountDisplayName.Trim()[..1].ToUpperInvariant();
@@ -1302,7 +1352,7 @@
         }
 
         // RunConfigs Play button (when a project is active)
-        if (!IsBotMode && HasCurrentProject)
+        if (!IsBotMode && !IsPluginMarketplaceMode && HasCurrentProject)
         {
             items.Add(new Div
             {
@@ -1911,6 +1961,13 @@
             _ownedDetachedWindows = null;
         }
 
+        if (_marketplaceState is not null)
+        {
+            _marketplaceState.Changed -= OnMarketplaceStateChanged;
+            _marketplaceState.Dispose();
+            _marketplaceState = null;
+        }
+
         _collapsedAdapter?.Dispose();
         _collapsedAdapter = null;
         _activeDeviceAdapter?.Dispose();
@@ -1954,28 +2011,41 @@
             return;
         }
 
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var currentBadge = isZh ? "当前" : "Current";
+        var activeProjectId = SidebarState.ActiveProjectId;
+        var activeSessionId = SidebarState.ActiveSessionId;
         var items = new List<QuickJumpItem>();
         foreach (var project in SidebarState.Projects)
         {
+            var isCurrentProject = string.Equals(project.Id, activeProjectId, StringComparison.Ordinal);
             items.Add(new QuickJumpItem(
                 "project:" + project.Id,
                 project.Name,
                 project.Path,
-                "Project",
+                isZh ? "项目" : "Project",
                 QuickJumpItemKind.Project,
-                Execute: () => SidebarState.SelectProject(project.Id)));
+                Badge: isCurrentProject ? currentBadge : null,
+                Execute: () => SidebarState.SelectProject(project.Id),
+                ColorHex: project.BackgroundHex));
 
             foreach (var session in SidebarState.GetAllSessions(project.Id))
             {
+                var isWaiting = session.Activity == AwSessionActivity.Waiting;
+                var isCurrentSession = string.Equals(session.Id, activeSessionId, StringComparison.Ordinal);
+                var kindLabel = session.Kind == ProjectItemKind.Agent
+                    ? "Agent"
+                    : (isZh ? "终端" : "Terminal");
                 items.Add(new QuickJumpItem(
                     "session:" + session.Id,
                     session.Title,
-                    project.Name,
-                    "Session",
+                    $"{project.Name} · {kindLabel}",
+                    isZh ? "会话" : "Session",
                     QuickJumpItemKind.Session,
-                    Badge: session.Activity == AwSessionActivity.Waiting ? "Waiting" : null,
-                    IsAttention: session.Activity == AwSessionActivity.Waiting,
-                    Execute: () => SidebarState.ActivateSession(session)));
+                    Badge: isWaiting ? "Waiting" : (isCurrentSession ? currentBadge : null),
+                    IsAttention: isWaiting,
+                    Execute: () => SidebarState.ActivateSession(session),
+                    ColorHex: project.BackgroundHex));
             }
         }
 
@@ -2058,7 +2128,49 @@
 
     private void OnLocalSettingsRequested(object? sender, EventArgs e) => OpenSettings();
 
-    private void OnPluginMarketplaceRequested(object? sender, EventArgs e) => OpenSettings("plugins");
+    private void OnMarketplaceStateChanged(object? sender, EventArgs e)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        if (_marketplaceState is not null)
+        {
+            EffectiveSidebarState.PluginMarketplaceUpgradeCount = _marketplaceState.UpgradeCount;
+        }
+
+        BumpRender();
+    }
+
+    private void ClosePluginMarketplace()
+    {
+        if (Runtime is not null)
+        {
+            Runtime.ClosePluginMarketplace();
+        }
+        else
+        {
+            EffectiveSidebarState.IsPluginMarketplaceActive = false;
+        }
+
+        BumpRender();
+    }
+
+    private void OnPluginMarketplaceRequested(object? sender, EventArgs e)
+    {
+        if (Runtime is not null)
+        {
+            return;
+        }
+
+        if (EffectiveSidebarState.IsPluginMarketplaceActive)
+        {
+            EffectiveSidebarState.IsBotMode = false;
+        }
+
+        BumpRender();
+    }
 
     private void OnSessionPopoutRequested(object? sender, AwSessionRowItem session) => DetachSession(session);
 
@@ -2418,6 +2530,7 @@
 
     private void HandleOpenAccountDevices()
     {
+        EffectiveSidebarState.CloseDeviceSwitcher();
         if (Runtime is not null)
         {
             Runtime.OpenQrPairing();
@@ -2426,6 +2539,42 @@
 
         LocalAccountMenuOpen = false;
         OpenSettings("account-devices");
+    }
+
+    private void HandleDevicePopoverSignIn()
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        OpenAccountSignIn();
+    }
+
+    private void HandleManageRemoteHosts()
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        OpenSettings("remote");
+    }
+
+    private void HandleManageSshHosts()
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        OpenSettings("ssh");
+    }
+
+    private void HandleCustomizeDevice(AwDeviceEntry device)
+    {
+        EffectiveSidebarState.CloseDeviceSwitcher();
+        if (Runtime is not null)
+        {
+            _ = Runtime.PromptCustomizeDeviceAppearanceAsync(device);
+            return;
+        }
+
+        _ = EffectiveDialogs.ShowAppearanceAsync(new AwAppearanceDialogRequest(
+            EntityName: device.Name,
+            Subtitle: AwDeviceSwitcherView.LocalizeSubtitle(device),
+            InitialColor: device.BackgroundHex,
+            InitialIcon: device.PixelIconId ?? device.LucideIconName,
+            InitialImagePath: device.IconImagePath,
+            IsDevice: true));
     }
 
     private void OpenQuickJump() => OpenQuickJump(commandMode: false);
@@ -3195,14 +3344,13 @@
     private static AwSidebarState CreateDefaultSidebarState()
     {
         var state = new AwSidebarState();
-        var defaultPixel = PixelIcons.All.Count > 0 ? PixelIcons.All[0].Id : null;
         state.SetDevices(
         [
-            new AwDeviceEntry("local", "Local", "This machine", AwDeviceKind.Local, AwDeviceConnectionStatus.Online, "#3B82F6", defaultPixel, ProjectCount: 1),
+            new AwDeviceEntry("local", Environment.MachineName, AppLangResources.Get(AppLangResourceKind.DeviceStatusLocal), AwDeviceKind.Local, AwDeviceConnectionStatus.Online, "#6366F1", ProjectCount: 1),
         ], activeDeviceId: "local");
         state.SetProjects(
         [
-            new AwProjectChipItem("default-project", "Octopus", "/workspace/Octopus", "local", "#4F46E5", defaultPixel),
+            new AwProjectChipItem("default-project", "Octopus", "/workspace/Octopus", "local", "#0EA5E9"),
         ]);
         return state;
     }

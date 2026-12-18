@@ -1,8 +1,8 @@
 using AwAUI.Platform;
-using Octopus.App.Composition;
-using Octopus.App.Platform;
 using Octopus.App.Common.Abstractions;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Platform;
 
 namespace Octopus.App.Dialogs;
 
@@ -13,6 +13,7 @@ public enum AwDialogKind
     NewProject,
     CreateWorkspace,
     SshHost,
+    Appearance,
 }
 
 public sealed record AwConfirmDialogRequest(
@@ -49,6 +50,19 @@ public sealed record AwSshHostDialogResult(
     string? IdentityFile = null,
     string? ProxyJump = null,
     string? TestCommand = null);
+
+public sealed record AwAppearanceDialogRequest(
+    string EntityName,
+    string Subtitle,
+    string? InitialColor,
+    string? InitialIcon,
+    string? InitialImagePath,
+    bool IsDevice = false);
+
+public sealed record AwAppearanceDialogResult(
+    string? Color,
+    string? Icon,
+    string? ImagePath);
 
 /// <summary>Adapts <see cref="AwStoragePicker"/> to the UI-agnostic <see cref="IAppStoragePicker"/> contract.</summary>
 public sealed class AwStoragePickerAdapter : IAppStoragePicker
@@ -129,6 +143,9 @@ public interface IAwDialogService
     Task<AwCreateWorkspaceDialogResult?> ShowCreateWorkspaceAsync(string projectRootPath, IReadOnlyList<string>? baseBranches = null, CancellationToken ct = default);
 
     Task<AwSshHostDialogResult?> ShowSshHostFormAsync(AwSshHostDialogResult? initial = null, CancellationToken ct = default);
+
+    Task<AwAppearanceDialogResult?> ShowAppearanceAsync(AwAppearanceDialogRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwAppearanceDialogResult?>(null);
 }
 
 /// <summary>
@@ -179,6 +196,12 @@ public sealed class AwDialogCoordinator : IAwDialogService
 
     public Task<AwSshHostDialogResult?> ShowSshHostFormAsync(AwSshHostDialogResult? initial = null, CancellationToken ct = default) =>
         EnqueueAsync<AwSshHostDialogResult?>(AwDialogKind.SshHost, initial ?? new AwSshHostDialogResult(string.Empty, string.Empty), fallbackOnCancel: null, ct);
+
+    public Task<AwAppearanceDialogResult?> ShowAppearanceAsync(AwAppearanceDialogRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwAppearanceDialogResult?>(AwDialogKind.Appearance, request, fallbackOnCancel: null, ct);
+    }
 
     /// <summary>
     /// Picks a folder using <see cref="OnPickFolder"/>, <see cref="StoragePicker"/>, or the initialized

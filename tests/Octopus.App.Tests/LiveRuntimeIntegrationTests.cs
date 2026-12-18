@@ -629,14 +629,26 @@ public sealed class LiveRuntimeIntegrationTests
             await runtime.InitializeAsync(ct);
             var project = await runtime.AddProjectAsync(projectDir, "Sidebar Events", activate: true, ct);
 
-            // Clicking Plugin Marketplace icon on AwProjectRailView opens Settings("plugins")
+            // Clicking Plugin Marketplace icon on AwProjectRailView toggles standalone Plugin Marketplace mode
             runtime.SidebarState.RequestPluginMarketplace();
-            Assert.True(runtime.IsSettingsOpen);
-            Assert.Equal("plugins", runtime.SettingsSection);
+            Assert.True(runtime.IsPluginMarketplaceMode);
+            Assert.False(runtime.IsSettingsOpen);
             Assert.True(runtime.SidebarState.IsPluginMarketplaceActive);
 
-            runtime.CloseSettings();
-            Assert.False(runtime.IsSettingsOpen);
+            // Entering Bot mode exits Plugin Marketplace cleanly
+            runtime.SidebarState.EnterBotMode();
+            Assert.True(runtime.SidebarState.IsBotMode);
+            Assert.True(runtime.BotBridge!.IsBotMode);
+            Assert.False(runtime.IsPluginMarketplaceMode);
+            Assert.False(runtime.SidebarState.IsPluginMarketplaceActive);
+
+            // Re-entering Plugin Marketplace exits Bot mode and ClosePluginMarketplace restores normal workspace
+            runtime.SidebarState.RequestPluginMarketplace();
+            Assert.True(runtime.IsPluginMarketplaceMode);
+            Assert.False(runtime.SidebarState.IsBotMode);
+
+            runtime.ClosePluginMarketplace();
+            Assert.False(runtime.IsPluginMarketplaceMode);
             Assert.False(runtime.SidebarState.IsPluginMarketplaceActive);
 
             // SettingsRequested opens Settings("general")

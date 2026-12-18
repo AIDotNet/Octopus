@@ -4,6 +4,7 @@
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-providers-page" data-lang="@LangVersion" data-rev="@Revision" data-provider-count="@_providers.Count">
+    <!-- Single-row header matching 08-04-settings-providers.dark.png -->
     <div class="octo-settings-page-header">
         <div class="octo-settings-title-row">
             <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.ProvidersTitle)</text>
@@ -27,6 +28,30 @@
         </div>
     </div>
 
+    <!-- CoWork Bound Model Quota Strip matching 08-04 -->
+    <div class="octo-settings-card-muted" data-slot="providers-cowork-strip">
+        <div class="octo-row-between">
+            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <Icon Document="@ArcIcons.Link2" Size="13px" />
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("CoWork 模型额度", "CoWork Model Quota")</text>
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("未登录 Octopus", "Not Signed In")</AwA.Arc.Badge>
+                </div>
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("请先点击右上角登录 Octopus 账号，再在账号设置中一对一绑定 CoWork 使用模型余额。", "Sign in to your Octopus account first, then bind CoWork in Account settings to use shared credits.")
+                </text>
+            </div>
+            <div class="octo-row-inline" style="gap: 6px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ReloadProviders())">
+                    <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusBanner = AwSettingsText.Bi("请在「账号与设备」登录后绑定 CoWork。", "Sign in under Account & Devices to bind CoWork."))">
+                    CoWork
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    </div>
+
     @if (!string.IsNullOrWhiteSpace(ErrorBanner))
     {
         <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorBanner" Dismissible="true" OnDismiss="@(() => ErrorBanner = "")" />
@@ -41,45 +66,107 @@
     {
         <div class="octo-settings-card" data-slot="provider-editor-card">
             <div class="octo-row-between">
-                <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.ProvidersConfigure)</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsEditing = false)">
+                <text style="font-weight: 600; font-size: var(--arc-type-base);">
+                    @(IsNewDraft ? AppLangResources.Get(AppLangResourceKind.ProvidersAddButton) : AppLangResources.Get(AppLangResourceKind.ProvidersConfigure))
+                </text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
                     <Icon Document="@ArcIcons.X" Size="13px" />
                 </AwA.Arc.Button>
             </div>
+
+            @if (IsNewDraft)
+            {
+                <div class="octo-col" style="gap: 6px;">
+                    <text class="octo-settings-section-label">@AppLangResources.Get(AppLangResourceKind.ProvidersQuickPresets)</text>
+                    <div class="octo-wrap-row">
+                        @foreach (var preset in ProviderPresets.All.Take(6))
+                        {
+                            var capturedPreset = preset;
+                            <AwA.Arc.Button @key="@capturedPreset.Id"
+                                            Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => ApplyPreset(capturedPreset))">
+                                @(AwSettingsText.IsChinese ? capturedPreset.NameZh : capturedPreset.Name)
+                            </AwA.Arc.Button>
+                        }
+                    </div>
+                </div>
+            }
+
             <AwSettingsGroup>
                 <AwSettingsRow Header="@AwSettingsText.Bi("显示名称", "Name")">
-                    <AwA.Arc.Input Value="@DraftName" ValueChanged="@(v => DraftName = v)" Placeholder="OpenRouter / New API" Size="ControlSize.Small" />
+                    <div style="width: 280px;">
+                        <AwA.Arc.Input Value="@DraftName" ValueChanged="@(v => DraftName = v)" Placeholder="My Gateway / DeepSeek" Size="ControlSize.Small" />
+                    </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersProtocolLabel)">
-                    <AwA.Arc.Select Value="@DraftProtocol" ValueChanged="@(v => DraftProtocol = v)" Options="@ProtocolOptions" Size="ControlSize.Small" />
+                    <div style="width: 240px;">
+                        <AwA.Arc.Select Value="@DraftProtocol" ValueChanged="@(v => DraftProtocol = v)" Options="@ProtocolOptions" Size="ControlSize.Small" />
+                    </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersBaseUrlLabel)">
-                    <AwA.Arc.Input Value="@DraftBaseUrl" ValueChanged="@(v => DraftBaseUrl = v)" Placeholder="https://api.openai.com/v1" Size="ControlSize.Small" />
+                    <div style="width: 320px;">
+                        <AwA.Arc.Input Value="@DraftBaseUrl" ValueChanged="@(v => DraftBaseUrl = v)" Placeholder="https://api.openai.com/v1" Size="ControlSize.Small" />
+                    </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)"
                                Tip="@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)">
-                    <AwA.Arc.PasswordField Value="@DraftApiKey" ValueChanged="@(v => DraftApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                    <div style="width: 320px;">
+                        <AwA.Arc.PasswordField Value="@DraftApiKey" ValueChanged="@(v => DraftApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                    </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersModelsHeading)"
                                Description="@AwSettingsText.Bi("逗号分隔的模型 ID，用于自定义聚合平台或中转站。", "Comma-separated model IDs for custom aggregators and relays.")">
-                    <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                    <div style="width: 320px;">
+                        <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                    </div>
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("附加请求头 (Headers)", "Custom HTTP Headers")"
+                               Description="@AwSettingsText.Bi("每行一个 Key=Value，随请求转发的非敏感自定义 HTTP 头。", "One Key=Value per line for non-secret custom HTTP headers.")">
+                    <div style="width: 320px;">
+                        <AwA.Arc.Textarea Value="@DraftHeadersText" ValueChanged="@(v => DraftHeadersText = v)" Rows="2" Placeholder="X-Custom-Header=value" />
+                    </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersAllowRemoteTunnelLabel)">
                     <AwA.Arc.Switch Checked="@DraftAllowTunnel" CheckedChanged="@(v => DraftAllowTunnel = v)" />
                 </AwSettingsRow>
             </AwSettingsGroup>
+
+            @if (!string.IsNullOrWhiteSpace(TestResultMessage))
+            {
+                <AwA.Arc.Alert Tone="@(TestResultOk ? AlertTone.Success : AlertTone.Warning)"
+                               Title="@TestResultMessage"
+                               Dismissible="true"
+                               OnDismiss="@(() => TestResultMessage = "")" />
+            }
+
             <div class="octo-row-between">
-                <div>
+                <div class="octo-row-inline">
                     @if (!IsNewDraft)
                     {
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(DraftId))">
-                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
-                            <span>@AwSettingsText.Bi("删除", "Delete")</span>
-                        </AwA.Arc.Button>
+                        @if (ConfirmDeleteId == DraftId)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(DraftId))">
+                                @AwSettingsText.Bi("确认删除", "Confirm Delete")
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = "")">
+                                @AppLangResources.Get(AppLangResourceKind.Cancel)
+                            </AwA.Arc.Button>
+                        }
+                        else
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = DraftId)">
+                                <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                <span>@AwSettingsText.Bi("删除", "Delete")</span>
+                            </AwA.Arc.Button>
+                        }
                     }
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTesting" OnClick="OnTestDraftConnection">
+                        @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
+                    </AwA.Arc.Button>
                 </div>
                 <div class="octo-row-inline">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsEditing = false)">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
                         @AppLangResources.Get(AppLangResourceKind.Cancel)
                     </AwA.Arc.Button>
                     <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveProvider">
@@ -90,60 +177,82 @@
         </div>
     }
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi($"已配置的提供商（{_providers.Count}）", $"Configured Providers ({_providers.Count})")">
-        @if (_providers.Count == 0)
-        {
-            <div class="octo-settings-empty" data-slot="providers-empty-state">
-                <Icon Document="@ArcIcons.Zap" Size="20px" />
-                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.ProvidersEmptyHint)</text>
-                <div class="octo-row-inline">
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenImportLink">
-                        <Icon Document="@ArcIcons.Link2" Size="13px" />
-                        <span>@AwSettingsText.Bi("从链接导入", "Import from Link")</span>
-                    </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewProvider">
-                        <Icon Document="@ArcIcons.Plus" Size="13px" />
-                        <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddButton)</span>
-                    </AwA.Arc.Button>
-                </div>
+    <!-- Serene Empty State CTA matching 08-04-settings-providers.dark.png -->
+    @if (_providers.Count == 0 && !IsEditing)
+    {
+        <div class="octo-settings-empty-card" data-slot="providers-empty-state">
+            <div class="octo-settings-empty-icon-circle">
+                <Icon Document="@ArcIcons.Zap" Size="18px" />
             </div>
-        }
-        else
-        {
-            @foreach (var item in _providers)
-            {
-                var captured = item;
-                <div @key="@captured.Id" class="octo-settings-row" data-slot="provider-row" data-provider-id="@captured.Id">
-                    <div class="octo-row-inline" style="flex: 1; min-width: 0;">
-                        <ModelIconView IconKey="@ModelIcons.KeyFor(captured.PrimaryModel)" Size="18" />
-                        <div class="octo-col" style="gap: 2px; min-width: 0;">
-                            <div class="octo-row-inline">
-                                <text style="font-weight: 600;">@captured.Name</text>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.ProtocolLabel</AwA.Arc.Badge>
-                                @if (captured.ModelCount > 0)
-                                {
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{captured.ModelCount} 模型", $"{captured.ModelCount} models")</AwA.Arc.Badge>
-                                }
+            <text class="octo-settings-row-desc" style="max-width: 440px;">@AppLangResources.Get(AppLangResourceKind.ProvidersEmptyHint)</text>
+            <div class="octo-row-inline" style="margin-top: 4px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewProvider">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.ProvidersAddButton)</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+    else if (_providers.Count > 0)
+    {
+        <div class="octo-col" style="gap: 6px;">
+            <text class="octo-settings-section-label">
+                @AwSettingsText.Bi($"已托管的模型提供商（{_providers.Count}）", $"Managed Providers ({_providers.Count})")
+            </text>
+            <div class="octo-settings-list-card">
+                @foreach (var item in _providers)
+                {
+                    var captured = item;
+                    <div @key="@captured.Id" class="octo-settings-list-row" data-slot="provider-row" data-provider-id="@captured.Id">
+                        <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 10px;">
+                            <ModelIconView IconKey="@ModelIcons.KeyFor(captured.PrimaryModel)" Size="18" />
+                            <div class="octo-col" style="gap: 3px; min-width: 0; flex: 1;">
+                                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                    <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.ProtocolLabel</AwA.Arc.Badge>
+                                    @if (!string.IsNullOrWhiteSpace(captured.BaseUrl))
+                                    {
+                                        <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.BaseUrl</text>
+                                    }
+                                    @if (captured.AllowRemoteTunnel)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("隧道", "Tunnel")</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                    @(captured.ModelCount > 0
+                                        ? AwSettingsText.Bi($"{captured.ModelCount} 个模型 · {captured.ModelsCsv}", $"{captured.ModelCount} model(s) · {captured.ModelsCsv}")
+                                        : AwSettingsText.Bi("使用协议默认模型列表", "Using protocol default models"))
+                                </text>
                             </div>
-                            @if (!string.IsNullOrWhiteSpace(captured.BaseUrl))
+                        </div>
+                        <div class="octo-settings-row-control" style="gap: 6px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => TestRowConnection(captured))">
+                                @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditProvider(captured))">
+                                @AppLangResources.Get(AppLangResourceKind.ProvidersConfigure)
+                            </AwA.Arc.Button>
+                            <div class="octo-settings-vsep" />
+                            <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleProvider(captured.Id, v))" />
+                            @if (ConfirmDeleteId == captured.Id)
                             {
-                                <text class="octo-settings-mono">@captured.BaseUrl</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(captured.Id))">
+                                    @AwSettingsText.Bi("确认", "Confirm")
+                                </AwA.Arc.Button>
+                            }
+                            else
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ConfirmDeleteId = captured.Id)">
+                                    <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                                </AwA.Arc.Button>
                             }
                         </div>
                     </div>
-                    <div class="octo-settings-row-control">
-                        <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleProvider(captured.Id, v))" />
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditProvider(captured))">
-                            @AppLangResources.Get(AppLangResourceKind.ProvidersConfigure)
-                        </AwA.Arc.Button>
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveProvider(captured.Id))">
-                            <Icon Document="@ArcIcons.Trash2" Size="13px" />
-                        </AwA.Arc.Button>
-                    </div>
-                </div>
-            }
-        }
-    </AwSettingsGroup>
+                }
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -199,7 +308,22 @@
     private string _draftModels = "";
 
     [State]
+    private string _draftHeadersText = "";
+
+    [State]
     private bool _draftAllowTunnel = true;
+
+    [State]
+    private string _confirmDeleteId = "";
+
+    [State]
+    private bool _isTesting;
+
+    [State]
+    private string _testResultMessage = "";
+
+    [State]
+    private bool _testResultOk;
 
     [State]
     private string _statusBanner = "";
@@ -297,6 +421,7 @@
             AllowRemoteTunnel = allowRemoteTunnel,
             Enabled = true,
             Models = [.. modelIds.Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            Headers = ParseKeyValueLines(DraftHeadersText),
             CreatedAt = DateTimeOffset.UtcNow,
         };
 
@@ -349,6 +474,7 @@
         }
 
         IsEditing = false;
+        ConfirmDeleteId = "";
         StatusBanner = AwSettingsText.Bi($"已保存提供商「{record.Name}」。", $"Saved provider '{record.Name}'.");
         return true;
     }
@@ -420,6 +546,7 @@
             Revision++;
         }
 
+        ConfirmDeleteId = "";
         if (string.Equals(DraftId, id, StringComparison.Ordinal))
         {
             IsEditing = false;
@@ -471,6 +598,8 @@
     private void OnStartNewProvider(global::AwAUI.UI.PointerEvent _)
     {
         ErrorBanner = "";
+        TestResultMessage = "";
+        ConfirmDeleteId = "";
         IsNewDraft = true;
         DraftId = "";
         DraftName = "";
@@ -478,13 +607,25 @@
         DraftBaseUrl = "";
         DraftApiKey = "";
         DraftModels = "";
+        DraftHeadersText = "";
         DraftAllowTunnel = true;
         IsEditing = true;
+    }
+
+    private void ApplyPreset(ProviderPreset preset)
+    {
+        DraftName = AwSettingsText.IsChinese ? preset.NameZh : preset.Name;
+        DraftProtocol = preset.Protocol.ToString();
+        DraftBaseUrl = preset.BaseUrl;
+        DraftModels = string.Join(", ", preset.DefaultModels.Select(static m => m.Id));
+        TestResultMessage = "";
     }
 
     private void EditProvider(ProviderRow row)
     {
         ErrorBanner = "";
+        TestResultMessage = "";
+        ConfirmDeleteId = "";
         IsNewDraft = false;
         DraftId = row.Id;
         DraftName = row.Name;
@@ -493,7 +634,18 @@
         DraftApiKey = "";
         DraftModels = row.ModelsCsv;
         DraftAllowTunnel = row.AllowRemoteTunnel;
+        var existing = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal));
+        DraftHeadersText = existing is { Headers.Count: > 0 }
+            ? string.Join('\n', existing.Headers.Select(static kv => $"{kv.Key}={kv.Value}"))
+            : "";
         IsEditing = true;
+    }
+
+    private void CancelEditor()
+    {
+        IsEditing = false;
+        ConfirmDeleteId = "";
+        TestResultMessage = "";
     }
 
     private void OnSaveProvider(global::AwAUI.UI.PointerEvent _)
@@ -509,6 +661,72 @@
             DraftModels,
             DraftAllowTunnel,
             IsNewDraft ? null : DraftId);
+    }
+
+    private void OnTestDraftConnection(global::AwAUI.UI.PointerEvent e)
+    {
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? "draft-test" : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+        };
+        _ = RunTestAsync(record, string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim());
+    }
+
+    private void TestRowConnection(ProviderRow row)
+    {
+        var record = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal))
+            ?? new ModelProviderRecord { Id = row.Id, Name = row.Name, Protocol = row.Protocol, BaseUrl = row.BaseUrl };
+        _ = RunTestAsync(record, null);
+    }
+
+    private async Task RunTestAsync(ModelProviderRecord record, string? overrideKey)
+    {
+        if (EffectiveProviderService is not { } svc)
+        {
+            StatusBanner = AwSettingsText.Bi($"已校验端点格式：{record.BaseUrl}", $"Validated endpoint: {record.BaseUrl}");
+            return;
+        }
+
+        IsTesting = true;
+        try
+        {
+            var result = await svc.TestConnectionAsync(record, overrideKey).ConfigureAwait(false);
+            TestResultOk = result.Succeeded;
+            var msg = result.Succeeded
+                ? AwSettingsText.Bi($"连接成功（{result.LatencyMs} ms）", $"Connected ({result.LatencyMs} ms)")
+                : AwSettingsText.Bi($"连接失败：{result.ErrorMessage}", $"Connection failed: {result.ErrorMessage}");
+            TestResultMessage = msg;
+            if (!IsEditing)
+            {
+                if (result.Succeeded)
+                {
+                    StatusBanner = $"{record.Name}: {msg}";
+                }
+                else
+                {
+                    ErrorBanner = $"{record.Name}: {msg}";
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            TestResultOk = false;
+            TestResultMessage = ex.Message;
+            if (!IsEditing)
+            {
+                ErrorBanner = ex.Message;
+            }
+        }
+        finally
+        {
+            IsTesting = false;
+        }
     }
 
     private async Task SaveViaServiceAsync(IModelProviderService service, ModelProviderRecord record, string? apiKey)
@@ -535,6 +753,31 @@
         {
             ErrorBanner = ex.Message;
         }
+    }
+
+    private static Dictionary<string, string> ParseKeyValueLines(string raw)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return dict;
+        }
+
+        foreach (var line in raw.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var eq = line.IndexOf('=');
+            if (eq > 0)
+            {
+                var k = line[..eq].Trim();
+                var v = line[(eq + 1)..].Trim();
+                if (k.Length > 0)
+                {
+                    dict[k] = v;
+                }
+            }
+        }
+
+        return dict;
     }
 
     private static ProviderRow ToRow(ModelProviderRecord record)

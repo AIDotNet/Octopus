@@ -35,6 +35,27 @@ public static class AwSettingsText
         AppLangResources.Format(key, args);
 
     public static string Bi(string zh, string en) => IsChinese ? zh : en;
+
+    public static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0)
+        {
+            return "0 B";
+        }
+
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        var value = (double)bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0
+            ? $"{bytes} B"
+            : $"{value:0.#} {units[unit]}";
+    }
 }
 
 /// <summary>Device scope option shown in the Settings target-device switcher.</summary>
@@ -59,6 +80,20 @@ public sealed record AwSettingsDeviceOption(
         { IsOnline: true } => BadgeVariant.Success,
         { IsConnecting: true } => BadgeVariant.Warning,
         _ => BadgeVariant.Outline,
+    };
+
+    public string AvatarClass => this switch
+    {
+        { IsCloud: true } => "octo-settings-device-avatar cloud",
+        { IsLocal: true } => "octo-settings-device-avatar",
+        _ => "octo-settings-device-avatar remote",
+    };
+
+    public string StatusDotClass => this switch
+    {
+        { IsOnline: true } => "octo-settings-device-status-dot online",
+        { IsConnecting: true } => "octo-settings-device-status-dot connecting",
+        _ => "octo-settings-device-status-dot",
     };
 }
 
@@ -90,6 +125,33 @@ public sealed record AwSettingsSearchResult(
 /// <summary>Bilingual search catalog covering all Settings Center pages and key options.</summary>
 public static class AwSettingsSearchCatalog
 {
+    private sealed record IndexedEntry(
+        string SectionKey,
+        string TitleZh,
+        string TitleEn,
+        string DescZh,
+        string DescEn,
+        string Keywords);
+
+    private static readonly IndexedEntry[] Entries =
+    [
+        new("general", "语言与界面语言", "Language", "切换简体中文或英文界面", "Switch between Chinese and English UI", "language locale zh en 语言"),
+        new("general", "开机自启动与静默托盘", "Startup & Tray", "开机自动启动、静默最小化到托盘、关闭窗口行为", "Launch at login, start in tray, close window action", "startup login tray close 托盘 自启动 关闭"),
+        new("general", "通知与提示音", "Notifications", "系统通知、任务完成提醒、审批等待通知与提示音", "OS notifications, task complete, approval waiting, sound", "notifications sound alert 通知 提示音"),
+        new("general", "存储、缓存与配置备份", "Cache & Backup", "清理图片与远程文件缓存、导出/导入备份与 Orca/T3 导入", "Clear disk cache, export/import backups, Orca/T3 import", "cache backup export import orca t3 缓存 备份 导入"),
+        new("appearance", "主题与强调色", "Theme & Accent", "跟随系统 / 浅色 / 深色与 8 款强调色", "System, Light, Dark modes and 8 accent presets", "theme dark light accent color 主题 深色 浅色 强调色"),
+        new("appearance", "字体、字号与界面风格", "Typography & Density", "紧凑 / 宽松布局密度、界面字体与字号滑块", "Compact/Comfortable density, UI font family and size", "font size density compact comfortable 字体 字号 紧凑 宽松"),
+        new("appearance", "流式文字入场动效", "Streaming Text Reveal", "渐显、柔边、解码等流式输出入场动画与粒度", "Fade, soft edge, decode streaming reveal animations", "stream reveal animation fade decode 流式 动效 入场"),
+        new("appearance", "工作台布局自定义", "Workbench Layout", "经典双栏、Codex 单栏树、专注模式与侧栏槽位", "Classic, Codex tree, Focus presets and sidebar slots", "layout classic codex focus sidebar 布局 双栏 单栏"),
+        new("agents", "默认打开方式 (GUI / 终端)", "Default Surface (GUI / CLI)", "为支持 ACP 的智能体选择图形界面或终端模式", "Choose ACP GUI or Terminal CLI as default open surface", "agent surface gui terminal acp 智能体 界面 终端"),
+        new("agents", "多智能体协作与 ACP 策略", "ACP & Multi-Agent Collab", "ACP 适配器策略、表单提问、客户端文件/终端托管与协作派活", "ACP adapter policy, elicitation, collab delegation", "acp adapter collab delegation proxy 协作 派活 代理"),
+        new("providers", "模型提供商与 API 密钥", "Model Providers & API Keys", "管理 Anthropic / OpenAI / Gemini 兼容中转站与密钥", "Manage Anthropic, OpenAI, Gemini providers and secrets", "provider api key openrouter deepseek anthropic openai 提供商 密钥"),
+        new("mcp", "MCP 服务与内置协作总线", "MCP Servers & Collab Bus", "配置 stdio / HTTP / SSE MCP 工具与一键常用模板", "Configure stdio/HTTP/SSE MCP servers and quick templates", "mcp stdio sse http tools collab filesystem playwright 服务"),
+        new("skills", "技能库、项目记忆与同步路径", "Skills, Memory & Sync", "管理 SKILL.md 技能包、AGENTS.md 记忆与跨智能体目录同步", "Manage SKILL.md library, AGENTS.md memory, and sync locations", "skill memory agents.md claude.md locations sync 技能 记忆"),
+        new("budget", "用量预算与熔断", "Usage Budget & Breaker", "配置日/周/月 USD 上限、按智能体/项目限额与超限保护", "Daily/weekly/monthly USD caps, per-agent and per-project limits", "budget spend limit usd circuit breaker 预算 熔断 上限"),
+        new("workspace-cleanup", "工作区目录与自动清理", "Workspaces & Auto Cleanup", "设置 Git Worktree 根目录、手动检查与已合并/不活跃自动清理", "Configure worktree root, inspect workspaces, auto-cleanup rules", "workspace worktree git cleanup branch 工作区 清理 分支"),
+    ];
+
     public static IReadOnlyList<AwSettingsSearchResult> Search(
         string? query,
         IReadOnlyList<AwSettingsNavItem> sections)
@@ -100,7 +162,11 @@ public static class AwSettingsSearchCatalog
         }
 
         var needle = query.Trim();
+        var sectionLookup = sections.ToDictionary(static s => s.Key, StringComparer.Ordinal);
         var results = new List<AwSettingsSearchResult>();
+        var seenSections = new HashSet<string>(StringComparer.Ordinal);
+
+        // 1. Direct section matches first
         foreach (var section in sections)
         {
             var title = section.Title;
@@ -112,8 +178,40 @@ public static class AwSettingsSearchCatalog
                     section.Key,
                     title,
                     title,
-                    section.Keywords,
+                    "",
                     section.Icon));
+                seenSections.Add(section.Key);
+            }
+        }
+
+        // 2. Specific setting-item matches
+        foreach (var entry in Entries)
+        {
+            if (!sectionLookup.TryGetValue(entry.SectionKey, out var sec))
+            {
+                continue;
+            }
+
+            if (entry.TitleZh.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                || entry.TitleEn.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                || entry.DescZh.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                || entry.DescEn.Contains(needle, StringComparison.OrdinalIgnoreCase)
+                || entry.Keywords.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                var itemTitle = AwSettingsText.Bi(entry.TitleZh, entry.TitleEn);
+                var itemDesc = AwSettingsText.Bi(entry.DescZh, entry.DescEn);
+                // Avoid duplicate exact title when section itself already matched with identical label
+                if (seenSections.Contains(entry.SectionKey) && string.Equals(itemTitle, sec.Title, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                results.Add(new AwSettingsSearchResult(
+                    sec.Key,
+                    sec.Title,
+                    itemTitle,
+                    itemDesc,
+                    sec.Icon));
             }
         }
 

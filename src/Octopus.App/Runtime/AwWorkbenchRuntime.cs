@@ -17,18 +17,18 @@ using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Files.Live;
+using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
 using Octopus.App.Preview;
 using Octopus.App.Remote;
 using Octopus.App.RunConfigs;
+using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Terminals;
 using Octopus.App.Workspace;
-using Octopus.App.Localization;
-using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
@@ -271,6 +271,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public bool IsSettingsOpen { get; private set; }
 
+    public bool IsPluginMarketplaceMode { get; private set; }
+
     public string SettingsSection { get; private set; } = "general";
 
     public bool IsLauncherOpen { get; private set; }
@@ -345,6 +347,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         // Startup ALWAYS defaults to Project mode so an empty workspace never lands in Bot mode.
         SidebarState.IsBotMode = false;
         _lastSidebarBotMode = false;
+        SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SidebarState.BotCount = Bots.Count;
 
         SubscribeEvents();
@@ -1174,7 +1177,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         SettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
         IsSettingsOpen = true;
-        SidebarState.IsPluginMarketplaceActive = string.Equals(SettingsSection, "plugins", StringComparison.OrdinalIgnoreCase);
         CloseTransientPopovers();
         NotifyStateChanged();
     }
@@ -1187,8 +1189,73 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         IsSettingsOpen = false;
+        NotifyStateChanged();
+    }
+
+    public void OpenPluginMarketplace()
+    {
+        IsSettingsOpen = false;
+        SidebarState.IsBotMode = false;
+        IsPluginMarketplaceMode = true;
+        SidebarState.IsPluginMarketplaceActive = true;
+        CloseTransientPopovers();
+        NotifyStateChanged();
+    }
+
+    public void ClosePluginMarketplace()
+    {
+        if (!IsPluginMarketplaceMode && !SidebarState.IsPluginMarketplaceActive)
+        {
+            return;
+        }
+
+        IsPluginMarketplaceMode = false;
         SidebarState.IsPluginMarketplaceActive = false;
         NotifyStateChanged();
+    }
+
+    public void TogglePluginMarketplace()
+    {
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+        else
+        {
+            OpenPluginMarketplace();
+        }
+    }
+
+    public async Task PromptCustomizeDeviceAppearanceAsync(AwDeviceEntry device, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(device);
+
+        var deviceKey = ResolveDeviceKey(device);
+        var current = _projects.GetDeviceAppearance(deviceKey);
+        var result = await Dialogs.ShowAppearanceAsync(
+            new AwAppearanceDialogRequest(
+                EntityName: device.Name,
+                Subtitle: AwDeviceSwitcherView.LocalizeSubtitle(device),
+                InitialColor: current?.Color ?? device.BackgroundHex,
+                InitialIcon: current?.Icon,
+                InitialImagePath: ResolveProjectIconPath(current?.Image),
+                IsDevice: true),
+            cancellationToken).ConfigureAwait(false);
+
+        if (result is null || _disposed)
+        {
+            return;
+        }
+
+        var storedImage = StoreIconImageIfNeeded(result.ImagePath, current?.Image, "device-" + device.Id);
+        _projects.SetDeviceAppearance(deviceKey, result.Color, result.Icon, storedImage);
+        await _projects.FlushAsync().ConfigureAwait(false);
+        RunOnUi(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
     }
 
     public void OpenLauncher()
@@ -1477,31 +1544,44 @@ public sealed class AwWorkbenchRuntime : IDisposable
         var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var items = new List<QuickJumpItem>();
 
+        var currentBadge = isZh ? "当前" : "Current";
+        var activeProjectId = SidebarState.ActiveProjectId;
+        var activeSessionId = SidebarState.ActiveSessionId;
+
         foreach (var project in SidebarState.Projects)
         {
             var capturedProjectId = project.Id;
+            var isCurrentProject = string.Equals(capturedProjectId, activeProjectId, StringComparison.Ordinal);
             items.Add(new QuickJumpItem(
                 "project:" + capturedProjectId,
                 project.Name,
                 project.Path,
                 isZh ? "项目" : "Project",
                 QuickJumpItemKind.Project,
+                Badge: isCurrentProject ? currentBadge : null,
                 Keywords: $"project {project.Name} {project.Path}",
-                Execute: () => _ = SelectProjectAsync(capturedProjectId)));
+                Execute: () => _ = SelectProjectAsync(capturedProjectId),
+                ColorHex: project.BackgroundHex));
 
             foreach (var session in SidebarState.GetAllSessions(project.Id))
             {
                 var capturedSession = session;
+                var isWaiting = capturedSession.Activity == AwSessionActivity.Waiting;
+                var isCurrentSession = string.Equals(capturedSession.Id, activeSessionId, StringComparison.Ordinal);
+                var kindLabel = capturedSession.Kind == ProjectItemKind.Agent
+                    ? "Agent"
+                    : (isZh ? "终端" : "Terminal");
                 items.Add(new QuickJumpItem(
                     "session:" + capturedSession.Id,
                     capturedSession.Title,
-                    project.Name,
+                    $"{project.Name} · {kindLabel}",
                     isZh ? "会话" : "Session",
                     QuickJumpItemKind.Session,
-                    Badge: capturedSession.Activity == AwSessionActivity.Waiting ? "Waiting" : null,
-                    IsAttention: capturedSession.Activity == AwSessionActivity.Waiting,
+                    Badge: isWaiting ? "Waiting" : (isCurrentSession ? currentBadge : null),
+                    IsAttention: isWaiting,
                     Keywords: $"session {capturedSession.Kind} {capturedSession.AgentId} {capturedSession.BranchLabel}",
-                    Execute: () => SidebarState.ActivateSession(capturedSession)));
+                    Execute: () => SidebarState.ActivateSession(capturedSession),
+                    ColorHex: project.BackgroundHex));
             }
         }
 
@@ -2450,34 +2530,32 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _syncingSidebar = true;
         try
         {
-            var defaultPixel = PixelIcons.All.Count > 0 ? PixelIcons.All[0].Id : null;
             var localProjectCount = _projects.Projects.Count(static p =>
                 string.IsNullOrWhiteSpace(p.RemoteHost) && string.IsNullOrWhiteSpace(p.SshHost));
 
-            List<AwDeviceEntry> devices;
+            List<AwDeviceEntry> rawDevices;
             if (_remoteHost is not null)
             {
-                devices = [.. _remoteHost.BuildDeviceEntries(localProjectCount)];
+                rawDevices = [.. _remoteHost.BuildDeviceEntries(localProjectCount)];
             }
             else
             {
-                devices =
+                rawDevices =
                 [
                     new AwDeviceEntry(
                         Id: "local",
                         Name: Environment.MachineName,
-                        Subtitle: AppLangResources.Get(AppLangResourceKind.WelcomeTitle),
+                        Subtitle: AppLangResources.Get(AppLangResourceKind.DeviceStatusLocal),
                         Kind: AwDeviceKind.Local,
                         Status: AwDeviceConnectionStatus.Online,
-                        BackgroundHex: "#3B82F6",
-                        PixelIconId: defaultPixel,
+                        BackgroundHex: "#6366F1",
                         ProjectCount: localProjectCount),
                 ];
             }
 
             if (_sshHostCatalog is not null)
             {
-                var seenDeviceIds = new HashSet<string>(devices.Select(static d => d.Id), StringComparer.Ordinal);
+                var seenDeviceIds = new HashSet<string>(rawDevices.Select(static d => d.Id), StringComparer.Ordinal);
                 foreach (var host in _sshHostCatalog.Current.Hosts)
                 {
                     var sshDeviceId = DeviceKeys.Ssh(host.Alias);
@@ -2491,15 +2569,40 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     var subtitle = !string.IsNullOrWhiteSpace(host.HostName)
                         ? (string.IsNullOrWhiteSpace(host.User) ? host.HostName : $"{host.User}@{host.HostName}")
                         : host.Alias;
-                    devices.Add(new AwDeviceEntry(
+                    rawDevices.Add(new AwDeviceEntry(
                         Id: sshDeviceId,
                         Name: host.Alias,
                         Subtitle: subtitle,
                         Kind: AwDeviceKind.Ssh,
                         Status: AwDeviceConnectionStatus.SshReady,
-                        BackgroundHex: "#0EA5E9",
+                        BackgroundHex: "#14B8A6",
                         ProjectCount: sshProjectCount));
                 }
+            }
+
+            var devices = new List<AwDeviceEntry>(rawDevices.Count);
+            foreach (var raw in rawDevices)
+            {
+                var deviceKey = ResolveDeviceKey(raw);
+                var appearance = _projects.GetDeviceAppearance(deviceKey);
+                var projectCount = raw.Kind switch
+                {
+                    AwDeviceKind.Local => localProjectCount,
+                    AwDeviceKind.Ssh => raw.ProjectCount,
+                    _ => _projects.Projects.Count(p => string.Equals(p.RemoteHost, raw.Id, StringComparison.Ordinal)),
+                };
+                var pixelIconId = IsPixelIcon(appearance?.Icon) ? appearance!.Icon : null;
+                var lucideIconName = IsLucideIcon(appearance?.Icon) ? appearance!.Icon : null;
+                devices.Add(raw with
+                {
+                    Subtitle = AwDeviceSwitcherView.LocalizeSubtitle(raw),
+                    BackgroundHex = !string.IsNullOrWhiteSpace(appearance?.Color) ? appearance.Color : raw.BackgroundHex,
+                    IconImagePath = ResolveProjectIconPath(appearance?.Image),
+                    PixelIconId = pixelIconId,
+                    LucideIconName = lucideIconName,
+                    ProjectCount = projectCount,
+                    HasCustomAppearance = appearance is not null,
+                });
             }
 
             SidebarState.SetDevices(devices, activeDeviceId: SidebarState.ActiveDeviceId);
@@ -2512,15 +2615,19 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     : !string.IsNullOrWhiteSpace(project.SshHost)
                         ? DeviceKeys.Ssh(project.SshHost)
                         : "local";
+                var pixelIconId = IsPixelIcon(project.Icon) ? project.Icon : null;
+                var lucideIconName = IsLucideIcon(project.Icon) ? project.Icon : null;
                 chips.Add(new AwProjectChipItem(
                     Id: project.Id,
                     Name: project.Name,
                     Path: project.Path,
                     DeviceId: deviceId,
                     BackgroundHex: string.IsNullOrWhiteSpace(project.Color) ? "#4F46E5" : project.Color,
-                    PixelIconId: project.Icon ?? defaultPixel,
+                    PixelIconId: pixelIconId,
                     GroupId: project.GroupId,
-                    IsHidden: project.IsHidden));
+                    IsHidden: project.IsHidden,
+                    IconImagePath: ResolveProjectIconPath(project.Image),
+                    LucideIconName: lucideIconName));
 
                 var workspaces = new List<AwWorkspaceGroupItem>();
                 if (project.Workspaces.Count > 0)
@@ -2570,14 +2677,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 .ToList();
 
             SidebarState.SetProjects(chips, groups);
-            SidebarState.BotCount = Bots.Count;
-            SidebarState.SetBotAvatars(Bots
-                .Take(4)
-                .Select(static b => new AwBotRailAvatar(
-                    b.Id,
-                    b.Name,
-                    string.IsNullOrWhiteSpace(b.Color) ? "#5B5BD6" : b.Color,
-                    LucideIconName: b.Icon)));
+            SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
+            SyncBotAvatars();
 
             if (_projects.Current is { } current)
             {
@@ -2617,7 +2718,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested += OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested += OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested += OnSidebarPluginMarketplaceRequested;
+        SidebarState.PluginMarketplacePinnedChanged += OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested += OnSidebarAccountRequested;
+        SidebarState.DeviceCustomizeRequested += OnSidebarDeviceCustomizeRequested;
         SidebarState.RunConfigsRequested += OnSidebarRunConfigsRequested;
         SidebarState.ProjectRenamed += OnSidebarProjectRenamed;
 
@@ -2664,7 +2767,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested -= OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested -= OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested -= OnSidebarPluginMarketplaceRequested;
+        SidebarState.PluginMarketplacePinnedChanged -= OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested -= OnSidebarAccountRequested;
+        SidebarState.DeviceCustomizeRequested -= OnSidebarDeviceCustomizeRequested;
         SidebarState.RunConfigsRequested -= OnSidebarRunConfigsRequested;
         SidebarState.ProjectRenamed -= OnSidebarProjectRenamed;
 
@@ -2722,6 +2827,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             AppLangResources.TrySetLanguage(savedLang);
         }
 
+        SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SyncTerminalTheme();
         SyncAccountState();
         NotifyStateChanged();
@@ -2748,6 +2854,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         if (SidebarState.IsBotMode != _lastSidebarBotMode)
         {
             _lastSidebarBotMode = SidebarState.IsBotMode;
+            if (SidebarState.IsBotMode && IsPluginMarketplaceMode)
+            {
+                IsPluginMarketplaceMode = false;
+                SidebarState.IsPluginMarketplaceActive = false;
+            }
+
             if (_botBridge is not null && _botBridge.IsBotMode != SidebarState.IsBotMode)
             {
                 _botBridge.SetBotMode(SidebarState.IsBotMode);
@@ -2762,6 +2874,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         if (_syncingSidebar || _disposed)
         {
             return;
+        }
+
+        if (IsPluginMarketplaceMode)
+        {
+            IsPluginMarketplaceMode = false;
+            SidebarState.IsPluginMarketplaceActive = false;
         }
 
         _ = SelectProjectAsync(chip.Id);
@@ -2836,7 +2954,128 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarSettingsRequested(object? sender, EventArgs e) => OpenSettings();
 
-    private void OnSidebarPluginMarketplaceRequested(object? sender, EventArgs e) => OpenSettings("plugins");
+    private void OnSidebarPluginMarketplaceRequested(object? sender, EventArgs e)
+    {
+        if (SidebarState.IsPluginMarketplaceActive)
+        {
+            OpenPluginMarketplace();
+        }
+        else
+        {
+            ClosePluginMarketplace();
+        }
+    }
+
+    private void OnSidebarPluginMarketplacePinnedChanged(object? sender, EventArgs e)
+    {
+        if (_disposed || _syncingSidebar)
+        {
+            return;
+        }
+
+        var pinned = SidebarState.IsPluginMarketplacePinned;
+        if (_settings.Current.Sidebar.IsPluginMarketplacePinned != pinned)
+        {
+            _settings.Update(s => s.Sidebar.IsPluginMarketplacePinned = pinned);
+        }
+
+        NotifyStateChanged();
+    }
+
+    private void OnSidebarDeviceCustomizeRequested(object? sender, AwDeviceEntry device)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = PromptCustomizeDeviceAppearanceAsync(device);
+    }
+
+    private void SyncBotAvatars()
+    {
+        SidebarState.BotCount = Bots.Count;
+        SidebarState.SetBotAvatars(Bots
+            .Take(4)
+            .Select(b => new AwBotRailAvatar(
+                b.Id,
+                b.Name,
+                string.IsNullOrWhiteSpace(b.Color) ? "#5B5BD6" : b.Color,
+                IconImagePath: ResolveProjectIconPath(b.Image),
+                LucideIconName: b.Icon)));
+    }
+
+    private string? ResolveProjectIconPath(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            return null;
+        }
+
+        return Path.IsPathRooted(fileName)
+            ? fileName
+            : Path.Combine(_paths.DataDirectory, "project-icons", fileName);
+    }
+
+    private string? StoreIconImageIfNeeded(string? pickedPath, string? existingFileName, string prefix)
+    {
+        if (string.IsNullOrWhiteSpace(pickedPath))
+        {
+            return null;
+        }
+
+        var iconsDir = Path.Combine(_paths.DataDirectory, "project-icons");
+        var existingFull = ResolveProjectIconPath(existingFileName);
+        if (!string.IsNullOrWhiteSpace(existingFull) && string.Equals(pickedPath, existingFull, StringComparison.Ordinal))
+        {
+            return existingFileName;
+        }
+
+        try
+        {
+            if (File.Exists(pickedPath))
+            {
+                Directory.CreateDirectory(iconsDir);
+                var ext = Path.GetExtension(pickedPath);
+                if (string.IsNullOrWhiteSpace(ext))
+                {
+                    ext = ".png";
+                }
+
+                var safePrefix = new string(prefix.Where(static c => char.IsLetterOrDigit(c) || c == '-' || c == '_').ToArray());
+                var fileName = $"{safePrefix}-{Guid.NewGuid().ToString("N")[..8]}{ext}";
+                var dest = Path.Combine(iconsDir, fileName);
+                File.Copy(pickedPath, dest, overwrite: true);
+                return fileName;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Fall through to returning the raw path or filename.
+        }
+
+        return Path.GetFileName(pickedPath);
+    }
+
+    private static bool IsPixelIcon(string? icon) =>
+        !string.IsNullOrWhiteSpace(icon)
+        && icon.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+        && PixelIcons.Parse(icon) is not null;
+
+    private static bool IsLucideIcon(string? icon) =>
+        !string.IsNullOrWhiteSpace(icon)
+        && !icon.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal);
+
+    private static string ResolveDeviceKey(AwDeviceEntry device) => device.Kind switch
+    {
+        AwDeviceKind.Local => DeviceKeys.Local,
+        AwDeviceKind.Ssh => device.Id.StartsWith(DeviceKeys.SshPrefix, StringComparison.Ordinal)
+            ? device.Id
+            : DeviceKeys.Ssh(device.Name),
+        _ => device.Id.StartsWith(DeviceKeys.RemotePrefix, StringComparison.Ordinal)
+            ? device.Id
+            : DeviceKeys.Remote(device.Id),
+    };
 
     private void OnSidebarAccountRequested(object? sender, EventArgs e)
     {
@@ -3005,7 +3244,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        SidebarState.BotCount = Bots.Count;
+        SyncBotAvatars();
         _lastSidebarBotMode = SidebarState.IsBotMode;
         RefreshQuickJumpSources();
         NotifyStateChanged();
@@ -3483,6 +3722,23 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 ? "online"
                 : (IsAccountSignedIn && _settings.Current.Remote.RelayHostEnabled ? "connecting" : "offline"),
         };
+
+        SyncAccountToSidebarState();
+    }
+
+    private void SyncAccountToSidebarState()
+    {
+        SidebarState.IsAccountSignedIn = IsAccountSignedIn;
+        SidebarState.AccountName = IsAccountSignedIn ? AccountDisplayName : string.Empty;
+        SidebarState.AccountEmail = IsAccountSignedIn ? AccountEmail : string.Empty;
+        SidebarState.AccountInitial = IsAccountSignedIn && !string.IsNullOrWhiteSpace(AccountDisplayName)
+            ? char.ConvertFromUtf32(char.ConvertToUtf32(AccountDisplayName.Trim(), 0)).ToUpperInvariant()
+            : null;
+        SidebarState.AccountAvatarPath = IsAccountSignedIn && !string.IsNullOrWhiteSpace(AccountAvatarUrl) && File.Exists(AccountAvatarUrl)
+            ? AccountAvatarUrl
+            : null;
+        SidebarState.IsRelayOnline = string.Equals(AccountRelayState, "online", StringComparison.Ordinal);
+        SidebarState.IsRelayConnecting = string.Equals(AccountRelayState, "connecting", StringComparison.Ordinal);
     }
 
     private AgentAccountRecord? ResolvePrimaryStoredAccount()
@@ -3536,6 +3792,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         AccountEmail = string.Empty;
         AccountAvatarUrl = null;
         AccountRelayState = "offline";
+        SyncAccountToSidebarState();
 
         if (_accountStore is not null)
         {

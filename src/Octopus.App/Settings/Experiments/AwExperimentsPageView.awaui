@@ -1,40 +1,103 @@
+@using global::Octopus.App.Files.Live
 @using global::Octopus.Core.Settings
+@using global::Octopus.Platform
 @using global::Octopus.Storage
 
-<div class="octo-settings-page" data-slot="settings-experiments-page" data-lang="@LangVersion">
-    <div class="octo-settings-title-row">
-        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsTitle)</text>
-        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsSubtitle)" />
+<div class="octo-settings-page" data-slot="settings-experiments-page" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsTitle)</text>
+            <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsSubtitle)" />
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetDefaults">
+            <Icon Document="@ArcIcons.RotateCcw" Size="13px" />
+            <span>@AppLangResources.Get(AppLangResourceKind.SettingsReset)</span>
+        </AwA.Arc.Button>
     </div>
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi("编辑器引擎", "Editor Engine")">
+    <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsNotice)" />
+
+    <!-- All 5 experimental toggles matching 08-15-settings-experiments.dark.png -->
+    <AwSettingsGroup>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpCodeEditor)"
-                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpCodeEditorHint)">
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpCodeEditorHint)">
             <AwA.Arc.Switch Checked="@CodeEditor" CheckedChanged="OnCodeEditorChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpDiffEditor)"
-                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpDiffEditorHint)">
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpDiffEditorHint)">
             <AwA.Arc.Switch Checked="@DiffEditor" CheckedChanged="OnDiffEditorChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpLsp)"
-                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpLspHint)">
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpLspHint)">
             <AwA.Arc.Switch Checked="@LanguageServer" Disabled="@(!CodeEditor)" CheckedChanged="OnLanguageServerChanged" />
         </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionHint)">
+            <AwA.Arc.Switch Checked="@AutoCompleteEnabled" Disabled="@(!CodeEditor)" CheckedChanged="OnAutoCompleteChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionRemote)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionRemoteHint)">
+            <AwA.Arc.Switch Checked="@AutoCompleteAllowRemote"
+                            Disabled="@(!(CodeEditor && AutoCompleteEnabled))"
+                            CheckedChanged="OnAutoCompleteAllowRemoteChanged" />
+        </AwSettingsRow>
+        @if (CodeEditor && AutoCompleteEnabled)
+        {
+            <AwSettingsRow Header="@AwSettingsText.Bi("触发防抖延迟 (ms)", "Inline completion debounce (ms)")">
+                <div style="width: 220px;">
+                    <AwA.Arc.Slider Value="@DebounceMs"
+                                    ValueChanged="OnDebounceChanged"
+                                    Min="150"
+                                    Max="2000"
+                                    Step="50"
+                                    ShowValue="true" />
+                </div>
+            </AwSettingsRow>
+        }
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)">
-        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)"
-                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionHint)">
-            <AwA.Arc.Switch Checked="@AutoCompleteEnabled" CheckedChanged="OnAutoCompleteChanged" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("触发防抖延迟 (ms)", "Debounce delay (ms)")">
-            <AwA.Arc.Slider Value="@DebounceMs" ValueChanged="OnDebounceChanged" Min="150" Max="2000" Step="50" ShowValue="true" />
-        </AwSettingsRow>
-    </AwSettingsGroup>
+    <!-- Detected Language Servers on PATH matching 08-15-settings-experiments.dark.png -->
+    <div class="octo-col" style="gap: 8px;" data-slot="experiments-lsp-servers">
+        <div class="octo-row-between">
+            <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsExpLspServers)</text>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsScanning" Disabled="@IsScanning" OnClick="OnRescanServers">
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.SettingsExpLspRescan)</span>
+            </AwA.Arc.Button>
+        </div>
+
+        <AwSettingsGroup>
+            @foreach (var server in _servers)
+            {
+                var captured = server;
+                <div @key="@captured.Id" class="octo-settings-row" data-slot="lsp-server-row" data-server-id="@captured.Id">
+                    <div class="octo-settings-row-info">
+                        <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.DisplayName</text>
+                        <text class="octo-settings-mono">@captured.DetailText</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Badge Variant="@(captured.IsInstalled ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(captured.IsInstalled
+                                ? AppLangResources.Get(AppLangResourceKind.SettingsExpLspDetected)
+                                : AppLangResources.Get(AppLangResourceKind.SettingsExpLspNotInstalled))
+                        </AwA.Arc.Badge>
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+    </div>
 </div>
 
 @code {
+    private sealed record LanguageServerRow(
+        string Id,
+        string DisplayName,
+        string DetailText,
+        bool IsInstalled);
+
     public ISettingsStore? Settings { get; set; }
+
+    public IExecutableLocator? ExecutableLocator { get; set; }
 
     [State]
     private int _langVersion;
@@ -52,12 +115,27 @@
     private bool _autoCompleteEnabled;
 
     [State]
+    private bool _autoCompleteAllowRemote;
+
+    [State]
     private double _debounceMs = InlineAiSettings.DefaultAutoCompleteDebounceMs;
+
+    [State]
+    private bool _isScanning;
+
+    [State]
+    private int _revision;
+
+    private readonly List<LanguageServerRow> _servers = [];
+    private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
+    private IExecutableLocator? EffectiveLocator => AwSettingsServices.Resolve(ExecutableLocator);
+
     protected override void OnMount()
     {
+        _mounted = true;
         AwSettingsStyles.EnsureRegistered();
         if (EffectiveSettings is { } store)
         {
@@ -65,13 +143,89 @@
             DiffEditor = store.Current.Experiments.DiffEditor;
             LanguageServer = store.Current.Experiments.LanguageServer;
             AutoCompleteEnabled = store.Current.InlineAi.AutoCompleteEnabled;
+            AutoCompleteAllowRemote = store.Current.InlineAi.AutoCompleteAllowRemote;
             DebounceMs = store.Current.InlineAi.AutoCompleteDebounceMs;
         }
 
+        PopulateServers(scanPath: EffectiveLocator is not null);
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void PopulateServers(bool scanPath)
+    {
+        _servers.Clear();
+        var locator = EffectiveLocator;
+        foreach (var spec in AwLspHostBridge.DefaultCatalog)
+        {
+            string? resolved = null;
+            if (scanPath && locator is not null)
+            {
+                try
+                {
+                    resolved = locator.FindAll(spec.Executable, Environment.GetEnvironmentVariable("PATH")).FirstOrDefault();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    resolved = null;
+                }
+            }
+
+            var isInstalled = !string.IsNullOrWhiteSpace(resolved);
+            var langs = string.Join(", ", spec.LanguageIds);
+            var detail = isInstalled
+                ? $"{resolved} ({langs})"
+                : $"{spec.Executable} ({langs})";
+            _servers.Add(new LanguageServerRow(spec.Id, spec.DisplayName, detail, isInstalled));
+        }
+
+        Revision++;
+    }
+
+    private void OnRescanServers(global::AwAUI.UI.PointerEvent _)
+    {
+        if (IsScanning)
+        {
+            return;
+        }
+
+        IsScanning = true;
+        try
+        {
+            PopulateServers(scanPath: true);
+        }
+        finally
+        {
+            if (_mounted)
+            {
+                IsScanning = false;
+            }
+        }
+    }
+
+    private void OnResetDefaults(global::AwAUI.UI.PointerEvent _)
+    {
+        CodeEditor = true;
+        DiffEditor = true;
+        LanguageServer = false;
+        AutoCompleteEnabled = false;
+        AutoCompleteAllowRemote = false;
+        DebounceMs = InlineAiSettings.DefaultAutoCompleteDebounceMs;
+        EffectiveSettings?.Update(static s =>
+        {
+            s.Experiments.CodeEditor = true;
+            s.Experiments.DiffEditor = true;
+            s.Experiments.LanguageServer = false;
+            s.InlineAi.AutoCompleteEnabled = false;
+            s.InlineAi.AutoCompleteAllowRemote = false;
+            s.InlineAi.AutoCompleteDebounceMs = InlineAiSettings.DefaultAutoCompleteDebounceMs;
+        });
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
@@ -97,6 +251,12 @@
     {
         AutoCompleteEnabled = v;
         EffectiveSettings?.Update(s => s.InlineAi.AutoCompleteEnabled = v);
+    }
+
+    private void OnAutoCompleteAllowRemoteChanged(bool v)
+    {
+        AutoCompleteAllowRemote = v;
+        EffectiveSettings?.Update(s => s.InlineAi.AutoCompleteAllowRemote = v);
     }
 
     private void OnDebounceChanged(double v)

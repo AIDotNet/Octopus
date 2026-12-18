@@ -991,16 +991,17 @@ public sealed class ShellWorkspaceTests
         Assert.Null(FindByAttr(root, "data-slot", "cowork-prompt-view"));
         Assert.Null(FindByAttr(root, "data-slot", "star-prompt-view"));
 
-        // 7. Sidebar Plugin Marketplace icon opens Settings directly to "plugins"
+        // 7. Sidebar Plugin Marketplace icon toggles standalone Plugin Marketplace mode (sidebar + workspace)
         shell.SidebarState.RequestPluginMarketplace();
         session.PumpFrames(2);
-        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
-        var settingsView = FindByAttr(root, "data-slot", "settings-view");
-        Assert.NotNull(settingsView);
-        Assert.Equal("plugins", settingsView!.GetAttribute("data-active-section"));
-        shell.CloseSettings();
-        session.PumpFrames(2);
+        Assert.True(shell.IsPluginMarketplaceMode);
         Assert.Null(FindByAttr(root, "data-slot", "octopus-settings-overlay"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "plugin-marketplace-sidebar"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "plugin-marketplace-workspace"));
+        shell.SidebarState.RequestPluginMarketplace();
+        session.PumpFrames(2);
+        Assert.False(shell.IsPluginMarketplaceMode);
+        Assert.Null(FindByAttr(root, "data-slot", "plugin-marketplace-workspace"));
     }
 
     [Fact]

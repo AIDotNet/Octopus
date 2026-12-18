@@ -30,12 +30,12 @@ public static class AwSettingsStyles
         .octo-settings-sidebar {
             display: flex;
             flex-direction: column;
-            width: var(--octopus-settings-nav-width, 220px);
-            min-width: 220px;
+            width: var(--octopus-settings-nav-width, 196px);
+            min-width: var(--octopus-settings-nav-width, 196px);
             flex-shrink: 0;
             min-height: 0;
             overflow: hidden;
-            background-color: var(--octopus-theme-settings-sidebar-background, var(--arc-surface-muted));
+            background-color: var(--octopus-theme-settings-side-bar-background, var(--arc-surface-muted));
             border-right: 1px solid var(--arc-border-subtle);
             box-sizing: border-box;
         }
@@ -43,9 +43,8 @@ public static class AwSettingsStyles
         .octo-settings-sidebar-header {
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            padding: 10px 10px 8px 10px;
-            border-bottom: 1px solid var(--arc-border-subtle);
+            gap: 6px;
+            padding: 10px 10px 6px 10px;
             flex-shrink: 0;
         }
 
@@ -56,21 +55,21 @@ public static class AwSettingsStyles
             min-height: 0;
             overflow-y: auto;
             overflow-x: hidden;
-            padding: 8px 8px 16px 8px;
+            padding: 4px 8px 18px 8px;
             gap: 10px;
         }
 
         .octo-settings-nav-group {
             display: flex;
             flex-direction: column;
-            gap: 2px;
+            gap: 1px;
         }
 
         .octo-settings-nav-group-header {
-            font-size: 11px;
-            font-weight: 600;
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
             color: var(--arc-text-muted);
-            padding: 4px 8px 2px 8px;
+            padding: 4px 8px 3px 8px;
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -81,28 +80,30 @@ public static class AwSettingsStyles
             flex-direction: row;
             align-items: center;
             gap: 8px;
-            min-height: 30px;
-            padding: 5px 9px;
-            border-radius: 7px;
+            min-height: var(--arc-sidebar-row-height, 27px);
+            padding: 4px 9px;
+            border-radius: var(--octopus-theme-row-corner-radius, 7px);
+            border: 1px solid transparent;
             color: var(--arc-text-secondary);
             background-color: transparent;
             cursor: pointer;
-            font-size: var(--arc-type-sm);
+            font-size: var(--arc-sidebar-row-font-size, var(--arc-type-sm, 12px));
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            transition: background-color 120ms ease, color 120ms ease;
+            transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
         }
 
         .octo-settings-nav-item:hover {
-            background-color: var(--arc-surface);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface));
             color: var(--arc-foreground);
         }
 
         .octo-settings-nav-item.active {
-            background-color: var(--arc-accent-subtle);
-            color: var(--arc-accent-strong);
-            font-weight: 600;
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border-color: var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-weight: 500;
         }
 
         .octo-settings-device-card {
@@ -115,10 +116,104 @@ public static class AwSettingsStyles
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
             cursor: pointer;
+            transition: background-color 110ms ease, border-color 110ms ease;
         }
 
         .octo-settings-device-card:hover {
-            background-color: var(--arc-surface-raised);
+            background-color: var(--arc-surface-raised, var(--arc-surface-muted));
+            border-color: var(--arc-border);
+        }
+
+        .octo-settings-device-avatar-wrap {
+            position: relative;
+            width: 26px;
+            height: 26px;
+            flex-shrink: 0;
+        }
+
+        .octo-settings-device-avatar {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 26px;
+            height: 26px;
+            border-radius: 8px;
+            background-color: #5b5bd6;
+            color: #ffffff;
+        }
+
+        .octo-settings-device-avatar.cloud {
+            background-color: #3b82f6;
+        }
+
+        .octo-settings-device-avatar.remote {
+            background-color: #10b981;
+        }
+
+        .octo-settings-device-status-ring {
+            position: absolute;
+            right: -2px;
+            bottom: -2px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 9px;
+            height: 9px;
+            border-radius: 999px;
+            background-color: var(--octopus-theme-settings-side-bar-background, var(--arc-surface-muted));
+        }
+
+        .octo-settings-device-status-dot {
+            width: 5px;
+            height: 5px;
+            border-radius: 999px;
+            background-color: var(--arc-text-muted);
+        }
+
+        .octo-settings-device-status-dot.online {
+            background-color: var(--arc-success);
+        }
+
+        .octo-settings-device-status-dot.connecting {
+            background-color: var(--arc-warning);
+        }
+
+        .octo-settings-device-picker {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 8px;
+            border-radius: 12px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+        }
+
+        .octo-settings-search-hit {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 7px 9px;
+            border-radius: 8px;
+            border: 1px solid transparent;
+            background-color: transparent;
+            cursor: pointer;
+            transition: background-color 110ms ease, border-color 110ms ease;
+        }
+
+        .octo-settings-search-hit:hover {
+            background-color: var(--arc-surface);
+            border-color: var(--arc-border-subtle);
+        }
+
+        .octo-settings-search-hit-section {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            color: var(--arc-accent-strong);
         }
 
         .octo-settings-main {
@@ -128,6 +223,7 @@ public static class AwSettingsStyles
             min-width: 0;
             min-height: 0;
             overflow: hidden;
+            background-color: var(--octopus-theme-settings-background, var(--arc-background));
         }
 
         .octo-settings-context-bar {
@@ -156,17 +252,17 @@ public static class AwSettingsStyles
             display: flex;
             flex-direction: column;
             width: 100%;
-            max-width: 760px;
+            max-width: var(--octopus-settings-content-max-width, 920px);
             margin: 0 auto;
-            padding: 24px 28px 44px 28px;
-            gap: 18px;
+            padding: 18px 24px 40px 24px;
+            gap: var(--octopus-settings-page-spacing, 12px);
             box-sizing: border-box;
         }
 
         .octo-settings-page {
             display: flex;
             flex-direction: column;
-            gap: 16px;
+            gap: var(--octopus-settings-page-spacing, 12px);
             width: 100%;
             min-width: 0;
             min-height: 0;
@@ -183,6 +279,31 @@ public static class AwSettingsStyles
             color: var(--arc-text-secondary);
         }
 
+        .octo-settings-empty-card {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 10px;
+            padding: 32px 24px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            border-radius: var(--arc-radius-control, 8px);
+        }
+
+        .octo-settings-empty-icon-circle {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 40px;
+            height: 40px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-secondary);
+        }
+
         .octo-settings-page-header {
             display: flex;
             flex-direction: row;
@@ -195,35 +316,52 @@ public static class AwSettingsStyles
             display: flex;
             flex-direction: row;
             align-items: center;
-            gap: 8px;
+            gap: 6px;
         }
 
         .octo-settings-title {
-            font-size: var(--arc-type-xl);
+            font-size: var(--arc-type-xl, 18px);
             font-weight: 600;
             color: var(--arc-foreground);
         }
 
         .octo-settings-subtitle {
-            font-size: var(--arc-type-sm);
+            font-size: var(--arc-type-sm, 12px);
             color: var(--arc-text-secondary);
         }
 
+        /* Plain (default) hairline-separated settings group matching Avalonia SettingsGroup Appearance="Plain" */
         .octo-settings-group {
             display: flex;
             flex-direction: column;
-            gap: 6px;
+            gap: 2px;
             width: 100%;
         }
 
         .octo-settings-group-header {
-            font-size: var(--arc-type-xs);
+            font-size: var(--arc-type-base, 13px);
             font-weight: 600;
+            color: var(--arc-foreground);
+            padding: 8px 0 2px 0;
+        }
+
+        .octo-settings-section-label {
+            font-size: var(--arc-type-xs, 11.5px);
+            font-weight: 500;
             color: var(--arc-text-secondary);
-            padding-left: 2px;
+            padding: 2px 2px 2px 2px;
         }
 
         .octo-settings-group-body {
+            display: flex;
+            flex-direction: column;
+            background-color: transparent;
+            border: none;
+            border-radius: 0;
+        }
+
+        .octo-settings-group-body.card,
+        .octo-settings-list-card {
             display: flex;
             flex-direction: column;
             background-color: var(--arc-surface);
@@ -239,9 +377,14 @@ public static class AwSettingsStyles
             justify-content: space-between;
             min-height: 44px;
             gap: 16px;
-            padding: 10px 14px;
+            padding: 10px 0;
             border-bottom: 1px solid var(--arc-border-subtle);
             box-sizing: border-box;
+        }
+
+        .octo-settings-group-body.card > .octo-settings-row,
+        .octo-settings-list-card > .octo-settings-row {
+            padding: 10px 14px;
         }
 
         .octo-settings-row:last-child {
@@ -261,13 +404,13 @@ public static class AwSettingsStyles
             flex-direction: row;
             align-items: center;
             gap: 6px;
-            font-size: var(--arc-type-sm);
+            font-size: var(--arc-type-sm, 12.5px);
             font-weight: 500;
             color: var(--arc-foreground);
         }
 
         .octo-settings-row-desc {
-            font-size: var(--arc-type-xs);
+            font-size: var(--arc-type-xs, 11.5px);
             color: var(--arc-text-secondary);
         }
 
@@ -283,7 +426,7 @@ public static class AwSettingsStyles
             display: flex;
             flex-direction: column;
             gap: 10px;
-            padding: 14px;
+            padding: 12px 14px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
             border-radius: var(--arc-radius-control, 8px);
@@ -293,10 +436,24 @@ public static class AwSettingsStyles
             display: flex;
             flex-direction: column;
             gap: 10px;
-            padding: 14px;
+            padding: 12px 14px;
             background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
             border-radius: var(--arc-radius-control, 8px);
+        }
+
+        .octo-settings-divider {
+            height: 1px;
+            width: 100%;
+            background-color: var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octo-settings-vsep {
+            width: 1px;
+            height: 16px;
+            background-color: var(--arc-border-subtle);
+            flex-shrink: 0;
         }
 
         .octo-settings-swatch-row {
@@ -317,6 +474,12 @@ public static class AwSettingsStyles
             border: 2px solid transparent;
             cursor: pointer;
             padding: 2px;
+            box-sizing: border-box;
+            transition: border-color 110ms ease, transform 110ms ease;
+        }
+
+        .octo-settings-swatch:hover {
+            border-color: var(--arc-border-strong);
         }
 
         .octo-settings-swatch.selected {
@@ -329,6 +492,215 @@ public static class AwSettingsStyles
             border-radius: 999px;
         }
 
+        /* Agents surface preview cards (GUI vs Terminal) */
+        .octo-surface-grid {
+            display: flex;
+            flex-direction: row;
+            gap: 10px;
+            width: 100%;
+        }
+
+        .octo-surface-card {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex: 1;
+            min-width: 0;
+            padding: 10px;
+            background-color: var(--arc-surface);
+            border: 1.5px solid var(--arc-border-subtle);
+            border-radius: 9px;
+            cursor: pointer;
+            box-sizing: border-box;
+            transition: border-color 120ms ease, background-color 120ms ease;
+        }
+
+        .octo-surface-card:hover {
+            border-color: var(--arc-border);
+        }
+
+        .octo-surface-card.selected {
+            border-color: var(--arc-foreground);
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+        }
+
+        .octo-surface-preview-gui {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            height: var(--octopus-settings-surface-preview-height, 84px);
+            padding: 8px;
+            border-radius: 6px;
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+
+        .octo-surface-preview-term {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            height: var(--octopus-settings-surface-preview-height, 84px);
+            padding: 8px;
+            border-radius: 6px;
+            background-color: #0d1117;
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+            overflow: hidden;
+        }
+
+        /* Expandable Agent rows & field grid */
+        .octo-agent-item {
+            display: flex;
+            flex-direction: column;
+            border-bottom: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-agent-item:last-child {
+            border-bottom-width: 0;
+        }
+
+        .octo-agent-header-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 12px;
+        }
+
+        .octo-agent-identity {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            flex: 1;
+            min-width: 0;
+            cursor: pointer;
+            padding: 2px 4px;
+            border-radius: 6px;
+        }
+
+        .octo-agent-identity:hover {
+            background-color: var(--arc-surface-muted);
+        }
+
+        .octo-agent-identity.disabled {
+            opacity: 0.52;
+        }
+
+        .octo-agent-detail-panel {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            padding: 4px 14px 12px 46px;
+        }
+
+        .octo-agent-field-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .octo-agent-field-row.top {
+            align-items: flex-start;
+        }
+
+        .octo-agent-field-label {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            width: 144px;
+            min-width: 144px;
+            flex-shrink: 0;
+            font-size: var(--arc-type-sm, 12px);
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-agent-field-control {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octo-agent-disclosure-btn {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            padding: 6px 4px;
+            border-radius: 6px;
+            cursor: pointer;
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-agent-disclosure-btn:hover {
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
+        }
+
+        /* Inline Workbench Layout Customizer on Appearance Page */
+        .octo-layout-customizer {
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            width: 100%;
+            max-width: 460px;
+            margin: 12px auto 0 auto;
+            padding-top: 8px;
+        }
+
+        .octo-layout-preset-card {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
+            transition: border-color 110ms ease, background-color 110ms ease;
+        }
+
+        .octo-layout-preset-card:hover {
+            border-color: var(--arc-border);
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+        }
+
+        .octo-layout-preset-card.selected {
+            border-color: var(--arc-foreground);
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+        }
+
+        .octo-layout-check-box {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 6px 8px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-layout-check-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 4px 4px;
+            border-radius: 6px;
+        }
+
+        /* Starter cards (Skills empty state) & Option cards */
         .octo-settings-option-grid {
             display: flex;
             flex-direction: row;
@@ -350,14 +722,99 @@ public static class AwSettingsStyles
             cursor: pointer;
         }
 
+        .octo-settings-option-card:hover {
+            border-color: var(--arc-border);
+            background-color: var(--arc-surface-muted);
+        }
+
         .octo-settings-option-card.selected {
             border-color: var(--arc-accent);
             background-color: var(--arc-accent-subtle);
         }
 
+        .octo-starter-grid {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 10px;
+            width: 100%;
+        }
+
+        .octo-starter-card {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            flex: 1;
+            min-width: 240px;
+            padding: 12px 14px;
+            border-radius: var(--arc-radius-control, 8px);
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
+            text-align: left;
+            transition: border-color 110ms ease, background-color 110ms ease;
+        }
+
+        .octo-starter-card:hover {
+            border-color: var(--arc-border);
+            background-color: var(--arc-surface-muted);
+        }
+
+        .octo-wrap-row {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 6px;
+            align-items: center;
+        }
+
+        /* Provider / Skill hoverable rows inside bordered cards */
+        .octo-settings-list-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface);
+            box-sizing: border-box;
+        }
+
+        .octo-settings-list-row:last-child {
+            border-bottom-width: 0;
+        }
+
+        .octo-settings-list-row.interactive {
+            cursor: pointer;
+        }
+
+        .octo-settings-list-row.interactive:hover {
+            background-color: var(--arc-surface-muted);
+        }
+
+        .octo-settings-card-footer {
+            padding: 9px 14px;
+            background-color: var(--arc-surface-muted);
+            border-top: 1px solid var(--arc-border-subtle);
+            font-size: var(--arc-type-xs, 11.5px);
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-budget-limit-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 5px 0;
+        }
+
         .octo-settings-mono {
             font-family: var(--arc-font-mono);
-            font-size: var(--arc-type-xs);
+            font-size: var(--arc-type-xs, 11px);
             color: var(--arc-text-secondary);
         }
 
@@ -365,16 +822,30 @@ public static class AwSettingsStyles
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 18px;
-            height: 18px;
+            width: 16px;
+            height: 16px;
             border-radius: 999px;
             color: var(--arc-text-muted);
             cursor: pointer;
+            flex-shrink: 0;
         }
 
         .octo-settings-help-tip:hover {
             color: var(--arc-foreground);
             background-color: var(--arc-surface-muted);
+        }
+
+        .octo-settings-pill {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 8px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            font-size: var(--arc-type-xs, 11px);
+            color: var(--arc-text-secondary);
         }
 
         .octo-settings-modal-backdrop {

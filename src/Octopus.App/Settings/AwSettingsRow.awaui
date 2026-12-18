@@ -2,6 +2,10 @@
     <div class="octo-settings-row-info">
         <div class="octo-settings-row-title">
             <text>@Header</text>
+            @if (!string.IsNullOrWhiteSpace(BadgeText))
+            {
+                <AwA.Arc.Badge Variant="@BadgeVariant">@BadgeText</AwA.Arc.Badge>
+            }
             @if (!string.IsNullOrWhiteSpace(Tip))
             {
                 <AwSettingHelpTip Tip="@Tip" />
@@ -23,6 +27,10 @@
     public string? Description { get; set; }
 
     public string? Tip { get; set; }
+
+    public string? BadgeText { get; set; }
+
+    public BadgeVariant BadgeVariant { get; set; } = BadgeVariant.Secondary;
 
     public global::AwAUI.UI.NodeList? Children { get; set; }
 }

@@ -1,13 +1,15 @@
 using System.Globalization;
 using AwA.Arc;
+using AwAUI;
 using AwAUI.Platform;
-using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Common.Abstractions;
+using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
+using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Shell;
-using Octopus.App.Common.Abstractions;
-using Octopus.App.Localization;
+using Octopus.App.Sidebar;
 using ArcButton = AwA.Arc.Button;
 using UiInput = AwAUI.UI.Input;
 
@@ -118,12 +120,27 @@ public sealed class AwModalDialogHost : Component
                     OnSubmit = result => coordinator.Complete(result),
                     OnCancel = coordinator.Cancel,
                 },
+            AwDialogKind.Appearance when coordinator.ActivePayload is AwAppearanceDialogRequest req =>
+                new AwAppearanceDialogView
+                {
+                    Request = req,
+                    StoragePicker = storagePicker,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
             _ => new Fragment([]),
+        };
+
+        var cardClass = kind switch
+        {
+            AwDialogKind.Confirm or AwDialogKind.NameInput => "octopus-modal-card octo-dialog-card compact",
+            AwDialogKind.CreateWorkspace => "octopus-modal-card octo-dialog-card wide",
+            _ => "octopus-modal-card octo-dialog-card",
         };
 
         var card = new Div
         {
-            Class = "octopus-modal-card octo-dialog-card",
+            Class = cardClass,
             TabIndex = 0,
             OnPointerDown = e => e.StopPropagation(),
             OnKeyDown = e => HandleKeyDown(e),
@@ -216,15 +233,9 @@ public sealed class AwConfirmDialogView : Component
             Children =
             [
                 AwDialogUiHelper.BuildHeader(
-                    req.IsDanger ? ArcIcons.TriangleAlert : ArcIcons.CircleHelp,
                     req.Title,
-                    description: null,
-                    OnCancel,
-                    isDanger: req.IsDanger),
-                new Text(req.Message)
-                {
-                    Style = "font-size:13px;line-height:1.5;color:var(--arc-text-secondary);",
-                },
+                    req.Message,
+                    OnCancel),
                 AwDialogUiHelper.BuildFooter(
                     req.CancelLabel ?? AppLangResources.Get(AppLangResourceKind.Cancel),
                     req.ConfirmLabel,
@@ -342,24 +353,40 @@ public sealed class AwNameInputDialogView : Component
         };
         input.Attributes["data-dialog-input"] = "name";
 
-        var children = new NodeList
+        var contentChildren = new NodeList
         {
-            AwDialogUiHelper.BuildHeader(ArcIcons.Pencil, req.Title, description: null, OnCancel),
-            input,
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Class = "octo-dialog-label" },
+                    input,
+                ],
+            },
         };
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(AwDialogUiHelper.BuildFooter(
-            AppLangResources.Get(AppLangResourceKind.Cancel),
-            req.ConfirmLabel ?? AppLangResources.Get(AppLangResourceKind.Save),
-            ButtonVariant.Primary,
-            confirmDisabled: false,
-            OnCancel,
-            () => TrySubmit()));
+        var children = new NodeList
+        {
+            AwDialogUiHelper.BuildHeader(req.Title, description: null, OnCancel),
+            new Div
+            {
+                Class = "octo-dialog-content",
+                Children = contentChildren,
+            },
+            AwDialogUiHelper.BuildFooter(
+                AppLangResources.Get(AppLangResourceKind.Cancel),
+                req.ConfirmLabel ?? AppLangResources.Get(AppLangResourceKind.Save),
+                ButtonVariant.Primary,
+                confirmDisabled: false,
+                OnCancel,
+                () => TrySubmit()),
+        };
 
         var root = new Div
         {
@@ -622,13 +649,8 @@ public sealed class AwNewProjectDialogView : Component
         };
         sandboxToggle.Attributes["data-dialog-toggle"] = "sandbox";
 
-        var children = new NodeList
+        var contentChildren = new NodeList
         {
-            AwDialogUiHelper.BuildHeader(
-                ArcIcons.FolderOpen,
-                AppLangResources.Get(AppLangResourceKind.NewProject),
-                AppLangResources.Get(AppLangResourceKind.NewProjectDescription),
-                OnCancel),
             new Div
             {
                 Class = "octo-dialog-field",
@@ -649,6 +671,7 @@ public sealed class AwNewProjectDialogView : Component
                 [
                     new Text(AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Class = "octo-dialog-label" },
                     nameInput,
+                    new Text(AppLangResources.Get(AppLangResourceKind.NewProjectNameHint)) { Class = "octo-dialog-hint" },
                 ],
             },
             sandboxToggle,
@@ -656,16 +679,28 @@ public sealed class AwNewProjectDialogView : Component
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(AwDialogUiHelper.BuildFooter(
-            AppLangResources.Get(AppLangResourceKind.Cancel),
-            AppLangResources.Get(AppLangResourceKind.NewProjectAdd),
-            ButtonVariant.Primary,
-            confirmDisabled: _isPickingFolder,
-            OnCancel,
-            () => TrySubmit()));
+        var children = new NodeList
+        {
+            AwDialogUiHelper.BuildHeader(
+                AppLangResources.Get(AppLangResourceKind.NewProject),
+                AppLangResources.Get(AppLangResourceKind.NewProjectDescription),
+                OnCancel),
+            new Div
+            {
+                Class = "octo-dialog-content",
+                Children = contentChildren,
+            },
+            AwDialogUiHelper.BuildFooter(
+                AppLangResources.Get(AppLangResourceKind.Cancel),
+                AppLangResources.Get(AppLangResourceKind.NewProjectAdd),
+                ButtonVariant.Primary,
+                confirmDisabled: _isPickingFolder,
+                OnCancel,
+                () => TrySubmit()),
+        };
 
         var root = new Div
         {
@@ -866,60 +901,73 @@ public sealed class AwCreateWorkspaceDialogView : Component
         };
         branchNameInput.Attributes["data-dialog-input"] = "branch-name";
 
-        var children = new NodeList
+        var contentChildren = new NodeList
         {
-            AwDialogUiHelper.BuildHeader(
-                ArcIcons.GitBranch,
-                AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch),
-                AppLangResources.Format(AppLangResourceKind.WorkspaceDialogDescription, (object)projectLabel),
-                OnCancel),
             new Div
             {
-                Style = "display:flex;flex-direction:row;gap:6px;",
+                Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;",
                 Children =
                 [
-                    new ArcButton
+                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeNew))
                     {
-                        Variant = !_useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                        Size = ControlSize.Small,
-                        OnClick = _ =>
-                        {
-                            _useExisting = false;
-                            _error = null;
-                            Invalidate();
-                        },
-                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeNew))],
+                        Style = "font-size:12px;color:var(--arc-text-secondary);",
                     },
-                    new ArcButton
+                    new Div
                     {
-                        Variant = _useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                        Size = ControlSize.Small,
-                        OnClick = _ =>
-                        {
-                            _useExisting = true;
-                            _error = null;
-                            Invalidate();
-                        },
-                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeExisting))],
+                        Class = "octo-dialog-segmented",
+                        Children =
+                        [
+                            new Div
+                            {
+                                Class = !_useExisting ? "octo-dialog-segment-btn active" : "octo-dialog-segment-btn",
+                                OnClick = _ =>
+                                {
+                                    _useExisting = false;
+                                    _error = null;
+                                    Invalidate();
+                                },
+                                Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeNew))],
+                            },
+                            new Div
+                            {
+                                Class = _useExisting ? "octo-dialog-segment-btn active" : "octo-dialog-segment-btn",
+                                OnClick = _ =>
+                                {
+                                    _useExisting = true;
+                                    _error = null;
+                                    Invalidate();
+                                },
+                                Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeExisting))],
+                            },
+                        ],
                     },
                 ],
             },
             new Div
             {
-                Class = "octo-dialog-field",
+                Style = "display:flex;flex-direction:row;gap:10px;width:100%;",
                 Children =
                 [
-                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBaseBranchLabel)) { Class = "octo-dialog-label" },
-                    baseBranchInput,
-                ],
-            },
-            new Div
-            {
-                Class = "octo-dialog-field",
-                Children =
-                [
-                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchNameLabel)) { Class = "octo-dialog-label" },
-                    branchNameInput,
+                    new Div
+                    {
+                        Class = "octo-dialog-field",
+                        Style = "flex:0.85;min-width:0;",
+                        Children =
+                        [
+                            new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBaseBranchLabel)) { Class = "octo-dialog-label" },
+                            baseBranchInput,
+                        ],
+                    },
+                    new Div
+                    {
+                        Class = "octo-dialog-field",
+                        Style = "flex:1.4;min-width:0;",
+                        Children =
+                        [
+                            new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchNameLabel)) { Class = "octo-dialog-label" },
+                            branchNameInput,
+                        ],
+                    },
                 ],
             },
             new Div
@@ -927,13 +975,21 @@ public sealed class AwCreateWorkspaceDialogView : Component
                 Class = "octo-dialog-preview",
                 Children =
                 [
-                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspacePathPreviewLabel))
+                    new Div
                     {
-                        Style = "font-size:11px;color:var(--arc-text-muted);",
+                        Style = "display:flex;flex-direction:row;align-items:center;gap:5px;",
+                        Children =
+                        [
+                            new Svg(ArcIcons.Folder) { Style = "width:12px;height:12px;color:var(--arc-text-muted);flex-shrink:0;" },
+                            new Text(AppLangResources.Get(AppLangResourceKind.WorkspacePathPreviewLabel))
+                            {
+                                Style = "font-size:11px;color:var(--arc-text-muted);",
+                            },
+                        ],
                     },
                     new Text(previewPath)
                     {
-                        Style = "font-size:11.5px;font-family:var(--arc-font-mono);color:var(--arc-foreground);",
+                        Style = "font-size:12px;font-family:var(--arc-font-mono);color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
                     },
                 ],
             },
@@ -941,16 +997,28 @@ public sealed class AwCreateWorkspaceDialogView : Component
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(AwDialogUiHelper.BuildFooter(
-            AppLangResources.Get(AppLangResourceKind.Cancel),
-            AppLangResources.Get(AppLangResourceKind.WorkspaceDialogCreate),
-            ButtonVariant.Primary,
-            confirmDisabled: string.IsNullOrWhiteSpace(_branchName),
-            OnCancel,
-            () => TrySubmit()));
+        var children = new NodeList
+        {
+            AwDialogUiHelper.BuildHeader(
+                AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch),
+                AppLangResources.Format(AppLangResourceKind.WorkspaceDialogDescription, (object)projectLabel),
+                OnCancel),
+            new Div
+            {
+                Class = "octo-dialog-content",
+                Children = contentChildren,
+            },
+            AwDialogUiHelper.BuildFooter(
+                AppLangResources.Get(AppLangResourceKind.Cancel),
+                AppLangResources.Get(AppLangResourceKind.WorkspaceDialogCreate),
+                ButtonVariant.Primary,
+                confirmDisabled: string.IsNullOrWhiteSpace(_branchName),
+                OnCancel,
+                () => TrySubmit()),
+        };
 
         var root = new Div
         {
@@ -1068,22 +1136,29 @@ public sealed class AwSshHostFormDialogView : Component
             _initialized = true;
         }
 
-        var children = new NodeList
+        var contentChildren = new NodeList
         {
-            AwDialogUiHelper.BuildHeader(
-                ArcIcons.Server,
-                AppLangResources.Get(AppLangResourceKind.SettingsSshAddTitle),
-                AppLangResources.Get(AppLangResourceKind.SettingsSshAddDescription),
-                OnCancel),
-            BuildField("alias", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAlias), "prod-web", _alias, v => { _alias = v; _error = null; Invalidate(); }),
-            BuildField("hostname", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostName), "10.0.0.5", _hostName, v => { _hostName = v; _error = null; Invalidate(); }),
+            BuildField(
+                "alias",
+                AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAlias),
+                "prod-web",
+                _alias,
+                v => { _alias = v; _error = null; Invalidate(); },
+                hint: AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAliasHint)),
+            BuildField(
+                "hostname",
+                AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostName),
+                "10.0.0.5",
+                _hostName,
+                v => { _hostName = v; _error = null; Invalidate(); },
+                hint: AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostNameHint)),
             new Div
             {
-                Style = "display:flex;flex-direction:row;gap:8px;",
+                Style = "display:flex;flex-direction:row;gap:10px;",
                 Children =
                 [
                     new Div { Style = "flex:1;min-width:0;", Children = [BuildField("user", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldUser), "root", _user, v => { _user = v; Invalidate(); })] },
-                    new Div { Style = "width:104px;flex-shrink:0;", Children = [BuildField("port", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldPort), "22", _port, v => { _port = v; _error = null; Invalidate(); })] },
+                    new Div { Style = "width:116px;flex-shrink:0;", Children = [BuildField("port", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldPort), "22", _port, v => { _port = v; _error = null; Invalidate(); })] },
                 ],
             },
             BuildField("identity-file", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldIdentityFile), "~/.ssh/id_ed25519", _identityFile, v => { _identityFile = v; Invalidate(); }),
@@ -1092,16 +1167,28 @@ public sealed class AwSshHostFormDialogView : Component
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+            contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(AwDialogUiHelper.BuildFooter(
-            AppLangResources.Get(AppLangResourceKind.Cancel),
-            AppLangResources.Get(AppLangResourceKind.SettingsSshAddConfirm),
-            ButtonVariant.Primary,
-            confirmDisabled: false,
-            OnCancel,
-            () => TrySubmit()));
+        var children = new NodeList
+        {
+            AwDialogUiHelper.BuildHeader(
+                AppLangResources.Get(AppLangResourceKind.SettingsSshAddTitle),
+                AppLangResources.Get(AppLangResourceKind.SettingsSshAddDescription),
+                OnCancel),
+            new Div
+            {
+                Class = "octo-dialog-content",
+                Children = contentChildren,
+            },
+            AwDialogUiHelper.BuildFooter(
+                AppLangResources.Get(AppLangResourceKind.Cancel),
+                AppLangResources.Get(AppLangResourceKind.SettingsSshAddConfirm),
+                ButtonVariant.Primary,
+                confirmDisabled: false,
+                OnCancel,
+                () => TrySubmit()),
+        };
 
         var root = new Div
         {
@@ -1114,7 +1201,7 @@ public sealed class AwSshHostFormDialogView : Component
         return root;
     }
 
-    private Div BuildField(string fieldId, string label, string placeholder, string value, Action<string> onChange)
+    private Div BuildField(string fieldId, string label, string placeholder, string value, Action<string> onChange, string? hint = null)
     {
         var input = new UiInput
         {
@@ -1127,14 +1214,20 @@ public sealed class AwSshHostFormDialogView : Component
         };
         input.Attributes["data-dialog-input"] = fieldId;
 
+        var fieldChildren = new NodeList
+        {
+            new Text(label) { Class = "octo-dialog-label" },
+            input,
+        };
+        if (!string.IsNullOrWhiteSpace(hint))
+        {
+            fieldChildren.Add(new Text(hint) { Class = "octo-dialog-hint" });
+        }
+
         return new Div
         {
             Class = "octo-dialog-field",
-            Children =
-            [
-                new Text(label) { Class = "octo-dialog-label" },
-                input,
-            ],
+            Children = fieldChildren,
         };
     }
 
@@ -1156,6 +1249,429 @@ public sealed class AwSshHostFormDialogView : Component
     }
 }
 
+/// <summary>Project / Device icon, color, and custom image picker dialog (1:1 counterpart of <c>ProjectAppearanceView</c> / 09p).</summary>
+public sealed class AwAppearanceDialogView : Component
+{
+    private static readonly string[] PaletteColors =
+    [
+        "#6366F1", "#0EA5E9", "#10B981", "#F59E0B",
+        "#EF4444", "#EC4899", "#8B5CF6", "#14B8A6",
+    ];
+
+    private string _color = "#6366F1";
+    private string? _icon;
+    private string? _imagePath;
+    private string _search = string.Empty;
+    private string _category = "line";
+    private bool _initialized;
+
+    public AwAppearanceDialogRequest? Request { get; set; }
+
+    public IAppStoragePicker? StoragePicker { get; set; }
+
+    public Action<AwAppearanceDialogResult>? OnSubmit { get; set; }
+
+    public Action? OnCancel { get; set; }
+
+    protected override void OnMount()
+    {
+        AwDialogStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnSubmit?.Invoke(new AwAppearanceDialogResult(_color, _icon, _imagePath));
+        }
+    }
+
+    protected override Node Build()
+    {
+        var req = Request;
+        if (req is null)
+        {
+            return new Fragment([]);
+        }
+
+        if (!_initialized)
+        {
+            _color = string.IsNullOrWhiteSpace(req.InitialColor) ? PaletteColors[0] : req.InitialColor;
+            _icon = req.InitialIcon;
+            _imagePath = req.InitialImagePath;
+            _initialized = true;
+        }
+
+        var initial = string.IsNullOrWhiteSpace(req.EntityName)
+            ? "?"
+            : char.ConvertFromUtf32(char.ConvertToUtf32(req.EntityName.Trim(), 0)).ToUpperInvariant();
+        var loadedImg = AwSidebarStyles.TryLoadIconImage(_imagePath);
+
+        Node previewInner;
+        if (loadedImg is not null)
+        {
+            previewInner = new Image { Source = loadedImg, Alt = req.EntityName, Class = "octopus-rail-chip-img" };
+        }
+        else if (PixelIcons.Parse(_icon) is { } pixel)
+        {
+            previewInner = new PixelIconView { Icon = pixel, Size = 36, Foreground = Color.White };
+        }
+        else if (AwSidebarStyles.ResolveProjectLucideIcon(_icon) is { } lucideSvg)
+        {
+            previewInner = new Svg(lucideSvg) { Style = "width:26px;height:26px;color:#FFFFFF;" };
+        }
+        else
+        {
+            previewInner = new Text(initial) { Style = "font-size:20px;font-weight:700;color:#FFFFFF;" };
+        }
+
+        var swatches = new NodeList();
+        foreach (var hex in PaletteColors)
+        {
+            var captured = hex;
+            var isSelected = string.Equals(_color, captured, StringComparison.OrdinalIgnoreCase);
+            swatches.Add(new Div
+            {
+                Class = isSelected ? "octo-appearance-swatch-ring selected" : "octo-appearance-swatch-ring",
+                OnClick = _ =>
+                {
+                    _color = captured;
+                    _imagePath = null;
+                    Invalidate();
+                },
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "octo-appearance-swatch",
+                        Style = $"background-color:{captured};",
+                    },
+                ],
+            });
+        }
+
+        var categories = new NodeList();
+        AppendCategoryPill(categories, "line", AppLangResources.Get(AppLangResourceKind.IconCategoryLine));
+        AppendCategoryPill(categories, "fun", AppLangResources.Get(AppLangResourceKind.IconCategoryFun));
+        AppendCategoryPill(categories, "nature", AppLangResources.Get(AppLangResourceKind.IconCategoryNature));
+        AppendCategoryPill(categories, "life", AppLangResources.Get(AppLangResourceKind.IconCategoryLife));
+        AppendCategoryPill(categories, "work", AppLangResources.Get(AppLangResourceKind.IconCategoryWork));
+        AppendCategoryPill(categories, "dev", AppLangResources.Get(AppLangResourceKind.IconCategoryDev));
+        AppendCategoryPill(categories, "brands", AppLangResources.Get(AppLangResourceKind.IconCategoryBrands));
+        AppendCategoryPill(categories, "letters", AppLangResources.Get(AppLangResourceKind.IconCategoryLetters));
+        AppendCategoryPill(categories, "other", AppLangResources.Get(AppLangResourceKind.IconCategoryOther));
+
+        var iconCells = BuildIconGridCells();
+
+        var searchInput = new UiInput
+        {
+            Value = _search,
+            Placeholder = AppLangResources.Get(AppLangResourceKind.SearchIcons),
+            Class = "octo-dialog-input",
+            OnInput = e =>
+            {
+                _search = e.Value;
+                Invalidate();
+            },
+            OnKeyDown = HandleKeyDown,
+        };
+
+        var pickImageBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+            OnClick = e => _ = PickPictureAsync(),
+            Children =
+            [
+                new Svg(ArcIcons.Image) { Style = "width:14px;height:14px;" },
+                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceChoosePicture)),
+            ],
+        };
+
+        var removeImageBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            Disabled = string.IsNullOrWhiteSpace(_imagePath),
+            OnClick = _ =>
+            {
+                _imagePath = null;
+                Invalidate();
+            },
+            Children = [new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceRemovePicture))],
+        };
+
+        var title = AppLangResources.Get(req.IsDevice ? AppLangResourceKind.DeviceAppearanceTitle : AppLangResourceKind.ProjectAppearanceTitle);
+        var desc = AppLangResources.Get(req.IsDevice ? AppLangResourceKind.DeviceAppearanceDescription : AppLangResourceKind.ProjectAppearanceDescription);
+
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children =
+            [
+                AwDialogUiHelper.BuildHeader(title, desc, OnCancel),
+                new Div
+                {
+                    Class = "octo-dialog-content",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Style = "display:flex;flex-direction:row;align-items:center;gap:12px;",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = req.IsDevice ? "octo-appearance-preview-tile round" : "octo-appearance-preview-tile",
+                                    Style = $"background-color:{(loadedImg is not null ? "transparent" : _color)};",
+                                    Children = [previewInner],
+                                },
+                                new Div
+                                {
+                                    Style = "display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;",
+                                    Children =
+                                    [
+                                        new Text(req.EntityName) { Style = "font-size:13.5px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                                        new Text(req.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                                    ],
+                                },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "octo-dialog-field",
+                            Children =
+                            [
+                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceColor)) { Class = "octo-dialog-label" },
+                                new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:4px;", Children = swatches },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "octo-dialog-field",
+                            Children =
+                            [
+                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearanceIcon)) { Class = "octo-dialog-label" },
+                                searchInput,
+                                new Div { Style = "display:flex;flex-direction:row;flex-wrap:wrap;gap:2px;", Children = categories },
+                                new Div { Class = "octo-appearance-icon-grid", Children = iconCells },
+                            ],
+                        },
+                        new Div
+                        {
+                            Class = "octo-dialog-field",
+                            Children =
+                            [
+                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearancePicture)) { Class = "octo-dialog-label" },
+                                new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:8px;", Children = [pickImageBtn, removeImageBtn] },
+                                new Text(AppLangResources.Get(AppLangResourceKind.ProjectAppearancePictureHint)) { Class = "octo-dialog-hint" },
+                            ],
+                        },
+                    ],
+                },
+                AwDialogUiHelper.BuildFooter(
+                    AppLangResources.Get(AppLangResourceKind.Cancel),
+                    AppLangResources.Get(AppLangResourceKind.Save),
+                    ButtonVariant.Primary,
+                    confirmDisabled: false,
+                    OnCancel,
+                    () => OnSubmit?.Invoke(new AwAppearanceDialogResult(_color, _icon, _imagePath))),
+            ],
+        };
+        root.Attributes["data-slot"] = "appearance-dialog-body";
+        return root;
+    }
+
+    private void AppendCategoryPill(NodeList target, string id, string label)
+    {
+        var active = string.IsNullOrWhiteSpace(_search) && string.Equals(_category, id, StringComparison.Ordinal);
+        target.Add(new Div
+        {
+            Class = active ? "octo-appearance-cat-pill active" : "octo-appearance-cat-pill",
+            OnClick = _ =>
+            {
+                _category = id;
+                _search = string.Empty;
+                Invalidate();
+            },
+            Children = [new Text(label)],
+        });
+    }
+
+    private NodeList BuildIconGridCells()
+    {
+        var cells = new NodeList();
+        var query = _search.Trim();
+
+        if (string.IsNullOrEmpty(query) && string.Equals(_category, "line", StringComparison.Ordinal))
+        {
+            var initialSelected = string.IsNullOrEmpty(_icon) && string.IsNullOrEmpty(_imagePath);
+            cells.Add(new Div
+            {
+                Class = initialSelected ? "octo-appearance-icon-btn selected" : "octo-appearance-icon-btn",
+                OnClick = _ =>
+                {
+                    _icon = null;
+                    _imagePath = null;
+                    Invalidate();
+                },
+                Children = [new Text("Aa") { Style = "font-size:12px;font-weight:700;" }],
+            });
+
+            foreach (var name in AwSidebarStyles.OfferedProjectIconNames)
+            {
+                if (AwSidebarStyles.ResolveProjectLucideIcon(name) is not { } svg)
+                {
+                    continue;
+                }
+
+                var captured = name;
+                var selected = string.Equals(_icon, captured, StringComparison.Ordinal) && string.IsNullOrEmpty(_imagePath);
+                cells.Add(new Div
+                {
+                    Class = selected ? "octo-appearance-icon-btn selected" : "octo-appearance-icon-btn",
+                    OnClick = _ =>
+                    {
+                        _icon = captured;
+                        _imagePath = null;
+                        Invalidate();
+                    },
+                    Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
+                });
+            }
+
+            return cells;
+        }
+
+        if (!string.IsNullOrEmpty(query))
+        {
+            foreach (var name in AwSidebarStyles.OfferedProjectIconNames)
+            {
+                if (!name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || AwSidebarStyles.ResolveProjectLucideIcon(name) is not { } svg)
+                {
+                    continue;
+                }
+
+                var captured = name;
+                var selected = string.Equals(_icon, captured, StringComparison.Ordinal) && string.IsNullOrEmpty(_imagePath);
+                cells.Add(new Div
+                {
+                    Class = selected ? "octo-appearance-icon-btn selected" : "octo-appearance-icon-btn",
+                    OnClick = _ =>
+                    {
+                        _icon = captured;
+                        _imagePath = null;
+                        Invalidate();
+                    },
+                    Children = [new Svg(svg) { Style = "width:16px;height:16px;" }],
+                });
+            }
+        }
+
+        foreach (var pixel in PixelIcons.All)
+        {
+            if (!string.IsNullOrEmpty(query))
+            {
+                if (!pixel.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    && !pixel.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+            else if (!string.Equals(pixel.Category, _category, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var stored = PixelIcons.Prefix + pixel.Id;
+            var selected = string.Equals(_icon, stored, StringComparison.Ordinal) && string.IsNullOrEmpty(_imagePath);
+            cells.Add(new Div
+            {
+                Class = selected ? "octo-appearance-icon-btn selected" : "octo-appearance-icon-btn",
+                OnClick = _ =>
+                {
+                    _icon = stored;
+                    _imagePath = null;
+                    Invalidate();
+                },
+                Children = [new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White }],
+            });
+        }
+
+        return cells;
+    }
+
+    private async Task PickPictureAsync()
+    {
+        var picker = StoragePicker;
+        if (picker is null && AwAppHost.IsInitialized)
+        {
+            picker = AwAppHost.TryGetExisting<IAppStoragePicker>();
+            if (picker is null && AwAppHost.TryGetExisting<AwPlatformServices>() is { StoragePicker.IsSupported: true } platform)
+            {
+                picker = new AwStoragePickerAdapter(platform.StoragePicker);
+            }
+        }
+
+        if (picker is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var picked = await picker.OpenFileAsync(
+                new AppOpenFileOptions(Title: AppLangResources.Get(AppLangResourceKind.ProjectAppearanceChoosePicture))).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(picked))
+            {
+                _imagePath = picked;
+                if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+                {
+                    dispatcher.Post(Invalidate);
+                }
+                else
+                {
+                    Invalidate();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException or InvalidOperationException)
+        {
+            // Ignore cancelled or inaccessible image picks.
+        }
+    }
+
+    protected override bool PropsEqual(Component other) =>
+        other is AwAppearanceDialogView o && Equals(o.Request, Request);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwAppearanceDialogView)other;
+        if (!Equals(Request, o.Request))
+        {
+            _initialized = false;
+        }
+
+        Request = o.Request;
+        StoragePicker = o.StoragePicker;
+        OnSubmit = o.OnSubmit;
+        OnCancel = o.OnCancel;
+    }
+}
+
 internal static class AwDialogKeyHelper
 {
     public static bool IsEscape(KeyEvent e) =>
@@ -1170,11 +1686,9 @@ internal static class AwDialogKeyHelper
 internal static class AwDialogUiHelper
 {
     public static Div BuildHeader(
-        SvgDocument icon,
         string title,
         string? description,
-        Action? onClose,
-        bool isDanger = false)
+        Action? onClose)
     {
         var titleChildren = new NodeList
         {
@@ -1186,6 +1700,15 @@ internal static class AwDialogUiHelper
             titleChildren.Add(new Text(description) { Class = "octo-dialog-desc" });
         }
 
+        var closeBtn = new Div
+        {
+            Class = "octo-dialog-close-btn",
+            OnClick = _ => onClose?.Invoke(),
+            Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;" }],
+        };
+        closeBtn.Attributes["data-dialog-action"] = "close";
+        closeBtn.Attributes["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose);
+
         return new Div
         {
             Class = "octo-dialog-header",
@@ -1194,32 +1717,9 @@ internal static class AwDialogUiHelper
                 new Div
                 {
                     Class = "octo-dialog-header-main",
-                    Children =
-                    [
-                        new Div
-                        {
-                            Class = isDanger ? "octo-dialog-icon danger" : "octo-dialog-icon",
-                            Children = [new Svg(icon) { Style = "width:16px;height:16px;" }],
-                        },
-                        new Div
-                        {
-                            Class = "octo-dialog-title-stack",
-                            Children = titleChildren,
-                        },
-                    ],
+                    Children = titleChildren,
                 },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => onClose?.Invoke(),
-                    Rest = new AttributeDictionary
-                    {
-                        ["data-dialog-action"] = "close",
-                        ["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose),
-                    },
-                    Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;" }],
-                },
+                closeBtn,
             ],
         };
     }
@@ -1245,29 +1745,37 @@ internal static class AwDialogUiHelper
         ButtonVariant confirmVariant,
         bool confirmDisabled,
         Action? onCancel,
-        Action? onConfirm) =>
-        new()
+        Action? onConfirm)
+    {
+        var cancelBtn = new Div
+        {
+            Class = "octo-dialog-btn-cancel",
+            OnClick = _ => onCancel?.Invoke(),
+            Children = [new Text(cancelLabel)],
+        };
+        cancelBtn.Attributes["data-dialog-action"] = "cancel";
+
+        var confirmClass = confirmVariant == ButtonVariant.Danger
+            ? "octo-dialog-btn-danger"
+            : (confirmDisabled ? "octo-dialog-btn-primary disabled" : "octo-dialog-btn-primary");
+        var confirmBtn = new Div
+        {
+            Class = confirmClass,
+            OnClick = _ =>
+            {
+                if (!confirmDisabled)
+                {
+                    onConfirm?.Invoke();
+                }
+            },
+            Children = [new Text(confirmLabel)],
+        };
+        confirmBtn.Attributes["data-dialog-action"] = "confirm";
+
+        return new Div
         {
             Class = "octo-dialog-footer",
-            Children =
-            [
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => onCancel?.Invoke(),
-                    Rest = new AttributeDictionary { ["data-dialog-action"] = "cancel" },
-                    Children = [new Text(cancelLabel)],
-                },
-                new ArcButton
-                {
-                    Variant = confirmVariant,
-                    Size = ControlSize.Small,
-                    Disabled = confirmDisabled,
-                    OnClick = _ => onConfirm?.Invoke(),
-                    Rest = new AttributeDictionary { ["data-dialog-action"] = "confirm" },
-                    Children = [new Text(confirmLabel)],
-                },
-            ],
+            Children = [cancelBtn, confirmBtn],
         };
+    }
 }

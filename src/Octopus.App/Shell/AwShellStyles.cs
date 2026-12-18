@@ -311,8 +311,8 @@ public static class AwShellStyles
             min-height: var(--octopus-top-row-height, 34px);
             padding: 0 8px 0 0;
             gap: 8px;
-            background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
-            border-bottom: 1px solid var(--octopus-theme-workspace-border, var(--arc-border-subtle));
+            background-color: transparent;
+            border-bottom: 0;
             flex-shrink: 0;
         }
 
@@ -1107,10 +1107,15 @@ public static class AwShellStyles
             width: 560px;
             max-width: 92%;
             max-height: 82%;
-            border-radius: var(--arc-radius-panel, 10px);
-            background-color: var(--arc-background);
+            border-radius: 12px;
+            background-color: var(--arc-surface);
             border: 1px solid var(--arc-border);
+            box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
             overflow: hidden;
+        }
+
+        .octopus-qj-card {
+            animation: octopus-popover-in 120ms ease-out;
         }
 
         .octopus-qj-row {
@@ -1118,18 +1123,40 @@ public static class AwShellStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            padding: 7px 10px;
-            gap: 8px;
-            border-radius: 7px;
+            padding: 8px 10px;
+            gap: 10px;
+            border-radius: 8px;
             cursor: pointer;
+            transition: background-color 100ms ease;
         }
 
         .octopus-qj-row:hover {
-            background-color: var(--arc-surface-muted);
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-surface-muted));
         }
 
         .octopus-qj-row.selected {
+            background-color: var(--octopus-theme-list-active-background, var(--arc-surface-muted));
+        }
+
+        .octopus-qj-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 2px 7px;
+            border-radius: 5px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-secondary);
+            font-size: 10.5px;
+            font-weight: 500;
+            white-space: nowrap;
+            flex-shrink: 0;
+        }
+
+        .octopus-qj-badge.attention {
             background-color: var(--arc-accent-subtle);
+            border-color: var(--arc-accent);
+            color: var(--arc-accent-strong);
         }
 
         .octopus-detached-capsule {

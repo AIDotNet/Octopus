@@ -49,38 +49,68 @@
                 <span>@AppLangResources.Get(AppLangResourceKind.SettingsBackToApp)</span>
             </AwA.Arc.Button>
 
-            <!-- Target Device Switcher -->
+            <!-- Target Device Switcher Card -->
             <div class="octo-settings-device-card" data-slot="settings-device-trigger" @onclick="@(() => IsDevicePickerOpen = !IsDevicePickerOpen)">
-                <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="16px" />
+                <div class="octo-settings-device-avatar-wrap">
+                    <div class="@CurrentDevice.AvatarClass">
+                        <Icon Document="@(CurrentDevice.IsCloud ? ArcIcons.Cloud : CurrentDevice.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="13px" />
+                    </div>
+                    <div class="octo-settings-device-status-ring">
+                        <div class="@CurrentDevice.StatusDotClass" />
+                    </div>
+                </div>
                 <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
-                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden;">@CurrentDevice.Name</text>
-                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden;">@CurrentDevice.Subtitle</text>
+                    <text style="font-weight: 600; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Name</text>
+                    <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CurrentDevice.Subtitle</text>
                 </div>
                 <Icon Document="@ArcIcons.ChevronsUpDown" Size="13px" />
             </div>
 
             @if (IsDevicePickerOpen)
             {
-                <div class="octo-settings-card" style="padding: 8px; gap: 4px;" data-slot="settings-device-picker">
+                <div class="octo-settings-device-picker" data-slot="settings-device-picker">
+                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi("配置目标设备", "Target Device")</text>
                     @foreach (var dev in EffectiveDevices)
                     {
                         var captured = dev;
                         var isCurrent = string.Equals(captured.Key, SelectedDeviceKey, StringComparison.Ordinal);
                         <div @key="@captured.Key"
                              class="@(isCurrent ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                             style="padding: 6px 8px;"
                              @onclick="@(() => SelectDevice(captured.Key))">
-                            <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="14px" />
-                            <text style="flex: 1;">@captured.Name</text>
-                            <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
+                            <div class="@captured.AvatarClass" style="width: 22px; height: 22px; border-radius: 6px; flex-shrink: 0;">
+                                <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : captured.IsLocal ? ArcIcons.Laptop : ArcIcons.Monitor)" Size="12px" />
+                            </div>
+                            <div class="octo-col" style="flex: 1; min-width: 0; gap: 0;">
+                                <text style="font-weight: 500; font-size: var(--arc-type-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Name</text>
+                                <text class="octo-settings-row-desc" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@captured.Subtitle</text>
+                            </div>
+                            @if (isCurrent)
+                            {
+                                <Icon Document="@ArcIcons.Check" Size="13px" />
+                            }
+                            else
+                            {
+                                <AwA.Arc.Badge Variant="@captured.BadgeVariant">@captured.BadgeText</AwA.Arc.Badge>
+                            }
                         </div>
                     }
+                    <div class="octo-settings-divider" style="margin: 2px 0;" />
+                    <text class="octo-settings-row-desc" style="padding: 0 6px;">
+                        @AwSettingsText.Bi("切换后可远程管理对应主机的智能体、提供商与 MCP 配置。", "Switch devices to configure agents, providers, and MCP on remote hosts.")
+                    </text>
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => { IsDevicePickerOpen = false; SelectSection("remote-hosts"); })">
+                        @AwSettingsText.Bi("管理远程主机…", "Manage Remote Hosts…")
+                    </AwA.Arc.Button>
                 </div>
             }
 
             <AwA.Arc.SearchField Value="@SearchQuery"
-                         ValueChanged="@(v => SearchQuery = v)"
-                         Placeholder="@AwSettingsText.Bi("搜索设置…", "Search settings…")"
-                         Size="ControlSize.Small" />
+                                 ValueChanged="@(v => SearchQuery = v)"
+                                 Placeholder="@AwSettingsText.Bi("搜索设置...", "Search settings...")"
+                                 Size="ControlSize.Small" />
         </div>
 
         <div class="octo-settings-nav-scroll" data-slot="settings-nav-list">
@@ -89,7 +119,8 @@
                 var matches = AwSettingsSearchCatalog.Search(SearchQuery, _allNavItems);
                 @if (matches.Count == 0)
                 {
-                    <div class="octo-col" style="padding: 16px 8px; align-items: center;">
+                    <div class="octo-col" style="padding: 20px 8px; align-items: center; text-align: center;">
+                        <Icon Document="@ArcIcons.Search" Size="18px" />
                         <text class="octo-settings-row-desc">@AwSettingsText.Bi("没有找到匹配的设置", "No matching settings")</text>
                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => SearchQuery = "")">
                             @AwSettingsText.Bi("清空搜索", "Clear search")
@@ -98,12 +129,22 @@
                 }
                 else
                 {
+                    <text class="octo-settings-nav-group-header">@AwSettingsText.Bi($"找到 {matches.Count} 项匹配", $"{matches.Count} matches")</text>
                     @foreach (var hit in matches)
                     {
                         var captured = hit;
-                        <div @key="@captured.SectionKey" class="octo-settings-nav-item" @onclick="@(() => ActivateSearchHit(captured.SectionKey))">
-                            <Icon Document="@captured.Icon" Size="14px" />
-                            <text>@captured.Title</text>
+                        <div @key="@($"{captured.SectionKey}:{captured.Title}")"
+                             class="octo-settings-search-hit"
+                             @onclick="@(() => ActivateSearchHit(captured.SectionKey))">
+                            <div class="octo-settings-search-hit-section">
+                                <Icon Document="@captured.Icon" Size="12px" />
+                                <text>@captured.SectionTitle</text>
+                            </div>
+                            <text style="font-size: var(--arc-type-sm); font-weight: 500; color: var(--arc-foreground);">@captured.Title</text>
+                            @if (!string.IsNullOrWhiteSpace(captured.Description))
+                            {
+                                <text class="octo-settings-row-desc">@captured.Description</text>
+                            }
                         </div>
                     }
                 }
@@ -188,7 +229,9 @@
                         case "agents":
                             <AwAgentsPageView Settings="@EffectiveSettings"
                                               Catalog="@EffectiveAgentCatalog"
-                                              AccountStore="@EffectiveAccountStore" />
+                                              AccountStore="@EffectiveAccountStore"
+                                              ProviderStore="@EffectiveProviderStore"
+                                              OnNavigateSection="SelectSection" />
                             break;
                         case "providers":
                             <AwProvidersPageView @key="@($"providers-{ProvidersRevision}")"
@@ -444,22 +487,23 @@
             new("providers", () => AppLangResources.Get(AppLangResourceKind.SettingsNavProviders), ArcIcons.Zap, true, "providers models api key openrouter aggregator 提供商 模型"),
             new("mcp", () => AwSettingsText.Bi("MCP 服务", "MCP Servers"), ArcIcons.Layers, true, "mcp stdio sse http tools 服务"),
             new("skills", () => AwSettingsText.Bi("技能与记忆", "Skills & Memory"), ArcIcons.Sparkles, true, "skills memory locations sync custom agents 技能 记忆 路径 同步"),
-            new("budget", () => AwSettingsText.Bi("用量预算", "Usage Budget"), ArcIcons.Gauge, true, "budget tokens spend limit 预算 用量"),
+            new("budget", () => AwSettingsText.Bi("用量预算", "Usage Budget"), ArcIcons.Shield, true, "budget tokens spend limit 预算 用量"),
             new("workspace-cleanup", () => AppLangResources.Get(AppLangResourceKind.SettingsNavWorkspaces), ArcIcons.GitBranch, true, "workspaces worktree git cleanup 工作区 清理"),
             new("sandboxes", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes), ArcIcons.Box, true, "sandboxes docker container network 沙盒 容器"),
             new("terminal", () => AppLangResources.Get(AppLangResourceKind.SettingsNavTerminal), ArcIcons.Terminal, true, "terminal shell pty font cursor 终端"),
             new("ssh", () => AppLangResources.Get(AppLangResourceKind.SettingsNavSsh), ArcIcons.Server, true, "ssh hosts tunnels port forward 隧道 主机"),
-            new("plugins", () => AppLangResources.Get(AppLangResourceKind.PluginMarketplace), ArcIcons.Package, true, "plugins marketplace permissions 插件 市场 权限"),
-            new("voice", () => AwSettingsText.Bi("语音输入", "Voice Input"), ArcIcons.Mic, false, "voice dictation whisper microphone stt 语音 听写"),
             new("general", () => AppLangResources.Get(AppLangResourceKind.SettingsNavGeneral), ArcIcons.SlidersHorizontal, true, "general language tray backup notifications 通用 语言 托盘 备份"),
-            new("remote", () => AppLangResources.Get(AppLangResourceKind.SettingsNavRemote), ArcIcons.Smartphone, true, "remote access lan relay qr pairing 远程 局域网 配对"),
+            new("remote", () => AwSettingsText.Bi("宿主与共享", "Host & Sharing"), ArcIcons.Smartphone, true, "remote access lan relay qr pairing 宿主 共享 远程 局域网 配对"),
             new("about", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAbout), ArcIcons.Info, true, "about version updates diagnostics logs 关于 更新 诊断"),
             new("appearance", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAppearance), ArcIcons.Palette, false, "appearance theme dark light accent font density stream reveal 外观 主题 强调色 字体 动效"),
             new("shortcuts", () => AppLangResources.Get(AppLangResourceKind.SettingsNavShortcuts), ArcIcons.Keyboard, false, "shortcuts keybindings composer send 快捷键"),
             new("experiments", () => AppLangResources.Get(AppLangResourceKind.SettingsNavExperiments), ArcIcons.Code, false, "experiments code editor diff lsp inline ai 实验"),
             new("account-devices", () => AppLangResources.Get(AppLangResourceKind.SettingsNavAccountDevices), ArcIcons.User, false, "account devices password cloud 账号 设备 密码 云主机"),
             new("wallet", () => AwSettingsText.Bi("钱包", "Wallet"), ArcIcons.CreditCard, false, "wallet credits billing 钱包 余额"),
-            new("remote-hosts", () => AppLangResources.Get(AppLangResourceKind.SettingsNavRemoteHosts), ArcIcons.Monitor, false, "remote hosts cloud pair 远端主机"),
+            new("remote-hosts", () => AppLangResources.Get(AppLangResourceKind.SettingsNavRemoteHosts), ArcIcons.Monitor, false, "remote hosts cloud pair 远程主机 远端主机"),
+            // Deep-link / search-accessible sections kept out of the 5-group main rail to match 08-01 1:1
+            new("plugins", () => AppLangResources.Get(AppLangResourceKind.PluginMarketplace), ArcIcons.Package, true, "plugins marketplace permissions 插件 市场 权限"),
+            new("voice", () => AwSettingsText.Bi("语音输入", "Voice Input"), ArcIcons.Mic, false, "voice dictation whisper microphone stt 语音 听写"),
         ];
     }
 
@@ -525,7 +569,7 @@
                 new(
                     AwSettingsDeviceOption.LocalKey,
                     localName,
-                    AppLangResources.Get(AppLangResourceKind.AccountDevicesThisComputer),
+                    AwSettingsText.Bi("本机桌面", "This Computer"),
                     AwSettingsText.Bi("本机", "Local"),
                     IsLocal: true,
                     IsCloud: false,
@@ -718,6 +762,11 @@
                 IsSyncModalOpen = false;
                 e.StopPropagation();
             }
+            else if (IsDevicePickerOpen)
+            {
+                IsDevicePickerOpen = false;
+                e.StopPropagation();
+            }
         }
     }
 
@@ -737,18 +786,18 @@
     private IReadOnlyList<AwSettingsNavGroup> BuildNavGroups()
     {
         var aiKeys = new HashSet<string>(["agents", "providers", "mcp", "skills", "budget"], StringComparer.Ordinal);
-        var envKeys = new HashSet<string>(["workspace-cleanup", "sandboxes", "terminal", "ssh", "plugins", "voice"], StringComparer.Ordinal);
+        var envKeys = new HashSet<string>(["workspace-cleanup", "sandboxes", "terminal", "ssh"], StringComparer.Ordinal);
         var sysKeys = new HashSet<string>(["general", "remote", "about"], StringComparer.Ordinal);
         var uiKeys = new HashSet<string>(["appearance", "shortcuts", "experiments"], StringComparer.Ordinal);
         var acctKeys = new HashSet<string>(["account-devices", "wallet", "remote-hosts"], StringComparer.Ordinal);
 
         return
         [
-            new(AppLangResources.Get(AppLangResourceKind.SettingsGroupAi), true, [.. _allNavItems.Where(i => aiKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("AI 能力", "AI Capabilities"), true, [.. _allNavItems.Where(i => aiKeys.Contains(i.Key))]),
             new(AwSettingsText.Bi("环境与运维", "Environment"), true, [.. _allNavItems.Where(i => envKeys.Contains(i.Key))]),
-            new(AppLangResources.Get(AppLangResourceKind.SettingsGroupGeneral), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
-            new(AppLangResources.Get(AppLangResourceKind.SettingsGroupInterface), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
-            new(AppLangResources.Get(AppLangResourceKind.SettingsNavAccountDevices), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("系统与宿主", "System & Host"), true, [.. _allNavItems.Where(i => sysKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("此客户端界面", "This Client"), false, [.. _allNavItems.Where(i => uiKeys.Contains(i.Key))]),
+            new(AwSettingsText.Bi("账号与互联", "Account & Sync"), false, [.. _allNavItems.Where(i => acctKeys.Contains(i.Key))]),
         ];
     }
 }

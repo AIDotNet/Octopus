@@ -221,14 +221,20 @@ public sealed class AwProjectRailView : Component
             : null;
         var deviceContent = BuildDeviceAvatarContent(currentDevice, deviceImage);
 
-        var statusDotClass = currentDevice?.Status switch
+        var effectiveStatus = currentDevice?.Status ?? AwDeviceConnectionStatus.Online;
+        if (state?.IsAccountSignedIn == true && currentDevice?.Kind == AwDeviceKind.Local && state.IsRelayConnecting)
+        {
+            effectiveStatus = AwDeviceConnectionStatus.Connecting;
+        }
+
+        var statusDotClass = effectiveStatus switch
         {
             AwDeviceConnectionStatus.Online => "octopus-status-dot online",
             AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
             AwDeviceConnectionStatus.SshReady => "octopus-status-dot",
             _ => "octopus-status-dot offline",
         };
-        var statusDotStyle = currentDevice?.Status switch
+        var statusDotStyle = effectiveStatus switch
         {
             AwDeviceConnectionStatus.SshReady => "background-color:var(--arc-accent);",
             AwDeviceConnectionStatus.Offline => "opacity:0.55;",
@@ -276,12 +282,17 @@ public sealed class AwProjectRailView : Component
                 Children = [new Text("!")],
             });
         }
-        else if (!string.IsNullOrWhiteSpace(state?.AccountAvatarPath) || !string.IsNullOrWhiteSpace(state?.AccountInitial))
+        else if (state?.IsAccountSignedIn == true || !string.IsNullOrWhiteSpace(state?.AccountAvatarPath) || !string.IsNullOrWhiteSpace(state?.AccountInitial))
         {
             var acctImg = AwSidebarStyles.TryLoadIconImage(state?.AccountAvatarPath);
+            var acctInitial = !string.IsNullOrWhiteSpace(state?.AccountInitial)
+                ? state.AccountInitial
+                : (!string.IsNullOrWhiteSpace(state?.AccountName)
+                    ? char.ConvertFromUtf32(char.ConvertToUtf32(state.AccountName.Trim(), 0)).ToUpperInvariant()
+                    : "O");
             Node acctContent = acctImg is not null
-                ? new Image { Source = acctImg, Alt = state?.AccountInitial ?? "", Class = "octopus-rail-chip-img" }
-                : new Text(state?.AccountInitial ?? "?");
+                ? new Image { Source = acctImg, Alt = acctInitial, Class = "octopus-rail-chip-img" }
+                : new Text(acctInitial);
             slotChildren.Add(new Div
             {
                 Class = "octopus-rail-device-account-corner",
@@ -467,8 +478,8 @@ public sealed class AwProjectRailView : Component
             {
                 var lucide = AwSidebarStyles.ResolveProjectLucideIcon(bot.LucideIconName);
                 Node inner = lucide is not null
-                    ? new Svg(lucide) { Style = "width:8px;height:8px;color:#FFFFFF;" }
-                    : new Text(bot.Initial);
+                    ? new Svg(lucide) { Style = "width:7.5px;height:7.5px;color:#FFFFFF;flex-shrink:0;" }
+                    : new Text(bot.Initial) { Style = "font-size:7.5px;font-weight:700;line-height:1;color:#FFFFFF;" };
                 tiles.Add(new Div
                 {
                     Class = "octopus-rail-bot-mini",
@@ -739,7 +750,7 @@ public sealed class AwProjectRailView : Component
         {
             iconNode = new PixelIconView { Icon = pixel, Size = 20, Foreground = Color.White };
         }
-        else if (AwSidebarStyles.ResolveProjectLucideIcon(project.LucideIconName) is { } lucideSvg)
+        else if (AwSidebarStyles.ResolveProjectLucideIcon(project.EffectiveLucideIconName) is { } lucideSvg)
         {
             iconNode = new Svg(lucideSvg)
             {
@@ -822,6 +833,14 @@ public sealed class AwProjectRailView : Component
         if (device is null)
         {
             return new Svg(ArcIcons.User) { Style = "width:14px;height:14px;color:#FFFFFF;" };
+        }
+
+        if (device.HasCustomAppearance)
+        {
+            return new Text(device.Initial)
+            {
+                Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;",
+            };
         }
 
         // Default Lucide icons matching Avalonia's DeviceEntryViewModel when uncustomized

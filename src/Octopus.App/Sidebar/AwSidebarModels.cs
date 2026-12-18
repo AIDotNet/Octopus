@@ -64,7 +64,8 @@ public sealed record AwDeviceEntry(
     bool IsWorking = false,
     string? IconImagePath = null,
     string? LucideIconName = null,
-    bool IsDone = false)
+    bool IsDone = false,
+    bool HasCustomAppearance = false)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name)
         ? "?"
@@ -175,7 +176,8 @@ public sealed record AwProjectChipItem(
     int UnreadCount = 0,
     string? IconImagePath = null,
     int RunConfigCount = 0,
-    string? SandboxBadge = null)
+    string? SandboxBadge = null,
+    string? LucideIconName = null)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name)
         ? "?"
@@ -183,12 +185,14 @@ public sealed record AwProjectChipItem(
 
     public PixelIcon? Pixel => AwDeviceEntry.ResolvePixelIcon(PixelIconId);
 
-    public string? LucideIconName =>
-        !string.IsNullOrWhiteSpace(PixelIconId)
-        && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
-        && Pixel is null
-            ? PixelIconId
-            : null;
+    public string? EffectiveLucideIconName =>
+        !string.IsNullOrWhiteSpace(LucideIconName)
+            ? LucideIconName
+            : (!string.IsNullOrWhiteSpace(PixelIconId)
+               && !PixelIconId.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal)
+               && Pixel is null
+                ? PixelIconId
+                : null);
 }
 
 public sealed record AwProjectGroupItem(
@@ -284,6 +288,15 @@ public sealed partial class AwSidebarState : ObservableObject
     private bool _isBotWorking;
 
     [ObservableProperty]
+    private bool _isAccountSignedIn;
+
+    [ObservableProperty]
+    private string _accountName = string.Empty;
+
+    [ObservableProperty]
+    private string _accountEmail = string.Empty;
+
+    [ObservableProperty]
     private string? _accountInitial;
 
     [ObservableProperty]
@@ -291,6 +304,26 @@ public sealed partial class AwSidebarState : ObservableObject
 
     [ObservableProperty]
     private bool _isAccountSessionEnded;
+
+    [ObservableProperty]
+    private bool _isRelayOnline;
+
+    [ObservableProperty]
+    private bool _isRelayConnecting;
+
+    /// <summary>Placeholder mode hook for standalone Plugin Marketplace view (kept in sync with <see cref="IsPluginMarketplaceActive"/>).</summary>
+    public bool IsPluginMarketplaceMode
+    {
+        get => IsPluginMarketplaceActive;
+        set
+        {
+            if (IsPluginMarketplaceActive != value)
+            {
+                IsPluginMarketplaceActive = value;
+                NotifyChanged();
+            }
+        }
+    }
 
     public IReadOnlyList<AwDeviceEntry> Devices => _devices;
 
@@ -350,7 +383,11 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler? PluginMarketplaceRequested;
 
+    public event EventHandler? PluginMarketplacePinnedChanged;
+
     public event EventHandler? AccountRequested;
+
+    public event EventHandler<AwDeviceEntry>? DeviceCustomizeRequested;
 
     public void SetDevices(IEnumerable<AwDeviceEntry> devices, string? activeDeviceId = null)
     {
@@ -574,6 +611,11 @@ public sealed partial class AwSidebarState : ObservableObject
     public void RequestPluginMarketplace()
     {
         IsPluginMarketplaceActive = !IsPluginMarketplaceActive;
+        if (IsPluginMarketplaceActive)
+        {
+            IsBotMode = false;
+        }
+
         NotifyChanged();
         PluginMarketplaceRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -582,6 +624,15 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         IsPluginMarketplacePinned = !IsPluginMarketplacePinned;
         NotifyChanged();
+        PluginMarketplacePinnedChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RequestCustomizeDevice(AwDeviceEntry device)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        IsDeviceSwitcherOpen = false;
+        NotifyChanged();
+        DeviceCustomizeRequested?.Invoke(this, device);
     }
 
     public void RequestAccount()

@@ -1,6 +1,7 @@
 @using global::AwAUI.Platform
 @using Octopus.App.Composition
 @using Octopus.App.Platform
+@using Octopus.App.Shell
 
 <div class="octo-settings-modal-backdrop"
      data-slot="account-signin-overlay"
@@ -16,7 +17,7 @@
         <div class="octo-row-between" style="align-items: flex-start;">
             <div class="octo-row-inline" style="align-items: flex-start; gap: 10px; flex: 1; min-width: 0;">
                 <div class="octo-account-header-icon">
-                    <Icon Document="@ArcIcons.ShieldCheck" Size="18px" />
+                    <AwBrandLogoIcon Alt="Octopus" Size="26" />
                 </div>
                 <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
                     <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground);">

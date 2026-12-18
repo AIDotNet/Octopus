@@ -16,24 +16,32 @@
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("启动与运行配置", "Launch & Runtime")">
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldCommand)">
-            <AwA.Arc.Input Value="@Command" ValueChanged="@(v => Command = v)" Placeholder="@AgentId" Size="ControlSize.Small" />
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@Command" ValueChanged="@(v => Command = v)" Placeholder="@AgentId" Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldArgs)">
-            <AwA.Arc.Input Value="@Args" ValueChanged="@(v => Args = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsArgsPlaceholder)" Size="ControlSize.Small" />
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@Args" ValueChanged="@(v => Args = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsArgsPlaceholder)" Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
         <AwSettingsRow Header="@AwSettingsText.Bi("默认打开方式", "Default Surface")">
             <AwA.Arc.SegmentedControl Value="@Surface" ValueChanged="@(v => Surface = v)" Options="@SurfaceOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldPermission)">
-            <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+            <div style="width: 220px;">
+                <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFieldModel)">
-            <AwA.Arc.Input Value="@DefaultModel" ValueChanged="@(v => DefaultModel = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsCustomModelPlaceholder)" Size="ControlSize.Small" />
+            <div style="width: 260px;">
+                <AwA.Arc.Input Value="@DefaultModel" ValueChanged="@(v => DefaultModel = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsCustomModelPlaceholder)" Size="ControlSize.Small" />
+            </div>
         </AwSettingsRow>
     </AwSettingsGroup>
 
     <!-- Multi-account switcher section backed by real IAccountStore -->
-    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)">
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)" Card="true">
         @if (_accounts.Count == 0)
         {
             <div class="octo-settings-empty" data-slot="agent-accounts-empty">
@@ -78,9 +86,9 @@
         <div class="octo-settings-row">
             <div style="flex: 1;">
                 <AwA.Arc.Input Value="@NewAccountLabel"
-                       ValueChanged="@(v => NewAccountLabel = v)"
-                       Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountAddDefaultLabel)"
-                       Size="ControlSize.Small" />
+                               ValueChanged="@(v => NewAccountLabel = v)"
+                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountAddDefaultLabel)"
+                               Size="ControlSize.Small" />
             </div>
             <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddAccount">
                 <Icon Document="@ArcIcons.Plus" Size="13px" />
@@ -122,10 +130,10 @@
     private string _args = "";
 
     [State]
-    private string _surface = "gui";
+    private string _surface = "follow";
 
     [State]
-    private string _permissionMode = "default";
+    private string _permissionMode = PermissionModes.Default;
 
     [State]
     private string _defaultModel = "";
@@ -150,16 +158,19 @@
 
     private IReadOnlyList<SegmentedOption> SurfaceOptions =>
     [
+        new("follow", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceFollow)),
         new("gui", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceGuiShort)),
         new("terminal", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceTerminalShort)),
     ];
 
     private IReadOnlyList<SelectOption> PermissionOptions =>
     [
-        new("default", AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
-        new("accept-edits", AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
-        new("auto", AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
-        new("plan", AppLangResources.Get(AppLangResourceKind.SettingsPermPlan)),
+        new(PermissionModes.Default, AppLangResources.Get(AppLangResourceKind.SettingsPermDefault)),
+        new(PermissionModes.AcceptEdits, AppLangResources.Get(AppLangResourceKind.SettingsPermAcceptEdits)),
+        new(PermissionModes.Auto, AppLangResources.Get(AppLangResourceKind.SettingsPermAuto)),
+        new(PermissionModes.Plan, AppLangResources.Get(AppLangResourceKind.SettingsPermPlan)),
+        new(PermissionModes.DontAsk, AppLangResources.Get(AppLangResourceKind.SettingsPermDontAsk)),
+        new(PermissionModes.Full, AppLangResources.Get(AppLangResourceKind.SettingsPermFull)),
     ];
 
     protected override void OnMount()
@@ -171,8 +182,13 @@
             : string.IsNullOrWhiteSpace(InitialCommand) ? AgentId : InitialCommand;
         Args = profile is { ExtraArgs.Count: > 0 } ? string.Join(' ', profile.ExtraArgs) : "";
         DefaultModel = profile?.Model ?? "";
-        PermissionMode = string.IsNullOrWhiteSpace(profile?.Permission) ? "default" : profile!.Permission!;
-        Surface = profile?.Surface == AgentSurface.Terminal ? "terminal" : "gui";
+        PermissionMode = string.IsNullOrWhiteSpace(profile?.Permission) ? PermissionModes.Default : profile!.Permission!;
+        Surface = profile?.Surface switch
+        {
+            AgentSurface.Gui => "gui",
+            AgentSurface.Terminal => "terminal",
+            _ => "follow",
+        };
         ActiveAccountId = string.IsNullOrWhiteSpace(profile?.DefaultAccountId)
             ? AgentAccountRecord.DefaultId
             : profile!.DefaultAccountId!;
@@ -259,8 +275,13 @@
                 ? []
                 : [.. Args.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
             profile.Model = string.IsNullOrWhiteSpace(DefaultModel) ? null : DefaultModel.Trim();
-            profile.Permission = string.Equals(PermissionMode, "default", StringComparison.Ordinal) ? null : PermissionMode;
-            profile.Surface = string.Equals(Surface, "terminal", StringComparison.Ordinal) ? AgentSurface.Terminal : AgentSurface.Gui;
+            profile.Permission = string.Equals(PermissionMode, PermissionModes.Default, StringComparison.Ordinal) ? null : PermissionMode;
+            profile.Surface = Surface switch
+            {
+                "gui" => AgentSurface.Gui,
+                "terminal" => AgentSurface.Terminal,
+                _ => null,
+            };
             profile.DefaultAccountId = string.Equals(ActiveAccountId, AgentAccountRecord.DefaultId, StringComparison.Ordinal) ? null : ActiveAccountId;
         });
 

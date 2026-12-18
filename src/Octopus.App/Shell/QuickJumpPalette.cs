@@ -27,7 +27,8 @@ public sealed record QuickJumpItem(
     string? Badge = null,
     bool IsAttention = false,
     string? Keywords = null,
-    Action? Execute = null);
+    Action? Execute = null,
+    string? ColorHex = null);
 
 /// <summary>
 /// Observable state model for <see cref="QuickJumpPalette"/>: instant fuzzy matching over sessions, projects,
@@ -290,7 +291,7 @@ public sealed class QuickJumpPalette : Component
         {
             Value = state.Query,
             Placeholder = placeholder,
-            Style = "flex:1;background-color:transparent;border:none;font-size:13.5px;color:var(--arc-foreground);padding:4px 2px;",
+            Style = "flex:1;min-width:0;background-color:transparent;border:none;outline:none;font-size:13.5px;color:var(--arc-foreground);padding:4px 2px;",
             OnInput = e => state.SetQuery(e.Value),
             OnSubmit = _ => state.ExecuteSelected(),
             OnKeyDown = e =>
@@ -319,12 +320,14 @@ public sealed class QuickJumpPalette : Component
 
         var header = new Div
         {
-            Style = "display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 12px;border-bottom:1px solid var(--arc-border-subtle);",
+            Style = "display:flex;flex-direction:row;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--arc-border-subtle);",
             Children =
             [
                 new Svg(state.IsCommandMode ? ArcIcons.Terminal : ArcIcons.Search)
                 {
-                    Style = "width:16px;height:16px;color:var(--arc-text-muted);flex-shrink:0;",
+                    Style = state.IsCommandMode
+                        ? "width:16px;height:16px;color:var(--arc-accent-strong);flex-shrink:0;"
+                        : "width:16px;height:16px;color:var(--arc-text-muted);flex-shrink:0;",
                 },
                 searchInput,
                 new ArcButton
@@ -332,14 +335,14 @@ public sealed class QuickJumpPalette : Component
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
                     OnClick = _ => state.ToggleMode(),
-                    Children = [new Text(modeBadge) { Style = "font-size:11px;color:var(--arc-text-secondary);" }],
+                    Children = [new Text(modeBadge) { Style = "font-size:11.5px;font-weight:500;color:var(--arc-text-secondary);" }],
                 },
                 new ArcButton
                 {
                     Variant = ButtonVariant.Ghost,
                     Size = ControlSize.Small,
                     OnClick = _ => state.Close(),
-                    Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;" }],
+                    Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" }],
                 },
             ],
         };
@@ -379,13 +382,13 @@ public sealed class QuickJumpPalette : Component
 
         var footer = new Div
         {
-            Style = "padding:7px 12px;border-top:1px solid var(--arc-border-subtle);",
+            Style = "padding:8px 14px;border-top:1px solid var(--arc-border-subtle);",
             Children = [new Text(footerHint) { Style = "font-size:11px;color:var(--arc-text-muted);" }],
         };
 
         var card = new Div
         {
-            Class = "octopus-modal-card",
+            Class = "octopus-modal-card octopus-qj-card",
             OnPointerDown = e => e.StopPropagation(),
             Children = [header, resultsHost, footer],
         };
@@ -405,25 +408,49 @@ public sealed class QuickJumpPalette : Component
     {
         var textCol = new NodeList
         {
-            new Text(item.Title) { Style = "font-size:13px;font-weight:500;color:var(--arc-foreground);" },
+            new Text(item.Title)
+            {
+                Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+            },
         };
         if (!string.IsNullOrWhiteSpace(item.Subtitle))
         {
-            textCol.Add(new Text(item.Subtitle) { Style = "font-size:11px;color:var(--arc-text-muted);" });
+            textCol.Add(new Text(item.Subtitle)
+            {
+                Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+            });
         }
 
         var rightCol = new NodeList
         {
-            new Text(item.Category) { Style = "font-size:11px;color:var(--arc-text-muted);" },
+            new Text(item.Category) { Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;" },
         };
         if (!string.IsNullOrWhiteSpace(item.Badge))
         {
-            rightCol.Add(new Badge
+            rightCol.Add(new Div
             {
-                Variant = item.IsAttention ? BadgeVariant.Accent : BadgeVariant.Secondary,
+                Class = item.IsAttention ? "octopus-qj-badge attention" : "octopus-qj-badge",
                 Children = [new Text(item.Badge)],
             });
         }
+
+        Node leadingNode = !string.IsNullOrWhiteSpace(item.ColorHex)
+            ? new Div
+            {
+                Style = "width:20px;height:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0;",
+                Children =
+                [
+                    new Div
+                    {
+                        Style = $"width:9px;height:9px;border-radius:999px;background-color:{item.ColorHex};",
+                    },
+                ],
+            }
+            : new Div
+            {
+                Style = "width:20px;height:20px;display:flex;align-items:center;justify-content:center;flex-shrink:0;",
+                Children = [new Svg(IconFor(item.Kind)) { Style = "width:15px;height:15px;color:var(--arc-text-secondary);" }],
+            };
 
         var row = new Div
         {
@@ -436,10 +463,10 @@ public sealed class QuickJumpPalette : Component
                     Style = "display:flex;flex-direction:row;align-items:center;gap:10px;min-width:0;flex:1;",
                     Children =
                     [
-                        new Svg(IconFor(item.Kind)) { Style = "width:15px;height:15px;color:var(--arc-text-secondary);flex-shrink:0;" },
+                        leadingNode,
                         new Div
                         {
-                            Style = "display:flex;flex-direction:column;gap:1px;min-width:0;",
+                            Style = "display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;",
                             Children = textCol,
                         },
                     ],
