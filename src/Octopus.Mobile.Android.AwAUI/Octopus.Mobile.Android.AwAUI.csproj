@@ -1,0 +1,58 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Android phone host on AwAUI.Android (AwAUIAndroidActivity + SingleViewApplicationLifetime).
+         Reuses AndroidManifest.xml, Resources/** (including ca_roots.pem), and AndroidUpdatePlatform.cs directly
+         from src/Octopus.Mobile.Android without duplicating assets. -->
+    <PropertyGroup>
+        <TargetFramework>net11.0-android</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+        <RootNamespace>Octopus.Mobile.Android</RootNamespace>
+        <AssemblyName>Octopus.Mobile.Android.AwAUI</AssemblyName>
+        <ApplicationId>com.aidotnet.octopus.mobile</ApplicationId>
+        <ApplicationTitle>Octopus</ApplicationTitle>
+        <ApplicationVersion>1</ApplicationVersion>
+        <ApplicationDisplayVersion>0.1</ApplicationDisplayVersion>
+        <AndroidManifest>../Octopus.Mobile.Android/AndroidManifest.xml</AndroidManifest>
+        <AndroidPackageFormat>apk</AndroidPackageFormat>
+        <UseNativeHttpHandler>true</UseNativeHttpHandler>
+        <UseSystemResourceKeys>false</UseSystemResourceKeys>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+
+    <!-- Release APKs target arm64-v8a by default; override with -p:RuntimeIdentifiers=... if needed. -->
+    <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+        <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">android-arm64</RuntimeIdentifiers>
+        <AndroidLinkTool>r8</AndroidLinkTool>
+        <HybridGlobalization>true</HybridGlobalization>
+        <EventSourceSupport>false</EventSourceSupport>
+        <DebuggerSupport>false</DebuggerSupport>
+        <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
+        <MetricsSupport>false</MetricsSupport>
+        <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <DebugSymbols>false</DebugSymbols>
+        <DebugType>none</DebugType>
+        <AndroidIncludeDebugSymbols>false</AndroidIncludeDebugSymbols>
+        <PublishReadyToRunEmitSymbols>false</PublishReadyToRunEmitSymbols>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Link all Android resources (icons, widgets, network_security_config, update_paths, ca_roots.pem) without duplicating files. -->
+        <AndroidResource Include="../Octopus.Mobile.Android/Resources/**"
+                         Link="Resources/%(RecursiveDir)%(Filename)%(Extension)" />
+        <!-- Link pure Android FileProvider APK update installer directly from Octopus.Mobile.Android. -->
+        <Compile Include="../Octopus.Mobile.Android/AndroidUpdatePlatform.cs"
+                 Link="AndroidUpdatePlatform.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="AwAUI" />
+        <PackageReference Include="AwAUI.Android" />
+        <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
+        <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Octopus.Mobile.AwAUI/Octopus.Mobile.AwAUI.csproj" />
+    </ItemGroup>
+</Project>
